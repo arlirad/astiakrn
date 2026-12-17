@@ -203,6 +203,25 @@ namespace astia::hw {
 
     using pci_filter_fn = bool (*)(const pci_device&);
 
+    /// One host-bridge memory window BARs may be assigned from. `limit` is
+    /// exclusive. 32-bit BARs only use non-64-bit windows; a 64-bit BAR
+    /// prefers a 64-bit window and falls back to a 32-bit one when it fits.
+    struct pci_bar_window {
+        u64  base     = 0;
+        u64  limit    = 0;
+        bool is_64bit = false;
+    };
+
+    /// Advertise a memory window for BAR assignment during enumeration.
+    /// A window needs a nonzero base below its exclusive limit; an exact
+    /// duplicate is kept once. Returns false for an invalid window or a
+    /// full table (`resource_limits::policy::pci_windows`).
+    bool pci_add_bar_window(const pci_bar_window& window);
+
+    /// Drop every advertised window. Assignment then leaves BARs untouched,
+    /// which is the behavior platforms without a PCI memory window had.
+    void pci_reset_bar_windows();
+
     core::task<u32> pci_enumerate(pci_filter_fn filter = nullptr);
     bool            pci_probe_bar(pci_device& device, u8 index);
     /// Enable memory-space decoding so the device's MMIO BARs respond.

@@ -96,6 +96,56 @@ namespace astia::hw {
 
         resource resources[resource_limit]{};
 
+        constexpr u32 window_limit = resource_limits::policy::pci_windows;
+
+        struct bar_window {
+            u64  base     = 0;
+            u64  limit    = 0;
+            bool is_64bit = false;
+            bool used     = false;
+        };
+
+        bar_window bar_windows[window_limit]{};
+
+        struct programmed_bar {
+            u8   index    = 0;
+            u32  low      = 0;
+            u32  high     = 0;
+            bool is_64bit = false;
+        };
+
+        enum class bar_move : u8 { programmed, rolled_back, stuck };
+
+        bool align_up(u64 value, u64 alignment, u64& result) {
+            if (alignment == 0)
+                return false;
+
+            const u64 remainder = value % alignment;
+            if (remainder == 0) {
+                result = value;
+
+                return true;
+            }
+
+            const u64 delta = alignment - remainder;
+
+            if (value > ~u64{0} - delta)
+                return false;
+
+            result = value + delta;
+
+            return true;
+        }
+
+        bool windows_configured() {
+            for (const bar_window& window : bar_windows) {
+                if (window.used)
+                    return true;
+            }
+
+            return false;
+        }
+
         u32 default_read(pci_bdf address, u16 offset) {
             u32 value = 0;
 
@@ -248,26 +298,40 @@ namespace astia::hw {
             return first < other ? other - first < size : first - other < other_size;
         }
 
-        bool reserve_resource(pci_device& device, u8 bar) {
-            const pci_bar& value = device.bars[bar];
-
-            if (!value.present || value.size == 0 || value.address > ~u64{0} - value.size)
+        bool reserve_range(u64 base, u64 size, pci_bdf owner, u8 bar) {
+            if (size == 0 || base > ~u64{0} - size)
                 return false;
 
+            // Re-reserving the exact same BAR is what a driver mapping an
+            // already assigned BAR does: it must not conflict with itself.
             for (const resource& item : resources) {
-                if (item.used && overlap(value.address, value.size, item.base, item.size))
+                if (item.used && item.owner == owner && item.bar == bar)
+                    return item.base == base && item.size == size;
+            }
+
+            for (const resource& item : resources) {
+                if (item.used && overlap(base, size, item.base, item.size))
                     return false;
             }
 
             for (resource& item : resources) {
                 if (!item.used) {
-                    item = {value.address, value.size, device.bdf, bar, true};
+                    item = {base, size, owner, bar, true};
 
                     return true;
                 }
             }
 
             return false;
+        }
+
+        bool reserve_resource(pci_device& device, u8 bar) {
+            const pci_bar& value = device.bars[bar];
+
+            if (!value.present || value.size == 0)
+                return false;
+
+            return reserve_range(value.address, value.size, device.bdf, bar);
         }
 
         void release_resource(pci_bdf address, u8 bar) {
@@ -278,6 +342,347 @@ namespace astia::hw {
                     return;
                 }
             }
+        }
+
+        void release_device_resources(pci_bdf address) {
+            for (resource& item : resources) {
+                if (item.used && item.owner == address)
+                    item = {};
+            }
+        }
+
+        /// Lowest aligned hole in one window that no live resource covers.
+        bool allocate_in_window(const bar_window& window, u64 size, pci_bdf owner, u8 bar,
+                                u64& address) {
+            if (!window.used || size == 0 || window.base >= window.limit)
+                return false;
+
+            u64 candidate = 0;
+
+            if (!align_up(window.base, size, candidate))
+                return false;
+
+            while (candidate < window.limit && size <= window.limit - candidate) {
+                bool conflict = false;
+                u64  next     = 0;
+
+                for (const resource& item : resources) {
+                    if (!item.used || !overlap(candidate, size, item.base, item.size))
+                        continue;
+
+                    if (!align_up(item.base + item.size, size, next) || next <= candidate)
+                        return false;
+
+                    candidate = next;
+                    conflict  = true;
+
+                    break;
+                }
+
+                if (conflict)
+                    continue;
+
+                // A 32-bit BAR cannot encode an address above 4 GiB.
+                if (!window.is_64bit &&
+                    (size > 0x100000000ull || candidate > 0xffffffffull - (size - 1)))
+                    return false;
+
+                if (!reserve_range(candidate, size, owner, bar))
+                    return false;
+
+                address = candidate;
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// Choose a window for one memory BAR: same width first, then for a
+        /// 64-bit BAR a 32-bit window when the whole range fits below 4 GiB.
+        bool allocate_bar(pci_device& device, u8 index, u64& address) {
+            const pci_bar& bar = device.bars[index];
+
+            if (!bar.present || bar.io || bar.size == 0)
+                return false;
+
+            for (u32 pass = 0; pass < 2; ++pass) {
+                if (pass == 1 && !bar.is_64bit)
+                    break;
+
+                const bool want_64bit = pass == 0 ? bar.is_64bit : !bar.is_64bit;
+
+                for (const bar_window& window : bar_windows) {
+                    if (!window.used || window.is_64bit != want_64bit)
+                        continue;
+
+                    if (allocate_in_window(window, bar.size, device.bdf, index, address))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// Program one BAR (and the upper half of a 64-bit pair), verifying
+        /// the readback. The caller keeps memory decode off for the whole
+        /// assignment, so this never touches the command register.
+        bar_move program_bar(pci_device& device, u8 index, u64 address,
+                             programmed_bar& saved) {
+            const u16 offset = static_cast<u16>(bar_offset + index * 4);
+
+            u32 original      = 0;
+            u32 original_high = 0;
+
+            if (!read_dword(device.bdf, offset, original))
+                return bar_move::stuck;
+
+            const bool is_64bit = device.bars[index].is_64bit;
+
+            if (is_64bit &&
+                !read_dword(device.bdf, static_cast<u16>(offset + 4), original_high))
+                return bar_move::stuck;
+
+            saved = {index, original, original_high, is_64bit};
+
+            const u32 low  = (original & 0xfu) | static_cast<u32>(address & ~u64{0xf});
+            const u32 high = static_cast<u32>(address >> 32);
+
+            const bool wrote_low  = write_dword(device.bdf, offset, low);
+            bool       wrote_high = false;
+
+            if (wrote_low && is_64bit)
+                wrote_high = write_dword(device.bdf, static_cast<u16>(offset + 4), high);
+
+            bool written = wrote_low && (!is_64bit || wrote_high);
+
+            u32 observed      = 0;
+            u32 observed_high = 0;
+
+            if (written)
+                written = read_dword(device.bdf, offset, observed) && observed == low;
+
+            if (written && is_64bit)
+                written =
+                    read_dword(device.bdf, static_cast<u16>(offset + 4), observed_high) &&
+                    observed_high == high;
+
+            if (written) {
+                device.bars[index].address = address;
+
+                return bar_move::programmed;
+            }
+
+            // Restore only what was touched, and only report a clean
+            // rollback when the readback proves the original is back.
+            bool restored = true;
+
+            if (is_64bit && wrote_low)
+                restored = restore_dword(device.bdf, static_cast<u16>(offset + 4),
+                                         original_high) &&
+                           restored;
+
+            if (wrote_low)
+                restored = restore_dword(device.bdf, offset, original) && restored;
+
+            logs::error("bar %u at %u:%u.%u: address programming failed", index,
+                        device.bdf.bus, device.bdf.device, device.bdf.function);
+
+            return restored ? bar_move::rolled_back : bar_move::stuck;
+        }
+
+        /// Restore a programmed BAR. The reservation and the recorded address
+        /// survive unless the readback confirms the restore.
+        bool undo_programmed_bar(pci_device& device, const programmed_bar& saved) {
+            const u16 offset = static_cast<u16>(bar_offset + saved.index * 4);
+
+            bool restored = restore_dword(device.bdf, offset, saved.low);
+
+            if (saved.is_64bit)
+                restored =
+                    restore_dword(device.bdf, static_cast<u16>(offset + 4), saved.high) &&
+                    restored;
+
+            if (!restored) {
+                logs::error("bar %u at %u:%u.%u: rollback restore failed", saved.index,
+                            device.bdf.bus, device.bdf.device, device.bdf.function);
+
+                return false;
+            }
+
+            release_resource(device.bdf, saved.index);
+
+            if (saved.index < device.bar_count)
+                device.bars[saved.index].address = 0;
+
+            return true;
+        }
+
+        /// Mark every memory BAR unusable: the device failed its resource
+        /// accounting and no driver may map it.
+        void quarantine_memory_bars(pci_device& device) {
+            for (u8 index = 0; index < device.bar_count; ++index) {
+                const bool pair = device.bars[index].is_64bit;
+
+                if (device.bars[index].present && !device.bars[index].io &&
+                    device.bars[index].size != 0)
+                    mark_bar_unusable(device, index);
+
+                if (pair)
+                    ++index;
+            }
+        }
+
+        /// Mark only still-unaddressed memory BARs unusable: placed BARs keep
+        /// their address and reservation.
+        void quarantine_unassigned_bars(pci_device& device) {
+            for (u8 index = 0; index < device.bar_count; ++index) {
+                const bool pair = device.bars[index].is_64bit;
+
+                if (device.bars[index].present && !device.bars[index].io &&
+                    device.bars[index].size != 0 && device.bars[index].address == 0)
+                    mark_bar_unusable(device, index);
+
+                if (pair)
+                    ++index;
+            }
+        }
+
+        /// Assign addresses to unassigned memory BARs from the advertised
+        /// windows, then enable memory decoding. All-or-nothing per device:
+        /// a partial set is rolled back so no zero BAR can decode low memory.
+        /// Returns false only when the device's resource accounting cannot be
+        /// trusted and the function must not be registered.
+        bool prepare_device_bars(pci_device& device) {
+            if (!windows_configured())
+                return true;
+
+            u32  memory_bars      = 0;
+            bool needs_assignment = false;
+
+            for (u8 index = 0; index < device.bar_count; ++index) {
+                const pci_bar& bar = device.bars[index];
+
+                const bool pair = bar.is_64bit;
+
+                if (bar.present && !bar.io && bar.size != 0) {
+                    ++memory_bars;
+
+                    if (bar.address == 0) {
+                        needs_assignment = true;
+                    }
+                    else if (!reserve_resource(device, index)) {
+                        logs::error("bar %u at %u:%u.%u: address range already owned",
+                                    index, device.bdf.bus, device.bdf.device,
+                                    device.bdf.function);
+
+                        // No half-reserved device: give the reservations back
+                        // and leave every memory BAR unusable.
+                        release_device_resources(device.bdf);
+                        quarantine_memory_bars(device);
+
+                        return false;
+                    }
+                }
+
+                if (pair)
+                    ++index;
+            }
+
+            if (memory_bars == 0)
+                return true;
+
+            if (!needs_assignment) {
+                if (!pci_enable_memory(device))
+                    logs::error("pci %u:%u.%u: memory decode enable failed",
+                                device.bdf.bus, device.bdf.device, device.bdf.function);
+
+                return true;
+            }
+
+            u16 command = 0;
+
+            if (!read_word(device.bdf, command_status_offset, command) ||
+                !write_word_raw(device.bdf, command_status_offset,
+                                command & ~(command_io | command_memory), false)) {
+                logs::error("pci %u:%u.%u: cannot disable decode for BAR assignment",
+                            device.bdf.bus, device.bdf.device, device.bdf.function);
+                quarantine_unassigned_bars(device);
+
+                return true;
+            }
+
+            programmed_bar programmed[resource_limits::abi::pci_bar_count]{};
+
+            u32  programmed_count = 0;
+            bool assigned         = true;
+
+            for (u8 index = 0; index < device.bar_count; ++index) {
+                const pci_bar& bar = device.bars[index];
+
+                const bool pair = bar.is_64bit;
+
+                if (bar.present && !bar.io && bar.size != 0 && bar.address == 0) {
+                    u64 address = 0;
+
+                    if (!allocate_bar(device, index, address)) {
+                        assigned = false;
+                    }
+                    else {
+                        const bar_move moved = program_bar(device, index, address,
+                                                           programmed[programmed_count]);
+
+                        if (moved == bar_move::programmed) {
+                            ++programmed_count;
+                        }
+                        else {
+                            // Only the failed index: firmware BARs stay
+                            // programmed and keep their reservations.
+                            if (moved == bar_move::rolled_back)
+                                release_resource(device.bdf, index);
+
+                            assigned = false;
+                        }
+                    }
+
+                    if (!assigned)
+                        break;
+                }
+
+                if (pair)
+                    ++index;
+            }
+
+            if (!assigned) {
+                for (u32 undo = programmed_count; undo > 0; --undo) {
+                    (void) undo_programmed_bar(device, programmed[undo - 1]);
+                }
+            }
+
+            // Decode was off for the whole move: restore the original command
+            // once, after every BAR is settled.
+            if (!restore_word(device.bdf, command_status_offset, command)) {
+                logs::error("pci %u:%u.%u: command restore failed", device.bdf.bus,
+                            device.bdf.device, device.bdf.function);
+                quarantine_unassigned_bars(device);
+
+                return true;
+            }
+
+            device.command        = command;
+            device.memory_enabled = (command & command_memory) != 0;
+
+            if (!assigned) {
+                quarantine_unassigned_bars(device);
+
+                return true;
+            }
+
+            if (!pci_enable_memory(device))
+                logs::error("pci %u:%u.%u: memory decode enable failed", device.bdf.bus,
+                            device.bdf.device, device.bdf.function);
+
+            return true;
         }
 
         void parse_interrupt_capability(pci_device& device, const pci_capability& cap) {
@@ -501,6 +906,38 @@ namespace astia::hw {
         backend = {};
     }
 
+    bool pci_add_bar_window(const pci_bar_window& window) {
+        if (window.base == 0 || window.base >= window.limit)
+            return false;
+
+        // A 32-bit BAR cannot encode an address at or above 4 GiB.
+        if (!window.is_64bit && window.base >= 0x100000000ull)
+            return false;
+
+        for (const bar_window& item : bar_windows) {
+            if (item.used && item.base == window.base && item.limit == window.limit &&
+                item.is_64bit == window.is_64bit)
+                return true;
+        }
+
+        for (bar_window& item : bar_windows) {
+            if (item.used)
+                continue;
+
+            item = {window.base, window.limit, window.is_64bit, true};
+
+            return true;
+        }
+
+        return false;
+    }
+
+    void pci_reset_bar_windows() {
+        for (bar_window& item : bar_windows) {
+            item = {};
+        }
+    }
+
     bool pci_config_read32(pci_bdf address, u16 offset, u32& value) {
         return read_dword(address, offset, value);
     }
@@ -546,8 +983,10 @@ namespace astia::hw {
                 if (device.bars[bar].mapped_valid && mmio_unmap != nullptr)
                     mmio_unmap(device.bars[bar].mapped, device.bars[bar].size);
 
-                if (device.bars[bar].mapped_valid)
-                    release_resource(device.bdf, bar);
+                // Assigned BARs hold a reservation even before a driver maps
+                // them; the next enumeration must be able to allocate them
+                // again.
+                release_resource(device.bdf, bar);
             }
 
             slot->detach();
@@ -681,10 +1120,20 @@ namespace astia::hw {
                         (filter != nullptr && !filter(described)))
                         continue;
 
+                    // Assign BARs and enable memory decoding before any
+                    // driver can bind: with a -kernel boot no firmware has
+                    // programmed the BARs. A device whose resource
+                    // accounting cannot be trusted is left out entirely.
+                    if (!prepare_device_bars(described))
+                        continue;
+
                     mm::shptr<pci_device_info> added =
                         pci_devices().add_shared(described);
-                    if (!added)
+                    if (!added) {
+                        release_device_resources(described.bdf);
+
                         co_return found;
+                    }
 
                     (void) pci_bus().add_child(added);
 

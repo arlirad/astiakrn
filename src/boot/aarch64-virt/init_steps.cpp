@@ -2,6 +2,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -73,6 +74,33 @@ namespace astia::boot::aarch64::virt::early {
 
     core::task<void> step_boot(init::context& ctx) {
         ctx.info = &info();
+
+        co_return astia::error_t::enone;
+    }
+
+    /// Publish the PCI host bridge memory windows the FDT `ranges` property
+    /// describes, so the generic PCI core can assign BARs on a -kernel boot
+    /// where no firmware programmed them.
+    core::task<void> step_pci_window(init::context&) {
+        const astia::boot::aarch64::virt::boot_info& platform = platform_info();
+
+        for (astia::u32 index = 0; index < platform.pci.range_count; ++index) {
+            const astia::boot::aarch64::virt::pci_range_info& range =
+                platform.pci.ranges[index];
+
+            if (range.size == 0 || range.base > ~astia::u64{0} - range.size)
+                continue;
+
+            astia::hw::pci_bar_window window{};
+
+            window.base     = range.base;
+            window.limit    = range.base + range.size;
+            window.is_64bit = range.is_64bit;
+
+            // A malformed or surplus range must not fail the whole boot:
+            // PCI just keeps the BARs it could not place unassigned.
+            (void) astia::hw::pci_add_bar_window(window);
+        }
 
         co_return astia::error_t::enone;
     }
@@ -185,6 +213,8 @@ namespace astia::boot::aarch64::virt::early {
 } // namespace astia::boot::aarch64::virt::early
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::aarch64::virt::early::step_boot)
+ASTIA_INIT_STEP(devices, pci_window, astia::boot::aarch64::virt::early::step_pci_window,
+                "boot_info")
 ASTIA_INIT_STEP(memory, paging, astia::boot::aarch64::virt::early::step_paging, "frames")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::aarch64::virt::early::step_interrupts,
                 "paging")
