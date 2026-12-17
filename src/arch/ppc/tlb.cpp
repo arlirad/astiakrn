@@ -302,6 +302,85 @@ namespace astia::arch::ppc::tlb {
         return count;
     }
 
+    // ---- TLB0 ------------------------------------------------------------
+
+    namespace {
+        constexpr u32 spr_pid0       = 48;
+        constexpr u32 spr_mmu0cfg    = 688; // TLB0CFG
+        constexpr u32 spr_mmucsr0    = 1012;
+        constexpr u32 mmucsr0_tlb0fi = 0x4;
+
+        constexpr u32 mas1_tid_shift = 16;
+        constexpr u32 mas1_tsize_4k  = 2; // 4 KiB = 1024 << 2
+
+        /// Round-robin victim per set.  e500v2 has 512 entries / 4 ways.
+        constexpr u32 max_tlb0_sets = 128;
+        u32           next_way[max_tlb0_sets]{};
+    } // namespace
+
+    u32 tlb0_entry_count() {
+        return read_spr<spr_mmu0cfg>() & 0xfff;
+    }
+
+    u32 tlb0_ways() {
+        return read_spr<spr_mmu0cfg>() >> 24;
+    }
+
+    void set_pid(u32 value) {
+        write_spr<spr_pid0>(value & 0xff);
+    }
+
+    u32 current_pid() {
+        return read_spr<spr_pid0>() & 0xff;
+    }
+
+    bool map_page(u64 effective, u64 physical, u32 pid, bool user, bool write, bool exec,
+                  bool device) {
+        const u32 ways    = tlb0_ways();
+        const u32 entries = tlb0_entry_count();
+
+        if (ways == 0 || entries == 0 || (ways & (ways - 1)) != 0 ||
+            (entries % ways) != 0)
+            return false;
+
+        const u32 sets = entries / ways;
+
+        if (sets > max_tlb0_sets || (sets & (sets - 1)) != 0)
+            return false;
+
+        if ((effective & 0xfffull) != 0 || (physical & 0xfffull) != 0 ||
+            physical > 0xffffffffull)
+            return false;
+
+        // Set index is EA[12..], way is ESEL[0..1] (MAS0 bits 16-17).
+        const u32 set = (static_cast<u32>(effective) >> 12) & (sets - 1);
+        const u32 way = next_way[set]++ & (ways - 1);
+
+        write_spr<624>(way << 16); // TLBSEL = TLB0
+        write_spr<625>(mas1_valid | ((pid & 0xff) << mas1_tid_shift) |
+                       mas1_translation_space | (mas1_tsize_4k << mas1_tsize_shift));
+        write_spr<626>(static_cast<u32>(effective) | (device ? mas2_device : 0));
+        write_spr<627>(static_cast<u32>(physical) | mas3_permissions(user, write, exec));
+        write_spr<944>(static_cast<u32>(physical >> 32));
+
+        asm volatile("tlbwe" : : : "memory");
+
+        memory_sync();
+        instruction_sync();
+
+        return true;
+    }
+
+    void flush_tlb0() {
+        write_spr<spr_mmucsr0>(mmucsr0_tlb0fi);
+
+        while ((read_spr<spr_mmucsr0>() & mmucsr0_tlb0fi) != 0) {
+        }
+
+        memory_sync();
+        instruction_sync();
+    }
+
     void synchronize() {
         memory_sync();
     }
