@@ -523,6 +523,119 @@ static void thread_check(void) {
         astia_exit(0x12);
 }
 
+/* A second thread with an ordinary C entry: the compiler emits a real
+ * prologue that stores to the stack before the first call, and the frame is
+ * larger than a page so the prologue reaches a stack page the entry linkage
+ * stores did not warm.  The body runs long enough to be timer-preempted and
+ * writes a global, so a lost or foreign context shows up in the joined
+ * result.  This is the #584 shape: a C entry, unlike the naked thread below,
+ * uses its user stack before its first syscall. */
+static volatile unsigned long cprologue_marker;
+static char cprologue_stack[8192] __attribute__((aligned(16)));
+
+__attribute__((noinline)) static unsigned long cprologue_sum(unsigned long base,
+                                                            unsigned long count) {
+    unsigned long slots[24];
+
+    for (unsigned long i = 0; i < 24; ++i)
+        slots[i] = base + i * count;
+
+    unsigned long sum = 0;
+
+    for (unsigned long i = 0; i < 24; ++i)
+        sum += slots[i];
+
+    return sum;
+}
+
+static void cprologue_thread_main(void* argument) {
+    /* Reach past the page the entry linkage stores warmed: the second stack
+     * page is mapped in the page table but absent from the software TLB. */
+    volatile unsigned long big[1200];
+
+    for (unsigned long i = 0; i < 1200; ++i)
+        big[i] = i;
+
+    if (big[1199] != 1199)
+        astia_thread_exit((void*) 0x1fd);
+
+    unsigned long frame[32];
+
+    for (unsigned long i = 0; i < 32; ++i)
+        frame[i] = (unsigned long) argument + i;
+
+    cprologue_marker = frame[7];
+
+    unsigned long sum = 0;
+
+    for (unsigned long round = 0; round < 200000; ++round)
+        sum += cprologue_sum(round, 3);
+
+    if (sum == 0 || cprologue_marker != (unsigned long) argument + 7)
+        astia_thread_exit((void*) 0x1ff);
+
+    astia_thread_exit((void*) 0xabe);
+}
+
+static void thread_cprologue_check(void) {
+    const long tid = astia_thread_create(
+        cprologue_thread_main, cprologue_stack + sizeof cprologue_stack,
+        (void*) 0x1234UL);
+    if (tid <= 0)
+        astia_exit(0x1c);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x1d);
+
+    if ((unsigned long) joined != 0xabeUL)
+        astia_exit(0x1e);
+}
+
+/* The same C-prologue shape on a lazy MAP_STACK mapping: only the top page
+ * is resident at entry, so the prologue's >4 KiB frame faults the second page
+ * in on demand - in user mode, with SPRG3 as the entry stack. */
+static volatile unsigned long mmap_cprologue_marker;
+
+static void mmap_cprologue_thread_main(void* argument) {
+    unsigned long frame[1200];
+
+    for (unsigned long i = 0; i < 1200; ++i)
+        frame[i] = (unsigned long) argument * 3 + i;
+
+    if (frame[1199] != (unsigned long) argument * 3 + 1199)
+        astia_thread_exit((void*) 0x1fc);
+
+    mmap_cprologue_marker = frame[1199];
+
+    astia_thread_exit((void*) 0xac0UL);
+}
+
+static void thread_mmap_cprologue_check(void) {
+    const long stack = astia_mmap(0, 16384, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (stack <= 0)
+        astia_exit(0x47);
+
+    const long tid = astia_thread_create(mmap_cprologue_thread_main,
+                                         (char*) stack + 16384, (void*) 0x77UL);
+    if (tid <= 0)
+        astia_exit(0x48);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x49);
+
+    if ((unsigned long) joined != 0xac0UL)
+        astia_exit(0x4a);
+
+    if (mmap_cprologue_marker == 0)
+        astia_exit(0x4b);
+
+    if (astia_munmap((char*) stack, 16384) < 0)
+        astia_exit(0x4c);
+}
+
 /* A second thread whose stack is an mmap'd page range instead of .bss: the
  * libc pthreads shape, and the mapping must be a VMA the thread can use.
  * The entry is naked: a C prologue would itself use the fresh stack, muddying
@@ -766,6 +879,8 @@ void init_main(unsigned long* initial_stack) {
     busy_loop();
 
     thread_check();
+    thread_cprologue_check();
+    thread_mmap_cprologue_check();
     thread_mmap_stack_check();
     fork_check();
     mmap_check();
