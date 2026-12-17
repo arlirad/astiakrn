@@ -88,6 +88,17 @@ port_require_ordered \
     'ASTIA PPC BOOT: TIMER TICK 5' \
     'ASTIA PPC BOOT: TIMER PROOF OK'
 
+# Alternate save/restore register pairs (#456): a live critical input
+# (IVOR0) and single-step debug interrupt (IVOR15) take and return through
+# CSRR0/CSRR1, and the synthetic entries prove the CSRR/MCSRR frame capture
+# including the user-mode stack switch.
+port_require_marker 'ASTIA PPC BOOT: CRITICAL INPUT OK'
+port_require_pattern '^critical: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: DEBUG INTERRUPT OK'
+port_require_pattern '^debug: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: RETURN PAIR CAPTURE OK'
+port_require_pattern '^return-pair: csrr=0x1 user=0x1 mcsrr=0x1$'
+
 ! grep -Fq 'fault: exception=' "$PORT_LOG" || port_die "guest reported an exception"
 
 port_pass
