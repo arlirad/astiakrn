@@ -13,19 +13,33 @@ set(ASTIA_PORT_MACHINE_FLAGS
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
-# The bare-metal driver has no target C library headers, and libc++'s C++
-# headers need the global C names the kernel itself provides.  The prelude
-# also selects libc++'s no-threads configuration, which a freestanding
-# single-threaded target requires.
-set(CMAKE_CXX_FLAGS_INIT
-        "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/libcxx-riscv32 -include ${CMAKE_CURRENT_LIST_DIR}/riscv32-cxx-prelude.hpp")
+# The toolchain file is read once per enabled language; apply the port-local
+# flags only on the first pass so they are not duplicated.
+if (NOT ASTIA_RISCV32_LOCAL_FLAGS_APPLIED)
+    set(ASTIA_RISCV32_LOCAL_FLAGS_APPLIED TRUE)
 
-# RV32 has no 64-bit atomics in hardware.  The port provides the 8-byte
-# __atomic_* runtime with a lock, so clang's "not lock-free" warning is
-# expected rather than a defect to fix.
-set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -Wno-atomic-alignment")
+    # The bare-metal driver has no target C library headers, and libc++'s C++
+    # headers need the global C names the kernel itself provides.  The prelude
+    # also selects libc++'s no-threads configuration, which a freestanding
+    # single-threaded target requires.  The C headers live after the C++
+    # headers so libc++'s own wrappers keep precedence for include_next.
+    #
+    # RV32 has no 64-bit atomics in hardware.  The port provides the 8-byte
+    # __atomic_* runtime with a lock, so clang's "not lock-free" warning is
+    # expected rather than a defect to fix.
+    set(_astia_riscv32_cxx_flags
+            -isystem ${CMAKE_CURRENT_LIST_DIR}/libcxx-riscv32
+            -idirafter ${CMAKE_CURRENT_LIST_DIR}/riscv32-libc
+            -include ${CMAKE_CURRENT_LIST_DIR}/riscv32-cxx-prelude.hpp
+            -Wno-atomic-alignment)
 
-# Flags for the module custom commands, which invoke the compiler driver
-# directly instead of going through CMake's flag variables.
-set(ASTIA_PORT_MODULE_FLAGS
-        "${ASTIA_CPU_FLAGS} -isystem ${CMAKE_CURRENT_LIST_DIR}/libcxx-riscv32 -include ${CMAKE_CURRENT_LIST_DIR}/riscv32-cxx-prelude.hpp -idirafter ${CMAKE_CURRENT_LIST_DIR}/riscv32-libc")
+    string(JOIN " " _astia_riscv32_cxx_flag_text ${_astia_riscv32_cxx_flags})
+
+    set(CMAKE_CXX_FLAGS_INIT
+            "${CMAKE_CXX_FLAGS_INIT} ${_astia_riscv32_cxx_flag_text}")
+
+    # Flags for the module custom commands, which invoke the compiler driver
+    # directly instead of going through CMake's flag variables.
+    set(ASTIA_PORT_MODULE_FLAGS
+            "${ASTIA_CPU_FLAGS} ${_astia_riscv32_cxx_flag_text}")
+endif ()
