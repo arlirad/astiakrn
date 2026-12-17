@@ -119,12 +119,20 @@ namespace astia::elf::loader {
                             const u32 info = read_u32_bytes(entry + 4);
 
                             switch (r_type(info)) {
+#if defined(__sparc__)
+                            case r_sparc_none:
+                            case r_sparc_32:
+                            case r_sparc_wdisp30:
+                            case r_sparc_hi22:
+                            case r_sparc_lo10:
+#else
                             case r_mips_none:
                             case r_mips_32:
                             case r_mips_26:
                             case r_mips_hi16:
                             case r_mips_lo16:
                             case r_mips_gprel16:
+#endif
                                 break;
                             default:
                                 return note(diagnostic,

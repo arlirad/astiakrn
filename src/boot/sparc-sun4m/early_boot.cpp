@@ -25,6 +25,37 @@ namespace astia::boot::sparc::sun4m::early {
             return value;
         }
 
+        u32 fw_cfg_read_u32(u16 selector) {
+            constexpr u32 selector_port = 0x00000510;
+            constexpr u32 data_port     = selector_port + 2;
+            u32           value         = 0;
+
+            __asm__ volatile("stha %0, [%1] 0x2d"
+                             :
+                             : "r"(selector), "r"(selector_port)
+                             : "memory");
+            for (u32 index = 0; index < 4; ++index) {
+                u32 byte = 0;
+                __asm__ volatile("lduba [%1] 0x2d, %0"
+                                 : "=r"(byte)
+                                 : "r"(data_port)
+                                 : "memory");
+                value |= (byte & 0xffu) << (index * 8);
+            }
+
+            return value;
+        }
+
+        void read_initrd_handoff(astia::boot::sparc::sun4m::boot_info& info) {
+            // QEMU's sun4m fw_cfg selectors are FW_CFG_INITRD_ADDR=0x0a and
+            // FW_CFG_INITRD_SIZE=0x0b; both are little-endian u32 values.
+            info.initrd_base = fw_cfg_read_u32(0x0a);
+            info.initrd_size = fw_cfg_read_u32(0x0b);
+
+            if (info.initrd_base != 0 && info.initrd_size != 0)
+                console::write_line("ASTIA SPARC SUN4M GENERIC: INITRD HANDOFF");
+        }
+
         u32 ram_limit(const astia::boot::sparc::sun4m::boot_info& info) {
             u32 limit = 0;
 
@@ -73,6 +104,7 @@ namespace astia::boot::sparc::sun4m::early {
         }
 
         console::write_line("ASTIA SPARC SUN4M GENERIC: HANDOFF OK");
+        read_initrd_handoff(st.parsed);
 
         if (!astia::arch::sparc::mmu::enable_identity(
                 ram_limit(st.parsed), platform::obio_base,
