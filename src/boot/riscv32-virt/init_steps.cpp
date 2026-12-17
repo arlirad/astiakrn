@@ -34,6 +34,15 @@ namespace astia::boot::riscv32::virt::early {
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
 
+        // The window sits in the Sv32 low half, where every child keeps a
+        // private copy of the top-level table: a heap page mapped after a
+        // child exists would never reach it, and publishing the slot would
+        // clobber that child's user mappings.  Back the whole window now,
+        // before any address space is created, so children snapshot final
+        // page-table entries.  The generic heap step is a no-op afterwards.
+        if (!astia::mm::heap::init())
+            co_return astia::error_t::eio;
+
         co_return astia::error_t::enone;
     }
 
