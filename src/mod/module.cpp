@@ -733,6 +733,7 @@ namespace astia::mod {
 
                 astia_init_trace("mod:entry",
                                  static_cast<int>(reinterpret_cast<u64>(loaded.entry)));
+                astia_init_trace("mod:size", static_cast<int>(loaded.size));
             }
 
 #if !defined(ASTIA_MODULE_HOST_TEST) && defined(__aarch64__)
