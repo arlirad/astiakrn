@@ -29,7 +29,12 @@ def configure(root):
     global CPP_ALLOWLIST, OUT_OF_SCOPE_ALLOWLIST, ALLOWLIST, SCAN_ROOTS
 
     if (root / "kernel").is_dir():
-        CPP_ALLOWLIST = (("kernel/include/astia/atomic.hpp", "kernel", ".hpp"),)
+        CPP_ALLOWLIST = (
+            ("kernel/include/astia/atomic.hpp", "kernel", ".hpp"),
+            # The 32-bit x86 runtime implements the generic __atomic_* ABI
+            # entry points the compiler lowers to.
+            ("kernel/src/arch/i686/support.cpp", "kernel", ".cpp"),
+        )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("kernel/include/astia/api/aio.h", "kernel", ".h"),
             ("kernel/tests/init_libc.c", "kernel", ".c"),
@@ -39,7 +44,12 @@ def configure(root):
         )
         SCAN_ROOTS = ("kernel", "modules")
     else:
-        CPP_ALLOWLIST = (("include/astia/atomic.hpp", "include", ".hpp"),)
+        CPP_ALLOWLIST = (
+            ("include/astia/atomic.hpp", "include", ".hpp"),
+            # The 32-bit x86 runtime implements the generic __atomic_* ABI
+            # entry points the compiler lowers to.
+            ("src/arch/i686/support.cpp", "src", ".cpp"),
+        )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("include/astia/api/aio.h", "include", ".h"),
             ("tests/init_libc.c", "tests", ".c"),
@@ -157,6 +167,7 @@ def self_test():
             "int allowed() { return __atomic_load_n(nullptr, __ATOMIC_RELAXED); }\n",
         )
         write_fixture(root, "kernel/include/astia/api/aio.h")
+        write_fixture(root, "kernel/src/arch/i686/support.cpp")
         write_fixture(root, "kernel/tests/init_libc.c")
         write_fixture(root, "libc/src/process/pthread.c")
         write_fixture(root, "libc/src/process/semaphore.c")
