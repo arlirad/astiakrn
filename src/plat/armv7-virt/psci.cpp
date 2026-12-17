@@ -22,13 +22,13 @@ namespace astia::plat::armv7_virt::psci {
                 __asm__ volatile(".inst 0xe1600070"
                                  : "+r"(r0)
                                  : "r"(r1), "r"(r2), "r"(r3)
-                                 : "memory");
+                                 : "r12", "cc", "memory");
             }
             else {
                 __asm__ volatile(".inst 0xe1400070"
                                  : "+r"(r0)
                                  : "r"(r1), "r"(r2), "r"(r3)
-                                 : "memory");
+                                 : "r12", "cc", "memory");
             }
 
             return r0;
