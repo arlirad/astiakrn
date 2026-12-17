@@ -356,6 +356,17 @@ astia_add_test_label(astia_timer_source_test "arch;timer;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
+# The Sv32 page_map, compiled for the host against the fixed arena.  The
+# generic-port macro selects the frame allocator path (the shipping kernel
+# configuration) instead of the early static table arena.
+astia_add_arena_test(astia_riscv32_page_map_publish_test
+        riscv32_page_map_publish_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp)
+target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
+        ASTIA_RISCV32_GENERIC=1)
+astia_add_test_label(astia_riscv32_page_map_publish_test
+        "riscv32;page_map;host;deterministic")
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)

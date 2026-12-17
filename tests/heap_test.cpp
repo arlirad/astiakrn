@@ -68,6 +68,12 @@ ASTIA_TEST(heap_configure_and_init) {
     ASTIA_CHECK(astia::mm::heap::ready());
     // Capacity is the region minus one block header.
     ASTIA_CHECK(astia::mm::heap::capacity() > sizeof(region) - 64);
+
+    // A second init is a no-op: it must not map (and leak) another window.
+    const astia::usz frames = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(astia::mm::heap::init());
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == frames);
 }
 
 ASTIA_TEST(heap_alloc_round_trip) {

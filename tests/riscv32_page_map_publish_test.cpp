@@ -1,0 +1,141 @@
+// Host test for Sv32 top-level entry publication.
+//
+// Compiles the shipping src/arch/riscv32/page_map.cpp against the fixed test
+// arena so the frame-allocator path is the one the kernel uses.  The Sv32
+// split puts the shared kernel half at slots >= 512 (addresses >= 2 GiB) and
+// the private user half below it; the heap window lives in the low half.
+
+#include <astia/arch/page_map.hpp>
+#include <astia/mm/frame/allocator.hpp>
+
+#include "arena.hpp"
+#include "test.hpp"
+
+namespace {
+    using astia::arch::page_flags;
+    using astia::arch::page_map;
+
+    constexpr page_flags rw = page_flags::present | page_flags::writable;
+
+    // page_map pulls its tables from the global kernel allocator, so point
+    // that at the arena once and then hand out fresh address spaces.
+    page_map make_map(const page_map* parent = nullptr) {
+        astia_test::map_arena();
+
+        static bool ready = false;
+        if (!ready) {
+            astia::mm::memory_map map;
+
+            map.add(astia_test::arena_base, astia_test::arena_size,
+                    astia::mm::memory_type::usable);
+            astia::mm::kernel_frames().init(map);
+
+            ready = true;
+        }
+
+        return page_map::create(parent);
+    }
+
+    constexpr astia::usz kernel_slot = 512;
+
+    // First kernel-half slot: 0x80000000 >> 22 == 512.
+    constexpr astia::vaddr_t kernel_window = 0x80000000ull;
+
+    // Slot 64, well inside the low half where devices, the heap window and
+    // user mappings coexist.
+    constexpr astia::vaddr_t low_window = 0x10000000ull;
+
+    const astia::u32* root_entries(const page_map& map) {
+        return reinterpret_cast<const astia::u32*>(map.root());
+    }
+} // namespace
+
+ASTIA_TEST(riscv32_page_map_publishes_new_kernel_table) {
+    auto parent = make_map();
+
+    ASTIA_CHECK(parent.valid());
+
+    auto child = page_map::create(&parent);
+
+    ASTIA_CHECK(child.valid());
+
+    const astia::vaddr_t virt  = kernel_window + 0x1000;
+    const astia::vaddr_t virt2 = virt + 0x1000;
+    const astia::paddr_t phys  = astia_test::arena_base + 0x200000;
+    const astia::paddr_t phys2 = phys + 0x1000;
+
+    ASTIA_CHECK(root_entries(child)[kernel_slot] == 0);
+    ASTIA_CHECK(child.translate(virt) == page_map::invalid);
+
+    // The first page in the slot allocates a new top-level table.
+    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.translate(virt) == phys);
+
+    // The child's own root carries the entry, so the hardware walk (not
+    // translate()'s parent fallback) resolves it.
+    ASTIA_CHECK(root_entries(parent)[kernel_slot] != 0);
+    ASTIA_CHECK(root_entries(child)[kernel_slot] == root_entries(parent)[kernel_slot]);
+    ASTIA_CHECK(child.translate(virt) == phys);
+
+    // Once the table is shared, a later leaf update needs no publication.
+    ASTIA_CHECK(parent.map_4k(virt2, phys2, rw));
+    ASTIA_CHECK(child.translate(virt2) == phys2);
+}
+
+ASTIA_TEST(riscv32_page_map_unmap_reaches_children) {
+    auto parent = make_map();
+
+    ASTIA_CHECK(parent.valid());
+
+    auto child = page_map::create(&parent);
+
+    ASTIA_CHECK(child.valid());
+
+    const astia::vaddr_t virt = kernel_window + 0x200000;
+    const astia::paddr_t phys = astia_test::arena_base + 0x300000;
+
+    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(child.translate(virt) == phys);
+
+    // Last page of the shared table: the child must stop resolving it even
+    // though the collectively owned top-level entry is not released.
+    ASTIA_CHECK(parent.unmap(virt));
+    ASTIA_CHECK(parent.translate(virt) == page_map::invalid);
+    ASTIA_CHECK(child.translate(virt) == page_map::invalid);
+
+    // The empty table stayed reachable, so remapping reuses it and the child
+    // sees the new leaf without another top-level publication.
+    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(child.translate(virt) == phys);
+}
+
+ASTIA_TEST(riscv32_page_map_never_publishes_low_half) {
+    auto parent = make_map();
+
+    ASTIA_CHECK(parent.valid());
+
+    // Created first: the heap/device slot is empty in the parent, so any
+    // later kernel mapping there changes the parent's top-level entry.
+    auto child = page_map::create(&parent);
+
+    ASTIA_CHECK(child.valid());
+
+    const astia::vaddr_t user_virt   = low_window + 0x1000;
+    const astia::vaddr_t kernel_virt = low_window;
+    const astia::paddr_t user_phys   = astia_test::arena_base + 0x400000;
+    const astia::paddr_t kernel_phys = astia_test::arena_base + 0x500000;
+
+    // The child owns a user mapping in the very slot the kernel will fill.
+    ASTIA_CHECK(child.map_4k(user_virt, user_phys, rw | page_flags::user));
+    ASTIA_CHECK(child.translate(user_virt) == user_phys);
+
+    ASTIA_CHECK(parent.map_4k(kernel_virt, kernel_phys, rw));
+
+    // A blind low-half publication would have replaced the child's private
+    // table with the kernel's and wiped this mapping.
+    ASTIA_CHECK(child.translate(user_virt) == user_phys);
+
+    // The later kernel mapping is not published into the child's private
+    // low-half snapshot (the documented trade-off of the low-half strategy).
+    ASTIA_CHECK(child.translate(kernel_virt) == page_map::invalid);
+}
