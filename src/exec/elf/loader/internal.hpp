@@ -7,6 +7,7 @@ namespace astia::elf::loader::detail {
     using u16 = astia::u16;
     using u32 = astia::u32;
     using u64 = astia::u64;
+    using i32 = astia::i32;
     using i64 = astia::i64;
 
     inline constexpr usz ei_nident    = elf_ident_size;
@@ -15,6 +16,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass32   = 1;
     inline constexpr u8  elfclass64   = 2;
     inline constexpr u8  elfdatal2lsb = 1;
+    inline constexpr u8  elfdatal2msb = 2;
 
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
@@ -23,6 +25,8 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
     inline constexpr u16 em_riscv   = 243;
+    inline constexpr u16 em_ppc     = 20;
+    inline constexpr u16 em_ppc64   = 21;
 
 #if defined(__arm__)
     inline constexpr u16 em_native         = em_arm;
@@ -39,6 +43,16 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass_native   = __riscv_xlen == 32 ? elfclass32 : elfclass64;
     inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
     inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
+#elif defined(__powerpc64__)
+    inline constexpr u16 em_native         = em_ppc64;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC64_RELATIVE
+#elif defined(__powerpc__)
+    inline constexpr u16 em_native         = em_ppc;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u8  elfclass_native   = elfclass64;
@@ -131,6 +145,33 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_riscv_rvc_jump     = 45;
     inline constexpr u32 r_riscv_relax        = 51;
     inline constexpr u32 r_riscv_32_pcrel     = 57;
+
+    // 32-bit PowerPC ELF relocation types (PowerPC ELF ABI, R_PPC_*).
+    inline constexpr u32 r_ppc_none           = 0;
+    inline constexpr u32 r_ppc_addr32         = 1;
+    inline constexpr u32 r_ppc_addr24         = 2;
+    inline constexpr u32 r_ppc_addr16         = 3;
+    inline constexpr u32 r_ppc_addr16_lo      = 4;
+    inline constexpr u32 r_ppc_addr16_hi      = 5;
+    inline constexpr u32 r_ppc_addr16_ha      = 6;
+    inline constexpr u32 r_ppc_addr14         = 7;
+    inline constexpr u32 r_ppc_rel24          = 10;
+    inline constexpr u32 r_ppc_rel14          = 11;
+    inline constexpr u32 r_ppc_rel14_brtaken  = 12;
+    inline constexpr u32 r_ppc_rel14_brntaken = 13;
+    inline constexpr u32 r_ppc_got16          = 14;
+    inline constexpr u32 r_ppc_got16_lo       = 15;
+    inline constexpr u32 r_ppc_got16_hi       = 16;
+    inline constexpr u32 r_ppc_got16_ha       = 17;
+    inline constexpr u32 r_ppc_pltrel24       = 18;
+    inline constexpr u32 r_ppc_uaddr32        = 24;
+    inline constexpr u32 r_ppc_uaddr16        = 25;
+    inline constexpr u32 r_ppc_rel32          = 26;
+    inline constexpr u32 r_ppc_plt32          = 27;
+    inline constexpr u32 r_ppc_pltrel32       = 28;
+    inline constexpr u32 r_ppc_relative       = 22;
+    inline constexpr u32 r_ppc_emb_sda21      = 109;
+    inline constexpr u32 r_ppc_emb_sda16_sda1 = 110;
 
     struct elf64_ehdr {
         u8  e_ident[ei_nident];
@@ -412,36 +453,62 @@ namespace astia::elf::loader::detail {
         return off <= len && size <= len - off;
     }
 
-    inline void write_u32(u8* destination, u32 value) {
-        for (usz i = 0; i < 4; ++i) {
-            destination[i] = static_cast<u8>(value >> (i * 8));
-        }
+    /// Byte-order aware integer access.  ELF images carry their own endianness
+    /// in e_ident[EI_DATA]; the host running the loader need not match it (the
+    /// kernel is big-endian on ppc32, the host unit tests little-endian).
+    inline u16 read_u16_bytes(const u8* source, bool big_endian) {
+        if (big_endian)
+            return static_cast<u16>((static_cast<u16>(source[0]) << 8) | source[1]);
+
+        return static_cast<u16>(source[0] | (static_cast<u16>(source[1]) << 8));
     }
 
-    inline void write_u64(u8* destination, u64 value) {
-        for (usz i = 0; i < 8; ++i) {
-            destination[i] = static_cast<u8>(value >> (i * 8));
-        }
-    }
-
-    inline u64 read_u64_bytes(const u8* source) {
-        u64 value = 0;
-
-        for (usz i = 0; i < 8; ++i) {
-            value |= static_cast<u64>(source[i]) << (i * 8);
-        }
-
-        return value;
-    }
-
-    inline u32 read_u32_bytes(const u8* source) {
+    inline u32 read_u32_bytes(const u8* source, bool big_endian = false) {
         u32 value = 0;
 
         for (usz i = 0; i < 4; ++i) {
-            value |= static_cast<u32>(source[i]) << (i * 8);
+            const usz shift = big_endian ? 3 - i : i;
+
+            value |= static_cast<u32>(source[i]) << (shift * 8);
         }
 
         return value;
+    }
+
+    inline u64 read_u64_bytes(const u8* source, bool big_endian = false) {
+        u64 value = 0;
+
+        for (usz i = 0; i < 8; ++i) {
+            const usz shift = big_endian ? 7 - i : i;
+
+            value |= static_cast<u64>(source[i]) << (shift * 8);
+        }
+
+        return value;
+    }
+
+    inline void write_u16(u8* destination, u16 value, bool big_endian) {
+        for (usz i = 0; i < 2; ++i) {
+            const usz shift = big_endian ? 1 - i : i;
+
+            destination[i] = static_cast<u8>(value >> (shift * 8));
+        }
+    }
+
+    inline void write_u32(u8* destination, u32 value, bool big_endian = false) {
+        for (usz i = 0; i < 4; ++i) {
+            const usz shift = big_endian ? 3 - i : i;
+
+            destination[i] = static_cast<u8>(value >> (shift * 8));
+        }
+    }
+
+    inline void write_u64(u8* destination, u64 value, bool big_endian = false) {
+        for (usz i = 0; i < 8; ++i) {
+            const usz shift = big_endian ? 7 - i : i;
+
+            destination[i] = static_cast<u8>(value >> (shift * 8));
+        }
     }
 
 #if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
@@ -462,6 +529,8 @@ namespace astia::elf::loader::detail {
         return (value + page_size - 1) & ~(page_size - 1);
     }
 
+    /// Header identity used by the linked-executable path: ELF64, little
+    /// endian, native machine.
     inline bool ident_type(span<const u8> bytes, u16& type_out) {
         if (bytes.data() == nullptr || bytes.size() < sizeof(elf_ehdr))
             return false;
@@ -481,22 +550,241 @@ namespace astia::elf::loader::detail {
         return true;
     }
 
+    /// Header identity used by the relocatable (module) path.  ET_REL images
+    /// may be ELF32 or ELF64 and either byte order; the machine must still be
+    /// the one this kernel runs on.
+    inline bool ident_relocatable(span<const u8> bytes, u16& type_out) {
+        if (bytes.data() == nullptr || bytes.size() < 52)
+            return false;
+
+        const u8* ident = bytes.data();
+
+        if (ident[0] != elf_magic[0] || ident[1] != elf_magic[1] ||
+            ident[2] != elf_magic[2] || ident[3] != elf_magic[3])
+            return false;
+
+        const u8 elf_class = ident[ei_class];
+        const u8 elf_data  = ident[ei_data];
+
+        if ((elf_class != elfclass32 && elf_class != elfclass64) ||
+            (elf_data != elfdatal2lsb && elf_data != elfdatal2msb))
+            return false;
+
+        const bool big = elf_data == elfdatal2msb;
+
+        if (read_u16_bytes(bytes.data() + 18, big) != em_native)
+            return false;
+
+        type_out = read_u16_bytes(bytes.data() + 16, big);
+
+        return true;
+    }
+
+    /// Class- and byte-order-agnostic view of an ET_REL image.  All structure
+    /// fields are read through the accessors below, so ELF32 and ELF64 share
+    /// one loader.
     struct view {
-        const u8*       base      = nullptr;
-        usz             len       = 0;
-        const elf_ehdr* eh        = nullptr;
-        const elf_shdr* sh        = nullptr;
-        u16             shnum     = 0;
-        u16             sym_index = 0;
-        const elf_sym*  sym       = nullptr;
-        usz             symcount  = 0;
-        const char*     str       = nullptr;
-        usz             strsize   = 0;
-        const char*     shstr     = nullptr;
-        usz             shstrsize = 0;
+        const u8*   base        = nullptr;
+        usz         len         = 0;
+        bool        is64        = false;
+        bool        big         = false;
+        const u8*   eh          = nullptr;
+        const u8*   sh          = nullptr;
+        u16         shentsize   = 0;
+        u16         shnum       = 0;
+        u16         sym_index   = 0;
+        const u8*   sym         = nullptr;
+        usz         sym_entsize = 0;
+        usz         symcount    = 0;
+        const char* str         = nullptr;
+        usz         strsize     = 0;
+        const char* shstr       = nullptr;
+        usz         shstrsize   = 0;
     };
 
-    bool symbol_name(const view& v, const elf_sym& sym, const char*& out);
+    inline usz ehdr_size(const view& v) {
+        return v.is64 ? sizeof(elf64_ehdr) : 52;
+    }
+
+    inline u16 eh_shnum(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 60 : 48), v.big);
+    }
+
+    inline u16 eh_phnum(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 56 : 44), v.big);
+    }
+
+    inline u16 eh_shentsize(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 58 : 46), v.big);
+    }
+
+    inline u16 eh_shstrndx(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 62 : 50), v.big);
+    }
+
+    inline u64 eh_shoff(const view& v) {
+        return v.is64 ? read_u64_bytes(v.eh + 40, v.big)
+                      : read_u32_bytes(v.eh + 32, v.big);
+    }
+
+    inline u16 eh_machine(const view& v) {
+        return read_u16_bytes(v.eh + 18, v.big);
+    }
+
+    inline u32 sh_name(const view& v, u16 index) {
+        return read_u32_bytes(v.sh + static_cast<usz>(index) * v.shentsize, v.big);
+    }
+
+    inline u32 sh_type(const view& v, u16 index) {
+        return read_u32_bytes(v.sh + static_cast<usz>(index) * v.shentsize + 4, v.big);
+    }
+
+    inline u64 sh_flags(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return v.is64 ? read_u64_bytes(p + 8, v.big) : read_u32_bytes(p + 8, v.big);
+    }
+
+    inline u64 sh_offset(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return v.is64 ? read_u64_bytes(p + 24, v.big) : read_u32_bytes(p + 16, v.big);
+    }
+
+    inline u64 sh_size(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return v.is64 ? read_u64_bytes(p + 32, v.big) : read_u32_bytes(p + 20, v.big);
+    }
+
+    inline u32 sh_link(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return read_u32_bytes(p + (v.is64 ? 40 : 24), v.big);
+    }
+
+    inline u32 sh_info(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return read_u32_bytes(p + (v.is64 ? 44 : 28), v.big);
+    }
+
+    inline u64 sh_addralign(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return v.is64 ? read_u64_bytes(p + 48, v.big) : read_u32_bytes(p + 32, v.big);
+    }
+
+    inline u64 sh_entsize(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
+
+        return v.is64 ? read_u64_bytes(p + 56, v.big) : read_u32_bytes(p + 36, v.big);
+    }
+
+    inline u32 sym_name(const view& v, usz index) {
+        return read_u32_bytes(v.sym + index * v.sym_entsize, v.big);
+    }
+
+    inline u8 sym_info(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
+
+        return v.is64 ? p[4] : p[12];
+    }
+
+    inline u8 sym_other(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
+
+        return v.is64 ? p[5] : p[13];
+    }
+
+    inline u16 sym_shndx(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
+
+        return read_u16_bytes(p + (v.is64 ? 6 : 14), v.big);
+    }
+
+    inline u64 sym_value(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
+
+        return v.is64 ? read_u64_bytes(p + 8, v.big) : read_u32_bytes(p + 4, v.big);
+    }
+
+    inline u64 sym_size(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
+
+        return v.is64 ? read_u64_bytes(p + 16, v.big) : read_u32_bytes(p + 8, v.big);
+    }
+
+    inline usz rela_entsize(const view& v) {
+        return v.is64 ? sizeof(elf64_rela) : 12;
+    }
+
+    inline u64 rela_offset(const view& v, const u8* entry) {
+        return v.is64 ? read_u64_bytes(entry, v.big) : read_u32_bytes(entry, v.big);
+    }
+
+    inline u32 rela_type(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big));
+
+        return read_u32_bytes(entry + 4, v.big) & 0xffu;
+    }
+
+    inline u32 rela_symbol(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big) >> 32);
+
+        return read_u32_bytes(entry + 4, v.big) >> 8;
+    }
+
+    inline i64 rela_addend(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<i64>(read_u64_bytes(entry + 16, v.big));
+
+        return static_cast<i64>(static_cast<i32>(read_u32_bytes(entry + 8, v.big)));
+    }
+
+    /// SHT_REL entries (32-bit ARM, ELF32 in general) carry no explicit
+    /// addend: it lives in the field being patched.
+    inline usz rel_entsize(const view& v) {
+        return v.is64 ? 16 : 8;
+    }
+
+    inline u64 rel_offset(const view& v, const u8* entry) {
+        return v.is64 ? read_u64_bytes(entry, v.big) : read_u32_bytes(entry, v.big);
+    }
+
+    inline u32 rel_type(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big));
+
+        return read_u32_bytes(entry + 4, v.big) & 0xffu;
+    }
+
+    inline u32 rel_symbol(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big) >> 32);
+
+        return read_u32_bytes(entry + 4, v.big) >> 8;
+    }
+
+    inline usz pointer_size(const view& v) {
+        return v.is64 ? 8 : 4;
+    }
+
+    inline bool read_pointer(const view& v, const u8* source, u64& out) {
+        if (v.is64) {
+            out = read_u64_bytes(source, v.big);
+
+            return true;
+        }
+
+        out = read_u32_bytes(source, v.big);
+
+        return true;
+    }
+
+    bool symbol_name(const view& v, usz index, const char*& out);
     bool section_name(const view& v, u16 index, const char*& out, usz& out_size);
     bool parse_relocatable(span<const u8> bytes, view& v,
                            relocatable_diagnostic* diagnostic = nullptr);
