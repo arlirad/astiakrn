@@ -293,6 +293,8 @@ namespace astia::proc {
         });
     }
 
+    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
+
     core::task<mm::shptr<process>> spawnve(process* parent, mm::shptr<fs::open_file> file,
                                            usz length, char* const argv[],
                                            char* const envp[]) {
@@ -315,15 +317,27 @@ namespace astia::proc {
 
         auto loaded = co_await child->load_user_file_async(*parent, file, length, &entry);
 
-        if (!loaded || !loaded.value)
-            co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
+        if (!loaded || !loaded.value) {
+            if (astia_init_trace != nullptr)
+                astia_init_trace("spawn:load",
+                                 loaded ? 2 : static_cast<int>(loaded.error));
 
-        if (!register_process(child))
+            co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
+        }
+
+        if (!register_process(child)) {
+            if (astia_init_trace != nullptr)
+                astia_init_trace("spawn:register", 0);
+
             co_return error_t::eagain;
+        }
 
         if (!child->create_user_thread(entry, argv, envp)) {
             (void) unregister_process(child.get());
             parent->wake_waiters();
+
+            if (astia_init_trace != nullptr)
+                astia_init_trace("spawn:thread", 0);
 
             co_return error_t::eagain;
         }

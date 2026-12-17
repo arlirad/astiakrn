@@ -27,6 +27,8 @@
 void* operator new[](astia::usz size, void* where) noexcept;
 
 namespace astia::proc {
+    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
+
     core::task<bool>
     process_search_permission_async::allows(const char* directory) const {
         if (directory == nullptr)
@@ -1825,6 +1827,8 @@ namespace astia::proc {
             stack_base, stack_bytes, map_protection::read | map_protection::write,
             map_flags::priv | map_flags::anonymous | map_flags::stack);
         if (stack != stack_base) {
+            astia_init_trace("bus:map", static_cast<int>(stack));
+
             if (stack < user_address_limit)
                 unmap(stack, stack_bytes);
 
@@ -1841,8 +1845,12 @@ namespace astia::proc {
 
         u32 argc = 0, envc = 0;
 
-        if (!stage_vector(argv, argv_list, argc) || !stage_vector(envp, envp_list, envc))
+        if (!stage_vector(argv, argv_list, argc) ||
+            !stage_vector(envp, envp_list, envc)) {
+            astia_init_trace("bus:vec", 0);
+
             return false;
+        }
 
         if (argc == 0)
             argv_list[argc++] = _name;
@@ -1856,6 +1864,7 @@ namespace astia::proc {
             mm::address_space::kernel().activate();
 
         if (!built) {
+            astia_init_trace("bus:build", 0);
             // The VMA owns the frame run after register_mapping succeeds.
             // Remove it on a malformed or oversized startup vector.
             unmap(stack_base, stack_bytes);
@@ -2042,22 +2051,32 @@ namespace astia::proc {
 
     mm::shptr<thread> process::create_user_thread(u64 entry, char* const argv[],
                                                   char* const envp[]) {
-        if (!_address_space.attached())
+        if (!_address_space.attached()) {
+            astia_init_trace("cut:attach", 0);
+
             return {};
+        }
 
         const u64 stack_bytes = stack_mapping_bytes();
-        if (stack_bytes == 0)
+        if (stack_bytes == 0) {
+            astia_init_trace("cut:stackbytes", 0);
+
             return {};
+        }
 
         u64 user_entry_stack = user_stack_top;
 
-        if (!build_user_stack(argv, envp, &user_entry_stack))
+        if (!build_user_stack(argv, envp, &user_entry_stack)) {
+            astia_init_trace("cut:buildstack", 0);
+
             return {};
+        }
 
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
         if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tp)) {
             unmap(user_stack_top - stack_bytes, stack_bytes);
+            astia_init_trace("cut:prepare", 0);
 
             return {};
         }
@@ -2066,6 +2085,7 @@ namespace astia::proc {
 
         if (!add_thread(value)) {
             unmap(user_stack_top - stack_bytes, stack_bytes);
+            astia_init_trace("cut:add", 0);
 
             return {};
         }
@@ -2073,6 +2093,7 @@ namespace astia::proc {
         if (!scheduler::wake(value.get())) {
             release_thread(value.get());
             unmap(user_stack_top - stack_bytes, stack_bytes);
+            astia_init_trace("cut:wake", 0);
 
             return {};
         }
