@@ -8,6 +8,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/ppc64/hypercall.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/timer_source.hpp>
@@ -240,8 +241,74 @@ namespace astia::arch {
             return count == 0 ? 1 : count;
         }
 
+        namespace {
+            // Direct PAPR terminal write for the panic path: the console
+            // backend is not trustworthy once kpanic has been reached.
+            void panic_putc(char value) {
+                const u64 packed = static_cast<u64>(static_cast<u8>(value)) << 56;
+
+                (void) ppc64::hypercall(0x58, 0, 1, packed, 0);
+            }
+
+            void panic_text(const char* text) {
+                while (*text != '\0') {
+                    panic_putc(*text++);
+                }
+            }
+
+            void panic_hex(u64 value, u32 digits) {
+                constexpr char hex[] = "0123456789abcdef";
+
+                for (u32 index = digits; index > 0; --index) {
+                    panic_putc(hex[(value >> ((index - 1) * 4)) & 0xf]);
+                }
+            }
+        } // namespace
+
         void debug_exit(u32 status) {
-            (void) status;
+            u64 link_register = 0;
+
+            asm volatile("mflr %0" : "=r"(link_register));
+
+            panic_text("\nppc64: DEBUG EXIT status=0x");
+            panic_hex(status, 8);
+            panic_text(" lr=0x");
+            panic_hex(link_register, 16);
+            panic_text(" backchain:");
+
+            u64 frame_base = 0;
+            u64 frame      = 0;
+
+            asm volatile("mr %0, 1" : "=r"(frame));
+
+            frame_base = frame;
+
+            for (u32 depth = 0; depth < 8 && frame != 0; ++depth) {
+                const volatile u64* record = reinterpret_cast<const volatile u64*>(frame);
+
+                const u64 next = record[0];
+                const u64 link = record[1];
+
+                panic_text(" 0x");
+                panic_hex(link, 16);
+
+                if (next <= frame)
+                    break;
+
+                frame = next;
+            }
+
+            panic_text("\nstack:");
+
+            for (u32 word = 0; word < 96; ++word) {
+                const volatile u64* slot =
+                    reinterpret_cast<const volatile u64*>(frame_base + word * 8);
+
+                panic_text(" ");
+                panic_hex(*slot, 16);
+            }
+
+            panic_text("\n");
 
             while (true) {
                 cpu::halt();
