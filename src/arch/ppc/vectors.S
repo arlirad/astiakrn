@@ -74,6 +74,19 @@
 .set SPRG2, 274
 .set SPRG3, 275
 
+/* Nesting record (ppc_trap_record in exception.cpp), one per CPU:
+ *   0 active    nonzero while a guarded exception is in flight
+ *   4 exception IVOR index of that exception
+ *   8 srr0      16 SRR0  12 srr1  its interrupted NIP/MSR
+ * A guarded vector checks it before pushing anything, so a fault taken
+ * inside a handler is reported instead of re-entering until the stack is
+ * gone.  The record holds the outer context because the hardware SRRs are
+ * already overwritten by the time the second exception runs. */
+.set TRAP_ACTIVE,    0
+.set TRAP_EXCEPTION, 4
+.set TRAP_SRR0,      8
+.set TRAP_SRR1,      12
+
 /* Close the interrupt gate before the interrupted image is restored.
  *
  * The vector frame is pushed onto r1, which is only a kernel stack while
@@ -113,13 +126,40 @@
  * there.  MSR[EE] stays clear - handlers never nest.
  *
  * srr0_spr/srr1_spr are the pair that this IVOR's interrupt class saves,
- * and return_kind records it in the frame for the restore path. */
-.macro ASTIA_VECTOR number, srr0_spr, srr1_spr, return_kind
+ * and return_kind records it in the frame for the restore path.
+ *
+ * `guarded` marks the synchronous fault vectors: they own the nesting record
+ * above.  Asynchronous vectors (timer, external, critical, machine check,
+ * debug) leave it alone, because a tick arriving while a blocking handler has
+ * interrupts open is legitimate nesting.  Their return path still retires the
+ * record, so such a tick can hide an outer fault's context from a later
+ * diagnostic - a lost report, never a false one. */
+.macro ASTIA_VECTOR number, srr0_spr, srr1_spr, return_kind, guarded=0
     .p2align 4
     .global ppc_vector_\number
 ppc_vector_\number:
     mtspr SPRG0, %r0
     mtspr SPRG1, %r1
+.if \guarded
+    /* Nesting guard, before a frame is pushed: r0/r1 are already parked in
+     * SPRG0/SPRG1, so they are free scratch here.  r1 (not r0) is the base:
+     * PowerPC reads rA=0 as address zero, never as r0's value. */
+    lis %r1, ppc_trap_record@ha
+    lwz %r0, ppc_trap_record@l + TRAP_ACTIVE(%r1)
+    cmpwi %r0, 0
+    beq 0f
+    li %r5, \number
+    b ppc_exception_nested
+0:
+    li %r0, \number
+    stw %r0, ppc_trap_record@l + TRAP_EXCEPTION(%r1)
+    mfsrr0 %r0
+    stw %r0, ppc_trap_record@l + TRAP_SRR0(%r1)
+    mfsrr1 %r0
+    stw %r0, ppc_trap_record@l + TRAP_SRR1(%r1)
+    li %r0, 1
+    stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r1)
+.endif
     mfcr %r0
     mtspr SPRG2, %r0
     mfspr %r0, \srr1_spr
@@ -161,12 +201,12 @@ ppc_vector_\number:
 
 ASTIA_VECTOR 0, CSRR0, CSRR1, RETURN_CSRR
 ASTIA_VECTOR 1, MCSRR0, MCSRR1, RETURN_MCSRR
-ASTIA_VECTOR 2, SRR0, SRR1, RETURN_SRR
-ASTIA_VECTOR 3, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 2, SRR0, SRR1, RETURN_SRR, 1
+ASTIA_VECTOR 3, SRR0, SRR1, RETURN_SRR, 1
 ASTIA_VECTOR 4, SRR0, SRR1, RETURN_SRR
-ASTIA_VECTOR 5, SRR0, SRR1, RETURN_SRR
-ASTIA_VECTOR 6, SRR0, SRR1, RETURN_SRR
-ASTIA_VECTOR 7, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 5, SRR0, SRR1, RETURN_SRR, 1
+ASTIA_VECTOR 6, SRR0, SRR1, RETURN_SRR, 1
+ASTIA_VECTOR 7, SRR0, SRR1, RETURN_SRR, 1
 
 #if defined(ASTIA_PPC_GENERIC)
 /* --------------------------------------------------------------------------
@@ -312,13 +352,43 @@ ppc_vector_8:
 ASTIA_VECTOR 8, SRR0, SRR1, RETURN_SRR
 #endif
 
-ASTIA_VECTOR 9, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 9, SRR0, SRR1, RETURN_SRR, 1
 ASTIA_VECTOR 10, SRR0, SRR1, RETURN_SRR
 ASTIA_VECTOR 11, SRR0, SRR1, RETURN_SRR
 ASTIA_VECTOR 12, CSRR0, CSRR1, RETURN_CSRR
-ASTIA_VECTOR 13, SRR0, SRR1, RETURN_SRR
-ASTIA_VECTOR 14, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 13, SRR0, SRR1, RETURN_SRR, 1
+ASTIA_VECTOR 14, SRR0, SRR1, RETURN_SRR, 1
 ASTIA_VECTOR 15, CSRR0, CSRR1, RETURN_CSRR
+
+/* A guarded exception re-entered the exception path.  r5 carries the new
+ * exception number; SPRG0/SPRG1 hold the interrupted r0/r1 and the hardware
+ * SRR0/SRR1 describe the new fault.  The nesting record still describes the
+ * exception that was running, so the diagnostic can name both sides.  The
+ * interrupted context is kernel code (the record is cleared before every
+ * rfi), so its stack can carry the small panic frame. */
+ppc_exception_nested:
+    /* Snapshot the outer record, then retire it before pushing anything:
+     * this diagnostic path must never re-enter itself, and for a kernel-mode
+     * inner fault the interrupted stack may be the one that just overflowed.
+     * r5 already carries the inner exception number from the guard. */
+    lis %r12, ppc_trap_record@ha
+    lwz %r6, ppc_trap_record@l + TRAP_EXCEPTION(%r12)
+    lwz %r7, ppc_trap_record@l + TRAP_SRR0(%r12)
+    lwz %r8, ppc_trap_record@l + TRAP_SRR1(%r12)
+    li %r0, 0
+    stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r12)
+    /* Prefer the thread's kernel stack top: it is the only stack guaranteed
+     * to have room for the small panic frame.  Before the scheduler exists
+     * (bring-up image) SPRG3 is zero, so fall back to the interrupted stack. */
+    mfspr %r1, SPRG3
+    cmpwi %r1, 0
+    bne 2f
+    mfspr %r1, SPRG1
+2:  stwu %r1, -16(%r1)
+    mfsrr0 %r3
+    mfsrr1 %r4
+    bl ppc_exception_nested_report
+1:  b 1b
 
 ppc_exception_common:
     mflr %r0
@@ -395,11 +465,27 @@ ppc_exception_common:
     mtsrr0 %r0
     lwz %r0, FRAME_SRR1(%r1)
     mtsrr1 %r0
+    /* Leaving the exception path: retire the nesting record.  This rfi
+     * tail is shared with asynchronous interrupts that may have nested in a
+     * handler, so the clear is unconditional: it can drop an outer fault's
+     * record (a lost report), but it never makes a later fault look nested.
+     * The rfci tail below deliberately keeps the record instead - see there.
+     * r12 is the address scratch and is reloaded from the frame below, so
+     * only the last r1 load and the rfi itself run unguarded. */
+    lis %r12, ppc_trap_record@ha
+    li %r0, 0
+    stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r12)
+    lwz %r12, FRAME_GPR3 + 36(%r1)
     lwz %r0, FRAME_R0(%r1)
     lwz %r1, FRAME_SP(%r1)
     rfi
 
 .Lreturn_csrr:
+    /* Critical-class return (IVOR0/12/15).  The nesting record is
+     * deliberately NOT retired here: a critical interrupt nests on a live
+     * synchronous fault, and its rfci return must not drop that fault's
+     * record - the outer fault clears it on its own rfi return.  Critical
+     * vectors never set the record themselves, so nothing stays stale. */
     lwz %r0, FRAME_CR(%r1)
     mtcrf 255, %r0
     lwz %r0, FRAME_SRR0(%r1)
