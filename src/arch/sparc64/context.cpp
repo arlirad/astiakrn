@@ -49,8 +49,6 @@ namespace astia::arch {
 
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
                               u64 entry, u64 fs_base) {
-        (void) fs_base; // SPARC V9 keeps the thread pointer in %g7.
-
         if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
             entry == 0)
             return false;
@@ -60,6 +58,9 @@ namespace astia::arch {
         value->pc = reinterpret_cast<u64>(astia_sparc64_user_entry) - 8;
         value->i0 = entry;
         value->i1 = user_stack_top;
+        // %g7 is the userspace thread pointer (TLS variant I); the trampoline
+        // installs it in the caller's global bank.
+        value->i4 = fs_base;
 
         return true;
     }

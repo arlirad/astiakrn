@@ -955,9 +955,13 @@ c_trap:
     mov   %g2, %o0
     call  astia_sparc64_trap_dispatch
     nop
+    brnz  %o0, 2f            ! repaired: re-execute the faulting instruction
+    nop
 1:
     ba    1b
     nop
+2:
+    retry
 
 #ifdef ASTIA_SPARC64_GENERIC
 /*

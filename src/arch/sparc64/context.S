@@ -107,6 +107,11 @@ astia_sparc64_user_entry:
     wrpr  %g2, %tpc
     wrpr  %g1, %tnpc
 
+    /* Install the userspace thread pointer.  This trampoline runs at TL=0,
+       so the normal globals are already the caller's bank - write %g7
+       directly (flipping PSTATE.AG here would switch away from it). */
+    mov   %i4, %g7
+
     /* The window ring carries kernel frames into user mode; start the
        user context from a clean state so spills only ever save windows
        whose %o6 is a real (biased) stack pointer. */

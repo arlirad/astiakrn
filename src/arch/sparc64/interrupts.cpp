@@ -141,6 +141,12 @@ namespace astia::arch {
         return true;
     }
 
+    /// Offer one ring-3 fault to the process layer's resolver (registered by
+    /// signal_delivery).  True = repaired, retry the faulting instruction.
+    bool resolve_user_fault(u64 addr, bool write) {
+        return user_fault != nullptr && user_fault(addr, write);
+    }
+
     bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
         user_fault_signal = handler;
 
