@@ -335,6 +335,96 @@ namespace astia::intel8265 {
                           calibration.calib_event, out);
     }
 
+    void build_mac_ctx_sta_cmd(const mac_ctx_sta& config, u8 out[mac_ctx_cmd_bytes]) {
+        usz position = 0;
+
+        put_le32(out + position, config.id_and_color);
+
+        position += 4;
+
+        put_le32(out + position, config.action);
+
+        position += 4;
+
+        put_le32(out + position, config.mac_type);
+
+        position += 4;
+
+        put_le32(out + position, config.tsf_id);
+
+        position += 4;
+
+        for (usz index = 0; index < 6; ++index) {
+            out[position + index] = config.node_addr[index];
+        }
+
+        position += 6;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        for (usz index = 0; index < 6; ++index) {
+            out[position + index] = config.bssid_addr[index];
+        }
+
+        position += 6;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        const u32 common[] = {config.cck_rates,        config.ofdm_rates,
+                              config.protection_flags, config.cck_short_preamble,
+                              config.short_slot,       config.filter_flags,
+                              config.qos_flags};
+
+        for (u32 value : common) {
+            put_le32(out + position, value);
+
+            position += 4;
+        }
+
+        for (const ac_qos& ac : config.ac) {
+            put_le16(out + position, ac.cw_min);
+
+            position += 2;
+
+            put_le16(out + position, ac.cw_max);
+
+            position += 2;
+            out[position++] = ac.aifsn;
+            out[position++] = ac.fifos_mask;
+
+            put_le16(out + position, ac.edca_txop);
+
+            position += 2;
+        }
+
+        const u32 station[] = {config.is_assoc,
+                               config.dtim_time,
+                               static_cast<u32>(config.dtim_tsf),
+                               static_cast<u32>(config.dtim_tsf >> 32),
+                               config.bi,
+                               config.reserved1,
+                               config.dtim_interval,
+                               config.data_policy,
+                               config.listen_interval,
+                               config.assoc_id,
+                               config.assoc_beacon_arrive_time};
+
+        for (u32 value : station) {
+            put_le32(out + position, value);
+
+            position += 4;
+        }
+
+        // The union is sized for the largest variant; pad the STA one.
+        while (position < mac_ctx_cmd_bytes) {
+            out[position++] = 0;
+        }
+    }
+
     span<const mvm_command_desc> mvm_boot_sequence() {
         static constexpr mvm_command_desc sequence[] = {
             {hcmd_tx_ant, 0x1, "TX_ANT"},
