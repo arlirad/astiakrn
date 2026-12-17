@@ -188,6 +188,13 @@ namespace astia::elf::loader {
         }
 
 #if defined(ASTIA_ELF_RISCV)
+        /// Section index of a symbol in this image's symbol table.
+        [[nodiscard]] u16 symbol_section(const view& v, u32 index) {
+            const u8* entry = v.sym + static_cast<usz>(index) * v.sym_entsize;
+
+            return reinterpret_cast<const elf_sym*>(entry)->st_shndx;
+        }
+
         // RISC-V immediate field patchers.  Each keeps the instruction's
         // opcode, registers and function bits and rewrites only the immediate.
         u32 riscv_patch_u(u32 instr, i64 value) {
@@ -1048,13 +1055,29 @@ namespace astia::elf::loader {
                     case r_riscv_pcrel_lo12_i:
                     case r_riscv_pcrel_lo12_s: {
                         // The LO12 symbol names the matching HI20 site; recover
-                        // the value that HI20 encoded.
-                        const u64 target_address = reinterpret_cast<u64>(target);
-                        i64       hi_delta       = 0;
-                        bool      found_hi       = false;
+                        // the value that HI20 encoded.  The pair is matched on
+                        // the symbol's section plus the offset inside it, so
+                        // equal offsets in two sections cannot mispair.
+                        const u16 lo_section = symbol_section(v, sym_index);
 
-                        if (s >= target_address) {
-                            const u64 label_offset = s - target_address;
+                        if (lo_section >= v.shnum)
+                            return false;
+
+                        // A LO12 pairs with a HI20 in the same code sequence,
+                        // so its symbol must point into the section this
+                        // relocation table patches.  The HI20's own symbol is
+                        // often an undefined external, so it cannot be used
+                        // for the section match.
+                        if (lo_section != static_cast<u16>(info))
+                            return false;
+
+                        const u64 lo_section_base = reinterpret_cast<u64>(target);
+
+                        i64  hi_delta = 0;
+                        bool found_hi = false;
+
+                        if (s >= lo_section_base) {
+                            const u64 label_offset = s - lo_section_base;
 
                             for (usz j = 0; j < count; ++j) {
                                 const u8* entry = entries + j * entry_size;
@@ -1089,7 +1112,7 @@ namespace astia::elf::loader {
                                     return false;
 
                                 hi_delta = static_cast<i64>(hi_s) + e_addend -
-                                           static_cast<i64>(target_address + e_offset);
+                                           static_cast<i64>(lo_section_base + e_offset);
                                 found_hi = true;
 
                                 break;
