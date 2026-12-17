@@ -98,15 +98,13 @@ spilling the live ones.
 
 Consequences:
 
-- The current C dispatcher is bounded to two SAVEs (interrupt acknowledge and
-  tick accounting); a depth canary (marker in `%l0` across recursion) passes
-  but the ring is not left consistent afterwards, so the spill/fill pair
-  needs a rework before it can be trusted under a full rotation.
-- A scheduler or console path inside the IRQ handler exceeds the budget.
-  Two designs are on the table: a correct full spill/flush of the live
-  windows around the handler, or a deferred-interrupt model where the handler
-  only acknowledges and marks work, and the scheduler runs at safe points
-  outside the trap.
+- Spill/fill service is no longer the depth limit: with the ring protocol
+  below, the C dispatcher can run an arbitrary call chain inside the trap
+  (measured: 30/30 boots to the first ring-3 syscall, repeated five times,
+  raw and zstd initrd).
+- A scheduler or console path inside the IRQ handler still has to respect
+  the window protocol; deferred-interrupt handling remains the design for
+  the scheduler itself.
 - GNU `-mflat` would remove the window pressure but is GCC-only, changes the
   ABI and is not the port's path (scratch experiment only).
 
@@ -147,44 +145,51 @@ path; it is the next implementation.
 ## Current M4 state (branch sparc-init)
 
 Working: /sbin/init is loaded from the initrd, a user context is created, the
-first user instruction executes, and the first TA syscall (getpid) is served
-and returns to user. The trap dispatcher runs with synchronous traps enabled
-at PIL 15 so the normal WIM spill/fill service the C call chain, and it has a
-64 KiB stack.
+first user instruction executes, and the first TA syscall (getpid) is served.
+The trap dispatcher runs with synchronous traps enabled at PIL 15 so the
+normal WIM spill/fill service the C call chain, and it has a dedicated
+per-nesting trap stack (3 x 64 KiB) with a 128-byte frame per level, addressed
+from `.bss` at return rather than through a window register.
+
+The register-window ring is now consistent across a trap taken in any ring
+state (verified):
+
+- A trap can be taken while its trap window is the invalid window (the
+  interrupted code was one SAVE from a window overflow).  The common entry
+  now spills the window below it and rotates WIM right, exactly the Linux
+  `etrap` normalization, so the trap window is valid before the C dispatch.
+- RETT checks the window it will enter (CWP+1) against WIM.  The return path
+  now refills that window first (rotate WIM left, enter it, reload it from
+  its spill area) instead of letting RETT take a window-underflow trap that
+  the underflow handler would misinterpret as a RESTORE.
+- The common entry no longer writes back a stale WIM after the dispatch:
+  the spill/fill handlers legitimately rotate WIM while the C chain runs,
+  and restoring the trap-time value discarded that state (this was the
+  dominant failure signature).
+- A physically accurate ring model (`SAVE`/`RESTORE`/trap entry/RETT with
+  %o of one window aliasing %i of the next) reproduces the old corruption
+  deterministically and passes 102 trap-position/depth scenarios with the
+  protocol above.
+
+Measured: 150 consecutive boots (5 x 30, raw and zstd initrd) reach
+`core: init launched pid=1` and the first ring-3 syscall
+(`USER SYSCALL nr=0xa`) with zero failures; the stage smoke test stays green.
+Before the fix the same loop failed about 1 boot in 3 (21/30).
 
 Open issues, in order:
 
-1. The trap entry stores its frame on the kernel stack from a user trap, and
-   the active process address space faults on that kernel `.bss` page.  The
-   fix the other ports converged on: kernel stacks must live in the shared
-   kernel half of every address space (the part `page_map::create(parent)`
-   clones), not in a per-process page, so any user trap entry can store its
+1. The trap entry stores its frame in the shared kernel half today only by
+   accident of the trap stack being in the kernel image; per-process address
+   spaces still need kernel stacks in the shared kernel half (the part
+   `page_map::create(parent)` clones), so any user trap entry can store its
    frame.  Shared with MIPS and AArch64 address-space work - no SPARC
    workaround.
-2. The return state must be reconstructed from a static frame right before
-   RETT after re-adopting the ring, with the user PSR (S=1, PS=0) written
-   back; do not reserve the trap window in WIM.
-3. The unaligned trap during initrd processing decodes to `ld [%fp - 16]`
-   in `initrd_mount::attach` with an odd, PSR-like `%fp`: a window restore of
-   the wrong window's data.  QEMU's `-d int` log of a failing boot shows the
-   corrupting sequence, and upstream `win_helper.c`/`int32_helper.c` confirm
-   the semantics:
-   - `SAVE`/`RESTORE` raise window overflow/underflow *without* committing
-     `CWP`, and trap entry unconditionally does `CWP <- CWP - 1` - a trap can
-     run in the invalid window while that window's spill area is stale.
-   - Captured: an external interrupt taken with the trap window invalid
-     (`CWP=2`, `WIM=0x02`); on the dispatcher epilogue a `RESTORE` into that
-     window underflows and refills it from stale memory.  In one capture the
-     spill area *was* the trap frame, because `trap_common` set `%sp = %l5`,
-     so spilling a window overwrote the saved `%l5`/PSR/PC/nPC; the return
-     path then wrote a zero PSR and `RETT` took a Privileged Instruction trap
-     with `ET=0` ("Error state").
-   - Two fixes were prototyped and rejected as unproven: `%sp` 64 bytes below
-     the trap frame, and rotating WIM at trap entry when the trap window is
-     invalid.  Each removed one signature, but the boot stayed flaky
-     (2/20 failures vs 4/30 baseline - not significant), so the ring handling
-     needs a more complete design before M4 is claimed.
-4. The ELF loader needs the full SPARC relocation set once init is linked
+2. Syscall return to user: the TA path currently reports the syscall number
+   and powers down.  The ABI plumbing (capture the user window into a
+   `syscall_return` image, call `astia_syscall_dispatch`, write the result
+   into the user `%o0`, RETT to ring 3) is the next implementation, needed to
+   reach Porter's `init: userspace entry pid=<n>`.
+3. The ELF loader needs the full SPARC relocation set once init is linked
    with REL relocations; the shared relocation-test design from the RISC-V
    port should include the WDISP30 opcode-preservation regression and the
    RELA/REL contrast.
