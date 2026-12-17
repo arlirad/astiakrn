@@ -7,7 +7,10 @@
 //   L1 (1024 entries) indexes VA[30:21] and holds L2 table pointers.
 //   L2 (512 entries)  indexes VA[20:12] and holds the PTEs.
 //
-// This covers the 2 GiB MIPS user segment (USEG).  The tables live in physical
+// This covers the 2 GiB MIPS user segment (USEG).  The index uses only
+// VA[30:12], which is deliberate: the kernel map also serves KSEG2 addresses
+// (the direct-window heap) through the same table, so the 32-bit compatible
+// aliasing is a documented property, not an accident.  The tables live in physical
 // memory and are accessed through the KSEG0 direct map, so the walker never
 // needs a TLB entry of its own - the same property the refill handler relies
 // on.  The hardware TLB entry is built from a PTE by the per-arch page_map.
