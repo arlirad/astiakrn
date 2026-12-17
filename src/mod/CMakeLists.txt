@@ -38,7 +38,7 @@ endif ()
 # Custom commands do not inherit add_compile_definitions: pass the 32-bit
 # ABI marker explicitly, like the kernel targets get it.
 set(_astia_mod_api_flags)
-if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+if (ASTIA_TARGET_32BIT)
     set(_astia_mod_api_flags -DASTIA_API_32BIT)
 endif ()
 
