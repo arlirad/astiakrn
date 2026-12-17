@@ -146,6 +146,14 @@ namespace astia::arch {
                     return;
                 }
             }
+
+#if !defined(ASTIA_HOST_TEST) && defined(ASTIA_ARMV7_GENERIC)
+            // alloc_level2 hands out frames once the frame allocator is up;
+            // return them the same way instead of leaking every table.
+            if (mm::kernel_frames().initialized())
+                mm::kernel_frames().release(
+                    static_cast<u64>(reinterpret_cast<usz>(table)), 1);
+#endif
         }
 
         constexpr usz level1_index(vaddr_t virt) {
@@ -266,9 +274,16 @@ namespace astia::arch {
             return true;
         }
 
-        /// Return every level-2 table below a root to the arena.
-        void release_root_tree(u32* root) {
-            for (usz index = 0; index < level1_entries; ++index) {
+        /// Return every level-2 table a root owns to the allocator.
+        ///
+        /// create() copies the parent's kernel window entries into the child
+        /// root, so those tables are shared with the parent (and with every
+        /// other child).  Only a root without a parent, or the slots below
+        /// the window that create() never copies, belong to this root.
+        void release_root_tree(u32* root, bool shares_kernel_window) {
+            const usz limit = shares_kernel_window ? kernel_first_slot : level1_entries;
+
+            for (usz index = 0; index < limit; ++index) {
                 const u32 entry = root[index];
 
                 if (is_l1_table(entry))
@@ -277,8 +292,8 @@ namespace astia::arch {
             }
         }
 
-        void release_map(u32* root) {
-            release_root_tree(root);
+        void release_map(u32* root, bool shares_kernel_window) {
+            release_root_tree(root, shares_kernel_window);
             release_root(root);
         }
 
@@ -402,7 +417,8 @@ namespace astia::arch {
     page_map& page_map::operator=(page_map&& other) noexcept {
         if (this != &other) {
             if (valid())
-                release_map(reinterpret_cast<u32*>(static_cast<usz>(_root)));
+                release_map(reinterpret_cast<u32*>(static_cast<usz>(_root)),
+                            _parent != nullptr);
 
             _root         = other._root;
             _parent       = other._parent;
@@ -415,7 +431,8 @@ namespace astia::arch {
 
     page_map::~page_map() {
         if (valid())
-            release_map(reinterpret_cast<u32*>(static_cast<usz>(_root)));
+            release_map(reinterpret_cast<u32*>(static_cast<usz>(_root)),
+                        _parent != nullptr);
     }
 
     page_map page_map::create(const page_map* parent) {
