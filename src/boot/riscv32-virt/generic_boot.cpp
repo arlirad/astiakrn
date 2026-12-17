@@ -343,8 +343,7 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
             astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
                                    frame[14], frame[15], &image);
 
-        frame[10] = static_cast<astia::u32>(result);
-        frame[32] = frame[32] + 4; // sepc: skip the ecall instruction
+        astia::arch::riscv32_syscall_return(image, frame, result);
 
         return;
     }
