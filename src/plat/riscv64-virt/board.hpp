@@ -19,6 +19,5 @@ namespace astia::plat::riscv64_virt {
 
     constexpr u64 clint_base = 0x02000000;
 
-
     constexpr u32 max_harts = 8;
 } // namespace astia::plat::riscv64_virt
