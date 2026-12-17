@@ -122,6 +122,29 @@ namespace astia::arch {
         return reinterpret_cast<const user_image*>(storage_)->sp;
     }
 
+    void riscv64_syscall_capture(syscall_return& image, const u64* frame) {
+        if (frame == nullptr)
+            return;
+
+        constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+
+        image.raw_.mode = static_cast<u64>(return_mode::ordinary);
+
+        for (usz index = 0; index < 6; ++index) {
+            image.raw_.a[index] = frame[10 + index];
+        }
+
+        image.raw_.sepc    = frame[32] + 4;
+        image.raw_.sstatus = frame[33];
+        image.raw_.sp      = frame[2];
+        image.raw_.ra      = frame[1];
+        image.raw_.tp      = frame[4];
+
+        for (usz index = 0; index < 12; ++index) {
+            image.raw_.callee[index] = frame[callee_slots[index]];
+        }
+    }
+
     /// Apply a syscall return image to the trap frame: sepc at slot 32,
     /// sstatus at 33, a0-a5 at 10..15, sp at 2, ra at 1, tp at 4, s0-s11 at
     /// 8, 9 and 18..27.
@@ -131,7 +154,7 @@ namespace astia::arch {
 
         if (image.mode() == return_mode::ordinary) {
             frame[10] = static_cast<u64>(result);
-            frame[32] = frame[32] + 4;
+            frame[32] = image.raw_.sepc;
 
             return;
         }
