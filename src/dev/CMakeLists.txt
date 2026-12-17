@@ -22,7 +22,24 @@ add_library(dev STATIC
         pci_irq.cpp
 )
 
-if (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc"
+if (ARCH STREQUAL "mips")
+    # llvm-objcopy's binary input produces e_flags without EF_MIPS_ABI_O32,
+    # which lld classifies as the n64 ABI.  Emit the font through the MIPS
+    # assembler instead: .incbin keeps the _binary_* symbol names and the
+    # object carries the port's own ABI flags.
+    set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font_psf.S)
+    file(WRITE ${ASTIA_TTV0_FONT_OBJECT}
+            "    .section .data\n"
+            "    .global _binary_aex2_font_psf_start\n"
+            "    .type _binary_aex2_font_psf_start, @object\n"
+            "_binary_aex2_font_psf_start:\n"
+            "    .incbin \"${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf\"\n"
+            "    .global _binary_aex2_font_psf_end\n"
+            "_binary_aex2_font_psf_end:\n"
+            "    .global _binary_aex2_font_psf_size\n"
+            "    .set _binary_aex2_font_psf_size, _binary_aex2_font_psf_end - _binary_aex2_font_psf_start\n")
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
+elseif (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc"
     OR ARCH STREQUAL "ppc64")
     # The font blob becomes an object through the target assembler.  objcopy's
     # output carries no target e_flags, so a non-host target rejects it as an
@@ -43,6 +60,9 @@ else ()
     if (ARCH STREQUAL "aarch64")
         set(ASTIA_TTV0_FONT_ARCH aarch64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+    elseif (ARCH STREQUAL "i686")
+        set(ASTIA_TTV0_FONT_ARCH i386)
+        set(ASTIA_TTV0_FONT_FORMAT elf32-i386)
     elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
         set(ASTIA_TTV0_FONT_ARCH mips)
         if (ARCH STREQUAL "mips64")
@@ -50,9 +70,6 @@ else ()
         else ()
             set(ASTIA_TTV0_FONT_FORMAT elf32-tradbigmips)
         endif ()
-    elseif (ARCH STREQUAL "i686")
-        set(ASTIA_TTV0_FONT_ARCH i386)
-        set(ASTIA_TTV0_FONT_FORMAT elf32-i386)
     else ()
         set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)

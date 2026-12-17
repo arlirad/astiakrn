@@ -1,11 +1,16 @@
 /*
- * MIPS32 general exception vector placed at EBase + 0x180.
+ * MIPS32 exception vector page at EBase (0x80101000).
  *
- * On entry the interrupted context is saved into an exception_frame on a
- * dedicated 16 KiB exception stack, and the C dispatcher runs with that frame
- * pointer.  The dispatcher may update the saved EPC (the syscall probe
- * advances it by four); EPC and Status are reloaded from the frame before
- * eret returns to the interrupted context.
+ *   EBase + 0x000  TLB refill
+ *   EBase + 0x180  general exception
+ *   EBase + 0x300  frame save/restore and C dispatch (outside the fixed slots)
+ *
+ * On entry the interrupted context is saved into an exception_frame on the
+ * current thread's kernel stack (the dedicated exception stack during early
+ * boot), and the C dispatcher runs with that frame pointer.  The dispatcher
+ * may update the saved EPC (the syscall probe advances it by four); EPC and
+ * Status are reloaded from the frame before eret returns to the interrupted
+ * context.
  */
 
 #include "exception.hpp"
@@ -17,23 +22,65 @@
 
 .section .vectors, "ax", @progbits
 .align 2
+.global __mips_tlb_refill_vector
+.type __mips_tlb_refill_vector, @function
+__mips_tlb_refill_vector:
+    /* Refill enters with EXL=0 (unlike the general vector), so mask
+       interrupts before the C dispatcher runs.  $k0 is kernel-reserved and
+       never allocated by the compiler. */
+    mfc0 $k0, $12, 0
+    ori $k0, $k0, 0x2
+    mtc0 $k0, $12, 0
+    ehb
+    j __mips_exception_handler
+    nop
+.size __mips_tlb_refill_vector, . - __mips_tlb_refill_vector
+
+/* General exception vector at EBase + 0x180. */
+.org 0x180
 .global __mips_exception_vector
 .type __mips_exception_vector, @function
 __mips_exception_vector:
-    /* The architectural vector area only has 0x80 bytes before the cache
-       error slot at +0x200.  Keep the entry to a jump and run the frame
-       code from .text so the fixed slots stay free for later handlers. */
+    /* Keep the entry to a jump: the fixed slots at +0x200 (cache error) and
+       +0x280 (special interrupt) follow the general vector. */
     j __mips_exception_handler
     nop
 .size __mips_exception_vector, . - __mips_exception_vector
 
-.section .text.handler, "ax", @progbits
+/* Frame code after the fixed vector slots, still inside the dedicated page. */
+.org 0x300
 .global __mips_exception_handler
 .type __mips_exception_handler, @function
 __mips_exception_handler:
+    /* Reentrancy: a nested exception (kernel code already running with EXL
+       set) must keep the interrupted $sp, or it overwrites the outer frame.
+       Only a first-level exception taken from user code switches stacks, and
+       the origin is decided by EPC: user code runs below 0x80000000, kernel
+       code above it.  KSU can still name the user context during a nested
+       exception, so it is combined with the EPC check.  $sp itself is
+       user-controlled until the switch and is never trusted to decide.
+       User exceptions run on the current thread's 64 KiB kernel stack; early
+       boot (no thread yet) falls back to the dedicated exception stack. */
     move $k1, $sp
+    mfc0 $k0, $12, 0
+    andi $k0, $k0, 0x18
+    beqz $k0, 8f
+    nop
+    mfc0 $k0, $14, 0
+    srl $k0, $k0, 31
+    bnez $k0, 8f
+    nop
+    lui $k0, %hi(astia_mips_kernel_stack_top)
+    lw $k0, %lo(astia_mips_kernel_stack_top)($k0)
+    beqz $k0, 7f
+    nop
+    move $sp, $k0
+    b 8f
+    nop
+7:
     lui $sp, %hi(__exception_stack_top)
     addiu $sp, $sp, %lo(__exception_stack_top)
+8:
     addiu $sp, $sp, -EXC_FRAME_SIZE
 
     sw $k1, EXC_FRAME_SP($sp)
@@ -83,6 +130,29 @@ __mips_exception_handler:
     jal astia_mips_exception_dispatch
     nop
 
+    /* The dedicated exception stack is only used during early boot, but an
+       overflow off its bottom would corrupt the .bss below it.  Its bottom
+       guard is painted in start.S; verify it on every handler exit. */
+    lui $k0, %hi(__exception_stack_guard)
+    addiu $k1, $k0, %lo(__exception_stack_guard)
+    lui $k0, %hi(__exception_stack)
+    addiu $t0, $k0, %lo(__exception_stack)
+    lui $t1, 0xdead
+    ori $t1, $t1, 0xbeef
+9:
+    beq $k1, $t0, 11f
+    nop
+    lw $t2, 0($k1)
+    bne $t2, $t1, 10f
+    nop
+    addiu $k1, $k1, 4
+    b 9b
+    nop
+10:
+    jal astia_mips_exception_stack_overflow
+    nop
+11:
+
     lw $k0, EXC_FRAME_EPC($sp)
     mtc0 $k0, $14, 0
     lw $k0, EXC_FRAME_STATUS($sp)
@@ -129,11 +199,23 @@ __mips_exception_handler:
 
 .section .bss, "aw", @nobits
 .align 4
+.global __exception_stack_guard
+.type __exception_stack_guard, @object
+__exception_stack_guard:
+    .space 0x100
 .global __exception_stack
 .type __exception_stack, @object
 __exception_stack:
-    .space 0x4000
+    .space 0x3f00
 .global __exception_stack_top
 __exception_stack_top:
+
+/* Top of the running thread's kernel stack, read by the handler above and
+   written by arch/mips/port.cpp on every context switch. */
+.align 2
+.global astia_mips_kernel_stack_top
+.type astia_mips_kernel_stack_top, @object
+astia_mips_kernel_stack_top:
+    .space 4
 
 .set pop
