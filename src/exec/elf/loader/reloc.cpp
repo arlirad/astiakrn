@@ -596,6 +596,7 @@ namespace astia::elf::loader {
 
                     break;
                 case em_arm:
+                case em_i386:
                     break;
                 case em_mips:
                 case em_sparc:
@@ -619,6 +620,10 @@ namespace astia::elf::loader {
                 if (!is_rela) {
 #if defined(__arm__)
                     a = implicit_addend(type, reinterpret_cast<const u8*>(p));
+#elif defined(__i386__)
+                    // R_386_* REL relocations carry the addend in the
+                    // patched 32-bit word (ELF psABI).
+                    a = static_cast<i64>(read_u32_bytes(reinterpret_cast<const u8*>(p)));
 #elif defined(ASTIA_ELF_MIPS)
                     // MIPS O32 modules are REL: the addend lives in the
                     // field, and each case below knows how to read it.
@@ -631,6 +636,31 @@ namespace astia::elf::loader {
                 }
 
                 switch (eh_machine(v)) {
+                case em_i386:
+                    switch (type) {
+                    case r_386_32: {
+                        const u64 value = s + static_cast<u64>(a);
+                        if (value > 0xffffffffull)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
+                        break;
+                    }
+                    case r_386_pc32:
+                    case r_386_plt32: {
+                        // 32-bit x86 PC-relative arithmetic wraps modulo
+                        // 2^32: a call from the low direct map to a
+                        // kernel-half symbol is a valid negative
+                        // displacement, so no signed-range check.
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  static_cast<u32>(s + static_cast<u64>(a) - p));
+                        break;
+                    }
+                    default:
+                        return false;
+                    }
+
+                    break;
                 case em_x86_64:
                     switch (type) {
                     case r_x86_64_64: {
