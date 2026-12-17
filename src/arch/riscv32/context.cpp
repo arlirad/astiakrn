@@ -134,6 +134,10 @@ namespace astia::arch {
         if (image.mode() == return_mode::ordinary) {
             frame[10] = static_cast<u32>(result);
             frame[32] = image.raw_.sepc;
+            // execve rewrites the whole resume point; for a normal syscall
+            // these are the values captured at entry, so this is a no-op.
+            frame[2]  = image.raw_.sp;
+            frame[33] = image.raw_.sstatus;
 
             return;
         }
