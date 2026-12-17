@@ -139,12 +139,17 @@ namespace astia::arch {
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        (void) virt;
         (void) flags;
 
         // TLB1 entries installed by this port carry supervisor RWX
-        // permissions only; per-page protection needs TLB0 entries.
-        return false;
+        // permissions only; per-page protection needs TLB0 entries.  Until
+        // that backend exists, accept a protection change only for a page
+        // that is already translated (the loader and mmap paths mapped it),
+        // so the generic code keeps its VMA bookkeeping and an unmapped page
+        // still fails loudly.
+        ppc::tlb::mapping existing{};
+
+        return ppc::tlb::lookup(virt, existing);
     }
 
     paddr_t page_map::translate(vaddr_t virt) const {

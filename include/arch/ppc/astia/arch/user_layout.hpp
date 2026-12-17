@@ -15,9 +15,14 @@ namespace astia::arch::ppc {
     struct user_layout_policy {
         inline static constexpr u32 virtual_address_bits = 32;
 
-        inline static constexpr u64 image_base         = 0x20000000ull;
-        inline static constexpr u64 address_limit      = 0x80000000ull;
-        inline static constexpr u64 mmap_top           = 0x60000000ull;
+        inline static constexpr u64 image_base    = 0x20000000ull;
+        inline static constexpr u64 address_limit = 0x80000000ull;
+        // The placement ceiling must not sit below the initial stack top:
+        // build_user_stack places the stack at a hint just under stack_top
+        // through the mmap arena, and place() rejects a hint whose end is
+        // above the ceiling.  Live TLS/stack windows are VMA-registered, so
+        // placement still avoids them.
+        inline static constexpr u64 mmap_top           = 0x7ff00000ull;
         inline static constexpr u64 stack_top          = 0x7ff00000ull;
         inline static constexpr u64 tls_base           = 0x70000000ull;
         inline static constexpr u64 process_tls_first  = 0x68000000ull;

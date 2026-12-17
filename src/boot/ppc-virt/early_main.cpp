@@ -162,6 +162,10 @@ namespace {
 
         if (info.dtb_size != 0)
             generic_info.boot_data = {dtb_address, info.dtb_size};
+
+        if (info.initrd_end > info.initrd_start)
+            generic_info.initrd = {info.initrd_start,
+                                   info.initrd_end - info.initrd_start};
     }
 #endif
 } // namespace
@@ -295,6 +299,10 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     print_range(uart, "memory: ", info.memory[0]);
     print_range(uart, "ccsr: ", info.ccsr);
     print_range(uart, "uart: ", info.uart);
+    print_range(uart, "initrd: ",
+                {info.initrd_start, info.initrd_end > info.initrd_start
+                                        ? info.initrd_end - info.initrd_start
+                                        : 0});
 
     uart.write("uart: ea=0x");
     uart.write_hex(uart_base, 8);
