@@ -30,7 +30,7 @@ namespace astia::arch {
     /// Return-side register image of a ring-3 caller on SPARC.
     class syscall_return {
         public:
-        static constexpr usz bytes = 28 * sizeof(u64);
+        static constexpr usz bytes = 29 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -50,7 +50,11 @@ namespace astia::arch {
             // branch delay slot, so the next instruction follows PC.
             raw_.npc = pc + 4;
             raw_.sp  = sp;
-            raw_.psr = psr;
+            // The return path always executes RETT from supervisor mode:
+            // keep S=1, force PS=0 (return to user) and ET=0 (RETT
+            // re-enables traps).  `psr` supplies only user-visible flag
+            // bits; CWP is the live trap window's.
+            raw_.psr = (psr & ~(0x20u | 0x40u)) | 0x80u;
         }
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
@@ -65,19 +69,14 @@ namespace astia::arch {
             raw_.pc   = handler;
             raw_.npc  = handler + 4;
             raw_.sp   = stack;
-            raw_.psr  = 0; // User mode (PSR.S clear), traps enabled.
+            // Pre-RETT PSR: supervisor now, PS=0 (return to user), ET=0
+            // (RETT re-enables traps), PIL 0 so the handler runs with
+            // interrupts open.  CWP stays the trap window's.
+            raw_.psr = (raw_.psr & ~(0x20u | 0x40u | 0xf00u)) | 0x80u;
 
-            for (u64& value : raw_.l) {
-                value = 0;
-            }
-
-            for (u64& value : raw_.i) {
-                value = 0;
-            }
-
-            // The handler returns through %i7 | %o7: the restorer trampoline
-            // must be the return address.
-            raw_.i[7] = restorer;
+            // The handler returns through %i7 | %o7 and `ret` adds 8, so the
+            // restorer function is entered at its first instruction.
+            raw_.o7 = restorer - 8;
         }
 
         i64 restore_signal(const void* storage) noexcept {
@@ -96,8 +95,9 @@ namespace astia::arch {
             u64 o[6]; ///< %o0..%o5 (return value / syscall arguments).
             u64 pc;   ///< Resume %pc.
             u64 npc;  ///< Resume %npc.
-            u64 psr;  ///< Resume %psr.
+            u64 psr;  ///< Pre-RETT %psr (supervisor, PS=0, ET=0).
             u64 sp;   ///< Resume %o6 (user stack pointer).
+            u64 o7;   ///< Resume %o7 (handler return address while a signal runs).
             u64 l[8]; ///< %l0..%l7.
             u64 i[8]; ///< %i0..%i7 (%i6 frame pointer, %i7 return address).
             u64 tp;   ///< Thread pointer (%g7).
@@ -113,10 +113,10 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc,
                                           u64 psr, u64 sp, const u64* callee, u64 fp,
-                                          u64 lr);
+                                          u64 lr, u64 o7);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& pc,
                                          u64& psr, u64& sp, u64* callee, u64& fp, u64& lr,
-                                         i64 result);
+                                         u64& o7, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

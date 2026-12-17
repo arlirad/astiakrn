@@ -13,10 +13,10 @@
 // dispatcher falls back to the ring-3 proof when they are absent.
 namespace astia::arch {
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
-                               u64 sp, const u64* callee, u64 fp, u64 lr)
+                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7)
         __attribute__((weak));
     void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& psr,
-                              u64& sp, u64* callee, u64& fp, u64& lr, i64 result)
+                              u64& sp, u64* callee, u64& fp, u64& lr, u64& o7, i64 result)
         __attribute__((weak));
     bool offer_user_fault(u64 addr, bool write) __attribute__((weak));
     bool offer_user_fault_signal(interrupt_frame* frame, u64 addr, u64 error)
@@ -48,32 +48,7 @@ namespace {
         return value;
     }
 
-    /// One nesting level of the trap area, shared with src/arch/sparc/trap.S.
-    /// The assembly writes the same offsets; keep the two sides in sync.
-    struct trap_frame {
-        astia::u32 g1;        ///< 0x00
-        astia::u32 g2;        ///< 0x04
-        astia::u32 g3;        ///< 0x08
-        astia::u32 g4;        ///< 0x0c
-        astia::u32 g5;        ///< 0x10
-        astia::u32 g6;        ///< 0x14
-        astia::u32 g7;        ///< 0x18
-        astia::u32 psr;       ///< 0x1c
-        astia::u32 tbr;       ///< 0x20
-        astia::u32 pc;        ///< 0x24
-        astia::u32 npc;       ///< 0x28
-        astia::u32 y;         ///< 0x2c
-        astia::u32 sp;        ///< 0x30
-        astia::u32 wim;       ///< 0x34
-        astia::u32 o[6];      ///< 0x38: trap window %i0-%i5, the user's %o0-%o5
-        astia::u32 user_l[8]; ///< 0x50: CWP+1 %l0-%l7
-        astia::u32 user_i0;   ///< 0x70
-        astia::u32 user_i1;   ///< 0x74
-        astia::u32 user_i6;   ///< 0x78
-        astia::u32 user_i7;   ///< 0x7c
-    };
-
-    static_assert(sizeof(trap_frame) == 128);
+    using trap_frame = astia::arch::interrupt_frame;
 
     extern "C" astia::i64
     astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia::u64 a1, astia::u64 a2,
@@ -81,43 +56,41 @@ namespace {
                            astia::arch::syscall_return* image) __attribute__((weak));
 
     /// Hand a ring-3 TA to the generic syscall graph and fold its return image
-    /// back into the trap frame.  The frame keeps the TA address as the resume
-    /// PC: the trap return path advances it past the TA afterwards.
+    /// back into the trap frame.  The frame carries the final resume state:
+    /// the trap return path installs it without advancing the TA itself.
     void run_syscall(astia::u32 number, trap_frame& frame) {
         astia::u64 args[6]    = {frame.o[0], frame.o[1], frame.o[2],
                                  frame.o[3], frame.o[4], frame.o[5]};
-        astia::u64 callee[10] = {frame.user_l[0], frame.user_l[1], frame.user_l[2],
+        astia::u64 callee[14] = {frame.user_l[0], frame.user_l[1], frame.user_l[2],
                                  frame.user_l[3], frame.user_l[4], frame.user_l[5],
-                                 frame.user_l[6], frame.user_l[7], frame.user_i0,
-                                 frame.user_i1};
-        astia::u64 fp         = frame.user_i6;
-        astia::u64 lr         = frame.user_i7;
+                                 frame.user_l[6], frame.user_l[7], frame.user_i[0],
+                                 frame.user_i[1], frame.user_i[2], frame.user_i[3],
+                                 frame.user_i[4], frame.user_i[5]};
+        astia::u64 fp         = frame.user_i[6];
+        astia::u64 lr         = frame.user_i[7];
+        astia::u64 o7         = frame.user_o7;
         astia::u64 sp         = frame.sp;
 
-        astia::u64 resume_pc  = frame.pc;
-        astia::u64 resume_psr = frame.psr;
+        astia::u64       resume_pc  = frame.pc;
+        astia::u64       resume_psr = frame.psr;
+        const astia::u64 trap_pc    = frame.pc;
 
         astia::arch::syscall_return image{};
 
         astia::arch::syscall_entry_capture(image, args, resume_pc, resume_psr, sp, callee,
-                                           fp, lr);
+                                           fp, lr, o7);
 
         const astia::i64 result = astia_syscall_dispatch(
             number, args[0], args[1], args[2], args[3], args[4], args[5], &image);
 
         astia::arch::syscall_entry_return(image, args, resume_pc, resume_psr, sp, callee,
-                                          fp, lr, result);
+                                          fp, lr, o7, result);
 
-        if (image.mode() != astia::arch::return_mode::ordinary) {
-            // Signal entry replaces the whole user window; that write-back
-            // belongs to the M4 signal work and is not wired for SPARC yet.
-            namespace emergency = astia::boot::sparc::sun4m::emergency;
-
-            emergency::put_text(
-                "\nASTIA SPARC SUN4M BOOT: SYSCALL RETURN MODE UNSUPPORTED\n");
-
-            astia::plat::sparc_sun4m::power::power_down();
-        }
+        // An ordinary return resumes after the TA, unless the dispatcher moved
+        // the resume point (execve).  Signal and sigreturn images already
+        // carry the complete position.
+        if (image.mode() == astia::arch::return_mode::ordinary && resume_pc == trap_pc)
+            resume_pc += 4;
 
         for (astia::u32 index = 0; index < 6; ++index) {
             frame.o[index] = static_cast<astia::u32>(args[index]);
@@ -127,6 +100,19 @@ namespace {
         frame.pc  = static_cast<astia::u32>(resume_pc);
         frame.npc = static_cast<astia::u32>(resume_pc) + 4;
         frame.psr = static_cast<astia::u32>(resume_psr);
+
+        frame.user_o7 = static_cast<astia::u32>(o7);
+
+        for (astia::u32 index = 0; index < 8; ++index) {
+            frame.user_l[index] = static_cast<astia::u32>(callee[index]);
+        }
+
+        for (astia::u32 index = 0; index < 6; ++index) {
+            frame.user_i[index] = static_cast<astia::u32>(callee[8 + index]);
+        }
+
+        frame.user_i[6] = static_cast<astia::u32>(fp);
+        frame.user_i[7] = static_cast<astia::u32>(lr);
     }
 } // namespace
 
@@ -203,6 +189,7 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
     // address not aligned) is raised by the alignment check before the MMU is
     // consulted and leaves both registers stale: classify it by PC/TBR.
     const bool       is_data = type == 0x09 || type == 0x29;
+
     const astia::u32 sfsr    = is_data ? read_mmu_register(0x300) : 0;
     const astia::u32 sfar    = is_data ? read_mmu_register(0x400) : 0;
 

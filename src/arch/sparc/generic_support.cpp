@@ -301,6 +301,7 @@ namespace astia::arch {
             u64 npc;
             u64 psr;
             u64 sp;
+            u64 o7;
             u64 l[8];
             u64 i[8];
             u64 tp;
@@ -330,7 +331,7 @@ namespace astia::arch {
     } // namespace
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
-                               u64 sp, const u64* callee, u64 fp, u64 lr) {
+                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7) {
         auto& out = image.raw_;
 
         out.mode = static_cast<u64>(return_mode::ordinary);
@@ -343,68 +344,63 @@ namespace astia::arch {
         out.npc = pc + 4;
         out.psr = psr;
         out.sp  = sp;
+        out.o7  = o7;
 
         for (u32 index = 0; index < 8; ++index) {
             out.l[index] = callee[index];
         }
 
-        out.i[0] = callee[8];
-        out.i[1] = callee[9];
+        for (u32 index = 0; index < 6; ++index) {
+            out.i[index] = callee[8 + index];
+        }
+
         out.i[6] = fp;
         out.i[7] = lr;
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& psr,
-                              u64& sp, u64* callee, u64& fp, u64& lr, i64 result) {
+                              u64& sp, u64* callee, u64& fp, u64& lr, u64& o7,
+                              i64 result) {
         const return_mode mode = image.mode();
 
         if (mode == return_mode::ordinary) {
             args[0] = static_cast<u64>(result);
-
-            for (u32 index = 1; index < 6; ++index) {
-                args[index] = image.raw_.o[index];
-            }
-
-            for (u32 index = 0; index < 8; ++index) {
-                callee[index] = image.raw_.l[index];
-            }
-
-            callee[8] = image.raw_.i[0];
-            callee[9] = image.raw_.i[1];
-            pc        = image.raw_.pc;
-            psr       = image.raw_.psr;
-            sp        = image.raw_.sp;
-            fp        = image.raw_.i[6];
-            lr        = image.raw_.i[7];
-
-            return;
+        }
+        else {
+            // signal and sigreturn both replace the interrupted image.  A
+            // signal handler starts with signo in %o0; sigreturn restores the
+            // interrupted return value.
+            args[0] =
+                mode == return_mode::signal ? image.raw_.o[0] : static_cast<u64>(result);
         }
 
-        // signal and sigreturn both replace the interrupted image.
         for (u32 index = 1; index < 6; ++index) {
             args[index] = image.raw_.o[index];
         }
-
-        args[0] =
-            mode == return_mode::signal ? image.raw_.o[0] : static_cast<u64>(result);
 
         for (u32 index = 0; index < 8; ++index) {
             callee[index] = image.raw_.l[index];
         }
 
-        callee[8] = image.raw_.i[0];
-        callee[9] = image.raw_.i[1];
-        pc        = image.raw_.pc;
-        psr       = image.raw_.psr;
-        sp        = image.raw_.sp;
-        fp        = image.raw_.i[6];
-        lr        = image.raw_.i[7];
+        for (u32 index = 0; index < 6; ++index) {
+            callee[8 + index] = image.raw_.i[index];
+        }
+
+        // The pre-RETT PSR keeps the live trap window's CWP: the window the
+        // return installs is CWP+1, whatever ring position the saved image
+        // was captured in.
+        pc  = image.raw_.pc;
+        psr = (image.raw_.psr & ~0x1full) | (psr & 0x1full);
+        sp  = image.raw_.sp;
+        fp  = image.raw_.i[6];
+        lr  = image.raw_.i[7];
+        o7  = image.raw_.o7;
     }
 
     u64 user_resume_flags() {
-        // User mode (PSR.S clear) with traps enabled; the window pointer is
-        // supplied by the user entry path (M4).
-        return 0x20;
+        // The pre-RETT PSR is synthesized by set_resume_point(): supervisor
+        // now, returning to user, traps off.  No extra user flags.
+        return 0;
     }
 
     usz user_context_bytes() {
@@ -432,6 +428,7 @@ namespace astia::arch {
         out.npc  = image.raw_.npc;
         out.psr  = image.raw_.psr;
         out.sp   = image.raw_.sp;
+        out.o7   = image.raw_.o7;
 
         for (u32 index = 0; index < 8; ++index) {
             out.l[index] = image.raw_.l[index];
@@ -465,6 +462,7 @@ namespace astia::arch {
         out.image.npc = image.raw_.npc;
         out.image.psr = image.raw_.psr;
         out.image.sp  = image.raw_.sp;
+        out.image.o7  = image.raw_.o7;
 
         for (u32 index = 0; index < 8; ++index) {
             out.image.l[index] = image.raw_.l[index];
@@ -482,18 +480,27 @@ namespace astia::arch {
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
                                 u64 info, u64 context, u64 restorer) {
-        (void) signo;
-        (void) info;
-        (void) context;
-        (void) restorer;
-
         if (frame == nullptr)
             return;
 
         frame->pc  = static_cast<u32>(handler);
         frame->npc = static_cast<u32>(handler + 4);
         frame->sp  = static_cast<u32>(stack);
-        frame->psr = 0x20; // user mode, traps enabled
+
+        // Pre-RETT PSR: RETT is privileged, so S stays 1; PS=0 makes it
+        // return to user; ET must be 0 (RETT re-enables traps); PIL 0 so the
+        // handler runs with interrupts open.  CWP stays the trap window's.
+        frame->psr = (frame->psr & ~(0x20u | 0x40u | 0xf00u)) | 0x80u;
+
+        frame->o[0] = static_cast<u32>(signo);
+        frame->o[1] = static_cast<u32>(info);
+        frame->o[2] = static_cast<u32>(context);
+        frame->o[3] = 0;
+        frame->o[4] = 0;
+        frame->o[5] = 0;
+
+        // The handler returns through `ret` (%i7 + 8).
+        frame->user_o7 = static_cast<u32>(restorer - 8);
     }
 
     bool register_user_fault_handler(user_fault_handler handler) {
@@ -536,11 +543,23 @@ namespace astia::arch {
 
         out            = signal_context{};
         out.image.mode = static_cast<u64>(return_mode::ordinary);
-        out.image.pc   = frame.pc;
-        out.image.npc  = frame.npc;
-        out.image.psr  = frame.psr;
-        out.image.sp   = frame.sp;
-        out.blocked    = blocked;
+
+        for (u32 index = 0; index < 6; ++index) {
+            out.image.o[index] = frame.o[index];
+        }
+
+        out.image.pc  = frame.pc;
+        out.image.npc = frame.npc;
+        out.image.psr = frame.psr;
+        out.image.sp  = frame.sp;
+        out.image.o7  = frame.user_o7;
+
+        for (u32 index = 0; index < 8; ++index) {
+            out.image.l[index] = frame.user_l[index];
+            out.image.i[index] = frame.user_i[index];
+        }
+
+        out.blocked  = blocked;
         out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_pc = frame.pc;
     }
@@ -553,9 +572,17 @@ namespace astia::arch {
 
         const auto& in = *static_cast<const signal_context*>(storage);
 
+        // The saved PSR is written back before RETT, so it must describe a
+        // return to user: supervisor mode now (RETT is privileged), PS=0
+        // (RETT restores S from it), ET=0 (RETT requires traps off), and a
+        // CWP that names an implemented window.
+        const u64 psr = in.image.psr;
+
+        const bool psr_valid = (psr & 0x80u) != 0 && (psr & 0x40u) == 0 &&
+                               (psr & 0x20u) == 0 && (psr & 0x1fu) < 8;
+
         // A resumed image must return to user mode at a canonical address.
-        state.valid = in.image.pc != 0 && in.image.sp != 0 &&
-                      (in.image.psr & (1u << 7)) == 0 &&
+        state.valid = in.image.pc != 0 && in.image.sp != 0 && psr_valid &&
                       in.image.pc < user_layout_policy::address_limit &&
                       in.image.sp < user_layout_policy::address_limit &&
                       user_layout_policy::is_canonical(in.image.pc) &&
