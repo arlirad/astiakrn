@@ -187,7 +187,11 @@ namespace astia::arch {
             if ((flags & pte_writable) != 0)
                 value |= cp0::entry_lo_dirty;
 
-            value |= cp0::entry_lo_valid;
+            // Validity follows the PTE: a PROT_NONE reservation must not
+            // become a user-accessible mapping.  A fault on such a page is
+            // then a genuine fault for the signal path, not a silent grant.
+            if ((flags & pte_present) != 0)
+                value |= cp0::entry_lo_valid;
 
             if ((flags & pte_user) == 0)
                 value |= cp0::entry_lo_global;
