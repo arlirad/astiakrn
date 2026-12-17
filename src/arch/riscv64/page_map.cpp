@@ -766,7 +766,10 @@ namespace astia::arch {
         bool root_absent = false;
 
         if (!find_leaf(*this, virt, leaf, level, root_absent)) {
-            if (root_absent && _parent != nullptr)
+            // Only shared kernel slots may consult the parent; the user
+            // half is private to this map.
+            if (root_absent && _parent != nullptr &&
+                level2_index(virt) < kernel_split_slot)
                 return _parent->translate(virt);
 
             return invalid;
@@ -783,7 +786,8 @@ namespace astia::arch {
         bool root_absent = false;
 
         if (!find_leaf(*this, virt, leaf, level, root_absent))
-            return root_absent && _parent != nullptr && _parent->writable(virt);
+            return root_absent && _parent != nullptr &&
+                   level2_index(virt) < kernel_split_slot && _parent->writable(virt);
 
         return (leaf & pte_write) != 0;
     }
@@ -796,7 +800,9 @@ namespace astia::arch {
         bool root_absent = false;
 
         if (!find_leaf(*this, virt, leaf, level, root_absent))
-            return root_absent && _parent != nullptr && _parent->user_accessible(virt);
+            return root_absent && _parent != nullptr &&
+                   level2_index(virt) < kernel_split_slot &&
+                   _parent->user_accessible(virt);
 
         return (leaf & pte_user) != 0;
     }
@@ -809,7 +815,8 @@ namespace astia::arch {
         bool root_absent = false;
 
         if (!find_leaf(*this, virt, leaf, level, root_absent))
-            return root_absent && _parent != nullptr && _parent->executable(virt);
+            return root_absent && _parent != nullptr &&
+                   level2_index(virt) < kernel_split_slot && _parent->executable(virt);
 
         return (leaf & pte_execute) != 0;
     }
