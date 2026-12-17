@@ -187,7 +187,7 @@ namespace astia::elf::loader {
             }
         }
 
-#if defined(__riscv)
+#if defined(ASTIA_ELF_RISCV)
         // RISC-V immediate field patchers.  Each keeps the instruction's
         // opcode, registers and function bits and rewrites only the immediate.
         u32 riscv_patch_u(u32 instr, i64 value) {
@@ -536,10 +536,11 @@ namespace astia::elf::loader {
                     (eh_machine(v) == em_aarch64 && type == r_aarch64_none))
                     continue;
 
-#if defined(__riscv)
-                // RELAX carries no symbol: it only allows the linker to
-                // shrink a sequence, which a non-relaxing loader ignores.
-                if (type == r_riscv_relax)
+#if defined(ASTIA_ELF_RISCV)
+                // RELAX/ALIGN carry no symbol: RELAX only allows the linker
+                // to shrink a sequence and ALIGN only pads it, so a
+                // non-relaxing loader ignores both.
+                if (type == r_riscv_relax || type == r_riscv_align)
                     continue;
 #endif
 
@@ -907,7 +908,7 @@ namespace astia::elf::loader {
 #endif
                 case em_riscv:
                     switch (type) {
-#if defined(__riscv)
+#if defined(ASTIA_ELF_RISCV)
                     case r_riscv_relax:
                     case r_riscv_align:
                         break;
@@ -922,6 +923,9 @@ namespace astia::elf::loader {
                         write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
                         break;
                     }
+                    case r_riscv_64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
                     case r_riscv_32_pcrel: {
                         const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
 

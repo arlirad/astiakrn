@@ -9,7 +9,11 @@ namespace astia::fs::filesystems {
     using tmpfs_detail::oflag_trunc;
 
     namespace {
-        tmpfs_mount shared_memory_mount;
+        tmpfs_mount& shared_memory_mount() {
+            static tmpfs_mount mount;
+
+            return mount;
+        }
     } // namespace
 
     long tmpfs_mount::open_shared(const char* path, u32 flags, file_mode mode, uid_t euid,
@@ -134,11 +138,11 @@ namespace astia::fs::filesystems {
 namespace astia::fs {
     long open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t euid,
                             gid_t egid, bool privileged, mm::shptr<open_file>& result) {
-        return filesystems::shared_memory_mount.open_shared(path, flags, mode, euid, egid,
-                                                            privileged, result);
+        return filesystems::shared_memory_mount().open_shared(path, flags, mode, euid,
+                                                              egid, privileged, result);
     }
 
     long unlink_shared_memory(const char* path, uid_t euid, bool privileged) {
-        return filesystems::shared_memory_mount.unlink_shared(path, euid, privileged);
+        return filesystems::shared_memory_mount().unlink_shared(path, euid, privileged);
     }
 } // namespace astia::fs
