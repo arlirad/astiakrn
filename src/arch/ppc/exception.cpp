@@ -5,6 +5,16 @@
 
 #include "cpu.hpp"
 
+#if defined(ASTIA_PPC_GENERIC)
+namespace astia::arch {
+    /// page_map.cpp: install a TLB0 entry for a miss on the active map.
+    /// Weak: the bring-up image links this arch library without the generic
+    /// page map.
+    bool page_map_refill(vaddr_t virt, bool instruction, bool write)
+        __attribute__((weak));
+}
+#endif
+
 namespace {
     // The process layer's fault hooks, consulted by the data/instruction
     // storage and program exception paths when the fault came from user mode
@@ -13,11 +23,14 @@ namespace {
     astia::arch::user_fault_signal_handler user_fault_signaler = nullptr;
 
     constexpr astia::u32 msr_problem_state = 0x4000; // MSR[PR]
-    constexpr astia::u32 dsisr_store       = 0x02000000;
-    constexpr astia::u32 spr_dsisr         = 18;
-    constexpr astia::u32 spr_dar           = 19;
-    constexpr astia::u32 spr_srr0          = 26;
-    constexpr astia::u32 spr_srr1          = 27;
+    // Book E carries the data fault address/syndrome in DEAR/ESR (SPR
+    // 61/62); DAR/DSISR are the classic-PowerPC registers and read as zero
+    // on the e500.  ESR[ST] marks a store.
+    constexpr astia::u32 esr_store = 0x00800000;
+    constexpr astia::u32 spr_esr   = 62;
+    constexpr astia::u32 spr_dear  = 61;
+    constexpr astia::u32 spr_srr0  = 26;
+    constexpr astia::u32 spr_srr1  = 27;
 } // namespace
 
 namespace astia::arch::ppc {
@@ -40,14 +53,14 @@ namespace astia::arch::ppc {
         }
 
         /// The generic interrupt image for the interrupted context.  SRR0/1
-        /// are read from the SPRs because the assembly frame does not spill
-        /// them; r3..r10 live in the frame slots the vector stub saved.
+        /// travel in the frame (a preempted thread must resume with its own),
+        /// and r3..r10 live in the frame slots the vector stub saved.
         astia::arch::interrupt_frame capture_frame(const exception_frame& frame) {
             astia::arch::interrupt_frame out{};
 
             out.interrupted_stack = frame.interrupted_stack;
-            out.srr0              = read_spr<spr_srr0>();
-            out.srr1              = read_spr<spr_srr1>();
+            out.srr0              = frame.srr0;
+            out.srr1              = frame.srr1;
             out.gpr[0]            = frame.gpr3;
             out.gpr[1]            = frame.gpr4;
             out.gpr[2]            = frame.gpr5;
@@ -63,11 +76,12 @@ namespace astia::arch::ppc {
         }
 
         /// Publish a signal redirect back into the register image the vector
-        /// stub restores.  SRR0 is the resume NIP; rfi takes SRR1 (and thus
-        /// the user-mode MSR) from the SPR the exception entry saved.
+        /// stub restores.  SRR0/SRR1 live in the frame, so the rfi takes them
+        /// from there after any thread switch.
         void apply_frame(const astia::arch::interrupt_frame& image,
                          exception_frame&                    frame) {
-            write_spr<spr_srr0>(image.srr0);
+            frame.srr0 = image.srr0;
+            frame.srr1 = image.srr1;
 
             frame.interrupted_stack = image.interrupted_stack;
             frame.gpr3              = image.gpr[0];
@@ -93,11 +107,17 @@ namespace astia::arch::ppc {
 
             switch (number) {
             case static_cast<u32>(exception_number::data_storage):
-                address = read_spr<spr_dar>();
-                error   = read_spr<spr_dsisr>();
+            case static_cast<u32>(exception_number::data_tlb):
+                // An e500 data access to an unmapped page raises the TLB
+                // error vector; a protection violation raises data storage.
+                // Both carry DAR/DSISR and both may be a repairable user
+                // fault (lazy stack growth, copy-on-write).
+                address = read_spr<spr_dear>();
+                error   = read_spr<spr_esr>();
 
                 break;
             case static_cast<u32>(exception_number::instruction_storage):
+            case static_cast<u32>(exception_number::instruction_tlb):
             case static_cast<u32>(exception_number::program):
                 address = read_spr<spr_srr0>();
 
@@ -106,9 +126,25 @@ namespace astia::arch::ppc {
                 return false;
             }
 
-            if (number == static_cast<u32>(exception_number::data_storage) &&
+#if defined(ASTIA_PPC_GENERIC)
+            // A TLB miss on a page this address space already records is
+            // refilled into TLB0 and retried; only a genuine fault reaches
+            // the repair/signal layers below.
+            if (number == static_cast<u32>(exception_number::data_tlb) ||
+                number == static_cast<u32>(exception_number::instruction_tlb)) {
+                if (page_map_refill != nullptr &&
+                    page_map_refill(
+                        address,
+                        number == static_cast<u32>(exception_number::instruction_tlb),
+                        (error & esr_store) != 0))
+                    return true;
+            }
+#endif
+
+            if ((number == static_cast<u32>(exception_number::data_storage) ||
+                 number == static_cast<u32>(exception_number::data_tlb)) &&
                 user_fault_resolver != nullptr &&
-                user_fault_resolver(address, (error & dsisr_store) != 0))
+                user_fault_resolver(address, (error & esr_store) != 0))
                 return true;
 
             if (user_fault_signaler == nullptr)

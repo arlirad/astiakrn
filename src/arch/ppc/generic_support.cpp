@@ -20,6 +20,13 @@
 #include "timer.hpp"
 #include "user_image.hpp"
 
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread when a signal marked it.
+    /// Weak: the bring-up image links this arch library without the process
+    /// layer.
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
 namespace astia::arch {
     namespace {
         constexpr usz max_irq_routes = 64;
@@ -411,6 +418,19 @@ namespace astia::arch {
         frame->sp   = static_cast<u32>(sp);
         frame->lr   = static_cast<u32>(lr);
         frame->cr   = static_cast<u32>(cr);
+    }
+
+    /// Exception return boundary, called from ppc_exception_common after the
+    /// dispatcher.  A fault delivered as a fatal signal marks the thread for
+    /// kill without unwinding, so the exit happens here; then a reschedule
+    /// requested during dispatch (timer tick, wake) takes its one safe switch
+    /// point.  Either may switch away, and this thread resumes afterwards.
+    extern "C" void ppc_exception_epilogue() {
+        if (astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
+
+        if (astia_reschedule_if_needed != nullptr)
+            astia_reschedule_if_needed();
     }
 
     // ---- Entropy ---------------------------------------------------------

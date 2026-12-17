@@ -35,6 +35,71 @@ namespace {
 
     astia::u32          timer_reload = 0;
     volatile astia::u32 timer_ticks  = 0;
+
+    /// TLB0/PID isolation proof.  The same effective address is mapped to two
+    /// different physical pages under two PIDs; each PID must read back only
+    /// its own page.  A PID-blind TLB would always return the first matching
+    /// way and the two reads would agree (and be wrong for one of them).
+    void tlb0_isolation_check(astia::hw::uart16550& uart) {
+        namespace ppc_tlb = astia::arch::ppc::tlb;
+
+        constexpr astia::u64 probe_ea = 0x30000000;
+        constexpr astia::u64 page_a   = 0x07000000;
+        constexpr astia::u64 page_b   = 0x07100000;
+        constexpr astia::u32 pid_a    = 0x11;
+        constexpr astia::u32 pid_b    = 0x22;
+        constexpr astia::u32 marker_a = 0xaaaaaaaa;
+        constexpr astia::u32 marker_b = 0xbbbbbbbb;
+
+        auto* const probe = reinterpret_cast<volatile astia::u32*>(probe_ea);
+
+        const auto install = [] {
+            return ppc_tlb::map_page(probe_ea, page_a, pid_a, false, true, true, false) &&
+                   ppc_tlb::map_page(probe_ea, page_b, pid_b, false, true, true, false);
+        };
+        const auto enter = [&](astia::u32 pid) {
+            // A PID change invalidates translations (QEMU flushes; hardware
+            // tags entries), so reinstall the pair before touching the page.
+            ppc_tlb::set_pid(pid);
+
+            return install();
+        };
+
+        uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION");
+
+        enter(pid_a);
+
+        *probe = marker_a;
+
+        enter(pid_b);
+
+        *probe = marker_b;
+
+        const bool ok_a = enter(pid_a);
+
+        const astia::u32 read_a = ok_a ? *probe : 0;
+
+        const bool ok_b = enter(pid_b);
+
+        const astia::u32 read_b = ok_b ? *probe : 0;
+
+        ppc_tlb::set_pid(0);
+        ppc_tlb::flush_tlb0();
+
+        uart.write("tlb0: pid-a=0x");
+        uart.write_hex(read_a, 8);
+        uart.write(" pid-b=0x");
+        uart.write_hex(read_b, 8);
+        uart.write_line("");
+
+        if (!ok_a || !ok_b || read_a != marker_a || read_b != marker_b) {
+            uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION FAILED");
+
+            astia::arch::ppc::halt();
+        }
+
+        uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION OK");
+    }
 #endif
 
     /// Pre-console fault record: the UART is not reachable until the TLB is
@@ -366,6 +431,9 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     uart.write_line("ASTIA PPC BOOT: TIMER PROOF OK");
 
     ppc_timer::disable_external_interrupt();
+
+    tlb0_isolation_check(uart);
+
     astia::arch::ppc::halt();
 #endif
 }
