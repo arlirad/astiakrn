@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # i686 exec-rollback smoke: boot the generic kernel with a cpio initrd whose
 # /sbin/init execs a dynamic payload with a missing PT_INTERP.  The exec must
-# fail with ENOENT and leave init running, so init exits with that errno; a
+# fail with ENOEXEC and leave init running, so init exits with that errno; a
 # kernel that kept the half-loaded address space would crash instead (#569).
 #
 # Environment overrides: ASTIA_I686_GENERIC_BUILD (build dir), QEMU, CMAKE,
