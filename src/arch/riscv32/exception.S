@@ -2,10 +2,24 @@
  * RISC-V 32-bit supervisor trap vector and entry stub.
  *
  * stvec is programmed in direct mode: every trap enters __trap_vector with
- * sepc, scause and stval describing the interrupted context.  The stub runs on
- * a dedicated trap stack: sscratch holds its top while normal code runs, and
- * the entry swaps the interrupted stack pointer into sscratch.  A trap taken
- * while one is already being handled parks instead of recursing.
+ * sepc, scause and stval describing the interrupted context.  sscratch is the
+ * stack handoff and it is self-describing:
+ *
+ *   - while normal code runs it holds the stack top the next trap enters on
+ *     (the dedicated trap stack at boot, a thread's kernel stack after
+ *     astia_riscv32_user_start);
+ *   - while a trap handler runs it is zero.
+ *
+ * The entry swaps sp with sscratch without clobbering a general register.
+ * From normal code the swap yields a non-zero sp (the stack top) and parks
+ * the interrupted sp in sscratch.  From a handler sscratch is zero, so the
+ * swap is undone and the nested trap continues on the interrupted stack
+ * instead of recursing onto the trap stack.
+ *
+ * The exit derives the handoff from the frame it is about to leave: an sret
+ * to U-mode re-arms sscratch with the top of the stack the frame is on, an
+ * sret to S-mode keeps the handler convention (zero).  No sscratch value is
+ * stored in a thread context, so a saved value can never outlive its stack.
  *
  * Frame layout (144 bytes, 16-byte aligned), all words 32-bit:
  *   0..124  x0..x31 (x2 is the interrupted stack pointer)
@@ -20,21 +34,35 @@
 .global __trap_vector
 .type __trap_vector, @function
 __trap_vector:
-    /* sp <- trap stack top, sscratch <- interrupted sp. */
+    /* sp <- next-trap stack top (normal code) or zero (handler);
+       sscratch <- interrupted sp. */
     csrrw sp, sscratch, sp
 
+    /* Nested trap: sscratch held zero, so undo the swap and keep the
+       interrupted S-mode stack. */
+    bnez sp, 1f
+    csrrw sp, sscratch, sp
+1:
     addi sp, sp, -144
 
-    /* Save the scratch registers before using them for the depth guard. */
+    /* Save the scratch registers before using them. */
     sw x5, 20(sp)
     sw x6, 24(sp)
 
-    la t0, __trap_depth
-    lw t1, 0(t0)
-    bnez t1, 9f
-
-    li t1, 1
-    sw t1, 0(t0)
+    /* x2 is the interrupted stack pointer: parked in sscratch for a
+       first-level trap, just above this frame when nested.  sscratch can be
+       zero both when nested and when a U-mode thread legally trapped with
+       sp == 0, so SPP decides: only an S-mode origin is nested.  Then mark
+       the handler context with sscratch = zero. */
+    csrr t0, sscratch
+    bnez t0, 2f
+    csrr t1, sstatus
+    andi t1, t1, 0x100
+    beqz t1, 2f
+    addi t0, sp, 144
+2:
+    sw t0, 8(sp)
+    csrw sscratch, zero
 
     sw zero, 0(sp)
     sw x1, 4(sp)
@@ -66,10 +94,6 @@ __trap_vector:
     sw x30, 120(sp)
     sw x31, 124(sp)
 
-    /* x2 is the interrupted stack pointer, parked in sscratch. */
-    csrr t0, sscratch
-    sw t0, 8(sp)
-
     csrr t0, sepc
     sw t0, 128(sp)
     csrr t0, sstatus
@@ -79,6 +103,12 @@ __trap_vector:
     csrr t0, stval
     sw t0, 140(sp)
 
+    /* The dispatcher reads user memory directly (copy_in, copy_in_string),
+     * which S-mode may only do with sstatus.SUM set.  The interrupted
+     * sstatus is restored on the way out, so this never leaks to U-mode. */
+    li t0, 0x40000
+    csrs sstatus, t0
+
     csrr a0, scause
     csrr a1, sepc
     csrr a2, stval
@@ -87,14 +117,26 @@ __trap_vector:
 
     lw t0, 128(sp)
     csrw sepc, t0
-    lw t0, 132(sp)
-    csrw sstatus, t0
 
-    /* Restore the normal-mode invariant before leaving the trap stack. */
-    la t0, __trap_depth
-    sw zero, 0(t0)
-    la t0, __trap_stack_top
-    csrw sscratch, t0
+    /* Stack handoff for the return: a U-mode trap re-arms sscratch with the
+       top of the stack this frame is on, an S-mode trap keeps it zero. */
+    lw t0, 132(sp)
+    andi t1, t0, 0x100
+    bnez t1, 4f
+    addi t1, sp, 144
+    csrw sscratch, t1
+    j 5f
+4:
+    csrw sscratch, zero
+5:
+    /* Restore the interrupted sstatus with SIE closed (sret re-opens it from
+       SPIE) and without the S-mode-only SUM/MPRV: a crafted sigreturn context
+       must not leave either set for supervisor code after the return. */
+    andi t0, t0, -3
+    li t1, 0x60000
+    not t1, t1
+    and t0, t0, t1
+    csrw sstatus, t0
 
     lw x1, 4(sp)
     lw x3, 12(sp)
@@ -128,18 +170,10 @@ __trap_vector:
     lw x31, 124(sp)
     lw sp, 8(sp)
     sret
-
-9:
-    /* A trap while handling one: park instead of recursing. */
-    wfi
-    j 9b
 .size __trap_vector, . - __trap_vector
 
 .section .bss.trap_stack, "aw", @nobits
 .align 4
-.global __trap_depth
-__trap_depth:
-    .space 4
 .global __trap_stack
 __trap_stack:
     .space 16384

@@ -185,8 +185,11 @@ namespace astia::arch {
 } // namespace astia::arch
 
 // Weak fallback: the generic boot layer may provide its own retirement path.
+// The host build compiles this file for testing but cannot assemble wfi.
+#ifndef ASTIA_HOST_TEST
 extern "C" __attribute__((weak)) void astia_riscv32_context_returned() {
     while (true) {
         __asm__ volatile("wfi");
     }
 }
+#endif

@@ -571,6 +571,23 @@ namespace astia::elf::loader {
                     }
 
                     break;
+                case em_ppc64:
+                    switch (reloc) {
+                    case r_ppc64_none:
+                    case r_ppc64_addr64:
+                    case r_ppc64_toc16_lo:
+                    case r_ppc64_toc16_ha:
+                    case r_ppc64_toc16_lo_ds:
+                    case r_ppc64_rel16_lo:
+                    case r_ppc64_rel16_ha:
+                    case r_ppc64_rel24:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
                 default:
                     return detail::note(diagnostic,
                                         relocatable_problem::unsupported_relocation);

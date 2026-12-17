@@ -16,7 +16,7 @@ namespace astia::plat::riscv32_virt {
     constexpr u32 uart_clock = 3686400;
 
     constexpr u32 plic_base = 0x0c000000;
-    constexpr u32 plic_size = 0x400000;
+    constexpr u32 plic_size = 0x600000;
 
     constexpr u32 clint_base = 0x02000000;
 } // namespace astia::plat::riscv32_virt

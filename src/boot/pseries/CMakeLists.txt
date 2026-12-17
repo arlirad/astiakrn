@@ -27,6 +27,7 @@ if (ASTIA_PPC64_GENERIC)
             boot_handoff.cpp
             init_steps.cpp
     )
+
     target_compile_definitions(boot_pseries PUBLIC ASTIA_PPC64_GENERIC=1)
     target_link_libraries(boot_pseries PUBLIC arch_ppc64 plat_pseries)
 endif ()

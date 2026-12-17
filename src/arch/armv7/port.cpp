@@ -5,6 +5,7 @@
 // the address-space constants.  The boot stage owns device setup; this file
 // supplies the state and the operations the generic code polls.
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/cpu_mask.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
@@ -17,7 +18,12 @@
 
 #include "cpu.hpp"
 #include "gicv2.hpp"
+#include "local_interrupts.hpp"
 #include "timer.hpp"
+
+#if defined(ASTIA_ARMV7_GENERIC)
+#include "../../proc/scheduler.hpp"
+#endif
 
 namespace astia::arch {
     const char* machine_name() {
@@ -34,7 +40,7 @@ namespace astia::arch {
     namespace {
         astia::atomic<u32> online_cpu_total{1};
 
-        constexpr u32 max_cpus = platform::max_cpu_count;
+        constexpr u32 max_cpus = armv7::gicv2::max_cpus;
 
         /// Per-CPU state the scheduler contract reads.  The index lives in
         /// TPIDRPRW: a privileged-only register, so user code cannot touch it.
@@ -43,21 +49,38 @@ namespace astia::arch {
             astia::atomic<u32> reschedule_pending{0};
             volatile bool      should_yield     = false;
             u64                kernel_stack_top = 0;
+            /// GICv2 target-list bit of this CPU (CPU interface number).
+            u32 gic_target = 0;
+            /// Reschedule SGIs taken by this CPU; a bring-up probe reads it
+            /// to prove the IPI path works before the scheduler relies on it.
+            astia::atomic<u32> ipi_count{0};
+            /// Whether the IRQ being dispatched interrupted user mode.
+            volatile bool irq_from_user = false;
         };
 
-        per_cpu cpus[8]{};
-        u32     online_mask[8]{};
+        per_cpu cpus[max_cpus]{};
+
+        /// Online bitset: makes the online-count transition happen exactly
+        /// once even when bring-up and the scheduler both report a CPU.
+        astia::atomic<u32> online_bits{0};
+
+        /// CPU set an IPI may target, with the offline transition serialised
+        /// against the send.
+        ipi_targets online_targets;
+
+        /// Set by the boot CPU once every online secondary has scheduler
+        /// state; secondaries spin on it before entering their idle thread.
+        astia::atomic<u32> scheduler_online{0};
 
         timer_hook tick_hook = nullptr;
 
         /// Reload value of the periodic tick, in counter ticks.
-        u32 timer_interval_ticks = 0;
+        astia::atomic<u32> timer_interval_ticks{0};
 
         void timer_interrupt() {
-            astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
-
-            if (tick_hook != nullptr)
-                tick_hook(false);
+            (void) astia::arch::armv7::timer::arm(
+                timer_interval_ticks.load(memory_order::acquire));
+            astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
         }
 
         // TPIDRPRW is the privileged-only register: the kernel keeps its
@@ -67,13 +90,98 @@ namespace astia::arch {
 
             __asm__ volatile("mrc p15, 0, %0, c13, c0, 4" : "=r"(value));
 
-            return value < 8 ? value : 0;
+            return value < max_cpus ? value : 0;
+        }
+
+        /// MPIDR affinity field of the calling CPU (U and reserved bits
+        /// dropped).  The device tree's CPU `reg` values use the same form.
+        [[nodiscard]] u32 current_affinity() {
+            u32 value = 0;
+
+            __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(value));
+
+            return value & 0x00ffffffu;
         }
 
         per_cpu& local() {
             return cpus[cpu_index()];
         }
+
+        void reschedule_interrupt() {
+            local().ipi_count.add_fetch(1, memory_order::acq_rel);
+            astia::arch::cpu::request_local_reschedule();
+        }
     } // namespace
+
+    /// Per-CPU interrupt plumbing shared by the boot CPU and the secondaries.
+    namespace armv7::smp {
+        bool configure_local_interrupts(u32 index, u32 mpidr) {
+            if (index >= max_cpus)
+                return false;
+
+            // GICv2 target-list bit n selects CPU interface n; on the QEMU
+            // virt machine that number is MPIDR.Aff0, so the affinity field
+            // is the only platform-specific part of the derivation.
+            const u32 target = 1u << ((mpidr & 0x00ffffffu) & 0x7u);
+
+            cpus[index].gic_target = target;
+
+            // SGI enable/priority/target registers are banked per CPU: the
+            // boot CPU's writes do not configure a secondary's interface.
+            const u32 sgi = armv7::gicv2::reschedule_sgi;
+
+            // The port runs Non-secure.  On a GIC with Security extensions
+            // the firmware owns private-IRQ grouping, so this write may be
+            // ignored; the SGI is sent with NSATT matching Group 1 there.
+            // With a single security state Group 0 is the working path.
+            armv7::gicv2::set_group(sgi, armv7::gicv2::security_extensions());
+            armv7::gicv2::set_priority(sgi, 0xa0);
+            armv7::gicv2::set_target(sgi, static_cast<u8>(target));
+            armv7::gicv2::enable_interrupt(sgi);
+
+            return true;
+        }
+
+        bool arm_local_timer() {
+            const u32 index  = cpu_index();
+            const u32 target = cpus[index].gic_target;
+            const u32 ppi    = armv7::gicv2::timer_irq;
+
+            // The timer stays in Group 0: with GICC_CTLR.FIQEn clear the
+            // interface signals Group 0 on IRQ, which is the vector the port
+            // services.  Group bits are ignored on the default QEMU virt GIC.
+            armv7::gicv2::set_group(ppi, false);
+            armv7::gicv2::set_priority(ppi, 0xa0);
+            armv7::gicv2::set_target(ppi, static_cast<u8>(target));
+            armv7::gicv2::enable_interrupt(ppi);
+
+            const u32 interval = timer_interval_ticks.load(memory_order::acquire);
+
+            return interval != 0 && astia::arch::armv7::timer::arm(interval);
+        }
+
+        bool scheduler_ready() {
+            return scheduler_online.load(memory_order::acquire) != 0;
+        }
+
+        u32 ipi_count(u32 index) {
+            return index < max_cpus ? cpus[index].ipi_count.load(memory_order::acquire)
+                                    : 0;
+        }
+
+        bool cpu_online(u32 index) {
+            return index < max_cpus &&
+                   (online_bits.load(memory_order::acquire) & (1u << index)) != 0;
+        }
+
+        void note_irq_context(bool from_user) {
+            local().irq_from_user = from_user;
+        }
+
+        bool irq_from_user() {
+            return local().irq_from_user;
+        }
+    } // namespace armv7::smp
 
     namespace platform {
         u32 online_cpu_count() {
@@ -95,6 +203,7 @@ namespace astia::arch {
     } // namespace platform
 
     bool init_scheduler() {
+        // The boot CPU is logical CPU 0 and runs on TPIDRPRW = 0.
         __asm__ volatile("mcr p15, 0, %0, c13, c0, 4" : : "r"(0) : "memory");
 
         per_cpu& self = local();
@@ -105,7 +214,30 @@ namespace astia::arch {
 
         self.reschedule_pending.store(0, memory_order::release);
 
-        online_mask[0] = 1;
+        if (cpus[0].gic_target == 0)
+            cpus[0].gic_target = 1u << (current_affinity() & 0x7u);
+
+        cpu::note_online(0);
+
+#if defined(ASTIA_ARMV7_GENERIC)
+        // Secondaries are parked in their entry path until their scheduler
+        // state exists.  Publish it for every CPU that reported online, then
+        // release them with the reschedule IPI: they enter the idle thread
+        // from there and never return to the bring-up path.
+        const u32 self_index = cpu_index();
+
+        for (u32 index = 0; index < max_cpus; ++index) {
+            if (index == self_index || !online_targets.is_online(index))
+                continue;
+
+            if (!proc::scheduler::init_cpu(index))
+                return false;
+        }
+
+        scheduler_online.store(1, memory_order::release);
+
+        cpu::request_reschedule();
+#endif
 
         return true;
     }
@@ -210,20 +342,42 @@ namespace astia::arch {
 
     void cpu::request_reschedule() {
         request_local_reschedule();
+
+        const u32 self = cpu_index();
+
+        online_targets.broadcast(self, [](u32 index) {
+            cpus[index].reschedule_pending.store(1, memory_order::release);
+
+            armv7::gicv2::send_sgi(armv7::gicv2::reschedule_sgi,
+                                   static_cast<u8>(cpus[index].gic_target));
+        });
     }
 
     void cpu::note_online(u32 cpu_index) {
         if (cpu_index >= max_cpus)
             return;
 
-        online_mask[cpu_index / 32] |= 1u << (cpu_index % 32);
+        const u32 bit = 1u << cpu_index;
+        const u32 old = online_bits.fetch_or(bit, memory_order::acq_rel);
+
+        online_targets.mark_online(cpu_index);
+
+        // CPU 0 is the boot CPU, already part of the initial count.
+        if (cpu_index != 0 && (old & bit) == 0)
+            online_cpu_total.add_fetch(1, memory_order::acq_rel);
     }
 
     void cpu::note_offline(u32 cpu_index) {
         if (cpu_index >= max_cpus)
             return;
 
-        online_mask[cpu_index / 32] &= ~(1u << (cpu_index % 32));
+        const u32 bit = 1u << cpu_index;
+        const u32 old = online_bits.fetch_and(~bit, memory_order::acq_rel);
+
+        online_targets.mark_offline(cpu_index);
+
+        if (cpu_index != 0 && (old & bit) != 0)
+            online_cpu_total.sub_fetch(1, memory_order::acq_rel);
     }
 
     void cpu::request_local_reschedule() {
@@ -243,34 +397,38 @@ namespace astia::arch {
         // counter, the period only bounds how late a deadline can fire.
         constexpr u32 tick_hz = 100;
 
-        const u32 frequency = astia::arch::armv7::timer::frequency();
+        const astia::arch::timers::timer_source& source =
+            astia::arch::armv7::timer::source();
 
-        if (frequency == 0)
+        if (!astia::arch::armv7::timer::available() || source.arm == nullptr ||
+            source.frequency_hz < tick_hz) {
+            astia::log::error("timer: no usable platform timer source registered");
+
             return false;
+        }
 
         const u32 ppi = astia::arch::armv7::gicv2::timer_irq;
 
         if (!register_irq_handler(static_cast<u8>(ppi), timer_interrupt))
             return false;
 
-        timer_interval_ticks = frequency / tick_hz;
+        if (!register_irq_handler(
+                static_cast<u8>(astia::arch::armv7::gicv2::reschedule_sgi),
+                reschedule_interrupt))
+            return false;
 
-        // QEMU's Non-secure view only delivers group-0 PPIs to IRQ on this
-        // machine, so the timer stays in group 0 (the bring-up proof found
-        // the same).
-        astia::arch::armv7::gicv2::set_group(ppi, false);
-        astia::arch::armv7::gicv2::set_priority(ppi, 0xa0);
-        astia::arch::armv7::gicv2::set_target(ppi, 0x01);
-        astia::arch::armv7::gicv2::enable_interrupt(ppi);
+        timer_interval_ticks.store(source.frequency_hz / tick_hz, memory_order::release);
 
-        astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
-        astia::arch::armv7::timer::enable_physical_interrupt();
+        // The boot CPU configures its own banked lines and starts the tick;
+        // every secondary repeats this for itself in its entry path.
+        if (!armv7::smp::configure_local_interrupts(0, current_affinity()))
+            return false;
 
-        return true;
+        return armv7::smp::arm_local_timer();
     }
 
     u64 timer_ticks() {
-        return astia::arch::armv7::timer::physical_count();
+        return astia::arch::armv7::timer::count();
     }
 
     u32 timer_hz() {
@@ -278,11 +436,12 @@ namespace astia::arch {
     }
 
     u64 timer_ns() {
-        const u32 frequency = timer_hz();
-        if (frequency == 0)
+        u64 ns = 0;
+
+        if (!timer_ticks_to_ns(timer_ticks(), timer_hz(), ns))
             return 0;
 
-        return (timer_ticks() * 1000000000ull) / frequency;
+        return ns;
     }
 
     u32 timer_resolution_ns() {
@@ -292,17 +451,35 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
-        const u32 frequency = timer_hz();
-        if (frequency == 0)
+        const astia::arch::timers::timer_source& source =
+            astia::arch::armv7::timer::source();
+
+        if (!astia::arch::armv7::timer::available() || source.arm == nullptr ||
+            deadline_ns == 0)
             return;
 
-        const u64 now    = timer_ticks();
-        const u64 target = (deadline_ns * frequency) / 1000000000ull;
+        u64 deadline_ticks = 0;
 
-        if (target <= now)
+        if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
             return;
 
-        astia::arch::armv7::timer::set_physical_compare(now + (target - now));
+        const u64 now = source.counter(source.context);
+
+        // An already-reached deadline is serviced by the next periodic tick;
+        // arming it for one tick would re-enter the handler immediately.
+        if (timer_deadline_reached(now, deadline_ticks, source.counter_mask))
+            return;
+
+        u64 relative = timer_relative_ticks(now, deadline_ticks, source.counter_mask);
+
+        const u32 tick_interval = timer_interval_ticks.load(memory_order::acquire);
+
+        // Never push the periodic tick past its own period: the one-shot is
+        // shared between the tick and parked-event deadlines.
+        if (tick_interval != 0 && relative > tick_interval)
+            relative = tick_interval;
+
+        (void) astia::arch::armv7::timer::arm(relative);
     }
 
     timer_source current_timer_source() {
@@ -318,6 +495,13 @@ namespace astia::arch {
         return true;
     }
 
+    namespace armv7::timer {
+        void notify_timer_tick(bool from_user) {
+            if (tick_hook != nullptr)
+                tick_hook(from_user);
+        }
+    } // namespace armv7::timer
+
     u32 hardware_random(u64*, u32) {
         // No entropy source on the port yet (the DTB rng-seed is the next
         // candidate).
@@ -325,7 +509,7 @@ namespace astia::arch {
     }
 
     u64 cycle_counter() {
-        return astia::arch::armv7::timer::physical_count();
+        return astia::arch::armv7::timer::count();
     }
 
     bool wall_clock(u64& stamp) {

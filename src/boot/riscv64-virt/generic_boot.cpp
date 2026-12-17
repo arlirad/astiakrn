@@ -11,9 +11,12 @@
 #include "board.hpp"
 #include "boot_state.hpp"
 #include "csr.hpp"
+#include "fault.hpp"
+#include "irq_dispatch.hpp"
 #include "page_map.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
+#include "smp.hpp"
 #include "timer.hpp"
 #include "virt_layout.hpp"
 
@@ -258,6 +261,9 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
         halt();
     }
 
+    astia::arch::riscv64::smp::configure(info.hart_ids, info.hart_count,
+                                         static_cast<astia::u32>(hart_id));
+
     console.write_line("ASTIA RISCV GENERIC BOOT: SV39 ON");
     console.write("page-map: satp=0x");
     console.write_hex(astia::arch::riscv64::csr::read_satp(), 16);
@@ -277,8 +283,6 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
 
     build_boot_info(info, dtb_base);
 
-    (void) hart_id;
-
     kmain_entry(nullptr);
     halt();
 }
@@ -292,42 +296,6 @@ namespace astia::boot::riscv64::virt {
         return boot_info_storage;
     }
 } // namespace astia::boot::riscv64::virt
-
-// Temporary bring-up trace for the generic init plan.
-extern "C" void astia_init_trace(const char* name, int status) {
-    using astia::arch::riscv64::sbi::console_putchar;
-
-    console_putchar('[');
-
-    while (*name != '\0') {
-        console_putchar(*name++);
-    }
-
-    if (status == 0) {
-        console_putchar(' ');
-        console_putchar('F');
-        console_putchar('A');
-        console_putchar('I');
-        console_putchar('L');
-    }
-    else if (status != 1) {
-        const astia::u32 code = static_cast<astia::u32>(status);
-
-        console_putchar(' ');
-        console_putchar('=');
-
-        for (astia::u32 index = 0; index < 8; ++index) {
-            const astia::u32 shift = (7 - index) * 4;
-            const astia::u32 digit = (code >> shift) & 0xf;
-
-            console_putchar(
-                static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10)));
-        }
-    }
-
-    console_putchar(']');
-    console_putchar('\n');
-}
 
 // S-mode trap dispatcher installed through stvec by the generic boot path.
 extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u64 tval,
@@ -349,9 +317,11 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
 
             const astia::u32 irq = astia::arch::riscv64::plic::claim(
                 astia::plat::riscv64_virt::plic_base, plic_context);
-            if (irq != 0)
+            if (irq != 0) {
+                astia::arch::riscv64::dispatch_irq(irq);
                 astia::arch::riscv64::plic::complete(astia::plat::riscv64_virt::plic_base,
                                                      plic_context, irq);
+            }
 
             astia::arch::cpu::interrupt_exit();
 
@@ -363,14 +333,24 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
     if (cause == 8) {
         astia::arch::syscall_return image{};
 
+        astia::arch::riscv64_syscall_capture(image, frame);
+
         const astia::i64 result =
             astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
                                    frame[14], frame[15], &image);
 
-        frame[10] = static_cast<astia::u64>(result);
-        frame[32] = frame[32] + 4; // sepc: skip the ecall instruction
+        astia::arch::riscv64_syscall_return(image, frame, result);
 
         return;
+    }
+
+    // U-mode page faults: let the process layer grow the stack or resolve
+    // copy-on-write, then fall back to signal delivery.  sstatus.SPP (bit 8)
+    // in the frame tells whether the fault came from user mode.
+    if ((cause & interrupt_bit) == 0 && cause >= 12 && cause <= 15 &&
+        (frame[33] & 0x100) == 0) {
+        if (astia::arch::riscv64::handle_user_fault(cause, tval, frame))
+            return;
     }
 
     ensure_console();

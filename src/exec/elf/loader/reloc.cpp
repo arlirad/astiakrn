@@ -337,10 +337,50 @@ namespace astia::elf::loader {
             sec_base_storage[i] = nullptr;
         }
 
-        u64  offset    = 0;
-        u64  max_align = 1;
-        bool any_alloc = false;
-        u64  exec_size = 0;
+#if defined(__powerpc64__)
+        // Each external REL24 call needs a cross-TOC stub in executable
+        // memory: the callee's ELFv2 global entry derives r2 from r12, and a
+        // direct branch leaves r12 stale.
+        u64 external_rel24_count = 0;
+
+        for (u16 i = 0; i < v.shnum; ++i) {
+            if (sh_type(v, i) != sht_rela || sh_info(v, i) >= v.shnum ||
+                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0 ||
+                sh_size(v, i) % rela_entsize(v) != 0 ||
+                !in_bounds(sh_offset(v, i), sh_size(v, i), len))
+                continue;
+
+            const elf64_rela* rela =
+                reinterpret_cast<const elf64_rela*>(v.base + sh_offset(v, i));
+
+            const usz count = sh_size(v, i) / rela_entsize(v);
+
+            for (usz k = 0; k < count; ++k) {
+                if (r_type(rela[k].r_info) != r_ppc64_rel24)
+                    continue;
+
+                const u32 symbol_index = r_sym(rela[k].r_info);
+
+                if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
+                    continue;
+
+                const char* name = nullptr;
+
+                if (symbol_name(v, symbol_index, name) && str_eq(name, ".TOC."))
+                    continue;
+
+                ++external_rel24_count;
+            }
+        }
+#else
+        constexpr u64 external_rel24_count = 0;
+#endif
+
+        u64  offset      = 0;
+        u64  stub_offset = 0;
+        u64  max_align   = 1;
+        bool any_alloc   = false;
+        u64  exec_size   = 0;
 
         for (u32 group = 0; group < 2; ++group) {
             const bool executable = group == 0;
@@ -376,6 +416,18 @@ namespace astia::elf::loader {
             }
 
             if (executable) {
+                if (!checked_align_up(offset, 16, offset))
+                    return false;
+
+#if defined(__powerpc64__)
+                stub_offset = offset;
+
+                if (!checked_add(offset, external_rel24_count * 16, offset))
+                    return false;
+#else
+                (void) external_rel24_count;
+#endif
+
                 if (!checked_align_up(offset, permission_page, offset))
                     return false;
 
@@ -480,10 +532,30 @@ namespace astia::elf::loader {
 
         const void* const* sec_base = sec_base_storage;
 
+        // ELFv2 TOC base: .toc + 0x8000.  `.TOC.` is an undefined global in
+        // the module object and must resolve to the module's own TOC, not a
+        // kernel symbol.
+        u64 toc_base = 0;
+
+        for (u16 i = 0; i < v.shnum; ++i) {
+            const char* name = nullptr;
+
+            usz size = 0;
+
+            if (section_name(v, i, name, size) && str_eq(name, ".toc") &&
+                sec_base[i] != nullptr) {
+                toc_base = reinterpret_cast<u64>(sec_base[i]) + 0x8000;
+
+                break;
+            }
+        }
+
         // --- Apply relocations. Each SHT_RELA/SHT_REL section names the
         // section it patches (sh_info) and the symbol table it uses
         // (sh_link).  RELA carries the addend explicitly; REL - the only form
         // 32-bit ARM emits - stores it in the field being patched.
+        u64 next_stub = 0;
+
         for (u16 i = 0; i < v.shnum; ++i) {
             const u32 section_type = sh_type(v, i);
 
@@ -602,6 +674,11 @@ namespace astia::elf::loader {
                         wsize = 2;
 
                     break;
+                case em_ppc64:
+                    if (type == r_ppc64_addr64)
+                        wsize = 8;
+
+                    break;
                 case em_arm:
                 case em_i386:
                     break;
@@ -619,8 +696,20 @@ namespace astia::elf::loader {
 
                 u64 s = 0;
 
-                if (!sym_addr(v, e, sec_base, sym_index, s))
+                const u16 symbol_shndx = sym_shndx(v, sym_index);
+
+                const char* symbol_text = nullptr;
+
+                if (symbol_shndx == shn_undef && symbol_name(v, sym_index, symbol_text) &&
+                    str_eq(symbol_text, ".TOC.")) {
+                    if (toc_base == 0)
+                        return false;
+
+                    s = toc_base;
+                }
+                else if (!sym_addr(v, e, sec_base, sym_index, s)) {
                     return false;
+                }
 
                 const u64 p = reinterpret_cast<u64>(target) + r_offset;
 
@@ -884,6 +973,125 @@ namespace astia::elf::loader {
 
                         write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(delta),
                                   v.big);
+                        break;
+                    }
+                    default:
+                        return false;
+                    }
+
+                    break;
+                case em_ppc64:
+                    switch (type) {
+                    case r_ppc64_addr64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
+                    case r_ppc64_rel24: {
+                        const bool cross_toc =
+                            symbol_shndx == shn_undef &&
+                            !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."));
+
+                        u64 branch_target = s;
+
+                        if (cross_toc) {
+                            if (s > 0xffffffffull)
+                                return false;
+
+                            u8* stub =
+                                static_cast<u8*>(block) + stub_offset + next_stub * 16;
+
+                            ++next_stub;
+
+                            write_u32(stub + 0,
+                                      0x3d800000u | (static_cast<u32>(s >> 16) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 4,
+                                      0x618c0000u | (static_cast<u32>(s) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 8, 0x7d8903a6u, v.big);  // mtctr r12
+                            write_u32(stub + 12, 0x4e800420u, v.big); // bctr
+
+                            branch_target = reinterpret_cast<u64>(stub);
+                        }
+
+                        const i64 delta =
+                            static_cast<i64>(branch_target) + a - static_cast<i64>(p);
+
+                        if ((delta & 3) != 0)
+                            return false;
+
+                        const i64 words = delta >> 2;
+
+                        if (words < -(1LL << 25) || words >= (1LL << 25))
+                            return false;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        instr &= 0xfc000003u;
+                        instr |= static_cast<u32>(words) & 0x03fffffcu;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc64_rel16_ha:
+                    case r_ppc64_rel16_lo: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        if (type == r_ppc64_rel16_ha) {
+                            const u32 high = static_cast<u32>(
+                                ((delta >> 16) + ((delta & 0x8000) != 0)) & 0xffff);
+
+                            instr = (instr & ~0xffffu) | high;
+                        }
+                        else {
+                            instr =
+                                (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
+                        }
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc64_toc16_ha:
+                    case r_ppc64_toc16_lo: {
+                        if (toc_base == 0)
+                            return false;
+
+                        const i64 delta =
+                            static_cast<i64>(s) + a - static_cast<i64>(toc_base);
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        if (type == r_ppc64_toc16_ha) {
+                            const u32 high = static_cast<u32>(
+                                ((delta >> 16) + ((delta & 0x8000) != 0)) & 0xffff);
+
+                            instr = (instr & ~0xffffu) | high;
+                        }
+                        else {
+                            instr =
+                                (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
+                        }
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc64_toc16_lo_ds: {
+                        if (toc_base == 0)
+                            return false;
+
+                        const i64 delta =
+                            static_cast<i64>(s) + a - static_cast<i64>(toc_base);
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        if ((delta & 3) != (instr & 3))
+                            return false;
+
+                        instr =
+                            (instr & 0xffff0003u) | (static_cast<u32>(delta) & 0xfffcu);
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
                         break;
                     }
                     default:
@@ -1370,6 +1578,43 @@ namespace astia::elf::loader {
                 return false;
 #endif
         }
+
+#if defined(__powerpc64__)
+        // PowerPC requires an instruction-cache flush after text is copied and
+        // relocated: the module executes the patched words through the same
+        // mapping it wrote them to.
+        {
+            u8* const text = static_cast<u8*>(block);
+
+            for (u64 line = 0; line < exec_size; line += 64) {
+                asm volatile("dcbf 0, %0" : : "r"(text + line) : "memory");
+                asm volatile("icbi 0, %0" : : "r"(text + line) : "memory");
+            }
+
+            asm volatile("sync" : : : "memory");
+            asm volatile("isync" : : : "memory");
+        }
+#endif
+
+#if defined(__mips__)
+        // MIPS modules execute relocated text too: write back the data lines,
+        // sync, invalidate the instruction lines, then ehb.
+        {
+            u8* const text = static_cast<u8*>(block);
+
+            for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
+                asm volatile("cache 0x15, 0(%0)" : : "r"(text + line) : "memory");
+            }
+
+            asm volatile("sync" : : : "memory");
+
+            for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
+                asm volatile("cache 0x10, 0(%0)" : : "r"(text + line) : "memory");
+            }
+
+            asm volatile("ehb" : : : "memory");
+        }
+#endif
 
         constexpr const char* module_entry_symbol = "_Z11module_mainv";
 

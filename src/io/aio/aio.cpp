@@ -15,7 +15,12 @@
 namespace astia::io::aio {
     namespace {
         user_memory_adapter g_user_memory{};
-        ready_list          g_ready_files;
+
+        ready_list& ready_files() {
+            static ready_list value;
+
+            return value;
+        }
 
         void note_ready_file(const io_device* dev) {
             if (dev == nullptr)
@@ -26,14 +31,14 @@ namespace astia::io::aio {
             if (!device || device->pending().empty())
                 return;
 
-            g_ready_files.note(device);
+            ready_files().note(device);
         }
 
         void service_ready_files() {
             // A queue that still has parked work is re-noted by service():
             // poll-driven backends make progress only when submit() runs
             // again on the next task tick.
-            g_ready_files.service();
+            ready_files().service();
         }
     }
 
@@ -46,7 +51,7 @@ namespace astia::io::aio {
     }
 
     void prune_deferred_ready() {
-        g_ready_files.prune();
+        ready_files().prune();
     }
 
     using namespace ring;
@@ -466,7 +471,7 @@ namespace astia::io::aio {
             ring::retire(slot->pool_index);
         }
 
-        g_ready_files.prune();
+        ready_files().prune();
     }
 
     void io_exit_process(proc::process* owner) {
@@ -520,6 +525,6 @@ namespace astia::io::aio {
             }
         }
 
-        g_ready_files.prune();
+        ready_files().prune();
     }
 } // namespace astia::io::aio

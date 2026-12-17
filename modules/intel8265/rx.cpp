@@ -37,6 +37,9 @@ namespace astia::intel8265 {
         if (!program_hardware())
             return false;
 
+        _read     = 0;
+        _read_seq = 0;
+
         // One RBD stays reserved so empty and full rings differ, exactly
         // like iwl_rxq_space() in iwlwifi: 255 buffers are available and the
         // device sees the write pointer rounded down to a multiple of 8.
@@ -64,14 +67,16 @@ namespace astia::intel8265 {
 
         const u32 length = read_le32(buffer) & fh_frame_size_mask;
 
-        if (length < 8 || length > rx_buffer_bytes)
+        // The length field counts the command header and payload, not itself
+        // (iwlwifi: iwl_rx_packet_payload_len() = len - sizeof(hdr)).
+        if (length < 4 || length + 4 > rx_buffer_bytes)
             return false;
 
         packet.cmd            = buffer[4];
         packet.group          = buffer[5];
         packet.length         = static_cast<u16>(length);
         packet.payload        = buffer + 8;
-        packet.payload_length = length - 8;
+        packet.payload_length = length - 4;
 
         return true;
     }
@@ -132,17 +137,19 @@ namespace astia::intel8265 {
 
         const u8* first = _buffers_host.data() + _read * rx_buffer_bytes;
 
-        const u32 length = read_le32(first) & fh_frame_size_mask;
+        const u32 length      = read_le32(first) & fh_frame_size_mask;
+        const u32 frame_bytes = length + sizeof(u32);
 
-        if (length < 8 || length > out.size()) {
+        if (length < sizeof(u32) || frame_bytes > out.size()) {
             record(rx_event_kind::invalid, length, 0);
 
             return false;
         }
 
         // Do not start consuming RBs the firmware has not closed yet: a frame
-        // arrives asynchronously across its buffers.
-        const usz needed = (length + rx_buffer_bytes - 1) / rx_buffer_bytes;
+        // arrives asynchronously across its buffers.  The length field counts
+        // the command header and payload, but not itself.
+        const usz needed = (frame_bytes + rx_buffer_bytes - 1) / rx_buffer_bytes;
 
         if (available < needed) {
             record(rx_event_kind::waiting, length, static_cast<u16>(needed));
@@ -154,10 +161,10 @@ namespace astia::intel8265 {
 
         usz copied = 0;
 
-        while (copied < length) {
+        while (copied < frame_bytes) {
             const u8* buffer = _buffers_host.data() + _read * rx_buffer_bytes;
 
-            const usz remaining = length - copied;
+            const usz remaining = frame_bytes - copied;
             const usz chunk = remaining < rx_buffer_bytes ? remaining : rx_buffer_bytes;
 
             for (usz index = 0; index < chunk; ++index) {
@@ -173,7 +180,7 @@ namespace astia::intel8265 {
         packet.group          = out[5];
         packet.length         = static_cast<u16>(length);
         packet.payload        = out.data() + 8;
-        packet.payload_length = length - 8;
+        packet.payload_length = length - sizeof(u32);
 
         return true;
     }

@@ -44,6 +44,23 @@ namespace astia::arch {
             return raw_.esp;
         }
 
+        /// Instruction pointer the interrupted context will resume at.
+        u64 instruction_pointer() const noexcept {
+            return raw_.eip;
+        }
+
+        /// Flags the interrupted context will resume with.
+        u64 flags() const noexcept {
+            return raw_.eflags;
+        }
+
+        /// Record the interrupted caller image at entry, before dispatch.
+        void capture(u64 eip, u64 esp, u64 eflags) noexcept {
+            raw_.eip    = static_cast<u32>(eip);
+            raw_.esp    = static_cast<u32>(esp);
+            raw_.eflags = static_cast<u32>(eflags);
+        }
+
         /// Redirect the exit path to a new user image (execve).
         void set_resume_point(u64 eip, u64 esp, u64 eflags) noexcept {
             raw_.eip    = static_cast<u32>(eip);

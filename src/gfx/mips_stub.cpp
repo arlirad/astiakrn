@@ -2,8 +2,8 @@
 #include "i915/internal.hpp"
 #include "internal.hpp"
 
-// No MIPS display driver yet: the bring-up console is the Malta FPGA UART.
-// The generic gfx layer probes both paths and falls back to a text console.
+// No MIPS display driver yet: the bring-up console is the Malta UART.  The
+// generic gfx layer probes both paths and falls back to a text console.
 namespace astia::gfx::detail {
     device* probe_amdgpu(const boot::framebuffer_info&) {
         return nullptr;

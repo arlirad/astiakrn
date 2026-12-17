@@ -12,6 +12,7 @@ set(ASTIA_WIFI_SOURCES
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware_loader.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/alive.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/mvm.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/rx.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/tx.cpp
         module_main.cpp)

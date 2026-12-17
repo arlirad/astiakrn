@@ -69,6 +69,12 @@ namespace astia::mm::heap {
     bool init() {
         arch::interrupt_spinlock_guard guard(_lock);
 
+        // Idempotent after a successful init: a port may map the whole window
+        // eagerly and the generic heap step then runs afterwards.  configure()
+        // clears _ready first, so a reconfigured heap is mapped again.
+        if (_ready.load(astia::memory_order::acquire))
+            return true;
+
         if (_base == nullptr || _mapper == nullptr ||
             _bytes < sizeof(detail::block) + detail::alignment)
             return false;
@@ -133,6 +139,14 @@ namespace astia::mm::heap {
         _ready.store(true, astia::memory_order::release);
 
         return true;
+    }
+
+    void debug_audit(const char* where) {
+#if defined(ASTIA_HEAP_DEBUG)
+        _large.audit(where);
+#else
+        (void) where;
+#endif
     }
 
     bool ready() {

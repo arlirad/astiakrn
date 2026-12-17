@@ -21,7 +21,13 @@ namespace astia::intel8265 {
     } // namespace
 
     bool tx_queue::send(u8 cmd, u8 group, span<const u8> payload) {
-        if (_cmd_host.empty() || payload.size() + 4 > cmd_slot_bytes)
+        // Commands outside the legacy group use the wide header
+        // (struct iwl_cmd_header_wide): cmd, group, sequence, payload length,
+        // version, reserved.
+        const bool wide        = group != 0;
+        const usz  header_size = wide ? 8 : 4;
+
+        if (_cmd_host.empty() || payload.size() + header_size > cmd_slot_bytes)
             return false;
 
         u8* header = _cmd_host.data() + _write_ptr * cmd_slot_bytes;
@@ -35,8 +41,17 @@ namespace astia::intel8265 {
         header[2] = static_cast<u8>(sequence);
         header[3] = static_cast<u8>(sequence >> 8);
 
+        if (wide) {
+            const u16 payload_length = static_cast<u16>(payload.size());
+
+            header[4] = static_cast<u8>(payload_length);
+            header[5] = static_cast<u8>(payload_length >> 8);
+            header[6] = 0;
+            header[7] = 0;
+        }
+
         for (usz index = 0; index < payload.size(); ++index) {
-            _cmd_host[4 + index] = payload[index];
+            _cmd_host[header_size + index] = payload[index];
         }
 
         u8* tfd = _tfd_host.data() + _write_ptr * tfd_bytes;
@@ -45,19 +60,24 @@ namespace astia::intel8265 {
             tfd[index] = 0;
         }
 
-        const usz length = payload.size() + 4;
+        const usz length = payload.size() + header_size;
 
         // The scheduler reads the frame length from the byte-count table.
+        // iwlwifi adds the CRC and delimiter and rounds up to a dword.
         const usz bc_index = queue_id * bc_entries + _write_ptr;
-        const u16 bc_entry = static_cast<u16>(length);
+        const u16 bc_entry = static_cast<u16>((length + 8 + 3) & ~usz{3});
 
         _bc_host[bc_index * 4]     = static_cast<u8>(bc_entry);
         _bc_host[bc_index * 4 + 1] = static_cast<u8>(bc_entry >> 8);
 
-        const usz bc_dup = queue_id * bc_entries + 256 + _write_ptr;
+        // The scheduler prefetches up to 64 TFDs; only the first 64 slots
+        // have a duplicate entry (iwlwifi TFD_QUEUE_SIZE_BC_DUP).
+        if (_write_ptr < 64) {
+            const usz bc_dup = queue_id * bc_entries + 256 + _write_ptr;
 
-        _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
-        _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+            _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
+            _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+        }
 
         const u32 address = static_cast<u32>(_cmd_device + _write_ptr * cmd_slot_bytes);
         const u32 hi      = (static_cast<u32>(_cmd_device >> 32) & dma_hi_mask) |
@@ -86,16 +106,19 @@ namespace astia::intel8265 {
             tfd[index] = 0;
         }
 
-        // Drop the byte-count entries of the reclaimed TFD.
+        // Drop the byte-count entries of the reclaimed TFD.  iwlwifi leaves
+        // a one in them rather than zeroing them.
         const usz bc_index = queue_id * bc_entries + _read_ptr;
 
-        _bc_host[bc_index * 4]     = 0;
+        _bc_host[bc_index * 4]     = 1;
         _bc_host[bc_index * 4 + 1] = 0;
 
-        const usz bc_dup = queue_id * bc_entries + 256 + _read_ptr;
+        if (_read_ptr < 64) {
+            const usz bc_dup = queue_id * bc_entries + 256 + _read_ptr;
 
-        _bc_host[bc_dup * 4]     = 0;
-        _bc_host[bc_dup * 4 + 1] = 0;
+            _bc_host[bc_dup * 4]     = 1;
+            _bc_host[bc_dup * 4 + 1] = 0;
+        }
 
         _read_ptr = (_read_ptr + 1) & (slots - 1);
 
@@ -162,8 +185,17 @@ namespace astia::intel8265 {
         _link.write(hbus_targ_wrptr, 0);
         _link.write_prph(scd_queue_rdptr(queue_id), 0);
 
-        const u32 context = (window_size & 0x7f) | ((frame_limit & 0x7f) << 16);
+        // Deactivate the queue before reconfiguring it
+        // (iwl_scd_txq_set_inactive), with the scheduler disabled as
+        // iwl_trans_pcie_txq_enable does for the command queue.
+        _link.write_prph(scd_en_ctrl, 0);
+        _link.write_prph(scd_queue_status_bits(queue_id),
+                         1u << scd_queue_stts_pos_act_en);
 
+        const u32 context = (window_size & 0x7f) | ((frame_limit & 0x7f) << 16);
+        const u32 credit  = 0;
+
+        (void) _link.write_mem(base + scd_context_queue_offset(queue_id), &credit, 1);
         (void) _link.write_mem(base + scd_context_queue_offset(queue_id) + 4, &context,
                                1);
 

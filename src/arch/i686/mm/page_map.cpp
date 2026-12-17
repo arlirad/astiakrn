@@ -3,6 +3,10 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
+#ifdef ASTIA_HOST_TEST
+#include <cstdio>
+#endif
+
 // 32-bit x86 two-level paging (Intel SDM Vol. 3A, "32-Bit Paging"):
 //   virtual address = PD[31:22] PT[21:12] offset[11:0]
 // Each table is 4 KiB holding 1024 four-byte entries; a directory entry's
@@ -76,6 +80,21 @@ namespace astia::arch {
         ownership_record ownership_records[max_ownership_records];
         core::spinlock   ownership_lock;
 
+        /// An ownership record cannot be claimed or found.  Continuing
+        /// without one would make the map invisible to inherited_by_child()
+        /// and reparent_children(), so a table still walked by a child could
+        /// be handed back to the frame allocator: this is unrecoverable.
+        /// Trap like the other i686 bring-up failures (support.cpp); the host
+        /// test additionally prints the reason.
+        [[noreturn]] void ownership_failure(const char* message) {
+#ifdef ASTIA_HOST_TEST
+            std::fprintf(stderr, "i686 page_map: %s\n", message);
+#else
+            (void) message;
+#endif
+            __builtin_trap();
+        }
+
         ownership_record* find_record_locked(u32 root) {
             for (auto& record : ownership_records) {
                 if (record.root == root && root != 0)
@@ -142,8 +161,10 @@ namespace astia::arch {
                 }
             }
 
-            if (record != nullptr)
-                record->words[slot / 32] |= 1u << (slot % 32);
+            if (record == nullptr)
+                ownership_failure("ownership record table exhausted");
+
+            record->words[slot / 32] |= 1u << (slot % 32);
         }
 
         void drop_record(u32 root) {
@@ -232,12 +253,17 @@ namespace astia::arch {
         /// Serialises the shared kernel-half slots across address spaces.
         core::spinlock kernel_slot_lock;
 
-        /// This CPU's CR3, as a physical root.  The host test runs in user
-        /// mode, where CR3 cannot be read: an active root of 0 never matches
-        /// a real map.
+#ifdef ASTIA_HOST_TEST
+        /// Host-test model of CR3: user mode cannot touch the real register,
+        /// so activate() records the root here and the destructor compares
+        /// against it exactly as the kernel does.
+        u32 host_active_root = 0;
+#endif
+
+        /// This CPU's CR3, as a physical root.
         u32 active_root() {
 #ifdef ASTIA_HOST_TEST
-            return 0;
+            return host_active_root;
 #else
             u32 value = 0;
 
@@ -269,18 +295,30 @@ namespace astia::arch {
         // Children keep inheriting this map's tables.  Reparent them in the
         // ownership registry (their _parent chain must stay valid too) and do
         // not release the tables below - leaking them is safer than handing
-        // live page tables to the frame allocator.
+        // live page tables to the frame allocator.  The registry is the only
+        // source for that lifetime decision; _first_child is just the
+        // publication list and must be spliced to agree with it.
+        auto* new_parent = const_cast<page_map*>(_parent);
+
         const int children = reparent_children(
-            root_frame, _parent != nullptr ? static_cast<u32>(_parent->root()) : 0);
+            root_frame, new_parent != nullptr ? static_cast<u32>(new_parent->root()) : 0);
         const bool has_children = children != 0;
 
 #ifdef ASTIA_HOST_TEST
         astia_host_reparented_children = children;
 #endif
 
-        for (page_map* child = _first_child; child != nullptr;
-             child           = child->_next_sibling) {
-            child->_parent = _parent;
+        while (_first_child != nullptr) {
+            page_map* child = _first_child;
+
+            _first_child = child->_next_sibling;
+
+            child->_parent = new_parent;
+            child->_next_sibling =
+                new_parent != nullptr ? new_parent->_first_child : nullptr;
+
+            if (new_parent != nullptr)
+                new_parent->_first_child = child;
         }
 
         // Always leave the parent's child list, even when the map is still
@@ -289,13 +327,19 @@ namespace astia::arch {
 
         if (root_frame == active_root()) {
             // Destroying the installed map is a caller bug: its tables are in
-            // use by the CPU right now and cannot be returned.  Drop the
-            // ownership record so a later root at this frame starts clean.
+            // use by the CPU right now and cannot be returned.  The kernel
+            // keeps the documented safe behavior (drop the ownership record
+            // and leak the tree); the host test traps so the bug is not
+            // hidden there.
+#ifdef ASTIA_HOST_TEST
+            ownership_failure("destroying the installed root");
+#else
             drop_record(root_frame);
 
             _root = 0;
 
             return;
+#endif
         }
 
         auto* root = table(root_frame);
@@ -347,13 +391,14 @@ namespace astia::arch {
                 }
             }
 
-            if (record != nullptr) {
-                record->parent_root =
-                    parent != nullptr ? static_cast<u32>(parent->root()) : 0;
+            if (record == nullptr)
+                ownership_failure("ownership record table exhausted");
 
-                for (auto& word : record->words) {
-                    word = 0;
-                }
+            record->parent_root =
+                parent != nullptr ? static_cast<u32>(parent->root()) : 0;
+
+            for (auto& word : record->words) {
+                word = 0;
             }
         }
 
@@ -398,7 +443,9 @@ namespace astia::arch {
 
     page_map& page_map::operator=(page_map&& other) noexcept {
         if (this != &other) {
-            unlink_from_parent();
+            // The destructor reparents children against this map's real
+            // parent, so do not unlink first (that would null the parent
+            // before the reparenting pass).
             this->~page_map();
 
             _root = other._root;
@@ -434,9 +481,10 @@ namespace astia::arch {
             table(_root)[slot] = static_cast<u32>(entry);
         }
 
-        // Every child that still inherits this slot sees the new entry.  A
-        // child with a private table there (a user mapping cloned it) keeps
-        // its own mapping.
+        // Every child that still inherits this slot sees the new entry, and
+        // its own inheriting descendants do too.  A child with a private
+        // table there (a user mapping cloned it) keeps its own mapping and
+        // stops the walk - its subtree inherits from it, not from us.
         for (page_map* child = _first_child; child != nullptr;
              child           = child->_next_sibling) {
             if (child->_root == 0)
@@ -445,7 +493,7 @@ namespace astia::arch {
             auto* child_root = table(child->_root);
 
             if (child_root[slot] == 0 || child_root[slot] == previous)
-                child_root[slot] = static_cast<u32>(entry);
+                child->publish_kernel_entry_locked(slot, entry);
         }
     }
 
@@ -511,10 +559,21 @@ namespace astia::arch {
 
             page_table = table(static_cast<u32>(frame));
 
-            root[slot] =
-                (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
+            // The PDE's U/S bit gates the whole 4 MiB region: a fresh table
+            // for a user mapping must be user-reachable from the start, not
+            // only after a later mapping in the same slot upgrades it.
+            root[slot] = (static_cast<u32>(frame) & address_mask) | entry_present |
+                         entry_writable |
+                         (has_flag(flags, page_flags::user) ? entry_user : 0);
 
             mark_owned(static_cast<u32>(_root), slot);
+
+            // A kernel slot that did not exist when a child was created must
+            // reach that child's own root too (the hardware walk does not
+            // consult the parent): publish under the kernel-slot lock the
+            // guard above already holds.
+            if (is_kernel_slot(slot))
+                publish_kernel_entry_locked(slot, root[slot]);
         }
         else {
             if ((entry & entry_huge) != 0)
@@ -625,6 +684,12 @@ namespace astia::arch {
 
         page_table[index] = (old & address_mask) | entry_flags(flags);
 
+        // A user PTE under a supervisor PDE still faults (the CPU checks
+        // U/S at both levels): upgrade the top-level entry exactly like
+        // map_4k does when it adds a page to an existing table.
+        if (has_flag(flags, page_flags::user) && (root[slot] & entry_user) == 0)
+            root[slot] |= entry_user;
+
         invalidate(virt);
 
         return true;
@@ -727,7 +792,9 @@ namespace astia::arch {
         if (_root == 0)
             return;
 
-#ifndef ASTIA_HOST_TEST
+#ifdef ASTIA_HOST_TEST
+        host_active_root = static_cast<u32>(_root);
+#else
         asm volatile("movl %0, %%cr3" : : "r"(_root) : "memory");
 #endif
 

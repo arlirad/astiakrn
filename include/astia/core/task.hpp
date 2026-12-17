@@ -12,6 +12,64 @@
 #include <coroutine>
 #include <new>
 
+namespace astia::core::detail {
+#if defined(ASTIA_TASK_DEBUG)
+    // Canary ring around every coroutine frame: the frame is allocated with
+    // padding on both sides and a size-keyed tail canary, so a wild write into
+    // it is caught at the next suspend/resume instead of corrupting the resume
+    // pointer silently.  A weak hook lets the kernel port print the evidence.
+    inline constexpr u64 frame_guard_magic   = 0x4652414d45477564ull; // FRAMEud
+    inline constexpr usz frame_guard_padding = 32;
+
+    extern "C" void astia_frame_guard_failed(const void* frame) __attribute__((weak));
+
+    inline void check_frame_guard(void* frame) {
+        if (frame == nullptr)
+            return;
+
+        auto* const raw = static_cast<u8*>(frame) - frame_guard_padding;
+
+        const u64  size  = *reinterpret_cast<const u64*>(raw + 8);
+        const bool front = *reinterpret_cast<const u64*>(raw) == frame_guard_magic;
+        const bool back = *reinterpret_cast<const u64*>(static_cast<u8*>(frame) + size) ==
+                          (frame_guard_magic ^ size);
+
+        if (!front || !back) {
+            if (astia_frame_guard_failed != nullptr)
+                astia_frame_guard_failed(frame);
+
+            __builtin_trap();
+        }
+    }
+
+    inline void* guard_allocate(usz size) {
+        void* raw = ::operator new(size + 2 * frame_guard_padding);
+        if (raw == nullptr)
+            return nullptr;
+
+        auto* words = static_cast<u64*>(raw);
+
+        words[0] = frame_guard_magic;
+        words[1] = size;
+
+        auto* frame = static_cast<u8*>(raw) + frame_guard_padding;
+
+        *reinterpret_cast<u64*>(frame + size) = frame_guard_magic ^ size;
+
+        return frame;
+    }
+
+    inline void guard_release(void* frame) {
+        if (frame == nullptr)
+            return;
+
+        check_frame_guard(frame);
+
+        ::operator delete(static_cast<u8*>(frame) - frame_guard_padding);
+    }
+#endif
+} // namespace astia::core::detail
+
 namespace astia::core {
     namespace detail {
         struct resume_context;
@@ -25,6 +83,13 @@ namespace astia::core {
             std::coroutine_handle<> pending{};
             task_link*              links = nullptr;
         };
+
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+        // Test-only observation point for the frame-pool ABA regression test:
+        // called after allocate_frame loads the pool head and before it
+        // compares and exchanges, so the test can recycle the loaded slot.
+        void frame_pool_test_hook(u32 index, u32 next);
+#endif
     }
 
     struct task_link {
@@ -145,11 +210,19 @@ namespace astia::core {
             error_t   result = error_t::enone;
 
             static void* operator new(usz size) noexcept {
+#if defined(ASTIA_TASK_DEBUG)
+                return detail::guard_allocate(size);
+#else
                 return ::operator new(size);
+#endif
             }
 
             static void operator delete(void* value) noexcept {
+#if defined(ASTIA_TASK_DEBUG)
+                detail::guard_release(value);
+#else
                 ::operator delete(value);
+#endif
             }
 
             static task get_return_object_on_allocation_failure() noexcept {
@@ -316,12 +389,20 @@ namespace astia::core {
                 coroutine.promise().link.parent       = parent_link;
                 coroutine.promise().link.continuation = caller;
 
+#if defined(ASTIA_TASK_DEBUG)
+                detail::check_frame_guard(coroutine.address());
+#endif
+
                 detail::resume_task(coroutine.promise().link, coroutine);
             }
 
             optional<T> await_resume() noexcept {
                 if (!coroutine)
                     return error_t::enomem;
+
+#if defined(ASTIA_TASK_DEBUG)
+                detail::check_frame_guard(coroutine.address());
+#endif
 
                 const error_t error  = coroutine.promise().result;
                 optional<T>   result = error == error_t::enone
@@ -702,6 +783,10 @@ namespace astia::core {
                 const u32 index = static_cast<u32>(head & frame_head_index_mask);
                 const u32 next  = _frame_pool[index].next;
 
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+                detail::frame_pool_test_hook(index, next);
+#endif
+
                 const frame_head_type desired =
                     static_cast<frame_head_type>((head & ~frame_head_index_mask) | next);
 
@@ -770,6 +855,18 @@ namespace astia::core {
                 .load(astia::memory_order::relaxed);
         }
 
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+        // Test-only pool access for the ABA regression test: it holds a frame
+        // across an interrupted pop and releases it afterwards.
+        static void* test_allocate_frame() {
+            return allocate_frame(frame_slot_bytes);
+        }
+
+        static void test_release_frame(void* frame) {
+            release_frame(frame);
+        }
+#endif
+
         private:
         handle  _coroutine{};
         error_t _error = error_t::enone;
@@ -788,4 +885,14 @@ namespace astia::core {
     inline yield_awaitable yield() noexcept {
         return {};
     }
+
+#if __SIZEOF_POINTER__ == 8
+    // ODR/layout pins: every TU that includes this header must agree on these,
+    // or a coroutine handle and a neighbouring field can overlap.
+    static_assert(sizeof(task<void>::promise_type) == 56);
+    static_assert(__builtin_offsetof(task<void>::promise_type, link) == 0);
+    static_assert(__builtin_offsetof(task<void>::promise_type, result) == 48);
+    static_assert(sizeof(task<void>::awaiter) == 24);
+    static_assert(__builtin_offsetof(task<void>::awaiter, coroutine) == 0);
+#endif
 } // namespace astia::core

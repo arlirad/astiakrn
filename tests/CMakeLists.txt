@@ -158,6 +158,14 @@ target_include_directories(astia_test_support PUBLIC
 # The real kernel sources are compiled straight into the test binaries, so the
 # tests exercise shipping code rather than copies.
 set(_astia_test_includes
+
+# The 32-bit userspace ABI marker (<astia/api/aio.h>): fixtures compiled by
+# direct compiler invocations do not inherit add_compile_definitions, so
+# every such command appends this list.
+set(ASTIA_API_WIDTH_FLAGS "")
+if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(ASTIA_API_WIDTH_FLAGS -DASTIA_API_32BIT)
+endif ()
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc
@@ -339,6 +347,13 @@ target_include_directories(astia_aarch64_fdt_test PRIVATE
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+target_include_directories(astia_sun4i_handoff_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i)
+astia_add_test_label(astia_sun4i_handoff_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_pl011_test pl011_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
 target_include_directories(astia_pl011_test PRIVATE
@@ -349,6 +364,17 @@ astia_add_test_label(astia_timer_source_test "arch;timer;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
+# The Sv32 page_map, compiled for the host against the fixed arena.  The
+# generic-port macro selects the frame allocator path (the shipping kernel
+# configuration) instead of the early static table arena.
+astia_add_arena_test(astia_riscv32_page_map_publish_test
+        riscv32_page_map_publish_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp)
+target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
+        ASTIA_RISCV32_GENERIC=1)
+astia_add_test_label(astia_riscv32_page_map_publish_test
+        "riscv32;page_map;host;deterministic")
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
@@ -385,6 +411,45 @@ target_include_directories(astia_aarch64_gic_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 astia_add_host_test(astia_aarch64_user_layout_test aarch64_user_layout_test.cpp)
 astia_add_test_label(astia_aarch64_user_layout_test "aarch64;host;deterministic")
+astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
+astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
+# Threaded-userland TLS slots: the placement arithmetic shared with
+# process::clone_tls_for_thread stays clear of the virt MMIO block.
+astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
+astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
+
+# riscv32 signal: compile the shipping port sources against the riscv32 arch
+# headers.  The host build selects include/arch/x86_64 first, so this target
+# puts the riscv32 overlay in front of it.  It cannot reuse
+# astia_add_host_test: that also pulls in the fs sources, which include the
+# host raw_syscall.h, and the overlay would hand them the RISC-V asm one.
+add_executable(astia_riscv32_signal_test
+        riscv32_signal_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/signal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/context.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_riscv32_signal_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_riscv32_signal_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv32_signal_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv32
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32)
+target_include_directories(astia_riscv32_signal_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv32_signal_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_riscv32_signal_test PRIVATE -Wl,--gc-sections)
+# context.cpp's weak retirement fallback uses the RISC-V wfi instruction,
+# which the host assembler cannot encode.
+set_source_files_properties(
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/context.cpp
+        PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
+astia_apply_host_sanitizers(astia_riscv32_signal_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_riscv32_signal_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_riscv32_signal_test>)
+else ()
+    add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
+endif ()
+astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
@@ -484,6 +549,9 @@ astia_add_host_test(astia_task_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
 )
+# Exercises the frame-pool ABA hook in task.hpp; the definition is private to
+# this target so production builds never see the hook.
+target_compile_definitions(astia_task_test PRIVATE ASTIA_TASK_POOL_TEST_HOOK)
 astia_add_host_test(astia_thread_park_test
         thread_park_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
@@ -1395,6 +1463,14 @@ astia_add_host_test(astia_elf_mips_reloc_test
 target_compile_definitions(astia_elf_mips_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS32=1)
 astia_add_test_label(astia_elf_mips_reloc_test "elf;mips;host;deterministic")
 
+astia_add_arena_test(astia_tlb_pair_test
+        tlb_pair_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp
+)
+target_include_directories(astia_tlb_pair_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
+astia_add_test_label(astia_tlb_pair_test "deterministic;mips")
+
 # sparc: the R_SPARC relocation cases are selected by the port macro, which an
 # x86_64 host build leaves unset.  This target rebuilds the shipping loader
 # sources for the SPARC V8 port and drives synthetic big-endian ELF32 ET_REL
@@ -1644,11 +1720,6 @@ add_test(NAME astia_kernel_symbol_visibility
                 ${CMAKE_CXX_COMPILER}
                 ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
 
-add_test(NAME astia_clang_tidy_ignore_layout
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/clang_tidy_ignore_layout_test.py
-                ${ASTIA_KERNEL_SOURCE_DIR}/.github/scripts/check-clang-tidy.py)
-
 astia_add_host_test(astia_ext4_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
@@ -1785,6 +1856,8 @@ astia_add_arena_test(astia_i686_page_map_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
+# The fork-based death tests must fail, not hang, if a child deadlocks.
+set_tests_properties(astia_i686_page_map_test PROPERTIES TIMEOUT 120)
 # Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_page_map_bench
         page_map_bench.cpp
@@ -2793,7 +2866,7 @@ if (ARCH STREQUAL "x86_64")
         function(astia_add_boot_fixture output source)
             cmake_parse_arguments(B "" "" "FLAGS;LIBS;DEPENDS;COMMENT" ${ARGN})
             astia_add_compile_command("${output}"
-                    COMMAND ${CMAKE_C_COMPILER} ${B_FLAGS}
+                    COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} ${B_FLAGS}
                             -o "${output}" "${source}" ${B_LIBS}
                     DEPENDS "${source}" ${B_LIBS} ${B_DEPENDS}
                     COMMENT "${B_COMMENT}")

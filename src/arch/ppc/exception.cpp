@@ -126,21 +126,6 @@ namespace astia::arch::ppc {
                 return false;
             }
 
-#if defined(ASTIA_PPC_GENERIC)
-            // A TLB miss on a page this address space already records is
-            // refilled into TLB0 and retried; only a genuine fault reaches
-            // the repair/signal layers below.
-            if (number == static_cast<u32>(exception_number::data_tlb) ||
-                number == static_cast<u32>(exception_number::instruction_tlb)) {
-                if (page_map_refill != nullptr &&
-                    page_map_refill(
-                        address,
-                        number == static_cast<u32>(exception_number::instruction_tlb),
-                        (error & esr_store) != 0))
-                    return true;
-            }
-#endif
-
             if ((number == static_cast<u32>(exception_number::data_storage) ||
                  number == static_cast<u32>(exception_number::data_tlb)) &&
                 user_fault_resolver != nullptr &&
@@ -196,6 +181,25 @@ namespace astia::arch::ppc {
 
     extern "C" void ppc_exception_dispatch(exception_frame* frame) {
         const u32 number = frame->exception;
+
+#if defined(ASTIA_PPC_GENERIC)
+        // A TLB miss on a page this address space already records is refilled
+        // into TLB0 and retried, for user accesses and for kernel copies that
+        // reach a user virtual address.  Only a genuine fault continues below.
+        if (number == static_cast<u32>(exception_number::data_tlb) ||
+            number == static_cast<u32>(exception_number::instruction_tlb)) {
+            const bool instruction =
+                number == static_cast<u32>(exception_number::instruction_tlb);
+            const u64 address = instruction ? read_spr<spr_srr0>() : read_spr<spr_dear>();
+            // ESR[ST] describes the last storage access; an instruction miss
+            // is never a write, so a stale store bit must not mark it so.
+            const bool write = !instruction && (read_spr<spr_esr>() & esr_store) != 0;
+
+            if (page_map_refill != nullptr &&
+                page_map_refill(address, instruction, write))
+                return;
+        }
+#endif
 
         if (number < ivor_count && handlers[number] != nullptr) {
             handlers[number](*frame);

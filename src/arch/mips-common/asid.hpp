@@ -2,7 +2,7 @@
 
 #include <astia/common.hpp>
 
-// ASID allocator shared by the MIPS ports.  ASID 0 is reserved for the kernel;
+// ASID allocator shared by the MIPS ports.  ASID 0 is never handed out;
 // each user page_map root gets its own ASID and the owner table is what the
 // refill handler uses to find the root for a faulting ASID.
 namespace astia::arch::mips {
@@ -21,11 +21,11 @@ namespace astia::arch::mips {
         [[nodiscard]] bool in_use(u32 asid) const;
 
         /// Forget every allocation (after a global TLB purge).  ASID 0 stays
-        /// reserved for the kernel.
+        /// out of the pool.
         void reset();
 
         private:
-        u64   used_[count / 64]{1}; // ASID 0 reserved.
+        u64   used_[count / 64]{1}; // ASID 0 kept out of the pool.
         void* owners_[count]{};
     };
 } // namespace astia::arch::mips
