@@ -285,6 +285,12 @@ namespace astia::arch::aarch64::irq {
         return result;
     }
 
+    /// Dispatch the handler and shared callback list registered for one
+    /// platform IRQ line (the u8 line namespace used by
+    /// register_irq_callback).  Implemented by the arch support layer; the
+    /// SPI bridge uses it to fan one GIC INTID out to every PCI INTx listener.
+    void dispatch_line(u8 line);
+
     [[nodiscard]] inline handoff_error set_handoff(handoff callback) {
         if (callback == nullptr)
             return handoff_error::null_callback;

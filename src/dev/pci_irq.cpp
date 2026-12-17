@@ -1,5 +1,6 @@
 #include <astia/acpi.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/pci_intx.hpp>
 #include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
 
@@ -102,7 +103,7 @@ namespace astia::dev {
     }
 
     bool pci_irq::claim_source() {
-        const bool legacy = astia::acpi::rsdp() != 0 && claim_legacy();
+        const bool legacy = claim_legacy();
 
         if (legacy || (!_prefer_polled && claim_msix())) {
             _active = true;
@@ -124,29 +125,44 @@ namespace astia::dev {
         if (_device == nullptr || _device->interrupt_pin == 0)
             return false;
 
-        u8 line = _device->interrupt_line;
-        u8 gsi  = 0;
+        u8   line            = _device->interrupt_line;
+        u8   gsi             = 0;
+        u32  intid           = 0;
+        u32  trigger         = 0;
+        bool platform_routed = false;
 
-        if (line == 0 || line == 0xff) {
-            astia::acpi::pci_route route{};
+        if (astia::acpi::rsdp() != 0) {
+            if (line == 0 || line == 0xff) {
+                astia::acpi::pci_route route{};
 
-            if (!astia::acpi::resolve_pci_route(_device->bus, _device->device,
-                                                _device->function, _device->interrupt_pin,
-                                                route))
-                return false;
+                if (!astia::acpi::resolve_pci_route(_device->bus, _device->device,
+                                                    _device->function,
+                                                    _device->interrupt_pin, route))
+                    return false;
 
-            line = route.irq;
-            gsi  = route.gsi;
-        }
-        else {
+                line = route.irq;
+                gsi  = route.gsi;
+            }
+            else {
+                if (line > 15)
+                    return false;
+
+                gsi = astia::acpi::gsi_for_irq(line);
+            }
+
             if (line > 15)
                 return false;
-
-            gsi = astia::acpi::gsi_for_irq(line);
         }
-
-        if (line > 15)
+        else if (astia::arch::resolve_pci_intx(_device->bus, _device->device,
+                                               _device->function, _device->interrupt_pin,
+                                               line, intid, trigger)) {
+            // Device-tree routed INTx: the platform line is not a PIC line, so
+            // it may exceed 15 and the controller number is a GIC INTID.
+            platform_routed = true;
+        }
+        else {
             return false;
+        }
 
         _callback.handler = &pci_irq::legacy_entry;
         _callback.context = this;
@@ -162,7 +178,12 @@ namespace astia::dev {
         (void) astia::hw::pci_write16(*_device, 0x04,
                                       static_cast<u16>(command & ~(1u << 10)));
 
-        if (!astia::arch::route_gsi(line, astia::acpi::ioapic_base(), gsi)) {
+        const bool routed =
+            platform_routed
+                ? astia::arch::route_pci_intx(line, intid, trigger)
+                : astia::arch::route_gsi(line, astia::acpi::ioapic_base(), gsi);
+
+        if (!routed) {
             (void) astia::arch::unregister_irq_callback(line, _callback);
 
             _line   = 0;

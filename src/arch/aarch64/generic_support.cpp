@@ -11,6 +11,7 @@
 #include <astia/dbg/panic_report.hpp>
 
 #include "context.hpp"
+#include "irq.hpp"
 #include "page_map_policy.hpp"
 #include "panic_format.hpp"
 
@@ -81,9 +82,11 @@ namespace astia::arch {
             irq_callback_leave leave     = nullptr;
             void*              context   = nullptr;
             bool               used      = false;
+            bool               masked    = false;
         };
 
         irq_route irq_routes[max_irq_routes]{};
+        u32       irq_dispatch_depth = 0;
     } // namespace
 
     mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
@@ -173,6 +176,9 @@ namespace astia::arch {
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq_dispatch_depth != 0)
+            return false;
+
         irq_callback** link = &irq_routes[irq].callbacks;
 
         while (*link != nullptr) {
@@ -190,15 +196,29 @@ namespace astia::arch {
     }
 
     bool mask_irq_handler(u8 irq) {
-        return irq_routes[irq].used;
+        irq_route& route = irq_routes[irq];
+
+        if (!route.used && route.callbacks == nullptr)
+            return false;
+
+        route.masked = true;
+
+        return true;
     }
 
     bool unmask_irq_handler(u8 irq) {
-        return irq_routes[irq].used;
+        irq_route& route = irq_routes[irq];
+
+        if (!route.used && route.callbacks == nullptr)
+            return false;
+
+        route.masked = false;
+
+        return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
-        if (!irq_routes[irq].used)
+        if (!irq_routes[irq].used || irq_dispatch_depth != 0)
             return false;
 
         irq_routes[irq] = {};
@@ -214,6 +234,34 @@ namespace astia::arch {
         // AArch64 has no IOAPIC: PCI legacy INTx routing is not available.
         return false;
     }
+
+    namespace aarch64::irq {
+        void dispatch_line(u8 line) {
+            irq_route& route = irq_routes[line];
+
+            if (route.masked)
+                return;
+
+            if (route.enter != nullptr && !route.enter(route.context))
+                return;
+
+            ++irq_dispatch_depth;
+
+            if (route.handler != nullptr)
+                route.handler();
+
+            for (irq_callback* node = route.callbacks; node != nullptr;
+                 node               = node->next) {
+                if (node->handler != nullptr)
+                    node->handler(node->context);
+            }
+
+            --irq_dispatch_depth;
+
+            if (route.leave != nullptr)
+                route.leave(route.context);
+        }
+    } // namespace aarch64::irq
 
     bool register_interrupt_vector(interrupt_vector_handler, void*,
                                    interrupt_vector& route) {

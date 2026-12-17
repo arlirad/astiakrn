@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
 #include <astia/mm/memory_map.hpp>
 
@@ -53,6 +54,8 @@ namespace astia::boot::aarch64::virt {
         u8   bus_start = 0;
         u8   bus_end   = 0;
         bool present   = false;
+        /// Legacy INTx pin routing from the host bridge interrupt-map.
+        astia::arch::pci_intx_table intx;
     };
 
     struct psci_info {
