@@ -351,6 +351,107 @@ int main() {
                                      parsed_nvm),
           "NVM reply longer than its payload is rejected");
 
+    mac_ctx_sta context;
+
+    context.id_and_color = 0x00010203;
+    context.action       = 1;
+    context.mac_type     = 2;
+    context.tsf_id       = 3;
+
+    for (usz index = 0; index < 6; ++index) {
+        context.node_addr[index]  = static_cast<u8>(0x10 + index);
+        context.bssid_addr[index] = static_cast<u8>(0x20 + index);
+    }
+
+    context.ac[0].cw_min     = 0x0010;
+    context.ac[0].cw_max     = 0x03ff;
+    context.ac[0].aifsn      = 3;
+    context.ac[0].fifos_mask = 0;
+    context.ac[0].edca_txop  = 0x0020;
+    context.bi               = 0x64;
+
+    build_mac_ctx_sta_cmd(context, command);
+
+    check(command[0] == 0x03 && command[1] == 0x02 && command[2] == 0x01 &&
+              command[3] == 0x00,
+          "MAC context id is little endian");
+    check(command[4] == 1 && command[8] == 2 && command[12] == 3,
+          "MAC context action and type");
+    check(command[16] == 0x10 && command[21] == 0x15, "MAC context node address");
+    check(command[24] == 0x20 && command[29] == 0x25, "MAC context bssid address");
+    check(command[60] == 0x10 && command[61] == 0x00, "AC cw_min");
+    check(command[62] == 0xff && command[63] == 0x03, "AC cw_max");
+    check(command[64] == 3, "AC aifsn");
+    check(command[66] == 0x20 && command[67] == 0x00, "AC txop");
+    check(command[100] == 0, "STA is_assoc");
+    check(command[116] == 0x64, "STA beacon interval");
+    check(command[mac_ctx_cmd_bytes - 1] == 0, "STA union is padded");
+
+    add_sta_cmd station;
+
+    station.add_modify     = 1;
+    station.mac_id_n_color = 0x04030201;
+    station.sta_id         = 5;
+    station.assoc_id       = 0x1234;
+    station.tfd_queue_msk  = 0x80000001;
+
+    build_add_sta_cmd(station, command);
+
+    check(command[0] == 1, "ADD_STA add_modify");
+    check(command[4] == 0x01 && command[5] == 0x02 && command[7] == 0x04,
+          "ADD_STA mac id is little endian");
+    check(command[16] == 5, "ADD_STA sta id");
+    check(command[36] == 0x34 && command[37] == 0x12, "ADD_STA assoc id");
+    check(command[40] == 0x01 && command[43] == 0x80, "ADD_STA tfd queue mask");
+
+    const span<const u8> sf_cfg = default_sf_cfg();
+
+    check(sf_cfg.size() == sf_cfg_cmd_bytes, "SF config has the captured size");
+    check(sf_cfg[0] == 0x03 && sf_cfg[4] == 0x00 && sf_cfg[5] == 0x10,
+          "SF config header");
+    check(sf_cfg[12] == 0x40 && sf_cfg[15] == 0x00, "SF config watermark");
+
+    u8  step_payload[160];
+    usz step_length = 0;
+
+    for (usz index = 0; index < mvm_interface_sequence().size(); ++index) {
+        const mvm_command_desc step = mvm_interface_sequence()[index];
+
+        if (step.cmd == hcmd_phy_db || step.cmd == hcmd_mac_context ||
+            step.cmd == hcmd_add_sta || step.cmd == hcmd_paging_block)
+            continue;
+
+        check(mvm_step_payload(step, step_payload, sizeof step_payload, step_length),
+              step.name);
+    }
+
+    check(mvm_step_payload(mvm_interface_sequence()[0], step_payload, sizeof step_payload,
+                           step_length) &&
+              step_length == 4 && step_payload[0] == 3,
+          "TX_ANT step payload");
+
+    check(mvm_step_payload(mvm_interface_sequence()[3], step_payload, sizeof step_payload,
+                           step_length) &&
+              step_length == 0,
+          "shared memory step has no payload");
+
+    check(mvm_step_payload(mvm_interface_sequence()[25], step_payload,
+                           sizeof step_payload, step_length) &&
+              step_length == 4 && step_payload[0] == 0,
+          "DQA step payload");
+
+    check(!mvm_step_payload(mvm_interface_sequence()[6], step_payload,
+                            sizeof step_payload, step_length),
+          "PHY DB step needs dynamic data");
+
+    mvm_init_engine skip_engine(mvm_boot_sequence());
+
+    skip_engine.start();
+    (void) skip_engine.next();
+    skip_engine.skip();
+    check(skip_engine.index() == 1 && skip_engine.completed() == 0,
+          "skip advances without completing");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
