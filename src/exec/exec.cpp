@@ -12,6 +12,15 @@
 #include "proc/process.hpp"
 #include "proc/tls_arena.hpp"
 
+namespace astia::arch {
+    // Default TLS thread-pointer placement: Variant I keeps the TCB at TP
+    // (image at TP + lead), while a zero lead puts TP at the image end.
+    // ppc64 overrides this with a strong definition for its fixed TP bias.
+    [[gnu::weak]] i64 tls_thread_pointer_delta(u64 lead, u64 tls_span) {
+        return lead == 0 ? static_cast<i64>(tls_span) : -static_cast<i64>(lead);
+    }
+} // namespace astia::arch
+
 namespace astia::proc {
     namespace {
         bool is_power_of_two(u64 value) {
@@ -440,7 +449,8 @@ namespace astia::proc {
             }
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = lead == 0 ? tls_span : 0;
+            const i64 tp_delta  = arch::tls_thread_pointer_delta(lead, tls_span);
+            const u64 tp_offset = static_cast<u64>(static_cast<i64>(lead) + tp_delta);
 
             if (!write_tls_payload(
                     *region, arena, lead,
@@ -876,7 +886,8 @@ namespace astia::proc {
             u64 done = 0;
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = lead == 0 ? tls_span : 0;
+            const i64 tp_delta  = arch::tls_thread_pointer_delta(lead, tls_span);
+            const u64 tp_offset = static_cast<u64>(static_cast<i64>(lead) + tp_delta);
 
             while (done < image.tls_filesz) {
                 const u64 within = arena.payload_offset + lead + done;
