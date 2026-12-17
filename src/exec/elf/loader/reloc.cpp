@@ -344,18 +344,16 @@ namespace astia::elf::loader {
         u64 external_rel24_count = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
-            const elf64_shdr& sh = v.sh[i];
-
-            if (sh.sh_type != sht_rela || sh.sh_info >= v.shnum ||
-                (v.sh[sh.sh_info].sh_flags & shf_alloc) == 0 ||
-                sh.sh_size % sizeof(elf64_rela) != 0 ||
-                !in_bounds(sh.sh_offset, sh.sh_size, len))
+            if (sh_type(v, i) != sht_rela || sh_info(v, i) >= v.shnum ||
+                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0 ||
+                sh_size(v, i) % rela_entsize(v) != 0 ||
+                !in_bounds(sh_offset(v, i), sh_size(v, i), len))
                 continue;
 
             const elf64_rela* rela =
-                reinterpret_cast<const elf64_rela*>(v.base + sh.sh_offset);
+                reinterpret_cast<const elf64_rela*>(v.base + sh_offset(v, i));
 
-            const usz count = sh.sh_size / sizeof(elf64_rela);
+            const usz count = sh_size(v, i) / rela_entsize(v);
 
             for (usz k = 0; k < count; ++k) {
                 if (r_type(rela[k].r_info) != r_ppc64_rel24)
@@ -363,13 +361,12 @@ namespace astia::elf::loader {
 
                 const u32 symbol_index = r_sym(rela[k].r_info);
 
-                if (symbol_index >= v.symcount ||
-                    v.sym[symbol_index].st_shndx != shn_undef)
+                if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
                     continue;
 
                 const char* name = nullptr;
 
-                if (symbol_name(v, v.sym[symbol_index], name) && str_eq(name, ".TOC."))
+                if (symbol_name(v, symbol_index, name) && str_eq(name, ".TOC."))
                     continue;
 
                 ++external_rel24_count;
@@ -558,6 +555,7 @@ namespace astia::elf::loader {
         // (sh_link).  RELA carries the addend explicitly; REL - the only form
         // 32-bit ARM emits - stores it in the field being patched.
         u64 next_stub = 0;
+
         for (u16 i = 0; i < v.shnum; ++i) {
             const u32 section_type = sh_type(v, i);
 
@@ -698,20 +696,20 @@ namespace astia::elf::loader {
 
                 u64 s = 0;
 
-                const elf64_sym& symbol = v.sym[sym_index];
+                const u16 symbol_shndx = sym_shndx(v, sym_index);
 
                 const char* symbol_text = nullptr;
 
-                if (symbol.st_shndx == shn_undef &&
-                    symbol_name(v, symbol, symbol_text) &&
+                if (symbol_shndx == shn_undef && symbol_name(v, sym_index, symbol_text) &&
                     str_eq(symbol_text, ".TOC.")) {
                     if (toc_base == 0)
                         return false;
 
                     s = toc_base;
                 }
-                else if (!sym_addr(v, e, sec_base, sym_index, s))
+                else if (!sym_addr(v, e, sec_base, sym_index, s)) {
                     return false;
+                }
 
                 const u64 p = reinterpret_cast<u64>(target) + r_offset;
 
@@ -989,7 +987,7 @@ namespace astia::elf::loader {
                         break;
                     case r_ppc64_rel24: {
                         const bool cross_toc =
-                            symbol.st_shndx == shn_undef &&
+                            symbol_shndx == shn_undef &&
                             !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."));
 
                         u64 branch_target = s;
@@ -1004,8 +1002,7 @@ namespace astia::elf::loader {
                             ++next_stub;
 
                             write_u32(stub + 0,
-                                      0x3d800000u |
-                                          (static_cast<u32>(s >> 16) & 0xffffu),
+                                      0x3d800000u | (static_cast<u32>(s >> 16) & 0xffffu),
                                       v.big);
                             write_u32(stub + 4,
                                       0x618c0000u | (static_cast<u32>(s) & 0xffffu),
@@ -1048,8 +1045,8 @@ namespace astia::elf::loader {
                             instr = (instr & ~0xffffu) | high;
                         }
                         else {
-                            instr = (instr & ~0xffffu) |
-                                    (static_cast<u32>(delta) & 0xffff);
+                            instr =
+                                (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
                         }
 
                         write_u32(reinterpret_cast<u8*>(p), instr, v.big);
@@ -1072,8 +1069,8 @@ namespace astia::elf::loader {
                             instr = (instr & ~0xffffu) | high;
                         }
                         else {
-                            instr = (instr & ~0xffffu) |
-                                    (static_cast<u32>(delta) & 0xffff);
+                            instr =
+                                (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
                         }
 
                         write_u32(reinterpret_cast<u8*>(p), instr, v.big);
@@ -1091,8 +1088,8 @@ namespace astia::elf::loader {
                         if ((delta & 3) != (instr & 3))
                             return false;
 
-                        instr = (instr & 0xffff0003u) |
-                                (static_cast<u32>(delta) & 0xfffcu);
+                        instr =
+                            (instr & 0xffff0003u) | (static_cast<u32>(delta) & 0xfffcu);
 
                         write_u32(reinterpret_cast<u8*>(p), instr, v.big);
                         break;

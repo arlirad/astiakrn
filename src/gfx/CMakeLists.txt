@@ -19,6 +19,9 @@ elseif (ARCH STREQUAL "armv7")
 elseif (ARCH STREQUAL "ppc")
     list(APPEND _gfx_sources
             ppc_stub.cpp)
+elseif (ARCH STREQUAL "ppc64")
+    list(APPEND _gfx_sources
+            ppc64_stub.cpp)
 endif ()
 
 add_library(gfx STATIC ${_gfx_sources})
