@@ -3,6 +3,15 @@
 #include <astia/common.hpp>
 
 namespace astia::intel8265 {
+    // Host command order captured from iwlwifi running on the same 8265
+    // (FW 36).  The boot phase is NVM_ACCESS x15 (init image), then
+    // TX_ANT, PHY_CONFIGURATION and MCC_UPDATE on the runtime image.  The
+    // interface-start phase continues with FW_PAGING_BLOCK, SHARED_MEM_CFG
+    // (group 2), SF_CFG, TX_ANT, PHY_DB, PHY_CONFIGURATION, BT_CONFIG,
+    // DQA_ENABLE (group 5), SCD_QUEUE_CFG, ADD_STA, temperature/CTDP/LTR/
+    // power tables, MCC_UPDATE, SCAN_CFG, LEDS, MAC_CONTEXT and beacon
+    // filtering.  Commands outside the legacy group use the wide header.
+
     // Host command ids from iwlwifi's command enums.
     inline constexpr u8 hcmd_tx_ant     = 0x98;
     inline constexpr u8 hcmd_phy_cfg    = 0x6a;
