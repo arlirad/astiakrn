@@ -71,7 +71,8 @@ namespace astia::boot::armv7::virt::early {
         astia::arch::kernel_page_map()->activate();
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base),
-                                   astia::mm::heap::region_bytes, heap_map);
+                                   astia::mm::heap::region_bytes, heap_map,
+                                   astia::mm::heap::unmap_kernel_page);
 
         co_return astia::error_t::enone;
     }
