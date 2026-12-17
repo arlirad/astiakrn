@@ -7,15 +7,17 @@
  *   +0x000 TLB refill      +0x080 XTLB refill    +0x100 cache error
  *   +0x180 general exception                      +0x200 special interrupt
  *
- * TLB refill enters with Status.EXL clear (that is what makes the fast path
- * possible), so its entry raises EXL itself, switches to a dedicated
- * exception stack and only then calls C.  The general entry already has EXL
- * set and keeps the interrupted stack pointer.
+ * The frame is saved on the interrupted thread's own kernel stack, never in a
+ * shared static area: a timer interrupt may context-switch inside the handler,
+ * and a later exception on another thread must not overwrite a frame that is
+ * still live.  Entering from user mode (Status.KSU != 0) switches to the
+ * thread's kernel stack top published by the scheduler through
+ * cpu::set_kernel_stack(); with none published the dedicated exception stack
+ * is the fallback.
  *
- * Every register the interrupted context can observe is saved in one static
- * frame; EXL keeps the entries from nesting.  The entry code stays in
- * .vectors because the PC-relative branches cannot reach .text in a full-size
- * image.
+ * TLB refill enters with Status.EXL clear, so its entry raises EXL before
+ * touching anything else.  The entry code stays in .vectors because the
+ * PC-relative branches cannot reach .text in a full-size image.
  *
  * Registers are named numerically: the o32 aliases $t4-$t7 do not exist under
  * the n64 ABI.
@@ -55,76 +57,94 @@
     .equ FRAME_CAUSE,   224
     .equ FRAME_STATUS,  232
     .equ FRAME_SP,      240
-    .equ FRAME_SIZE,    256
+    .equ FRAME_HI,      248
+    .equ FRAME_LO,      256
+    .equ FRAME_SIZE,    272
 
-    .macro save_context
-    dla     $26, mips64_exception_frame
-    sd      $2, FRAME_V0($26)
-    sd      $3, FRAME_V1($26)
-    sd      $4, FRAME_A0($26)
-    sd      $5, FRAME_A1($26)
-    sd      $6, FRAME_A2($26)
-    sd      $7, FRAME_A3($26)
-    sd      $8, FRAME_T0($26)
-    sd      $9, FRAME_T1($26)
-    sd      $10, FRAME_T2($26)
-    sd      $11, FRAME_T3($26)
-    sd      $12, FRAME_T4($26)
-    sd      $13, FRAME_T5($26)
-    sd      $14, FRAME_T6($26)
-    sd      $15, FRAME_T7($26)
-    sd      $16, FRAME_S0($26)
-    sd      $17, FRAME_S1($26)
-    sd      $18, FRAME_S2($26)
-    sd      $19, FRAME_S3($26)
-    sd      $20, FRAME_S4($26)
-    sd      $21, FRAME_S5($26)
-    sd      $22, FRAME_S6($26)
-    sd      $23, FRAME_S7($26)
-    sd      $24, FRAME_T8($26)
-    sd      $25, FRAME_T9($26)
-    sd      $30, FRAME_FP($26)
-    sd      $31, FRAME_RA($26)
-    sd      $29, FRAME_SP($26)
-    dmfc0   $27, $14
-    sd      $27, FRAME_EPC($26)
-    mfc0    $27, $13
-    sd      $27, FRAME_CAUSE($26)
-    mfc0    $27, $12
-    sd      $27, FRAME_STATUS($26)
-    sd      $1, FRAME_AT($26)
+    /*
+     * Reserve the frame on the right stack and save every register the
+     * interrupted context can observe.  k0 holds the interrupted SP and k1
+     * is scratch; neither is part of the saved context.
+     */
+    .macro enter_frame
+    move    $26, $29                /* k0 = interrupted SP */
+    mfc0    $27, $12                /* k1 = Status */
+    andi    $27, $27, 0x18          /* KSU: 0 = kernel mode */
+    beq     $27, $zero, 1f
+    nop
+    dla     $27, astia_mips64_kernel_stack_top
+    ld      $29, 0($27)
+    bnez    $29, 1f
+    nop
+    dla     $29, mips64_exception_stack_top
+1:
+    daddiu  $29, $29, -FRAME_SIZE
+    sd      $2, FRAME_V0($29)
+    sd      $3, FRAME_V1($29)
+    sd      $4, FRAME_A0($29)
+    sd      $5, FRAME_A1($29)
+    sd      $6, FRAME_A2($29)
+    sd      $7, FRAME_A3($29)
+    sd      $8, FRAME_T0($29)
+    sd      $9, FRAME_T1($29)
+    sd      $10, FRAME_T2($29)
+    sd      $11, FRAME_T3($29)
+    sd      $12, FRAME_T4($29)
+    sd      $13, FRAME_T5($29)
+    sd      $14, FRAME_T6($29)
+    sd      $15, FRAME_T7($29)
+    sd      $16, FRAME_S0($29)
+    sd      $17, FRAME_S1($29)
+    sd      $18, FRAME_S2($29)
+    sd      $19, FRAME_S3($29)
+    sd      $20, FRAME_S4($29)
+    sd      $21, FRAME_S5($29)
+    sd      $22, FRAME_S6($29)
+    sd      $23, FRAME_S7($29)
+    sd      $24, FRAME_T8($29)
+    sd      $25, FRAME_T9($29)
+    sd      $30, FRAME_FP($29)
+    sd      $31, FRAME_RA($29)
+    sd      $26, FRAME_SP($29)
+    mfhi    $27
+    sd      $27, FRAME_HI($29)
+    mflo    $27
+    sd      $27, FRAME_LO($29)
     .endm
 
-    .macro restore_context
-    dla     $26, mips64_exception_frame
-    ld      $2, FRAME_V0($26)
-    ld      $3, FRAME_V1($26)
-    ld      $4, FRAME_A0($26)
-    ld      $5, FRAME_A1($26)
-    ld      $6, FRAME_A2($26)
-    ld      $7, FRAME_A3($26)
-    ld      $8, FRAME_T0($26)
-    ld      $9, FRAME_T1($26)
-    ld      $10, FRAME_T2($26)
-    ld      $11, FRAME_T3($26)
-    ld      $12, FRAME_T4($26)
-    ld      $13, FRAME_T5($26)
-    ld      $14, FRAME_T6($26)
-    ld      $15, FRAME_T7($26)
-    ld      $16, FRAME_S0($26)
-    ld      $17, FRAME_S1($26)
-    ld      $18, FRAME_S2($26)
-    ld      $19, FRAME_S3($26)
-    ld      $20, FRAME_S4($26)
-    ld      $21, FRAME_S5($26)
-    ld      $22, FRAME_S6($26)
-    ld      $23, FRAME_S7($26)
-    ld      $24, FRAME_T8($26)
-    ld      $25, FRAME_T9($26)
-    ld      $30, FRAME_FP($26)
-    ld      $31, FRAME_RA($26)
-    ld      $1, FRAME_AT($26)
-    ld      $29, FRAME_SP($26)
+    .macro restore_frame
+    ld      $2, FRAME_V0($29)
+    ld      $3, FRAME_V1($29)
+    ld      $4, FRAME_A0($29)
+    ld      $5, FRAME_A1($29)
+    ld      $6, FRAME_A2($29)
+    ld      $7, FRAME_A3($29)
+    ld      $8, FRAME_T0($29)
+    ld      $9, FRAME_T1($29)
+    ld      $10, FRAME_T2($29)
+    ld      $11, FRAME_T3($29)
+    ld      $12, FRAME_T4($29)
+    ld      $13, FRAME_T5($29)
+    ld      $14, FRAME_T6($29)
+    ld      $15, FRAME_T7($29)
+    ld      $16, FRAME_S0($29)
+    ld      $17, FRAME_S1($29)
+    ld      $18, FRAME_S2($29)
+    ld      $19, FRAME_S3($29)
+    ld      $20, FRAME_S4($29)
+    ld      $21, FRAME_S5($29)
+    ld      $22, FRAME_S6($29)
+    ld      $23, FRAME_S7($29)
+    ld      $24, FRAME_T8($29)
+    ld      $25, FRAME_T9($29)
+    ld      $30, FRAME_FP($29)
+    ld      $31, FRAME_RA($29)
+    ld      $1, FRAME_AT($29)
+    ld      $27, FRAME_HI($29)
+    mthi    $27
+    ld      $27, FRAME_LO($29)
+    mtlo    $27
+    ld      $29, FRAME_SP($29)
     .endm
 
     .section .bss
@@ -132,9 +152,6 @@
 mips64_exception_stack:
     .space  16384
 mips64_exception_stack_top:
-
-mips64_exception_frame:
-    .space  FRAME_SIZE
 
     .section .vectors, "ax"
     .balign 4096
@@ -161,24 +178,25 @@ __vector_table:
 
     .type   mips64_tlb_refill_entry, @function
 mips64_tlb_refill_entry:
-    save_context
-
-    /* Refill enters with EXL=0; raise it before using the static frame. */
-    mfc0    $8, $12
-    ori     $8, $8, 0x2
-    mtc0    $8, $12
+    /* Refill enters with EXL=0: raise it before anything else so no
+       interrupt can nest while the frame is being built. */
+    mfc0    $27, $12
+    ori     $27, $27, 0x2
+    mtc0    $27, $12
     ehb
-    dla     $29, mips64_exception_stack_top
+
+    enter_frame
+
     jal     astia_mips64_tlb_refill
     nop
 
-    restore_context
+    restore_frame
     eret
     .size   mips64_tlb_refill_entry, . - mips64_tlb_refill_entry
 
     .type   mips64_exception_general, @function
 mips64_exception_general:
-    save_context
+    enter_frame
 
     /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status) */
     mfc0    $4, $13
@@ -190,7 +208,7 @@ mips64_exception_general:
     beq     $2, $zero, mips64_exception_halt
     nop
 
-    restore_context
+    restore_frame
     eret
 
 mips64_exception_halt:
