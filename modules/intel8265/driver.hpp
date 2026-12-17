@@ -81,6 +81,7 @@ namespace astia::intel8265 {
         void log_power_state(const char* tag);
         void log_scd_state(const char* tag);
         bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload);
+        bool send_paging(const firmware_image& image, u32 paging_size);
         bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
                       u16& response_offset, u16& returned, u16& section_size,
                       u16& status);
