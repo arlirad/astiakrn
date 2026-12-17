@@ -102,7 +102,8 @@ if(ASTIA_BUILD_TESTS)
             fat_unit_target
             fat_image_tool_target
             eth_unit_target
-            ppp_unit_target)
+            ppp_unit_target
+            ppp_link_unit_target)
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")
