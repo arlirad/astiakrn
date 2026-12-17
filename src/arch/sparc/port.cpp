@@ -118,6 +118,11 @@ namespace astia::arch {
         /// Software tick counter advanced by the timer interrupt path.
         volatile u64 tick_count = 0;
 
+        /// Interval between two counted ticks.  tick_count advances once per
+        /// Slavio system-timer interrupt, not once per 500 ns counter period,
+        /// so the nanosecond conversion must use the programmed interval.
+        u32 tick_interval_ms = astia::plat::sparc_sun4m::timer::interrupt_interval_ms;
+
         per_cpu& local() {
             return cpus[0];
         }
@@ -403,15 +408,15 @@ namespace astia::arch {
     }
 
     u32 timer_hz() {
-        return 2000000; // 500 ns per Slavio counter period
+        return 1000u / tick_interval_ms;
     }
 
     u64 timer_ns() {
-        return tick_count * 500;
+        return tick_count * static_cast<u64>(tick_interval_ms) * 1000000u;
     }
 
     u32 timer_resolution_ns() {
-        return 500;
+        return tick_interval_ms * 1000000u;
     }
 
     void arm_next_event(u64 deadline_ns) {
@@ -461,6 +466,7 @@ namespace astia::arch {
         }
 
         void start_periodic_timer(u32 interval_ms) {
+            tick_interval_ms = interval_ms;
             astia::plat::sparc_sun4m::intc::disable(
                 astia::plat::sparc_sun4m::interrupt_master_base, 0x7fffffffu);
             astia::plat::sparc_sun4m::intc::set_target_cpu(
