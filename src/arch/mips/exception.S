@@ -5,11 +5,12 @@
  *   EBase + 0x180  general exception
  *   EBase + 0x300  frame save/restore and C dispatch (outside the fixed slots)
  *
- * On entry the interrupted context is saved into an exception_frame on a
- * dedicated 16 KiB exception stack, and the C dispatcher runs with that frame
- * pointer.  The dispatcher may update the saved EPC (the syscall probe
- * advances it by four); EPC and Status are reloaded from the frame before
- * eret returns to the interrupted context.
+ * On entry the interrupted context is saved into an exception_frame on the
+ * current thread's kernel stack (the dedicated exception stack during early
+ * boot), and the C dispatcher runs with that frame pointer.  The dispatcher
+ * may update the saved EPC (the syscall probe advances it by four); EPC and
+ * Status are reloaded from the frame before eret returns to the interrupted
+ * context.
  */
 
 #include "exception.hpp"
@@ -54,17 +55,27 @@ __mips_exception_handler:
     /* Reentrancy: a nested exception (kernel code already running with EXL
        or on a kernel stack) must keep the interrupted $sp, or it overwrites
        the outer frame.  Only a user-mode exception whose $sp is still in USEG
-       switches to the dedicated exception stack.  KSU can still name the user
-       context during a nested exception, so also check the stack address. */
+       switches stacks.  KSU can still name the user context during a nested
+       exception, so also check the stack address.  User exceptions run on
+       the current thread's 64 KiB kernel stack; early boot (no thread yet)
+       falls back to the dedicated exception stack. */
     move $k1, $sp
     mfc0 $k0, $12, 0
     andi $k0, $k0, 0x18
     beqz $k0, 8f
     nop
-    lui $k0, %hi(__exception_stack)
+    lui $k0, 0x8000
     sltu $k0, $k1, $k0
     beqz $k0, 8f
     nop
+    lui $k0, %hi(astia_mips_kernel_stack_top)
+    lw $k0, %lo(astia_mips_kernel_stack_top)($k0)
+    beqz $k0, 7f
+    nop
+    move $sp, $k0
+    b 8f
+    nop
+7:
     lui $sp, %hi(__exception_stack_top)
     addiu $sp, $sp, %lo(__exception_stack_top)
 8:
@@ -169,5 +180,13 @@ __exception_stack:
     .space 0x4000
 .global __exception_stack_top
 __exception_stack_top:
+
+/* Top of the running thread's kernel stack, read by the handler above and
+   written by arch/mips/port.cpp on every context switch. */
+.align 2
+.global astia_mips_kernel_stack_top
+.type astia_mips_kernel_stack_top, @object
+astia_mips_kernel_stack_top:
+    .space 4
 
 .set pop

@@ -28,6 +28,11 @@ extern "C" volatile astia::u32 astia_mips_prepare_snapshot[4]{};
 extern "C" volatile astia::u32 astia_mips_eret_snapshot[6]{};
 extern "C" volatile astia::u32 astia_mips_bootstrap_entered = 0;
 extern "C" volatile astia::u32 astia_mips_switch_target[3]{};
+// Top of the current thread's kernel stack, published for the exception
+// vector (storage lives in exception.S so the bring-up image links too).
+// Zero during early boot, when the dedicated exception stack is the only
+// stack available.
+extern "C" volatile astia::u32 astia_mips_kernel_stack_top;
 
 namespace astia::arch {
     namespace {
@@ -61,8 +66,9 @@ namespace astia::arch {
 
         self.interrupt_depth = 0;
         self.reschedule_pending.store(0, memory_order::release);
-        self.should_yield     = false;
-        self.kernel_stack_top = 0;
+        self.should_yield           = false;
+        self.kernel_stack_top       = 0;
+        astia_mips_kernel_stack_top = 0;
 
         return true;
     }
@@ -231,7 +237,8 @@ namespace astia::arch {
     }
 
     void cpu::set_kernel_stack(u64 stack_top) {
-        local().kernel_stack_top = stack_top;
+        local().kernel_stack_top    = stack_top;
+        astia_mips_kernel_stack_top = static_cast<u32>(stack_top);
     }
 
     void cpu::interrupt_enter() {
@@ -649,7 +656,8 @@ namespace astia::arch {
     }
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
-                               u64 status, u64 sp, const u64* callee, u64 fp, u64 ra) {
+                               u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
+                               u64 hi, u64 lo) {
         auto& out  = *reinterpret_cast<user_image*>(&image);
         out        = user_image{};
         out.mode   = static_cast<u64>(return_mode::ordinary);
@@ -666,10 +674,15 @@ namespace astia::arch {
             out.callee[index] = callee[index];
         out.fp = fp;
         out.ra = ra;
+        out.hi = hi;
+        out.lo = lo;
+        // gp has no exception-frame slot yet (astiakrn#349), so it stays zero
+        // and is not restored on return.
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
-                              u64& sp, u64* callee, u64& fp, u64& ra, i64 result) {
+                              u64& sp, u64* callee, u64& fp, u64& ra, u64& hi, u64& lo,
+                              i64 result) {
         auto& in = *reinterpret_cast<user_image*>(&image);
         args[0]  = static_cast<u64>(result);
         epc      = in.epc;
@@ -679,6 +692,8 @@ namespace astia::arch {
             callee[index] = in.callee[index];
         fp = in.fp;
         ra = in.ra;
+        hi = in.hi;
+        lo = in.lo;
     }
 } // namespace astia::arch
 
