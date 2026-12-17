@@ -28,6 +28,14 @@ namespace astia::arch {
     };
 
     static_assert(sizeof(context) == 112);
+    static_assert(__builtin_offsetof(context, s0) == 0);
+    static_assert(__builtin_offsetof(context, s1) == 8);
+    static_assert(__builtin_offsetof(context, s2) == 16);
+    static_assert(__builtin_offsetof(context, s3) == 24);
+    static_assert(__builtin_offsetof(context, s4) == 32);
+    static_assert(__builtin_offsetof(context, s5) == 40);
+    static_assert(__builtin_offsetof(context, s6) == 48);
+    static_assert(__builtin_offsetof(context, s7) == 56);
     static_assert(__builtin_offsetof(context, fp) == 64);
     static_assert(__builtin_offsetof(context, sp) == 72);
     static_assert(__builtin_offsetof(context, ra) == 80);

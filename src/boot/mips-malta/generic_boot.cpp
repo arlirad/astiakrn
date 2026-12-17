@@ -11,11 +11,25 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/syscall_image.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
 #include <astia/log.hpp>
 
 using logs = astia::log::context<"boot">::child<"mips">;
+
+namespace astia::arch {
+    void syscall_entry_capture(syscall_return&, const u64*, u64, u64, u64, const u64*,
+                               u64, u64);
+    void syscall_entry_return(syscall_return&, u64*, u64&, u64&, u64&, u64*, u64&, u64&,
+                              i64);
+}
+
+extern "C" astia::i64 astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
+                                             astia::u64, astia::u64, astia::u64,
+                                             astia::u64, astia::arch::syscall_return*);
+
+#include <astia/arch/mips/cp0.hpp>
 
 #include "board.hpp"
 #include "console.hpp"
@@ -270,6 +284,7 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
 // saved frame.  Timer ticks and syscalls are handled; anything else is fatal
 // until the M2a TLB/fault work lands.
 extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* frame) {
+    using namespace astia;
     using namespace astia::arch::mips;
 
     if (frame == nullptr)
@@ -295,13 +310,64 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     if (code == exception_code_tlb_load || code == exception_code_tlb_store) {
         // A software refill installs the missing entry; eret then retries
         // the faulting instruction.
-        if (handle_tlb_refill(frame->badvaddr))
+        if (handle_tlb_refill(frame->badvaddr)) {
+            astia::plat::mips_malta::malta_console uart =
+                astia::plat::mips_malta::malta_console::probe();
+            uart.initialize();
+            uart.write("TLB refill epc=0x");
+            uart.write_hex(frame->epc, 8);
+            uart.write(" badvaddr=0x");
+            uart.write_hex(frame->badvaddr, 8);
+            uart.write(" entryhi=0x");
+            uart.write_hex(astia::arch::mips::cp0::read_entry_hi(), 8);
+            uart.write(" lo0=0x");
+            uart.write_hex(astia::arch::mips::cp0::read_entry_lo0(), 8);
+            uart.write(" lo1=0x");
+            uart.write_hex(astia::arch::mips::cp0::read_entry_lo1(), 8);
+            uart.write_line("");
             return;
+        }
     }
 
     if (code == exception_code_syscall) {
-        // No user mode in M1: skip the syscall and return to the caller.
-        frame->epc += cause_has_branch_delay(cause) ? 8u : 4u;
+        astia::arch::syscall_return image{};
+        u64         args[6]    = {frame->a0, frame->a1, frame->a2, frame->a3, 0, 0};
+        const auto* stack_args = reinterpret_cast<const volatile u32*>(frame->sp + 16);
+        args[4]                = *stack_args;
+        args[5]                = stack_args[1];
+        const u64 callee[8]    = {frame->s0, frame->s1, frame->s2, frame->s3,
+                                  frame->s4, frame->s5, frame->s6, frame->s7};
+        astia::arch::syscall_entry_capture(image, args, frame->epc, frame->status,
+                                           frame->sp, callee, frame->fp, frame->ra);
+        astia::plat::mips_malta::malta_console uart =
+            astia::plat::mips_malta::malta_console::probe();
+        uart.initialize();
+        uart.write("MIPS SYSCALL v0=0x");
+        uart.write_hex(frame->v0, 8);
+        uart.write_line("");
+        const i64 result = astia_syscall_dispatch(frame->v0, args[0], args[1], args[2],
+                                                  args[3], args[4], args[5], &image);
+        u64       out_callee[8]{};
+        u64       out_args[6]{};
+        u64 epc = frame->epc, status = frame->status, sp = frame->sp, fp = frame->fp,
+            ra = frame->ra;
+        astia::arch::syscall_entry_return(image, out_args, epc, status, sp, out_callee,
+                                          fp, ra, result);
+        frame->v0     = static_cast<u32>(out_args[0]);
+        frame->v1     = 0;
+        frame->epc    = static_cast<u32>(epc + (cause_has_branch_delay(cause) ? 8u : 4u));
+        frame->status = static_cast<u32>(status);
+        frame->sp     = static_cast<u32>(sp);
+        frame->fp     = static_cast<u32>(fp);
+        frame->ra     = static_cast<u32>(ra);
+        frame->s0     = static_cast<u32>(out_callee[0]);
+        frame->s1     = static_cast<u32>(out_callee[1]);
+        frame->s2     = static_cast<u32>(out_callee[2]);
+        frame->s3     = static_cast<u32>(out_callee[3]);
+        frame->s4     = static_cast<u32>(out_callee[4]);
+        frame->s5     = static_cast<u32>(out_callee[5]);
+        frame->s6     = static_cast<u32>(out_callee[6]);
+        frame->s7     = static_cast<u32>(out_callee[7]);
 
         return;
     }
