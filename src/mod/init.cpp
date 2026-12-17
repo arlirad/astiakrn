@@ -26,7 +26,6 @@ extern unsigned char astia_devfs_module_image[];
 extern unsigned int  astia_devfs_module_image_len;
 
 namespace astia::mod {
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
     namespace {
         using astia::u64;
         using astia::usz;
@@ -176,9 +175,6 @@ namespace astia::mod {
             // embedded image is empty.  Treat that as an absent optional
             // resident rather than failing the whole init graph.
             if (image.empty()) {
-                if (astia_init_trace != nullptr)
-                    astia_init_trace("mod:devfs-absent", 0);
-
                 logs::info("devfs module absent; skipping resident module");
 
                 return true;
@@ -187,9 +183,6 @@ namespace astia::mod {
             const module_error load_error = load_image(image, options, id);
 
             if (load_error != module_error::ok) {
-                if (astia_init_trace != nullptr)
-                    astia_init_trace("mod:devfs-load", static_cast<int>(load_error));
-
                 logs::error("required devfs module failed to load: error=%d",
                             static_cast<int>(load_error));
 
@@ -200,9 +193,6 @@ namespace astia::mod {
 
             if (const module_error run_error = run_boot(id);
                 run_error != module_error::ok) {
-                if (astia_init_trace != nullptr)
-                    astia_init_trace("mod:devfs-run", static_cast<int>(run_error));
-
                 logs::error("required devfs module failed to run rc=%d",
                             static_cast<int>(run_error));
 
@@ -212,9 +202,6 @@ namespace astia::mod {
             }
 
             if (!astia::fs::device_namespace_ready()) {
-                if (astia_init_trace != nullptr)
-                    astia_init_trace("mod:devfs-mount", 0);
-
                 logs::error("required devfs module did not mount /dev");
 
                 log::flush();

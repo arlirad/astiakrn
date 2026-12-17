@@ -93,19 +93,7 @@ namespace astia::dev {
             selected_backend->flush();
     }
 
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
-
     mm::shptr<fs::open_file> open_console(u32 flags) {
-        if (!selected)
-            return {};
-
-        long error = 0;
-
-        auto file = fs::open(selected_path, flags, &error);
-
-        if (!file && astia_init_trace != nullptr)
-            astia_init_trace(selected_path, static_cast<int>(error));
-
-        return file;
+        return !selected ? mm::shptr<fs::open_file>{} : fs::open(selected_path, flags);
     }
 } // namespace astia::dev
