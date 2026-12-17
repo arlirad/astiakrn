@@ -4,11 +4,6 @@
 
 namespace astia::ppp {
     namespace {
-        bool control_protocol(u16 protocol) {
-            // LCP, NCP and authentication share the high bits (RFC 1661).
-            return (protocol & 0xc000) == 0xc000 || (protocol & 0x8000) == 0x8000;
-        }
-
         bool protocol_field(net::protocol_id id, u16& field) {
             switch (id) {
             case net::protocol_id::ipv4:
