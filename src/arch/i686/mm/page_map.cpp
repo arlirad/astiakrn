@@ -43,6 +43,21 @@ namespace astia::arch {
             return reinterpret_cast<u32*>(static_cast<usz>(kernel_base + physical));
         }
 
+        /// True when `slot` of `map` still points at the parent's page table:
+        /// the child inherited the entry at create() (or a later kernel
+        /// publish) and does not own the table frame.
+        bool inherited(const page_map& map, usz slot) {
+            const page_map* parent = map.parent();
+
+            if (parent == nullptr || map.root() == 0 || parent->root() == 0)
+                return false;
+
+            const u32 entry = table(static_cast<u32>(map.root()))[slot];
+
+            return (entry & entry_present) != 0 &&
+                   entry == table(static_cast<u32>(parent->root()))[slot];
+        }
+
         u32 entry_flags(page_flags flags) {
             u32 bits = entry_present;
 
@@ -75,6 +90,35 @@ namespace astia::arch {
             return true;
         }
 
+        /// Page table for `slot`, cloned first when the entry is inherited
+        /// from the parent.  A child must never modify a table the parent (or
+        /// a sibling) still walks; the caller holds the slot's lock.
+        u32* private_page_table(page_map& map, u32* root, usz slot) {
+            const u32 entry = root[slot];
+
+            if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
+                return nullptr;
+
+            if (!inherited(map, slot))
+                return table(entry & address_mask);
+
+            const u64 frame = mm::kernel_frames().alloc(1);
+
+            if (frame == mm::allocator::invalid_frame)
+                return nullptr;
+
+            auto* fresh = table(static_cast<u32>(frame));
+
+            __builtin_memcpy(fresh, table(entry & address_mask), mm::page_size);
+
+            // The clone starts with the parent's flags; it is no longer
+            // inherited once the root points at the private copy.
+            root[slot] =
+                (static_cast<u32>(frame) & address_mask) | (entry & ~address_mask);
+
+            return fresh;
+        }
+
         /// The kernel's installed address space, returned by
         /// kernel_page_map().
         page_map* installed_kernel_map = nullptr;
@@ -93,14 +137,21 @@ namespace astia::arch {
     } // namespace
 
     page_map* kernel_page_map() {
-        return installed_kernel_map;
+        page_map* map = installed_kernel_map;
+
+        // activate() records whichever map last loaded CR3, which may be a
+        // process child.  The kernel map is the root of the map tree the
+        // children are created from, so walk the parent links back to it.
+        while (map != nullptr && map->parent() != nullptr) {
+            map = const_cast<page_map*>(map->parent());
+        }
+
+        return map;
     }
 
     page_map::~page_map() {
         if (_root == 0 || _root == active_root())
             return;
-
-        unlink_from_parent();
 
         auto* root = table(_root);
 
@@ -110,8 +161,15 @@ namespace astia::arch {
             if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
                 continue;
 
+            // An inherited entry's table belongs to the parent: releasing it
+            // would hand the kernel's page tables to the frame allocator.
+            if (inherited(*this, slot))
+                continue;
+
             mm::kernel_frames().release(entry & address_mask);
         }
+
+        unlink_from_parent();
 
         mm::kernel_frames().release(_root);
 
@@ -126,12 +184,17 @@ namespace astia::arch {
 
         page_map result{frame, parent};
 
-        // A child starts out seeing the parent's kernel half.
+        // A child starts out seeing the parent's whole address space.  Under
+        // the high-half layout that is the kernel half; under the M1 identity
+        // layout it is everything the kernel mapped, including the direct map
+        // the kernel keeps executing through while a child's CR3 is loaded.
+        // The entries are shared, not duplicated: map_4k() clones a table
+        // before it modifies an inherited slot.
         if (parent != nullptr && parent->_root != 0) {
-            auto* child_root = table(static_cast<u32>(frame));
+            auto* child_root  = table(static_cast<u32>(frame));
             auto* parent_root = table(parent->_root);
 
-            for (usz slot = kernel_slot; slot < entries_per_table; ++slot) {
+            for (usz slot = 0; slot < entries_per_table; ++slot) {
                 child_root[slot] = parent_root[slot];
             }
         }
@@ -139,8 +202,7 @@ namespace astia::arch {
         return result;
     }
 
-    page_map::page_map(page_map&& other) noexcept
-        : _root(other._root) {
+    page_map::page_map(page_map&& other) noexcept : _root(other._root) {
         other._root = 0;
 
         migrate_registry(other);
@@ -176,14 +238,26 @@ namespace astia::arch {
     }
 
     void page_map::publish_kernel_entry_locked(usz slot, u64 entry) {
-        if (_root != 0)
-            table(_root)[slot] = static_cast<u32>(entry);
+        u32 previous = 0;
 
-        // Every child shares the kernel half, so it sees the new entry too.
+        if (_root != 0) {
+            previous = table(_root)[slot];
+
+            table(_root)[slot] = static_cast<u32>(entry);
+        }
+
+        // Every child that still inherits this slot sees the new entry.  A
+        // child with a private table there (a user mapping cloned it) keeps
+        // its own mapping.
         for (page_map* child = _first_child; child != nullptr;
-             child = child->_next_sibling) {
-            if (child->_root != 0)
-                table(child->_root)[slot] = static_cast<u32>(entry);
+             child           = child->_next_sibling) {
+            if (child->_root == 0)
+                continue;
+
+            auto* child_root = table(child->_root);
+
+            if (child_root[slot] == 0 || child_root[slot] == previous)
+                child_root[slot] = static_cast<u32>(entry);
         }
     }
 
@@ -194,9 +268,10 @@ namespace astia::arch {
         auto* parent = const_cast<page_map*>(_parent);
 
         for (page_map** link = &parent->_first_child; *link != nullptr;
-             link = &(*link)->_next_sibling) {
+             link            = &(*link)->_next_sibling) {
             if (*link == this) {
                 *link = _next_sibling;
+
                 break;
             }
         }
@@ -214,7 +289,7 @@ namespace astia::arch {
         if (_parent != nullptr) {
             auto* parent = const_cast<page_map*>(_parent);
 
-            _next_sibling   = parent->_first_child;
+            _next_sibling        = parent->_first_child;
             parent->_first_child = this;
         }
 
@@ -234,8 +309,9 @@ namespace astia::arch {
 
         core::spinlock_guard guard(table_lock(slot));
 
-        auto* root  = table(_root);
-        u32   entry = root[slot];
+        auto* root = table(_root);
+
+        u32 entry = root[slot];
 
         u32* page_table = nullptr;
 
@@ -247,14 +323,18 @@ namespace astia::arch {
 
             page_table = table(static_cast<u32>(frame));
 
-            root[slot] = (static_cast<u32>(frame) & address_mask) | entry_present |
-                         entry_writable;
+            root[slot] =
+                (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
         }
         else {
             if ((entry & entry_huge) != 0)
                 return false; // M1 never installs PSE blocks here.
 
-            page_table = table(entry & address_mask);
+            page_table = private_page_table(*this, root, slot);
+            if (page_table == nullptr)
+                return false;
+
+            entry = root[slot];
 
             // Upgrade the directory's permission so a user page below it can
             // be reached (the PTE still decides).
@@ -275,7 +355,8 @@ namespace astia::arch {
         // No PSE blocks in this map: a 2 MiB request is 512 4 KiB pages, so
         // callers keep their block-sized interface.
         for (usz index = 0; index < 512; ++index) {
-            if (!map_4k(virt + index * mm::page_size, phys + index * mm::page_size, flags))
+            if (!map_4k(virt + index * mm::page_size, phys + index * mm::page_size,
+                        flags))
                 return false;
         }
 
@@ -290,14 +371,19 @@ namespace astia::arch {
 
         core::spinlock_guard guard(table_lock(slot));
 
-        auto* root  = table(_root);
-        u32   entry = root[slot];
+        auto* root = table(_root);
+
+        u32 entry = root[slot];
 
         if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
             return false;
 
-        auto* page_table = table(entry & address_mask);
-        const usz index  = static_cast<usz>(virt >> 12) & (entries_per_table - 1);
+        auto* page_table = private_page_table(*this, root, slot);
+        if (page_table == nullptr)
+            return false;
+
+        const u32 private_entry = root[slot];
+        const usz index         = static_cast<usz>(virt >> 12) & (entries_per_table - 1);
 
         if ((page_table[index] & entry_present) == 0)
             return false;
@@ -308,7 +394,8 @@ namespace astia::arch {
 
         if (table_empty(page_table)) {
             root[slot] = 0;
-            mm::kernel_frames().release(entry & address_mask);
+
+            mm::kernel_frames().release(private_entry & address_mask);
         }
 
         return true;
@@ -322,15 +409,19 @@ namespace astia::arch {
 
         core::spinlock_guard guard(table_lock(slot));
 
-        auto* root  = table(_root);
-        u32   entry = root[slot];
+        auto* root = table(_root);
+
+        u32 entry = root[slot];
 
         if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
             return false;
 
-        auto* page_table = table(entry & address_mask);
-        const usz index  = static_cast<usz>(virt >> 12) & (entries_per_table - 1);
-        const u32 old    = page_table[index];
+        auto* page_table = private_page_table(*this, root, slot);
+        if (page_table == nullptr)
+            return false;
+
+        const usz index = static_cast<usz>(virt >> 12) & (entries_per_table - 1);
+        const u32 old   = page_table[index];
 
         if ((old & entry_present) == 0)
             return false;
@@ -353,13 +444,12 @@ namespace astia::arch {
             if ((entry & entry_present) == 0)
                 continue;
 
-            if ((entry & entry_huge) != 0) {
+            if ((entry & entry_huge) != 0)
                 return (static_cast<u64>(entry & 0xFFC00000u)) | (virt & 0x3FFFFF);
-            }
 
-            const u32 leaf =
-                table(entry & address_mask)[static_cast<usz>(virt >> 12) &
-                                            (entries_per_table - 1)];
+            const u32 leaf = table(
+                entry &
+                address_mask)[static_cast<usz>(virt >> 12) & (entries_per_table - 1)];
 
             if ((leaf & entry_present) == 0)
                 continue;
@@ -384,9 +474,9 @@ namespace astia::arch {
             if ((entry & entry_huge) != 0)
                 return (entry & entry_writable) != 0;
 
-            const u32 leaf =
-                table(entry & address_mask)[static_cast<usz>(virt >> 12) &
-                                            (entries_per_table - 1)];
+            const u32 leaf = table(
+                entry &
+                address_mask)[static_cast<usz>(virt >> 12) & (entries_per_table - 1)];
 
             if ((leaf & entry_present) == 0)
                 continue;
@@ -414,9 +504,9 @@ namespace astia::arch {
             if ((entry & entry_huge) != 0)
                 return true;
 
-            const u32 leaf =
-                table(entry & address_mask)[static_cast<usz>(virt >> 12) &
-                                            (entries_per_table - 1)];
+            const u32 leaf = table(
+                entry &
+                address_mask)[static_cast<usz>(virt >> 12) & (entries_per_table - 1)];
 
             if ((leaf & entry_present) == 0)
                 continue;
