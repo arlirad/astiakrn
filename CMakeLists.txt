@@ -100,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv64, sparc, sparc64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv64 sparc sparc64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv32, riscv64, sparc, sparc64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv32 riscv64 sparc sparc64)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4m, sun4u")
@@ -138,6 +138,12 @@ elseif (ARCH STREQUAL "ppc")
         message(FATAL_ERROR
                 "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported PowerPC target is ARCH=ppc, PLATFORM=e500, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "riscv32")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported RISC-V 32 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported RISC-V 32 target is ARCH=riscv32, PLATFORM=virt, BOOT=virt")
     endif ()
 elseif (ARCH STREQUAL "riscv64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
