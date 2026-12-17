@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/resource_limits.hpp>
 
 // MIPS64 user address layout: USEG, the low 2 GiB (0x0000_0000 ..
 // 0x7fff_ffff).  With Status.UX=0 user mode is limited to this 32-bit window,
@@ -48,16 +49,17 @@ namespace astia::arch::mips64 {
             return address < address_limit;
         }
 
-        /// Ring slots the layout is spaced for: process TLS must clear the
-        /// maximum ring window.
-        inline static constexpr u32 max_ring_slots = 1536;
+        /// The AIO ring capacity the layout is spaced for.
+        inline static constexpr u32 max_ring_slots =
+            resource_limits::queue::aio_ring_slots;
     };
 
     static_assert((user_layout_policy::dynamic_image_first % 0x200000ull) == 0,
                   "dl rounds reservations to 2 MiB");
     static_assert(user_layout_policy::dynamic_image_first >
                       user_layout_policy::ring_base +
-                          16 * user_layout_policy::ring_slot_span,
+                          user_layout_policy::max_ring_slots *
+                              user_layout_policy::ring_slot_span,
                   "the dl window must clear the AIO ring");
     static_assert(user_layout_policy::dynamic_image_first <
                   user_layout_policy::dynamic_image_last);
@@ -69,8 +71,8 @@ namespace astia::arch::mips64 {
     static_assert(user_layout_policy::ring_base +
                           user_layout_policy::max_ring_slots *
                               user_layout_policy::ring_slot_span <=
-                      user_layout_policy::process_tls_first,
-                  "the AIO ring window must clear the process TLS slots");
+                      user_layout_policy::dynamic_image_first,
+                  "the AIO ring window must clear the dl window");
     static_assert(user_layout_policy::process_tls_first +
                           user_layout_policy::process_tls_stride <=
                       user_layout_policy::tls_base,
