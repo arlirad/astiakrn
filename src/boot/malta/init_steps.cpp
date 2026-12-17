@@ -31,7 +31,6 @@ namespace astia::boot::malta::early {
 
         bool frame_taken(u64 frame) {
             const u32 index = static_cast<u32>(frame / 4096);
-
             if (index >= tracked_frames)
                 return false;
 
