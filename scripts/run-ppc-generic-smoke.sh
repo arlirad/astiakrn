@@ -87,6 +87,7 @@ EOF
 
 cat >"$work/init.c" <<'EOF'
 #include <astia/api/aio.h>
+#include <astia/api/errno.h>
 #include <astia/api/signal.h>
 #include <astia/api/syscalls.h>
 
@@ -742,6 +743,25 @@ static void mmap_check(void) {
         astia_exit(0x3c);
 }
 
+/* The ppc32 ABI passes one 32-bit register per kernel long, and the kernel
+ * must sign-extend it into the 64-bit dispatch: mmap's length is i64, so
+ * -4096 has to be rejected by the len <= 0 check as EINVAL.  A zero-extended
+ * register means 0xFFFFF000, exactly the largest length the 32-bit overflow
+ * check admits, so it slips through and only fails later with ENOMEM - a
+ * wrong but easy-to-miss result.  (mmap's page-rounding path is what makes
+ * this length, and not 0xFFFFFFFF, reach the handler's own checks.) */
+static void sign_extension_check(astia_rings* ring) {
+    static const char line[] = "ppc32: negative syscall argument sign-extended\n";
+
+    const long result = astia_mmap(0, (uint64_t) -4096, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (result != -EINVAL)
+        astia_exit(0x90);
+
+    if (emit(ring, line, sizeof line - 1, 0x5e7) < 0)
+        astia_exit(0x91);
+}
+
 /* Fork: the child must resume inside the syscall with its own pid, the
  * parent's callee-saved register image and a private address space.  The
  * probe drives the trap from inline asm so r20/r30 are provably live across
@@ -884,6 +904,7 @@ void init_main(unsigned long* initial_stack) {
     thread_mmap_stack_check();
     fork_check();
     mmap_check();
+    sign_extension_check(ring);
 
 #if WITH_SIGNAL_HANDLER
     crash_with_bad_access();
@@ -978,6 +999,9 @@ run_case() {
     # address space; the parent reaped it and read its unchanged marker.
     port_require_pattern 'fork: ppc32 child running'
     port_require_pattern 'init: ppc32 fork child and thread ok'
+    # A negative 32-bit syscall argument reached a 64-bit signed handler
+    # parameter sign-extended (mmap length -4096 was EINVAL, not ENOMEM).
+    port_require_pattern 'ppc32: negative syscall argument sign-extended'
     port_require_pattern "$expected"
 
     if [[ -n "$extra" ]]; then
