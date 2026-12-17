@@ -22,6 +22,7 @@ namespace astia::intel8265 {
     inline constexpr u8 hcmd_shared_mem    = 0x00;
     inline constexpr u8 group_shared_mem   = 0x02;
     inline constexpr u8 hcmd_phy_db        = 0x6c;
+    inline constexpr u8 hcmd_calib_phy_db  = 0x6b;
     inline constexpr u8 hcmd_bt_config     = 0x9b;
     inline constexpr u8 hcmd_dqa_enable    = 0x00;
     inline constexpr u8 group_dqa          = 0x05;
@@ -165,6 +166,18 @@ namespace astia::intel8265 {
     /// Parse a stashed calibration.  Section spans point into `data`, which
     /// must outlive the calibration.
     bool calibration_restore(span<const u8> data, mvm_calibration& calibration);
+
+    /// One CALIB_RES_NOTIF_PHY_DB payload.
+    struct phy_db_notification {
+        u16            type = 0;
+        span<const u8> data;
+    };
+
+    /// Decode struct iwl_calib_res_notif_phy_db.
+    bool parse_phy_db_notification(span<const u8> payload, phy_db_notification& out);
+
+    /// Decode and append one PHY DB calibration notification.
+    bool calibration_collect_phy_db(mvm_calibration& calibration, span<const u8> payload);
 
     /// Build a PHY_CONFIGURATION payload from the calibration data.
     void build_phy_config_from_calibration(const mvm_calibration& calibration,
