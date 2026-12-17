@@ -3,11 +3,13 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../arch/armv7/mmu.hpp"
 #include "../../dev/console.hpp"
 #include "generic_boot.hpp"
+#include "smp.hpp"
 
 // Platform steps of the generic init graph on ARMv7 `virt`: publish the boot
 // handoff and install the kernel page map the heap is backed from.
@@ -95,10 +97,19 @@ namespace astia::boot::armv7::virt::early {
         co_return astia::error_t::enone;
     }
 
-    /// Single-core port: there is no secondary CPU to bring up, so the step
-    /// only publishes the boot CPU's topology state.
+    /// Bring up every secondary CPU the FDT describes through PSCI, then
+    /// report the resulting topology.  The secondaries park until the
+    /// scheduler publishes their per-CPU state in the scheduler_arch step.
     astia::core::task<void> step_smp(astia::init::context&) {
-        astia::arch::cpu::note_online(0);
+        const astia::boot::armv7::virt::boot_info& platform =
+            astia::boot::armv7::virt::platform_info();
+
+        astia::u32 online = 1;
+
+        if (!astia::boot::armv7::virt::smp::start(platform, online))
+            co_return astia::error_t::eio;
+
+        astia::log::info("smp: online=%u requested=%u", online, platform.cpu_count);
 
         co_return astia::error_t::enone;
     }

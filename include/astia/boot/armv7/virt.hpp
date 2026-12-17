@@ -9,10 +9,27 @@ namespace astia::boot::armv7::virt {
     constexpr u32 console_path_capacity = 128;
     constexpr u32 cmdline_capacity      = 256;
     constexpr usz max_memory_regions    = 8;
+    /// GICv2 has eight CPU interfaces, so eight CPUs is the hardware limit.
+    constexpr u32 max_cpus = 8;
 
     struct address_range {
         u64 base = 0;
         u64 size = 0;
+    };
+
+    struct cpu_info {
+        /// MPIDR value from the CPU node's `reg`; also the PSCI target and
+        /// the CPU-interface number on this machine.
+        u32 mpidr = 0;
+    };
+
+    struct psci_info {
+        bool present = false;
+        /// True for the SMC conduit, false for HVC.
+        bool smc = false;
+        /// `cpu_on` function ID from /psci, defaulting to PSCI 0.1/0.2
+        /// 32-bit CPU_ON when the firmware omits it.
+        u32 cpu_on_function = 0x84000003;
     };
 
     struct boot_info {
@@ -24,6 +41,10 @@ namespace astia::boot::armv7::virt {
         address_range console{};
         address_range gic_distributor{};
         address_range gic_cpu_interface{};
+
+        cpu_info  cpus[max_cpus]{};
+        u32       cpu_count = 0;
+        psci_info psci{};
 
         u32  dtb_size = 0;
         char console_path[console_path_capacity]{};
