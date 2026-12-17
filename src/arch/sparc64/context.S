@@ -97,7 +97,7 @@ context_switch:
     .globl astia_sparc64_user_entry
     .type astia_sparc64_user_entry, @function
 astia_sparc64_user_entry:
-    mov   %i1, %o6            ! user stack pointer
+    sub   %i1, 0x7ff, %o6      ! user stack pointer (64-bit ABI: 2047 bias)
     mov   %i2, %o0            ! first argument
     mov   %i3, %o1            ! second argument
     mov   %i0, %g1            ! user entry point
@@ -106,6 +106,15 @@ astia_sparc64_user_entry:
     sub   %g1, 4, %g2
     wrpr  %g2, %tpc
     wrpr  %g1, %tnpc
+
+    /* The window ring carries kernel frames into user mode; start the
+       user context from a clean state so spills only ever save windows
+       whose %o6 is a real (biased) stack pointer. */
+    wrpr  %g0, 0, %otherwin
+    wrpr  %g0, 0, %wstate
+    wrpr  %g0, 6, %cansave
+    wrpr  %g0, 0, %canrestore
+    wrpr  %g0, 7, %cleanwin
 
     rdpr  %pstate, %g3
     andn  %g3, 0x7, %g3       ! AG, IE, PRIV
