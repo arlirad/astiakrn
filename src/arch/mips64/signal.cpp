@@ -3,6 +3,7 @@
 // The saved context is the n64 syscall image followed by the signal
 // bookkeeping sigreturn validates.  User mode is not entered yet, so these
 // paths are link-complete but only exercised once user entry lands.
+#include <astia/arch/context.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
@@ -17,6 +18,40 @@ namespace astia::arch {
 
     usz signal_context_bytes() {
         return sizeof(mips64_signal_context);
+    }
+
+    user_context caller_image(const syscall_return& image, u64 a0, u64 a1, u64 a2,
+                              u64 a3, u64 a4, u64 a5, u64 fs_base) {
+        user_context result;
+
+        auto* words = static_cast<u64*>(result.data());
+
+        const auto& raw = image.raw_;
+
+        words[0]  = raw.mode;
+        words[1]  = raw.v0;
+        words[2]  = raw.v1;
+        words[3]  = a0;
+        words[4]  = a1;
+        words[5]  = a2;
+        words[6]  = a3;
+        words[7]  = a4;
+        words[8]  = a5;
+        words[9]  = raw.epc;
+        words[10] = raw.status;
+        words[11] = raw.sp;
+
+        for (u32 index = 0; index < 8; ++index) {
+            words[12 + index] = raw.callee[index];
+        }
+
+        words[20] = raw.fp;
+        words[21] = raw.ra;
+        words[22] = raw.hi;
+        words[23] = raw.lo;
+        words[24] = fs_base;
+
+        return result;
     }
 
     void capture_signal_context(void* storage, const syscall_return& image, i64 result,

@@ -28,8 +28,9 @@
     .equ CONTEXT_RA,     0x48
     .equ CONTEXT_SP,     0x50
     .equ CONTEXT_STATUS, 0x58
-    .equ CONTEXT_HI,     0x60
-    .equ CONTEXT_LO,     0x68
+    .equ CONTEXT_HI,        0x60
+    .equ CONTEXT_LO,        0x68
+    .equ CONTEXT_USERLOCAL, 0x70
 
     .text
     .balign 16
@@ -54,6 +55,8 @@ context_switch:
     sd      $8, CONTEXT_HI($4)
     mflo    $8
     sd      $8, CONTEXT_LO($4)
+    mfc0    $8, $4, 2
+    sd      $8, CONTEXT_USERLOCAL($4)
 
     ld      $16, CONTEXT_S0($5)
     ld      $17, CONTEXT_S1($5)
@@ -73,6 +76,8 @@ context_switch:
     mthi    $8
     ld      $8, CONTEXT_LO($5)
     mtlo    $8
+    ld      $8, CONTEXT_USERLOCAL($5)
+    mtc0    $8, $4, 2
 
     jr      $31
     nop
