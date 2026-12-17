@@ -141,27 +141,27 @@ namespace {
         if (!astia::arch::offer_user_fault_signal(&signal_frame, address, error))
             return false;
 
-        frame.v0            = signal_frame.v0;
-        frame.v1            = signal_frame.v1;
-        frame.a0            = signal_frame.a0;
-        frame.a1            = signal_frame.a1;
-        frame.a2            = signal_frame.a2;
-        frame.a3            = signal_frame.a3;
-        frame.s0            = signal_frame.s0;
-        frame.s1            = signal_frame.s1;
-        frame.s2            = signal_frame.s2;
-        frame.s3            = signal_frame.s3;
-        frame.s4            = signal_frame.s4;
-        frame.s5            = signal_frame.s5;
-        frame.s6            = signal_frame.s6;
-        frame.s7            = signal_frame.s7;
-        frame.fp            = signal_frame.fp;
-        frame.ra            = signal_frame.ra;
-        frame.hi            = signal_frame.hi;
-        frame.lo            = signal_frame.lo;
-        frame.epc           = signal_frame.epc;
-        frame.status        = signal_frame.status;
-        frame.sp            = signal_frame.sp;
+        frame.v0     = signal_frame.v0;
+        frame.v1     = signal_frame.v1;
+        frame.a0     = signal_frame.a0;
+        frame.a1     = signal_frame.a1;
+        frame.a2     = signal_frame.a2;
+        frame.a3     = signal_frame.a3;
+        frame.s0     = signal_frame.s0;
+        frame.s1     = signal_frame.s1;
+        frame.s2     = signal_frame.s2;
+        frame.s3     = signal_frame.s3;
+        frame.s4     = signal_frame.s4;
+        frame.s5     = signal_frame.s5;
+        frame.s6     = signal_frame.s6;
+        frame.s7     = signal_frame.s7;
+        frame.fp     = signal_frame.fp;
+        frame.ra     = signal_frame.ra;
+        frame.hi     = signal_frame.hi;
+        frame.lo     = signal_frame.lo;
+        frame.epc    = signal_frame.epc;
+        frame.status = signal_frame.status;
+        frame.sp     = signal_frame.sp;
 
         return true;
     }
