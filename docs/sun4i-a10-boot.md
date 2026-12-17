@@ -79,6 +79,25 @@ cmake --build build/sun4i-a10 --target astia_sun4i_bringup
 Toolchain: clang targeting `armv7a-none-eabi` (clang 23, `-march=armv7-a -marm
 -mfloat-abi=soft`) plus the `arm-none-eabi` libgcc helpers.
 
+## Generic kernel (M2)
+
+`-DASTIA_SUN4I_GENERIC=ON` builds `astiakrn`, the bootloader-agnostic kernel
+image. `boot/sun4i` parses the u-boot handoff (ATAGS or FDT), publishes the
+memory map, enables the MMU over the A10 device window and DRAM, initializes
+the INTC, registers the UART0 console backend and calls `kmain_entry`.
+
+QEMU's cubieboard machine gives a bare-metal ELF no device tree, so the port
+falls back to 512 MiB of DRAM at `0x40000000` (`qemu_default_ram`); hardware
+sizes come from ATAGS/FDT.
+
+Known gap (M2 stops here in QEMU): `arch/armv7`'s timer surface reads the ARM
+generic timer (`CNTFRQ`/`CNTPCT`), which the Cortex-A8 does not implement; the
+first such read raises an undefined-instruction exception. The A10 PIT timer
+in `plat/sun4i` is wired into the INTC and the generic IRQ dispatcher, but the
+arch timer source needs a platform hook (armv7 lane) before the init graph can
+run past that point. The link also needs the armv7 font-blob/gfx-stub build
+fixes from the armv7 lane.
+
 ## Hardware notes
 
 - Flashing/loading path (SD card vs. fastboot), serial pin access and the
