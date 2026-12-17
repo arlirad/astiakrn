@@ -211,9 +211,8 @@ namespace {
         const auto* words = reinterpret_cast<const u64*>(&frame);
 
         for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
-            if (words[index] == canary_pattern) {
+            if (words[index] == canary_pattern)
                 canary_fail(0, index * 8, canary_pattern, words[index]);
-            }
         }
     }
 
@@ -222,9 +221,8 @@ namespace {
         const auto* words = reinterpret_cast<const u64*>(&frame);
 
         for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
-            if (words[index] != snapshot.words[index]) {
+            if (words[index] != snapshot.words[index])
                 canary_fail(stage, index * 8, snapshot.words[index], words[index]);
-            }
         }
     }
 
@@ -264,9 +262,8 @@ namespace {
         for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
             const u32 offset = index * 8;
 
-            if (words[index] != snapshot.words[index] && !canary_return_owned(offset)) {
+            if (words[index] != snapshot.words[index] && !canary_return_owned(offset))
                 canary_fail(3, offset, snapshot.words[index], words[index]);
-            }
         }
     }
 #endif
@@ -447,6 +444,7 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         }
         else if (number == 13 && waitpid_traces < 5) {
             waitpid_traces = waitpid_traces + 1;
+
             console.write("waitpid pid=0x");
             console.write_hex(args[0], 16);
             console.write(" result=0x");
@@ -455,9 +453,9 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         }
         else {
             static u32 generic_traces = 0;
-
             if (generic_traces < 8) {
                 generic_traces = generic_traces + 1;
+
                 console.write("syscall: epc=0x");
                 console.write_hex(frame.epc, 16);
                 console.write_line("");
