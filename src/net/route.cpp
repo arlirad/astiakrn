@@ -12,7 +12,14 @@ namespace astia::net {
         // while writers clone-and-swap.  Writers hold the vector's writer lock
         // for the whole read-modify-publish sequence, so concurrent control
         // plane updates cannot lose each other.
-        rcu::vector<route, 8> routes;
+        rcu::vector<route, 8>& routes() {
+            // Boot-time net initialization is single-threaded.  Keep this
+            // first use before concurrent packet-path access because port
+            // builds disable thread-safe static guards.
+            static rcu::vector<route, 8> value;
+
+            return value;
+        }
 
         bool same_identity(const route& left, const route& right) {
             return left.destination == right.destination &&
@@ -43,7 +50,7 @@ namespace astia::net {
         /// Copy a pinned snapshot into the writer's staging buffer.  Callers
         /// hold the writer lock, so no other writer can change it meanwhile.
         u32 snapshot_routes(route* out) {
-            const rcu::vector<route, 8>::reader view{routes};
+            const rcu::vector<route, 8>::reader view{routes()};
 
             u32 count = view.size();
             if (count > route_capacity)
@@ -118,7 +125,7 @@ namespace astia::net {
         if (!drops && value.index == 0)
             return false;
 
-        rcu::vector<route, 8>::writer writer{routes};
+        rcu::vector<route, 8>::writer writer{routes()};
 
         route staging[route_capacity];
 
@@ -143,7 +150,7 @@ namespace astia::net {
     }
 
     bool remove_route(const route& value) {
-        rcu::vector<route, 8>::writer writer{routes};
+        rcu::vector<route, 8>::writer writer{routes()};
 
         route staging[route_capacity];
 
@@ -174,7 +181,7 @@ namespace astia::net {
         if (width == 0 || destination.size() < width)
             return {};
 
-        const rcu::vector<route, 8>::reader view{routes};
+        const rcu::vector<route, 8>::reader view{routes()};
 
         const route* best = nullptr;
 
@@ -414,7 +421,7 @@ namespace astia::net {
         if (index == 0)
             return;
 
-        rcu::vector<route, 8>::writer writer{routes};
+        rcu::vector<route, 8>::writer writer{routes()};
 
         route staging[route_capacity];
 
@@ -434,7 +441,7 @@ namespace astia::net {
     }
 
     bool route_at(u32 index, route& out) {
-        const rcu::vector<route, 8>::reader view{routes};
+        const rcu::vector<route, 8>::reader view{routes()};
 
         if (index >= view.size())
             return false;
@@ -445,13 +452,13 @@ namespace astia::net {
     }
 
     u32 route_count() {
-        const rcu::vector<route, 8>::reader view{routes};
+        const rcu::vector<route, 8>::reader view{routes()};
 
         return view.size();
     }
 
     void clear_routes() {
-        rcu::vector<route, 8>::writer writer{routes};
+        rcu::vector<route, 8>::writer writer{routes()};
 
         (void) writer.assign(span<const route>());
     }
