@@ -305,7 +305,7 @@ namespace astia::elf::loader {
                 if ((sh_flags(v, static_cast<u16>(info)) & shf_alloc) == 0)
                     continue;
 
-                if (machine != em_arm)
+                if (machine != em_arm && machine != em_mips)
                     return detail::note(diagnostic,
                                         relocatable_problem::unsupported_relocation);
 
@@ -328,20 +328,45 @@ namespace astia::elf::loader {
                 const usz count = static_cast<usz>(rel_sec_size / rel_entry);
 
                 for (usz k = 0; k < count; ++k) {
-                    switch (rel_type(v, rel + k * rel_entry)) {
-                    case r_arm_none:
-                    case r_arm_abs32:
-                    case r_arm_rel32:
-                    case r_arm_call:
-                    case r_arm_jump24:
-                    case r_arm_pc24:
-                    case r_arm_target1:
-                    case r_arm_v4bx:
-                    case r_arm_prel31:
-                    case r_arm_movw_abs_nc:
-                    case r_arm_movt_abs:
-                    case r_arm_movw_prel_nc:
-                    case r_arm_movt_prel:
+                    const u32 entry_type = rel_type(v, rel + k * rel_entry);
+
+                    switch (machine) {
+                    case em_arm:
+                        switch (entry_type) {
+                        case r_arm_none:
+                        case r_arm_abs32:
+                        case r_arm_rel32:
+                        case r_arm_call:
+                        case r_arm_jump24:
+                        case r_arm_pc24:
+                        case r_arm_target1:
+                        case r_arm_v4bx:
+                        case r_arm_prel31:
+                        case r_arm_movw_abs_nc:
+                        case r_arm_movt_abs:
+                        case r_arm_movw_prel_nc:
+                        case r_arm_movt_prel:
+                            break;
+                        default:
+                            return detail::note(
+                                diagnostic, relocatable_problem::unsupported_relocation);
+                        }
+
+                        break;
+                    case em_mips:
+                        switch (entry_type) {
+                        case r_mips_none:
+                        case r_mips_32:
+                        case r_mips_26:
+                        case r_mips_hi16:
+                        case r_mips_lo16:
+                        case r_mips_gprel16:
+                            break;
+                        default:
+                            return detail::note(
+                                diagnostic, relocatable_problem::unsupported_relocation);
+                        }
+
                         break;
                     default:
                         return detail::note(diagnostic,
@@ -460,6 +485,35 @@ namespace astia::elf::loader {
                     case r_riscv_rvc_branch:
                     case r_riscv_rvc_jump:
                     case r_riscv_relax:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
+                case em_mips:
+                    switch (reloc) {
+                    case r_mips_none:
+                    case r_mips_32:
+                    case r_mips_26:
+                    case r_mips_hi16:
+                    case r_mips_lo16:
+                    case r_mips_gprel16:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
+                case em_sparc:
+                    switch (reloc) {
+                    case r_sparc_none:
+                    case r_sparc_32:
+                    case r_sparc_wdisp30:
+                    case r_sparc_hi22:
+                    case r_sparc_lo10:
                         break;
                     default:
                         return detail::note(diagnostic,
