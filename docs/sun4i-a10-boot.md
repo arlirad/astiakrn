@@ -79,6 +79,14 @@ cmake --build build/sun4i-a10 --target astia_sun4i_bringup
 Toolchain: clang targeting `armv7a-none-eabi` (clang 23, `-march=armv7-a -marm
 -mfloat-abi=soft`) plus the `arm-none-eabi` libgcc helpers.
 
+## Clock gates
+
+The A10 UART0 module sits behind the APB1 gate (`CCU 0x06c`, bit 16), so the
+console opens it before touching the UART registers (`plat/sun4i/ccu`). The
+A10 timer needs no gate: Timer0 runs from OSC24M directly. The UART divisor
+still assumes a 24 MHz input; on hardware u-boot may have reprogrammed the
+PLLs, so a PLL-aware clock tree is a later milestone.
+
 ## Generic kernel (M2)
 
 `-DASTIA_SUN4I_GENERIC=ON` builds `astiakrn`, the bootloader-agnostic kernel

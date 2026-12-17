@@ -3,6 +3,7 @@
 #include "board.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
+#include "sun4i_ccu.hpp"
 #include "sun4i_intc.hpp"
 #include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
@@ -47,6 +48,10 @@ namespace {
 extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id,
                                        astia::u32 entry_r0) {
     astia::plat::sun4i::sun4i_uart console{astia::plat::sun4i::uart0_base};
+
+    // Firmware may leave the UART module gated; open it before the first
+    // register access.  QEMU's CCM model stores the gate without side effects.
+    astia::plat::sun4i::ccu::enable_uart0();
 
     console.initialize(astia::plat::sun4i::uart_clock_hz);
 
