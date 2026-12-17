@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
 #include <astia/mm/memory_map.hpp>
 
@@ -58,11 +59,13 @@ namespace astia::boot::aarch64::virt {
     };
 
     struct pci_ecam_info {
-        u64            base      = 0;
-        u64            size      = 0;
-        u8             bus_start = 0;
-        u8             bus_end   = 0;
-        bool           present   = false;
+        u64  base      = 0;
+        u64  size      = 0;
+        u8   bus_start = 0;
+        u8   bus_end   = 0;
+        bool present   = false;
+        /// Legacy INTx pin routing from the host bridge interrupt-map.
+        astia::arch::pci_intx_table intx;
         pci_range_info ranges[max_pci_ranges]; ///< Memory windows for BAR assignment.
         u32            range_count = 0;
     };

@@ -122,6 +122,7 @@ timeout "$timeout_seconds" "$qemu" \
     -serial stdio \
     -no-reboot \
     -nic none \
+    -device rtl8139 \
     -kernel "$image" >"$log" 2>&1
 qemu_status=$?
 set -e
@@ -465,10 +466,14 @@ grep -Fxq 'ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK' "$log" ||
     die "virtio probe did not complete"
 grep -Fxq 'pci: ecam=0x0000004010000000 size=0x10000000' "$log" ||
     die "PCI ECAM window is missing or unexpected"
-grep -Fxq 'pci: devices=0x00000001' "$log" ||
-    die "PCI enumeration should find only the host bridge"
+grep -Fxq 'pci: devices=0x00000002' "$log" ||
+    die "PCI enumeration should find the host bridge and the rtl8139"
 grep -Fxq 'pci: virtio=0x00000000' "$log" ||
     die "PCI enumeration unexpectedly found a virtio device"
+grep -Eq '^pci: intx-line=0x[0-9a-f]{2} intid=0x[0-9a-f]{8} trigger=0x[0-9a-f]{2}$' \
+    "$log" || die "PCI INTx line resolution is missing or malformed"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: PCI INTX OK' "$log" ||
+    die "PCI INTx SPI route was not delivered"
 grep -Fxq 'ASTIA AARCH64 VIRT BOOT: PCI ECAM OK' "$log" ||
     die "PCI ECAM enumeration did not complete"
 awk '
