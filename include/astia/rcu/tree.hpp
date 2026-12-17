@@ -516,7 +516,7 @@ namespace astia::rcu {
         /// restart instead of traversing a version it never counted in.
         node* pin_root() const {
             while (true) {
-                const u64 version = _version.load(memory_order::acquire);
+                const usz version = _version.load(memory_order::acquire);
 
                 node* root = _root.load(memory_order::acquire);
 
@@ -540,7 +540,7 @@ namespace astia::rcu {
         /// Publish a new root and release the registry's reference to the old
         /// one once no reader is still inside the old version's pin window.
         void publish(node* next) {
-            const u64 version = _version.load(memory_order::relaxed);
+            const usz version = _version.load(memory_order::relaxed);
 
             node* old = _root.load(memory_order::relaxed);
 
@@ -557,7 +557,7 @@ namespace astia::rcu {
         }
 
         mutable astia::atomic<u32> _pins[2]{};
-        astia::atomic<u64>         _version{0};
+        astia::atomic<usz>         _version{0};
         astia::atomic<node*>       _root{nullptr};
         astia::atomic<u32>         _size{0};
         core::spinlock             _writer;
