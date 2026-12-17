@@ -73,5 +73,7 @@ Two details matter:
   not implement it and takes a reserved-instruction exception on the first
   boot instruction.
 - Userspace needs `Config3.ULRI` for the UserLocal TLS register (`rdhwr $29`);
-  use `-cpu P5600` (or I7200) for init smokes. `24Kf` and other CPUs without
-  ULRI cannot run TLS userspace and `context_prepare_user_start` refuses them.
+  use `-cpu Loongson-3A4000` (a 64-bit MIPS64r2 model with ULRI) for init
+  smokes. `MIPS64R2-generic` lacks ULRI, so `context_prepare_user_start`
+  refuses user entry on it, while `24Kf`, `P5600` and `I7200` are 32-bit QEMU
+  models that cannot run this n64 kernel at all (no serial output).
