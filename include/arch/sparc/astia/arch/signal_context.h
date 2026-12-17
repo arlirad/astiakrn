@@ -11,6 +11,7 @@ typedef struct astia_sparc_signal_context {
     uint64_t mode;
     uint64_t o0, o1, o2, o3, o4, o5;
     uint64_t pc, npc, psr, sp;
+    uint64_t o7;
     uint64_t l0, l1, l2, l3, l4, l5, l6, l7;
     uint64_t i0, i1, i2, i3, i4, i5, i6, i7;
     uint64_t tp;

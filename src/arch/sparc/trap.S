@@ -59,7 +59,7 @@ __trap_table:
         .section .text, "ax"
         .align 4
 
-/* One nesting level of the trap area: a 128-byte frame and 64 KiB of C stack. */
+/* One nesting level of the trap area: a 160-byte frame and 64 KiB of C stack. */
         .equ TRAP_NEST_SLICE, 0x10000
         .equ TRAP_MAX_NEST,   3
 
@@ -120,8 +120,15 @@ trap_common:
         add     %l6, 1, %l7
         st      %l7, [%l4]
 
-        /* frame = trap_frames + depth * 128 */
+        /*
+         * Frame = trap_frames + depth * 160.  The frame is a 32-word image
+         * plus padding: trap state, the interrupted %o0-%o7 (they are this
+         * window's %i0-%i7), the callee-saved window's %l0-%l7 and its
+         * %i0-%i7 (the interrupted window's %i snapshot).
+         */
         sll     %l6, 7, %l5
+        sll     %l6, 5, %l4
+        add     %l5, %l4, %l5
         sethi   %hi(trap_frames), %l4
         or      %l4, %lo(trap_frames), %l4
         add     %l4, %l5, %l5
@@ -140,6 +147,7 @@ trap_common:
         rd      %y, %l4
         st      %l4, [%l5 + 0x2c]
         st      %i6, [%l5 + 0x30]
+        st      %i7, [%l5 + 0x90]
         rd      %wim, %l4
         st      %l4, [%l5 + 0x34]
 
@@ -156,13 +164,13 @@ trap_common:
 
         /*
          * Syscall entry state.  %i0-%i5 of this window are the caller's
-         * %o0-%o5: save them unconditionally (identity for non-syscall
-         * traps; the return path only reloads them for TA).  For a TA from
-         * ring 3 the caller's callee-saved window is CWP+1: enter it, copy
-         * %l0-%l7, %i0, %i1, %i6 and %i7 out, and come back.  It is valid
-         * because the interrupted code was executing in it; the C dispatch
-         * may later spill and refill it, but that preserves its contents
-         * through the user stack, so this snapshot is the reliable one.
+         * %o0-%o5, and %i6/%i7 are its %o6/%o7: save all eight (%o6 is also
+         * frame.sp).  For a TA from ring 3 the caller's callee-saved window
+         * is CWP+1: enter it, copy %l0-%l7 and %i0-%i7 out, and come back.
+         * It is valid because the interrupted code was executing in it; the
+         * C dispatch may later spill and refill it, but that preserves its
+         * contents through the user stack, so this snapshot is the reliable
+         * one.
          */
         st      %i0, [%l5 + 0x38]
         st      %i1, [%l5 + 0x3c]
@@ -191,8 +199,12 @@ trap_common:
         st      %l7, [%g1 + 0x6c]
         st      %i0, [%g1 + 0x70]
         st      %i1, [%g1 + 0x74]
-        st      %i6, [%g1 + 0x78]
-        st      %i7, [%g1 + 0x7c]
+        st      %i2, [%g1 + 0x78]
+        st      %i3, [%g1 + 0x7c]
+        st      %i4, [%g1 + 0x80]
+        st      %i5, [%g1 + 0x84]
+        st      %i6, [%g1 + 0x88]
+        st      %i7, [%g1 + 0x8c]
         save
 2:
 
@@ -241,6 +253,8 @@ trap_common:
         sub     %l6, 1, %l6
         st      %l6, [%l4]
         sll     %l6, 7, %l5
+        sll     %l6, 5, %l4
+        add     %l5, %l4, %l5
         sethi   %hi(trap_frames), %l4
         or      %l4, %lo(trap_frames), %l4
         add     %l4, %l5, %l5
@@ -276,11 +290,26 @@ trap_common:
         ld      [%l5 + 0x48], %i4
         ld      [%l5 + 0x4c], %i5
         ld      [%l5 + 0x30], %i6
+        ld      [%l5 + 0x90], %i7
 6:
         /*
          * A software trap (TA) is a call: resume at the instruction after it
-         * by moving the return state one instruction forward.
+         * by moving the return state one instruction forward.  A ring-3 TA
+         * went through the generic dispatcher, which already wrote the final
+         * resume state into the frame (and may have moved it, e.g. execve),
+         * so it must not be advanced again.
          */
+        ld      [%l5 + 0x20], %l6
+        srl     %l6, 4, %l6
+        and     %l6, 0xff, %l6
+        cmp     %l6, 0x90
+        bne     9f
+        nop
+        ld      [%l5 + 0x1c], %l6
+        andcc   %l6, 0x40, %g0
+        bz      3f
+        nop
+9:
         mov     %l2, %l1
         add     %l2, 4, %l2
 3:
@@ -318,12 +347,58 @@ trap_common:
         save
 4:
         /*
+         * Ring-3 TA return: install the interrupted user window's
+         * callee-saved %l/%i snapshot into CWP+1 before RETT enters it.
+         * The window is valid after the refill above.  Enter it with
+         * RESTORE, write its registers, and come back with SAVE.  A SAVE
+         * that finds the trap window invalid is serviced by wof_entry,
+         * which preserves %g1 across the trap but not %l5: reload the
+         * return state from %g1 afterwards.
+         */
+        ld      [%l5 + 0x20], %l6
+        srl     %l6, 4, %l6
+        and     %l6, 0xff, %l6
+        cmp     %l6, 0x90
+        bne     7f
+        nop
+        ld      [%l5 + 0x1c], %l6
+        andcc   %l6, 0x40, %g0
+        bnz     7f
+        nop
+        mov     %l5, %g1
+        restore
+        ld      [%g1 + 0x50], %l0
+        ld      [%g1 + 0x54], %l1
+        ld      [%g1 + 0x58], %l2
+        ld      [%g1 + 0x5c], %l3
+        ld      [%g1 + 0x60], %l4
+        ld      [%g1 + 0x64], %l5
+        ld      [%g1 + 0x68], %l6
+        ld      [%g1 + 0x6c], %l7
+        ld      [%g1 + 0x70], %i0
+        ld      [%g1 + 0x74], %i1
+        ld      [%g1 + 0x78], %i2
+        ld      [%g1 + 0x7c], %i3
+        ld      [%g1 + 0x80], %i4
+        ld      [%g1 + 0x84], %i5
+        ld      [%g1 + 0x88], %i6
+        ld      [%g1 + 0x8c], %i7
+        save
+        ld      [%g1 + 0x24], %l1
+        ld      [%g1 + 0x28], %l2
+        ld      [%g1 + 0x1c], %l0
+        ld      [%g1 + 0x00], %g1
+        ba      8f
+        nop
+7:
+        ld      [%l5 + 0x1c], %l0
+        ld      [%l5 + 0x00], %g1
+8:
+        /*
          * Restore the interrupted PSR (condition codes, PIL, CWP) with traps
          * still disabled, then return: RETT advances CWP, restores the
          * supervisor bit from PS and re-enables traps.
          */
-        ld      [%l5 + 0x1c], %l0
-        ld      [%l5 + 0x00], %g1
         wr      %l0, %psr
         nop
         nop
@@ -379,7 +454,7 @@ trap_nest_depth:
 
         .align 64
 trap_frames:
-        .skip 128 * TRAP_MAX_NEST
+        .skip 160 * TRAP_MAX_NEST
 
         .align 64
 trap_stack:
