@@ -56,8 +56,8 @@ namespace astia::arch {
         mmio_reservation reservations[max_mmio_reservations]{};
         u32              next_vector_owner = 1;
 
-        [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
-        [[maybe_unused]] user_fault_signal_handler fault_signal_handler = nullptr;
+        user_fault_handler        fault_handler        = nullptr;
+        user_fault_signal_handler fault_signal_handler = nullptr;
 
         void emit_text(dbg::sink_fn sink, void* context, const char* text) {
             u32 length = 0;
@@ -223,6 +223,22 @@ namespace astia::arch {
 
         return true;
     }
+
+    namespace riscv32 {
+        bool handle_user_fault(u32 cause, u32 address, u32* frame) {
+            if (fault_handler != nullptr && fault_handler(address, cause == 15))
+                return true;
+
+            if (fault_signal_handler != nullptr) {
+                auto* interrupt = reinterpret_cast<interrupt_frame*>(frame);
+
+                if (fault_signal_handler(interrupt, address, cause))
+                    return true;
+            }
+
+            return false;
+        }
+    } // namespace riscv32
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
         if (frame == nullptr)
