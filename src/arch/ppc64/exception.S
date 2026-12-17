@@ -85,3 +85,103 @@ __ppc64_decrementer_handler:
     .globl __ppc64_dec_state
 __ppc64_dec_state:
     .space 48
+
+/*
+ * User system-call entry (classic IVT 0xC00, installed by the stage).
+ *
+ * User ABI: r0 = number, r3-r8 = arguments, r3 = return, CR0.SO = error.
+ * The generic dispatch is astia_syscall_dispatch(nr, a0..a5, image*).
+ * r2/r13 carry the ELFv2 TOC and thread pointer for user code and are saved
+ * with every other GPR.
+ */
+#ifdef ASTIA_PPC64_GENERIC
+    .section .text
+    .align 2
+    .globl __ppc64_syscall_entry
+    .type __ppc64_syscall_entry, @function
+__ppc64_syscall_entry:
+    mr 12, 1
+    lis 11, __ppc64_syscall_stack_top@h
+    ori 11, 11, __ppc64_syscall_stack_top@l
+    ld 11, 0(11)
+    mr 1, 11
+    stdu 1, -512(1)
+
+    std 12, 8(1)          /* user r1 */
+    std 0, 0(1)           /* syscall number */
+    std 2, 16(1)
+    std 3, 24(1)
+    std 4, 32(1)
+    std 5, 40(1)
+    std 6, 48(1)
+    std 7, 56(1)
+    std 8, 64(1)
+    std 9, 72(1)
+    std 10, 80(1)
+    std 11, 88(1)
+    std 12, 96(1)
+    mfcr 0
+    std 0, 104(1)
+    mflr 0
+    std 0, 112(1)
+    mfctr 0
+    std 0, 120(1)
+    mfxer 0
+    std 0, 128(1)
+    mfsrr0 0
+    std 0, 136(1)
+    mfsrr1 0
+    std 0, 144(1)
+
+    ld 3, 0(1)
+    ld 4, 24(1)
+    ld 5, 32(1)
+    ld 6, 40(1)
+    ld 7, 48(1)
+    ld 8, 56(1)
+    ld 9, 64(1)
+    addi 10, 1, 160
+    bl astia_syscall_dispatch
+
+    std 3, 24(1)          /* user return value */
+    ld 0, 104(1)
+    mtcrf 0xff, 0
+    cmpdi 3, 0
+    bge 1f
+    crset 3
+    b 2f
+1:
+    crclr 3
+2:
+    ld 0, 0(1)
+    ld 2, 16(1)
+    ld 3, 24(1)
+    ld 4, 32(1)
+    ld 5, 40(1)
+    ld 6, 48(1)
+    ld 7, 56(1)
+    ld 8, 64(1)
+    ld 9, 72(1)
+    ld 10, 80(1)
+    ld 11, 88(1)
+    ld 12, 96(1)
+    ld 13, 112(1)
+    mtlr 13
+    ld 13, 120(1)
+    mtctr 13
+    ld 13, 128(1)
+    mtxer 13
+    ld 13, 136(1)
+    mtsrr0 13
+    ld 13, 144(1)
+    mtsrr1 13
+    ld 1, 8(1)
+    rfid
+    .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
+
+    .section .bss
+    .align 3
+    .globl __ppc64_syscall_stack_top
+__ppc64_syscall_stack_top:
+    .space 8
+#endif
