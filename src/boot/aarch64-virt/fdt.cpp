@@ -838,7 +838,7 @@ namespace astia::boot::aarch64::fdt {
                     if (!range_fits(offset, entry_bytes, frame.ranges_length))
                         return error::bad_cells;
 
-                    const u8*  entry        = frame.ranges_data + offset;
+                    const u8* entry = frame.ranges_data + offset;
 
                     const u32  flags        = core::be<u32>::load(entry);
                     const u32  space        = (flags >> 24) & 0x3u;
