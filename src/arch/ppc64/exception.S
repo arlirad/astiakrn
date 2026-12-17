@@ -18,6 +18,20 @@
     .globl \name
     .type \name, @function
 \name:
+    /* C++ global data is addressed through r2, which still holds the
+       interrupted context's TOC; stash it and load the kernel TOC. */
+    mtsprg 2, 2
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    /* An exception taken from problem state must not use the user stack in
+       real mode: the stack VA is not a physical address.  SRR1[PR] says the
+       interrupted context was user mode. */
+    mfsrr1 12
+    andi. 12, 12, 0x4000
+    beq 1f
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+1:
     li 3, \vector
     b fatal_exception
     .size \name, . - \name
@@ -42,6 +56,16 @@ fatal_stub __ppc64_vector_program, 0x700
     .globl __ppc64_decrementer_handler
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
+    /* Do not build the frame on the user stack in real mode.  SPRG1 keeps
+       the interrupted r12, which the handler does not otherwise use. */
+    mtsprg 1, 12
+    mfsrr1 12
+    andi. 12, 12, 0x4000
+    beq 1f
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+1:
+    mfsprg 12, 1
     stdu 1, -80(1)
     std 0, 16(1)
     std 3, 24(1)
@@ -190,3 +214,11 @@ __ppc64_syscall_entry:
 __ppc64_syscall_stack_top:
     .space 8
 #endif
+
+    /* Kernel stack for exceptions taken from problem state, where the
+       interrupted r1 is a user address and cannot be used in real mode. */
+    .section .bss
+    .align 4
+__ppc64_exception_stack:
+    .space 16384
+__ppc64_exception_stack_end:
