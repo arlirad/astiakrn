@@ -2,6 +2,7 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/tls.hpp>
 
 extern "C" void astia_riscv32_context_bootstrap();
 extern "C" void astia_riscv32_context_returned();
@@ -13,6 +14,18 @@ namespace astia::arch {
 
         context context_pool[context_pool_size]{};
         bool    context_used[context_pool_size]{};
+
+        // RISC-V TLS is variant I with tp one past the TCB: the loader keeps
+        // the TCB start as the process TLS base and lays the static image out
+        // at base + lead.  Program the architectural thread pointer (the
+        // image start) rather than the TCB start, or the TCB self word
+        // aliases the first TLS variable (libc's g_ring at tp+0).
+        u32 user_thread_pointer(u64 tls_base) {
+            if (tls_base == 0)
+                return 0;
+
+            return static_cast<u32>(tls_base + tls_thread_pointer_offset());
+        }
     } // namespace
 
     context* context_create() {
@@ -77,8 +90,8 @@ namespace astia::arch {
         value->s1 = static_cast<u32>(user_stack_top);
         value->s2 = static_cast<u32>(argument0);
         value->s3 = static_cast<u32>(argument1);
-        value->s4 = static_cast<u32>(fs_base);
-        value->tp = static_cast<u32>(fs_base);
+        value->s4 = user_thread_pointer(fs_base);
+        value->tp = user_thread_pointer(fs_base);
 
         return true;
     }
@@ -94,7 +107,7 @@ namespace astia::arch {
 
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
-            value->tp = static_cast<u32>(fs_base);
+            value->tp = user_thread_pointer(fs_base);
     }
 
     u64 user_resume_flags() {
