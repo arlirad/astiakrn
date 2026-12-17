@@ -1,5 +1,6 @@
 if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc64" OR
-        ARCH STREQUAL "ppc" OR ARCH STREQUAL "riscv32")
+        ARCH STREQUAL "ppc" OR ARCH STREQUAL "riscv32" OR
+        ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
     # No ACPI firmware interface on these ports yet: the generic graph links
     # the stub so acpi-dependent init steps report "unsupported" honestly.
     add_library(acpi STATIC stub.cpp)

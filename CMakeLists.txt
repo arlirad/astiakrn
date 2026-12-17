@@ -103,6 +103,10 @@ if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif ()
 
+if (ARCH STREQUAL "mips64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_definitions(ASTIA_TASK_DEBUG=1)
+endif ()
+
 # The userspace ABI structs (<astia/api/aio.h>) are the 64-bit layout: a
 # 32-bit port compiles the kernel against them but publishes no ABI, so it
 # skips the width asserts.

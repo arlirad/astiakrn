@@ -7,6 +7,14 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+    # clang is the compiler here (there is no MIPS GNU cross driver), so the
+    # target triple and CPU flags must be passed explicitly to every manual
+    # module compile.
+    separate_arguments(_astia_mod_mips_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE} ${_astia_mod_mips_flags}
+            -isystem ${ASTIA_PORT_CXX_HEADERS}
+            -isystem ${_astia_cxx_target_headers})
 elseif (ARCH STREQUAL "ppc64")
     # The resident module is compiled by a custom command, so it does not
     # inherit the kernel toolchain flags: repeat the ppc64 target identity.
@@ -109,3 +117,13 @@ target_include_directories(mod PUBLIC
 )
 
 target_link_libraries(mod PUBLIC elf initrd libcore mm dev net log proc fs io sys)
+
+# MIPS has no big-endian ELF64 module loader yet: link the resident devfs
+# into the kernel and mount /dev directly (ASTIA_DEVFS_BUILTIN in init.cpp).
+if (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+    target_sources(mod PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+    )
+    target_compile_definitions(mod PRIVATE ASTIA_DEVFS_BUILTIN=1)
+endif ()
+
