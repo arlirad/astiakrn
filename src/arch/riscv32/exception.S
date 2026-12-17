@@ -79,6 +79,12 @@ __trap_vector:
     csrr t0, stval
     sw t0, 140(sp)
 
+    /* The dispatcher reads user memory directly (copy_in, copy_in_string),
+     * which S-mode may only do with sstatus.SUM set.  The interrupted
+     * sstatus is restored on the way out, so this never leaks to U-mode. */
+    li t0, 0x40000
+    csrs sstatus, t0
+
     csrr a0, scause
     csrr a1, sepc
     csrr a2, stval
