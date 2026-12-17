@@ -46,3 +46,4 @@ _GLOBAL__sub_I_route.cpp
 _GLOBAL__sub_I_socketer.cpp
 _GLOBAL__sub_I_uart16550.cpp
 _GLOBAL__sub_I_unix_pathname.cpp
+_GLOBAL__sub_I_init.cpp
