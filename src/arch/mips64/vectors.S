@@ -204,7 +204,12 @@ mips64_tlb_refill_entry:
 mips64_exception_general:
     enter_frame
 
-    /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status) */
+    /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status,
+       u64 sysnum, u64 argument) - the last two are only meaningful for a
+       syscall exception and are saved registers, so clobbering t0/t1 here
+       is safe. */
+    move    $7, $2
+    move    $8, $4
     mfc0    $4, $13
     dmfc0   $5, $14
     mfc0    $6, $12

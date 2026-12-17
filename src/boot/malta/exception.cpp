@@ -131,7 +131,8 @@ extern "C" int astia_mips64_tlb_refill() {
 // when the exception was handled and the interrupted context can resume; zero
 // makes the assembly entry halt the CPU.
 extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
-                                            astia::u32 status) {
+                                            astia::u32 status, astia::u64 sysnum,
+                                            astia::u64 argument) {
     using namespace astia;
 
     constexpr u32 cause_timer_interrupt = 1u << 15; // IP7
@@ -183,11 +184,39 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     // The n64 ABI carries the syscall number in v0; the full frame hand-off
     // to the generic syscall layer comes with M3.
     if (code == 8) {
-        console.write("syscall: epc=0x");
-        console.write_hex(epc, 16);
-        console.write_line("");
+        // Selective trace: which daemons init spawns and what waitpid waits
+        // for.  Every syscall would flood the serial line.
+        static u32 waitpid_traces = 0;
 
-        arch::mips64::cpu::set_epc(epc + 4);
+        if (sysnum == 14) {
+            console.write("spawnve path=");
+            console.write(reinterpret_cast<const char*>(argument));
+            console.write_line("");
+        }
+        else if (sysnum == 13 && waitpid_traces < 5) {
+            waitpid_traces = waitpid_traces + 1;
+
+            console.write("waitpid pid=0x");
+            console.write_hex(argument, 16);
+            console.write_line("");
+        }
+        else {
+            // Bounded generic trace: the bring-up syscall probe greps for
+            // this line, and the first few generic syscalls are useful.
+            static u32 generic_traces = 0;
+            if (generic_traces < 8) {
+                generic_traces = generic_traces + 1;
+
+                console.write("syscall: epc=0x");
+                console.write_hex(epc, 16);
+                console.write_line("");
+            }
+        }
+
+        // A syscall in a branch delay slot returns past the branch.
+        const u32 advance = (cause & 0x80000000u) != 0 ? 8u : 4u;
+
+        arch::mips64::cpu::set_epc(epc + advance);
 
         return 1;
     }
