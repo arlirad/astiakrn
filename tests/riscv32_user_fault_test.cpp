@@ -60,6 +60,24 @@ namespace {
         ASTIA_CHECK(!last_write);
     }
 
+    ASTIA_TEST(riscv32_user_fault_signals_non_memory_exceptions) {
+        ASTIA_CHECK(arch::register_user_fault_handler(resolver));
+        ASTIA_CHECK(arch::register_user_fault_signal_handler(signal_handler));
+
+        interrupt_frame frame{};
+        auto*           raw = reinterpret_cast<u32*>(&frame);
+
+        const u64 resolver_before = resolver_calls;
+        const u64 signal_before   = signal_calls;
+
+        // Illegal instruction: the resolver must not see it, the signal
+        // path must.
+        ASTIA_CHECK(arch::riscv32::handle_user_fault(2, 0x400020, raw));
+        ASTIA_CHECK(resolver_calls == resolver_before);
+        ASTIA_CHECK(signal_calls == signal_before + 1);
+        ASTIA_CHECK(signal_cause == 2);
+    }
+
     ASTIA_TEST(riscv32_user_fault_cause_classification) {
         ASTIA_CHECK(arch::riscv32::is_user_fault_cause(12));  // instruction
         ASTIA_CHECK(arch::riscv32::is_user_fault_cause(13));  // load
