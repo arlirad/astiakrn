@@ -14,6 +14,9 @@ namespace astia::boot::armv7::sun4i {
         constexpr u32 atags_initrd2 = 0x54420005;
         constexpr u32 fdt_magic     = 0xd00dfeed;
 
+        /// Largest window a handoff blob may occupy below DRAM end.
+        constexpr u32 max_window = 0x100000;
+
         constexpr u64 dram_end = ram_base + ram_window;
 
         bool in_ram(u64 address, u64 size) {
@@ -21,8 +24,10 @@ namespace astia::boot::armv7::sun4i {
                    address + size >= address && address + size <= dram_end;
         }
 
-        u32 read_le32(u64 address) {
-            return *reinterpret_cast<const volatile u32*>(address);
+        u32 read_le32(const u8* bytes) {
+            return static_cast<u32>(bytes[0]) | (static_cast<u32>(bytes[1]) << 8) |
+                   (static_cast<u32>(bytes[2]) << 16) |
+                   (static_cast<u32>(bytes[3]) << 24);
         }
 
         u32 read_be32(const u8* bytes) {
@@ -52,10 +57,12 @@ namespace astia::boot::armv7::sun4i {
             return true;
         }
 
-        void copy_text(const char* source, char* destination, u32 capacity) {
+        /// Copy a NUL-terminated string of at most `length` bytes, stopping at
+        /// the terminator or the destination capacity.
+        void copy_text(const char* source, u32 length, char* destination, u32 capacity) {
             u32 index = 0;
 
-            while (index + 1 < capacity && source[index] != '\0') {
+            while (index + 1 < capacity && index < length && source[index] != '\0') {
                 destination[index] = source[index];
 
                 ++index;
@@ -72,15 +79,15 @@ namespace astia::boot::armv7::sun4i {
             info.memory[info.memory_count++] = {base, size};
         }
 
-        void parse_atags(u32 hint, boot_info& info) {
-            u64 address = hint;
-            u32 tags    = 0;
+        void parse_atags(const u8* blob, u32 window, boot_info& info) {
+            u32 offset = 0;
+            u32 tags   = 0;
 
-            while (address + 8 <= dram_end && tags < 256) {
-                const u32 size = read_le32(address);
-                const u32 tag  = read_le32(address + 4);
+            while (offset + 8 <= window && tags < 256) {
+                const u32 size = read_le32(blob + offset);
+                const u32 tag  = read_le32(blob + offset + 4);
 
-                if (tag == 0 || size < 8 || (size & 3u) != 0 || address + size > dram_end)
+                if (tag == 0 || size < 8 || (size & 3u) != 0 || size > window - offset)
                     break;
 
                 switch (tag) {
@@ -89,26 +96,27 @@ namespace astia::boot::armv7::sun4i {
                     break;
                 case atags_mem:
                     if (size >= 16)
-                        add_memory(info, read_le32(address + 12), read_le32(address + 8));
+                        add_memory(info, read_le32(blob + offset + 12),
+                                   read_le32(blob + offset + 8));
                     break;
                 case atags_initrd2:
                     if (size >= 16) {
-                        const u64 initrd_base = read_le32(address + 8);
-                        const u64 initrd_size = read_le32(address + 12);
+                        const u64 initrd_base = read_le32(blob + offset + 8);
+                        const u64 initrd_size = read_le32(blob + offset + 12);
 
                         if (in_ram(initrd_base, initrd_size))
                             info.initrd = {initrd_base, initrd_size};
                     }
                     break;
                 case atags_cmdline:
-                    copy_text(reinterpret_cast<const char*>(address + 8), info.cmdline,
-                              cmdline_capacity);
+                    copy_text(reinterpret_cast<const char*>(blob + offset + 8), size - 8,
+                              info.cmdline, cmdline_capacity);
                     break;
                 default:
                     break;
                 }
 
-                address += size;
+                offset += size;
                 ++tags;
             }
         }
@@ -180,18 +188,8 @@ namespace astia::boot::armv7::sun4i {
 
             void read_chosen(const astia::boot::fdt::property& value) {
                 if (equal_text(value.name, "bootargs")) {
-                    const char* text = reinterpret_cast<const char*>(value.value);
-                    char        terminated[cmdline_capacity]{};
-                    u32         index = 0;
-
-                    while (index + 1 < cmdline_capacity && index < value.length &&
-                           text[index] != '\0') {
-                        terminated[index] = text[index];
-
-                        ++index;
-                    }
-
-                    copy_text(terminated, info_.cmdline, cmdline_capacity);
+                    copy_text(reinterpret_cast<const char*>(value.value), value.length,
+                              info_.cmdline, cmdline_capacity);
                 }
                 else if (equal_text(value.name, "linux,initrd-start")) {
                     initrd_start_ = be_value(value);
@@ -230,49 +228,65 @@ namespace astia::boot::armv7::sun4i {
             u32                    initrd_seen_     = 0;
         };
 
-        void parse_fdt(u32 hint, boot_info& info) {
-            const u32 totalsize =
-                read_be32(reinterpret_cast<const u8*>(static_cast<u64>(hint)) + 4);
+        void parse_fdt(const u8* blob, u32 window, boot_info& info) {
+            const u32 totalsize = read_be32(blob + 4);
 
-            if (!in_ram(hint, totalsize))
+            if (totalsize > window)
                 return;
-
-            const u32 window = totalsize < 0x100000u ? 0x100000u : totalsize;
 
             handoff_visitor visitor{info, uart0_base};
 
-            if (astia::boot::fdt::walk(
-                    reinterpret_cast<const u8*>(static_cast<u64>(hint)), window,
-                    visitor) != astia::boot::fdt::error::none) {
+            if (astia::boot::fdt::walk(blob, window, visitor) !=
+                astia::boot::fdt::error::none) {
                 return;
             }
 
             info.kind     = handoff_kind::fdt;
             info.dtb_size = totalsize;
         }
+
+        /// Settle the DRAM extent the MMU and heap placement use.
+        void finalize(boot_info& info) {
+            u64 limit = ram_base;
+
+            for (u32 index = 0; index < info.memory_count; ++index) {
+                const u64 end = info.memory[index].base + info.memory[index].size;
+
+                if (end > limit)
+                    limit = end;
+            }
+
+            info.ram_limit = info.memory_count == 0 ? ram_base + qemu_default_ram : limit;
+        }
     } // namespace
 
-    void parse(u32 hint, boot_info& info) {
+    void parse_blob(const u8* blob, u32 window, boot_info& info) {
         info = {};
 
+        if (blob != nullptr && window >= 8) {
+            if (read_be32(blob) == fdt_magic)
+                parse_fdt(blob, window, info);
+            else if (read_le32(blob + 4) == atags_core)
+                parse_atags(blob, window, info);
+        }
+
+        finalize(info);
+    }
+
+    void parse(u32 hint, boot_info& info) {
+        // Only read the pointer when it is aligned and inside DRAM; the
+        // blob's own totags/totalsize then bound every access.
         if (hint != 0 && (hint & 3u) == 0 && in_ram(hint, 8)) {
-            const auto* bytes = reinterpret_cast<const u8*>(static_cast<u64>(hint));
+            const u64 remaining = dram_end - hint;
+            const u32 window =
+                remaining < max_window ? static_cast<u32>(remaining) : max_window;
 
-            if (read_be32(bytes) == fdt_magic)
-                parse_fdt(hint, info);
-            else if (read_le32(static_cast<u64>(hint) + 4) == atags_core)
-                parse_atags(hint, info);
+            parse_blob(reinterpret_cast<const u8*>(static_cast<u64>(hint)), window, info);
+
+            return;
         }
 
-        u64 limit = ram_base;
-
-        for (u32 index = 0; index < info.memory_count; ++index) {
-            const u64 end = info.memory[index].base + info.memory[index].size;
-
-            if (end > limit)
-                limit = end;
-        }
-
-        info.ram_limit = info.memory_count == 0 ? ram_base + qemu_default_ram : limit;
+        info = {};
+        finalize(info);
     }
 } // namespace astia::boot::armv7::sun4i
