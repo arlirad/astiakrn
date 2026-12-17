@@ -13,6 +13,8 @@
 .global astia_secondary_entry
 .type astia_secondary_entry, @function
 astia_secondary_entry:
+    /* Per-CPU identity before anything can trap: hart id is the index. */
+    mv tp, a0
     mv sp, a1
 
     la t0, astia_secondary_satp
