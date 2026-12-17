@@ -20,11 +20,16 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 et_dyn     = 3;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
+    inline constexpr u16 em_riscv   = 243;
 
 #if defined(__aarch64__)
     inline constexpr u16 em_native         = em_aarch64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
+#elif defined(__riscv)
+    inline constexpr u16 em_native         = em_riscv;
+    inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
+    inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u32 r_native_none     = 0;
@@ -64,6 +69,25 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_x86_64_relative = 8;
     inline constexpr u32 r_x86_64_32       = 10;
     inline constexpr u32 r_x86_64_32s      = 11;
+
+    // RISC-V ELF relocation types (RISC-V ELF psABI).
+    inline constexpr u32 r_riscv_none         = 0;
+    inline constexpr u32 r_riscv_32           = 1;
+    inline constexpr u32 r_riscv_64           = 2;
+    inline constexpr u32 r_riscv_relative     = 3;
+    inline constexpr u32 r_riscv_branch       = 16;
+    inline constexpr u32 r_riscv_jal          = 17;
+    inline constexpr u32 r_riscv_call         = 18;
+    inline constexpr u32 r_riscv_call_plt     = 19;
+    inline constexpr u32 r_riscv_pcrel_hi20   = 23;
+    inline constexpr u32 r_riscv_pcrel_lo12_i = 24;
+    inline constexpr u32 r_riscv_pcrel_lo12_s = 25;
+    inline constexpr u32 r_riscv_hi20         = 26;
+    inline constexpr u32 r_riscv_lo12_i       = 27;
+    inline constexpr u32 r_riscv_lo12_s       = 28;
+    inline constexpr u32 r_riscv_rvc_branch   = 44;
+    inline constexpr u32 r_riscv_rvc_jump     = 45;
+    inline constexpr u32 r_riscv_relax        = 51;
 
     // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).
     inline constexpr u32 r_aarch64_none               = 256;
@@ -264,6 +288,16 @@ namespace astia::elf::loader::detail {
         }
 
         return value;
+    }
+
+    inline u16 read_u16_bytes(const u8* source) {
+        return static_cast<u16>(static_cast<u16>(source[0]) |
+                                (static_cast<u16>(source[1]) << 8));
+    }
+
+    inline void write_u16(u8* destination, u16 value) {
+        destination[0] = static_cast<u8>(value & 0xff);
+        destination[1] = static_cast<u8>((value >> 8) & 0xff);
     }
 
     inline u32 read_u32_bytes(const u8* source) {

@@ -36,6 +36,7 @@ namespace astia::proc {
 } // namespace astia::proc
 
 namespace astia::mod {
+    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
 #ifdef ASTIA_MODULE_HOST_TEST
     namespace host_test {
         core::task<void> invoke_entry(core::task<void> (*entry)());
@@ -676,9 +677,19 @@ namespace astia::mod {
             if (format_error != module_error::ok)
                 return format_error;
 
-            if (elf::loader::audit_relocatable(image) !=
-                elf::loader::relocatable_problem::none)
+            elf::loader::relocatable_diagnostic audit_diagnostic{};
+
+            if (elf::loader::audit_relocatable(image, &audit_diagnostic) !=
+                elf::loader::relocatable_problem::none) {
+                if (astia_init_trace != nullptr)
+                    astia_init_trace("mod:audit",
+                                     static_cast<int>(audit_diagnostic.observed));
+
                 return module_error::load_failed;
+            }
+
+            if (astia_init_trace != nullptr)
+                astia_init_trace("mod:audit-ok", 1);
 
             if (options.dependencies.size() > max_module_dependencies)
                 return module_error::limit;
@@ -707,7 +718,21 @@ namespace astia::mod {
             if (!elf::loader::load(image, env, loaded)) {
                 abandon_slot(index, id);
 
+                if (astia_init_trace != nullptr)
+                    astia_init_trace("mod:elf-load", 0);
+
                 return module_error::load_failed;
+            }
+
+            if (astia_init_trace != nullptr) {
+                astia_init_trace("mod:elf-load-ok", 1);
+
+                if (loaded.init_count != 0)
+                    astia_init_trace("mod:init0", static_cast<int>(reinterpret_cast<u64>(
+                                                      loaded.init_array[0])));
+
+                astia_init_trace("mod:entry",
+                                 static_cast<int>(reinterpret_cast<u64>(loaded.entry)));
             }
 
 #if !defined(ASTIA_MODULE_HOST_TEST) && defined(__aarch64__)

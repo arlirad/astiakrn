@@ -329,6 +329,8 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
     console.write_hex(epc, 16);
     console.write(" tval=0x");
     console.write_hex(tval, 16);
+    console.write(" ra=0x");
+    console.write_hex(frame != nullptr ? frame[1] : 0, 16);
     console.write(" sstatus=0x");
     console.write_hex(astia::arch::riscv64::csr::read_sstatus(), 16);
     console.write_line("");
