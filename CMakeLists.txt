@@ -106,7 +106,12 @@ endif ()
 # The userspace ABI structs (<astia/api/aio.h>) are the 64-bit layout: a
 # 32-bit port compiles the kernel against them but publishes no ABI, so it
 # skips the width asserts.
-if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+# CMAKE_SIZEOF_VOID_P is empty for a freestanding cross toolchain whose
+# try-compile cannot link or run the pointer-size probe, while the compiler
+# ABI-info variable is still filled in by CMake.
+if (CMAKE_SIZEOF_VOID_P EQUAL 4 OR CMAKE_CXX_SIZEOF_DATA_PTR EQUAL 4 OR
+    CMAKE_C_SIZEOF_DATA_PTR EQUAL 4)
+    set(ASTIA_TARGET_32BIT TRUE)
     add_compile_definitions(ASTIA_API_32BIT)
 endif ()
 
