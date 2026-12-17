@@ -148,6 +148,21 @@ namespace astia::intel8265 {
         return true;
     }
 
+    span<const u8> default_sf_cfg() {
+        static constexpr u8 payload[sf_cfg_cmd_bytes] = {
+            0x03, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00,
+            0x40, 0x42, 0x0f, 0x00, 0x40, 0x42, 0x0f, 0x00, 0x40, 0x42, 0x0f, 0x00,
+            0x40, 0x42, 0x0f, 0x00, 0x40, 0x42, 0x0f, 0x00, 0x40, 0x42, 0x0f, 0x00,
+            0x40, 0x42, 0x0f, 0x00, 0x40, 0x42, 0x0f, 0x00, 0x40, 0x42, 0x0f, 0x00,
+            0x40, 0x42, 0x0f, 0x00, 0x90, 0x01, 0x00, 0x00, 0xa0, 0x00, 0x00, 0x00,
+            0x90, 0x01, 0x00, 0x00, 0xa0, 0x00, 0x00, 0x00, 0x90, 0x01, 0x00, 0x00,
+            0xa0, 0x00, 0x00, 0x00, 0x90, 0x01, 0x00, 0x00, 0xa0, 0x00, 0x00, 0x00,
+            0x90, 0x01, 0x00, 0x00, 0xa0, 0x00, 0x00, 0x00,
+        };
+
+        return span<const u8>(payload, sf_cfg_cmd_bytes);
+    }
+
     bool calibration_complete(const mvm_calibration& calibration) {
         return calibration.phy_cfg != 0 && calibration.section_count != 0;
     }
@@ -335,6 +350,161 @@ namespace astia::intel8265 {
                           calibration.calib_event, out);
     }
 
+    void build_mac_ctx_sta_cmd(const mac_ctx_sta& config, u8 out[mac_ctx_cmd_bytes]) {
+        usz position = 0;
+
+        put_le32(out + position, config.id_and_color);
+
+        position += 4;
+
+        put_le32(out + position, config.action);
+
+        position += 4;
+
+        put_le32(out + position, config.mac_type);
+
+        position += 4;
+
+        put_le32(out + position, config.tsf_id);
+
+        position += 4;
+
+        for (usz index = 0; index < 6; ++index) {
+            out[position + index] = config.node_addr[index];
+        }
+
+        position += 6;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        for (usz index = 0; index < 6; ++index) {
+            out[position + index] = config.bssid_addr[index];
+        }
+
+        position += 6;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        const u32 common[] = {config.cck_rates,        config.ofdm_rates,
+                              config.protection_flags, config.cck_short_preamble,
+                              config.short_slot,       config.filter_flags,
+                              config.qos_flags};
+
+        for (u32 value : common) {
+            put_le32(out + position, value);
+
+            position += 4;
+        }
+
+        for (const ac_qos& ac : config.ac) {
+            put_le16(out + position, ac.cw_min);
+
+            position += 2;
+
+            put_le16(out + position, ac.cw_max);
+
+            position += 2;
+            out[position++] = ac.aifsn;
+            out[position++] = ac.fifos_mask;
+
+            put_le16(out + position, ac.edca_txop);
+
+            position += 2;
+        }
+
+        const u32 station[] = {config.is_assoc,
+                               config.dtim_time,
+                               static_cast<u32>(config.dtim_tsf),
+                               static_cast<u32>(config.dtim_tsf >> 32),
+                               config.bi,
+                               config.reserved1,
+                               config.dtim_interval,
+                               config.data_policy,
+                               config.listen_interval,
+                               config.assoc_id,
+                               config.assoc_beacon_arrive_time};
+
+        for (u32 value : station) {
+            put_le32(out + position, value);
+
+            position += 4;
+        }
+
+        // The union is sized for the largest variant; pad the STA one.
+        while (position < mac_ctx_cmd_bytes) {
+            out[position++] = 0;
+        }
+    }
+
+    void build_add_sta_cmd(const add_sta_cmd& config, u8 out[add_sta_cmd_bytes]) {
+        usz position = 0;
+
+        out[position++] = config.add_modify;
+        out[position++] = config.awake_acs;
+
+        put_le16(out + position, config.tid_disable_tx);
+
+        position += 2;
+
+        put_le32(out + position, config.mac_id_n_color);
+
+        position += 4;
+
+        for (usz index = 0; index < 6; ++index) {
+            out[position + index] = config.addr[index];
+        }
+
+        position += 6;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        out[position++] = config.sta_id;
+        out[position++] = config.modify_mask;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        put_le32(out + position, config.station_flags);
+
+        position += 4;
+
+        put_le32(out + position, config.station_flags_msk);
+
+        position += 4;
+
+        out[position++] = config.add_immediate_ba_tid;
+        out[position++] = config.remove_immediate_ba_tid;
+
+        put_le16(out + position, config.add_immediate_ba_ssn);
+
+        position += 2;
+
+        put_le16(out + position, config.sleep_tx_count);
+
+        position += 2;
+
+        put_le16(out + position, config.sleep_state_flags);
+
+        position += 2;
+
+        put_le16(out + position, config.assoc_id);
+
+        position += 2;
+
+        put_le16(out + position, config.beamform_flags);
+
+        position += 2;
+
+        put_le32(out + position, config.tfd_queue_msk);
+    }
+
     span<const mvm_command_desc> mvm_boot_sequence() {
         static constexpr mvm_command_desc sequence[] = {
             {hcmd_tx_ant, 0x1, "TX_ANT"},
@@ -380,6 +550,100 @@ namespace astia::intel8265 {
 
         return span<const mvm_command_desc>(sequence,
                                             sizeof sequence / sizeof sequence[0]);
+    }
+
+    bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
+                          usz& length) {
+        length = 0;
+
+        if (out == nullptr)
+            return false;
+
+        if (step.cmd == hcmd_shared_mem && step.group == group_shared_mem)
+            return true;
+
+        if (step.cmd == hcmd_tx_ant && step.group == 0x1) {
+            if (capacity < tx_ant_cmd_bytes)
+                return false;
+
+            build_tx_ant_cmd(3, out);
+
+            length = tx_ant_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_phy_cfg && step.group == 0x1) {
+            if (capacity < phy_cfg_cmd_bytes)
+                return false;
+
+            build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, out);
+
+            length = phy_cfg_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_mcc_update && step.group == 0x1) {
+            if (capacity < mcc_update_cmd_bytes)
+                return false;
+
+            build_mcc_update_cmd(0x5a5a, 0x10, 0, out);
+
+            length = mcc_update_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_sf_cfg && step.group == 0x1) {
+            const span<const u8> payload = default_sf_cfg();
+
+            if (capacity < payload.size())
+                return false;
+
+            for (usz index = 0; index < payload.size(); ++index) {
+                out[index] = payload[index];
+            }
+
+            length = payload.size();
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_bt_config && step.group == 0x1) {
+            if (capacity < bt_config_cmd_bytes)
+                return false;
+
+            build_bt_config_cmd(1, 0x15, out);
+
+            length = bt_config_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_dqa_enable && step.group == group_dqa) {
+            if (capacity < dqa_enable_cmd_bytes)
+                return false;
+
+            build_dqa_enable_cmd(0, out);
+
+            length = dqa_enable_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_scd_queue_cfg && step.group == 0x1) {
+            if (capacity < scd_queue_cfg_cmd_bytes)
+                return false;
+
+            build_scd_queue_cfg_cmd(0, 1, 8, 1, 1, 0, 5, 0x40, 0, out);
+
+            length = scd_queue_cfg_cmd_bytes;
+
+            return true;
+        }
+
+        return false;
     }
 
     void mvm_init_engine::start() {
@@ -429,6 +693,18 @@ namespace astia::intel8265 {
         }
 
         return mvm_event_result::ignored;
+    }
+
+    void mvm_init_engine::skip() {
+        if (_state != mvm_engine_state::running || !_awaiting)
+            return;
+
+        _awaiting = false;
+
+        ++_index;
+
+        _state = _index >= _sequence.size() ? mvm_engine_state::complete
+                                            : mvm_engine_state::running;
     }
 
     void mvm_init_engine::on_timeout() {
