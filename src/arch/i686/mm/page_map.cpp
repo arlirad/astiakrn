@@ -27,6 +27,8 @@ namespace astia::arch {
         constexpr u32 entry_write_through = 1u << 3;
         constexpr u32 entry_cache_disable = 1u << 4;
         constexpr u32 entry_huge          = 1u << 7;
+        constexpr u32 entry_accessed      = 1u << 5;
+        constexpr u32 entry_dirty         = 1u << 6;
         constexpr u32 entry_global        = 1u << 8;
 
         constexpr u32 address_mask = 0xFFFFF000u;
@@ -46,16 +48,25 @@ namespace astia::arch {
         /// True when `slot` of `map` still points at the parent's page table:
         /// the child inherited the entry at create() (or a later kernel
         /// publish) and does not own the table frame.
+        ///
+        /// The comparison masks the CPU-managed Accessed/Dirty bits: they are
+        /// set by the MMU on whichever root was walked last, so two roots
+        /// pointing at the same table can differ by A alone.  Comparing raw
+        /// entries made a shared table look privately owned and the destructor
+        /// freed it (the kernel identity table was the victim).
         bool inherited(const page_map& map, usz slot) {
+            constexpr u32 cpu_managed = entry_accessed | entry_dirty;
+
             const page_map* parent = map.parent();
 
             if (parent == nullptr || map.root() == 0 || parent->root() == 0)
                 return false;
 
-            const u32 entry = table(static_cast<u32>(map.root()))[slot];
+            const u32 entry = table(static_cast<u32>(map.root()))[slot] & ~cpu_managed;
 
             return (entry & entry_present) != 0 &&
-                   entry == table(static_cast<u32>(parent->root()))[slot];
+                   entry ==
+                       (table(static_cast<u32>(parent->root()))[slot] & ~cpu_managed);
         }
 
         u32 entry_flags(page_flags flags) {
