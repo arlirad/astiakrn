@@ -6,12 +6,15 @@ namespace astia::arch::mips64::tlb {
     namespace {
         using namespace astia::arch::mips::cp0;
 
-        u64 entry_lo(u64 physical, bool valid, u32 cache) {
+        u64 entry_lo(u64 physical, bool valid, bool global, u32 cache) {
             u64 value = ((physical >> 12) << entry_lo_pfn_shift) |
                         (static_cast<u64>(cache) << entry_lo_cache_shift);
 
             if (valid)
                 value |= entry_lo_valid | entry_lo_dirty;
+
+            if (global)
+                value |= entry_lo_global;
 
             return value;
         }
@@ -43,8 +46,10 @@ namespace astia::arch::mips64::tlb {
         write_entry_hi(
             (value.virtual_page & entry_hi_vpn2_mask) |
             ((static_cast<u64>(value.asid) << entry_hi_asid_shift) & entry_hi_asid_mask));
-        write_entry_lo0(entry_lo(value.even_physical, value.even_valid, value.cache));
-        write_entry_lo1(entry_lo(value.odd_physical, value.odd_valid, value.cache));
+        write_entry_lo0(
+            entry_lo(value.even_physical, value.even_valid, value.global, value.cache));
+        write_entry_lo1(
+            entry_lo(value.odd_physical, value.odd_valid, value.global, value.cache));
         write_index(index);
         tlb_write_indexed();
     }

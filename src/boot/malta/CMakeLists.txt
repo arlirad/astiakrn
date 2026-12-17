@@ -19,6 +19,7 @@ target_link_libraries(boot_malta_common PUBLIC arch_mips64 plat_malta)
 # kmain_entry.
 add_library(boot_malta STATIC
         boot.cpp
+        init_steps.cpp
 )
 target_include_directories(boot_malta PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src

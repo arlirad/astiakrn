@@ -4,7 +4,13 @@
 #include "board.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
+#include "kernel_tlb.hpp"
 #include "timer.hpp"
+
+namespace astia::arch {
+    // Provided by src/arch/mips64/interrupts.cpp: run one legacy IRQ line.
+    void dispatch_irq(u8 irq);
+} // namespace astia::arch
 
 namespace {
     using namespace astia;
@@ -55,6 +61,44 @@ namespace {
     }
 } // namespace
 
+// TLB refill entry.  The assembly stub already saved the full frame, set EXL
+// and moved to the exception stack, so this may use the C stack.  It resolves
+// the faulting address in the kernel TLB window and installs the entry; an
+// unmapped address is fatal here until user address spaces exist.
+extern "C" int astia_mips64_tlb_refill() {
+    using namespace astia;
+
+    u64 bad = 0;
+
+    __asm__ volatile("dmfc0 %0, $8" : "=r"(bad));
+
+    // The heap/user window is 32-bit compatible space.  Canonicalize to the
+    // sign-extended 64-bit form that the mappings are keyed by: bits 63:32
+    // must equal bit 31 of the address.
+    bad = static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(bad))));
+
+    u64 physical = 0;
+
+    const bool translated = arch::mips::kernel_tlb_translate(bad, physical);
+    const bool installed  = translated && arch::mips::kernel_tlb_refill(bad);
+
+    if (installed)
+        return 1;
+
+    hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
+                          plat::malta::uart_access};
+
+    console.write("refill: unmapped va=0x");
+    console.write_hex(bad, 16);
+    console.write_line("");
+
+    console.write_line("ASTIA MIPS64 MALTA BOOT: REFILL HALT");
+
+    while (true) {
+        __asm__ volatile("wait");
+    }
+}
+
 // Called from the arch vector entry with the saved CP0 state.  Returns non-zero
 // when the exception was handled and the interrupted context can resume; zero
 // makes the assembly entry halt the CPU.
@@ -63,9 +107,13 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     using namespace astia;
 
     constexpr u32 cause_timer_interrupt = 1u << 15; // IP7
+    const u32     code                  = (cause >> 2) & 0x1f;
+    const bool    code_is_interrupt     = code == 0;
 
-    if ((cause & cause_timer_interrupt) != 0) {
+    if (code_is_interrupt && (cause & cause_timer_interrupt) != 0) {
         boot::malta::irq::timer_ticks = boot::malta::irq::timer_ticks + 1;
+
+        arch::mips64::timer::account_tick(false);
 
         hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
                               plat::malta::uart_access};
@@ -81,7 +129,24 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         return 1;
     }
 
-    const u32 code = (cause >> 2) & 0x1f;
+    // TLB invalid/modify reach the general vector even though the pair exists
+    // (the sibling half had V=0, or D=0 on a write).  Fill it from the software
+    // table exactly like a refill.
+    if (code == 1 || code == 2 || code == 3)
+        return astia_mips64_tlb_refill();
+
+    if (code_is_interrupt) {
+        // Device lines other than the timer: dispatch whatever is pending and
+        // enabled.  Lines 0-6 are the legacy interrupt inputs.
+        const u32 enabled = arch::mips64::cpu::status();
+
+        for (u32 line = 0; line < 7; ++line) {
+            if ((cause & (1u << (8 + line))) != 0 && (enabled & (1u << (8 + line))) != 0)
+                astia::arch::dispatch_irq(static_cast<u8>(line));
+        }
+
+        return 1;
+    }
 
     hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
                           plat::malta::uart_access};
@@ -105,6 +170,16 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     console.write_hex(cause, 8);
     console.write(" epc=0x");
     console.write_hex(epc, 16);
+    console.write(" badvaddr=0x");
+
+    {
+        u64 bad = 0;
+
+        __asm__ volatile("dmfc0 %0, $8" : "=r"(bad));
+
+        console.write_hex(bad, 16);
+    }
+
     console.write(" status=0x");
     console.write_hex(status, 8);
     console.write_line("");

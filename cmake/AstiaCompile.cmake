@@ -28,7 +28,11 @@ function(astia_add_module_object)
     # `movaps` spill assumes a 16-byte-aligned stack that not every kernel
     # entry path provides.  Apply the flags here so a module cannot forget
     # them; the per-module lists that already carry them stay harmless.
-    set(_astia_module_register_flags -mno-sse -mno-mmx -mgeneral-regs-only)
+    if (ARCH STREQUAL "x86_64")
+        set(_astia_module_register_flags -mno-sse -mno-mmx -mgeneral-regs-only)
+    else ()
+        set(_astia_module_register_flags "")
+    endif ()
     _astia_add_compile_command(
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${M_COMPILE_OPTIONS}
