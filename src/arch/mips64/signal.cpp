@@ -61,10 +61,31 @@ namespace astia::arch {
 
         auto& out = *static_cast<astia_mips64_signal_context_t*>(storage);
 
-        out           = astia_mips64_signal_context_t{};
-        out.mode      = static_cast<u64>(return_mode::ordinary);
-        out.v0        = static_cast<u64>(result);
-        out.v1        = image.mode() == return_mode::ordinary ? 0 : 1;
+        const auto& raw = image.raw_;
+
+        out        = astia_mips64_signal_context_t{};
+        out.mode   = raw.mode;
+        out.v0     = static_cast<u64>(result);
+        out.v1     = raw.v1;
+        out.a0     = raw.a0;
+        out.a1     = raw.a1;
+        out.a2     = raw.a2;
+        out.a3     = raw.a3;
+        out.arg4   = raw.arg4;
+        out.arg5   = raw.arg5;
+        out.epc    = raw.epc;
+        out.status = raw.status;
+        out.sp     = raw.sp;
+
+        for (u32 index = 0; index < 8; ++index) {
+            out.callee[index] = raw.callee[index];
+        }
+
+        out.fp        = raw.fp;
+        out.ra        = raw.ra;
+        out.hi        = raw.hi;
+        out.lo        = raw.lo;
+        out.userlocal = raw.userlocal;
         out.blocked   = blocked;
         out.flags     = alt_stack ? signal_context_alt_stack : 0;
         out.fault_epc = 0;
@@ -79,6 +100,8 @@ namespace astia::arch {
 
         out           = astia_mips64_signal_context_t{};
         out.mode      = static_cast<u64>(return_mode::ordinary);
+        out.v0        = frame.v0;
+        out.v1        = frame.v1;
         out.a0        = frame.a0;
         out.a1        = frame.a1;
         out.a2        = frame.a2;
@@ -101,6 +124,8 @@ namespace astia::arch {
         out.blocked   = blocked;
         out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_epc = frame.epc;
+
+        __asm__ volatile("mfc0 %0, $4, 2" : "=r"(out.userlocal));
     }
 
     // Syscall entry/exit mapping between the n64 register frame and the
@@ -150,6 +175,15 @@ namespace astia::arch {
 
         fp = raw.fp;
         lr = raw.ra;
+
+        if (image.mode() == return_mode::sigreturn) {
+            // These live in CP0/HI/LO, not in the GPR frame the caller writes
+            // back, so restore them here.
+            __asm__ volatile("mthi %0" : : "r"(raw.hi) : "memory");
+            __asm__ volatile("mtlo %0" : : "r"(raw.lo) : "memory");
+            __asm__ volatile("mtc0 %0, $4, 2" : : "r"(raw.userlocal) : "memory");
+            __asm__ volatile("ehb");
+        }
 
         (void) result;
     }

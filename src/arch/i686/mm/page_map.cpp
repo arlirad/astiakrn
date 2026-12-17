@@ -558,8 +558,12 @@ namespace astia::arch {
 
             page_table = table(static_cast<u32>(frame));
 
-            root[slot] =
-                (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
+            // The PDE's U/S bit gates the whole 4 MiB region: a fresh table
+            // for a user mapping must be user-reachable from the start, not
+            // only after a later mapping in the same slot upgrades it.
+            root[slot] = (static_cast<u32>(frame) & address_mask) | entry_present |
+                         entry_writable |
+                         (has_flag(flags, page_flags::user) ? entry_user : 0);
 
             mark_owned(static_cast<u32>(_root), slot);
 
@@ -678,6 +682,12 @@ namespace astia::arch {
             return false;
 
         page_table[index] = (old & address_mask) | entry_flags(flags);
+
+        // A user PTE under a supervisor PDE still faults (the CPU checks
+        // U/S at both levels): upgrade the top-level entry exactly like
+        // map_4k does when it adds a page to an existing table.
+        if (has_flag(flags, page_flags::user) && (root[slot] & entry_user) == 0)
+            root[slot] |= entry_user;
 
         invalidate(virt);
 

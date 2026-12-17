@@ -44,7 +44,10 @@ namespace astia::proc {
 
         const u64 offset = static_cast<u64>(id % layout.slots) * layout.stride;
 
-        if (offset > layout.first)
+        // A zero base is the "no room" sentinel every caller checks, so it
+        // must never be handed out - not even when the first candidate lands
+        // exactly on it.
+        if (offset >= layout.first)
             return false;
 
         base = layout.first - offset;
@@ -53,7 +56,9 @@ namespace astia::proc {
             if (range_free(base, bytes))
                 return true;
 
-            if (base < layout.stride)
+            // The next candidate would be zero (the no-room sentinel) -
+            // stop after probing `stride` instead of stepping onto it.
+            if (base <= layout.stride)
                 return false;
 
             base -= layout.stride;

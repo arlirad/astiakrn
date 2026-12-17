@@ -6,6 +6,7 @@
 
 #include "control.hpp"
 #include "link.hpp"
+#include "serial.hpp"
 
 namespace astia::ppp {
     /// One PPP interface over a byte-stream link: owns the link, drives LCP
@@ -18,6 +19,9 @@ namespace astia::ppp {
         public:
         static constexpr u32 event_control = 1u << 0;
 
+        /// Retransmission interval when the port is silent.
+        static constexpr u64 default_tick_nanoseconds = 1000000000;
+
         explicit device(link& value);
 
         device(const device&)            = delete;
@@ -25,8 +29,14 @@ namespace astia::ppp {
 
         /// Negotiate LCP and then IPCP.  True once IPCP is open and the link
         /// carries an address; false when the token is cancelled or a
-        /// protocol gives up.
+        /// protocol gives up.  Parks on the event wait queue.
         core::task<bool> bring_up(core::cltoken token);
+
+        /// Drive one session over `port`: read bytes, dispatch frames and run
+        /// the control protocols, ticking after `tick_nanoseconds` of
+        /// silence.  Same result contract as bring_up.
+        core::task<bool> run(serial& port, core::cltoken token,
+                             u64 tick_nanoseconds = default_tick_nanoseconds);
 
         /// Feed one control frame from the peer.
         void receive(u16 protocol, span<const u8> packet);
@@ -68,6 +78,19 @@ namespace astia::ppp {
 
         private:
         static constexpr u32 queue_depth = 8;
+
+        enum class progress : u8 {
+            waiting,
+            opened,
+            failed,
+        };
+
+        /// Drain queued control frames, advance the protocols and (when the
+        /// timer fired) retransmit.
+        progress step(bool timeout);
+
+        /// Assign the negotiated address to the link.
+        void publish_address();
 
         struct queued_packet {
             u16 protocol = 0;

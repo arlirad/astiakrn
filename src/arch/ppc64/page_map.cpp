@@ -129,16 +129,18 @@ namespace astia::arch {
         }
 
         /// True when the hardware SLB entry at `index` is valid and already
-        /// carries `vsid`.  Address spaces share SLB slots over time, so the
-        /// software `slb_installed` flag alone is not trustworthy.
-        bool slb_entry_matches(u32 index, u64 vsid) {
+        /// carries `esid`/`vsid`.  Address spaces share SLB slots over time,
+        /// so the software `slb_installed` flag alone is not trustworthy.
+        bool slb_entry_matches(u32 index, u64 esid, u64 vsid) {
             u64 esid_value = 0;
             u64 vsid_value = 0;
 
             asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
             asm volatile("slbmfev %0, %1" : "=r"(vsid_value) : "r"(index));
 
-            return (esid_value & 0x08000000) != 0 && (vsid_value >> 12) == vsid;
+            return (esid_value & 0x08000000) != 0 &&
+                   (esid_value & segment_mask) == (esid & segment_mask) &&
+                   (vsid_value >> 12) == vsid;
         }
 
         void install_slb_entry(root_table& root, segment& value) {
@@ -161,13 +163,33 @@ namespace astia::arch {
             if (index >= 64)
                 return;
 
-            if (value.slb_installed && slb_entry_matches(index, value.vsid))
+            if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
                 return;
 
             // Kernel segments are supervisor-only (Kp is the key the kernel
             // runs with); user segments must also be reachable while the
             // kernel copies to/from user memory, so they carry Ks and Kp.
             const u64 vsid_data = (value.vsid << 12) | (root.kernel ? 0x400 : 0xC00);
+            const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
+
+            asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
+            asm volatile("isync" : : : "memory");
+
+            value.slb_installed = true;
+        }
+
+        /// Install a kernel-owned segment at an explicit SLB index with the
+        /// supervisor key.  Used when a user root activates the kernel half:
+        /// the kernel root owns those segments, so they always live at the
+        /// kernel's low indices even when the root was created earlier.
+        void install_kernel_slb_at(segment& value, u32 index) {
+            if (index >= 64)
+                return;
+
+            if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
+                return;
+
+            const u64 vsid_data = (value.vsid << 12) | 0x400;
             const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
 
             asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
@@ -614,11 +636,40 @@ namespace astia::arch {
 
         root_table& root = *root_of(*this);
 
+        root_table* kernel_root = nullptr;
+
+        if (!root.kernel && kernel_map_storage.valid())
+            kernel_root = root_of(kernel_map_storage);
+
+        if (kernel_root != nullptr && kernel_root != &root) {
+            // The kernel root owns the kernel half.  Install its segments (or
+            // this root's copy of the same ESID) at the kernel's low SLB
+            // indices: a segment added after this root was created must still
+            // be reachable, and no ESID may have two SLB entries.
+            for (u32 index = 0; index < kernel_root->count; ++index) {
+                segment& kernel_value = kernel_root->segments[index];
+
+                if (!kernel_value.used)
+                    continue;
+
+                // The kernel slot belongs to the kernel root: install its
+                // segment even when this root carries a local copy of the
+                // ESID, so the kernel half is never shadowed by a child.
+                install_kernel_slb_at(kernel_value, slb_index_base + index);
+            }
+        }
+
         for (u32 index = 0; index < root.count; ++index) {
             segment& value = root.segments[index];
 
-            if (value.used)
-                install_slb_entry(root, value);
+            if (!value.used)
+                continue;
+
+            if (kernel_root != nullptr && kernel_root != &root &&
+                find_segment(*kernel_root, value.esid) != nullptr)
+                continue;
+
+            install_slb_entry(root, value);
         }
 
         asm volatile("isync" : : : "memory");

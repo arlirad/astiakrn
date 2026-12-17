@@ -344,6 +344,59 @@ namespace astia::intel8265 {
         return out.returned <= out.data.size();
     }
 
+    bool calibration_collector::store(span<const u8> data, span<const u8>& stored) {
+        if (data.size() > calibration_storage_bytes - _used)
+            return false;
+
+        for (usz index = 0; index < data.size(); ++index) {
+            _storage[_used + index] = data[index];
+        }
+
+        stored = span<const u8>(_storage + _used, data.size());
+        _used += data.size();
+
+        return true;
+    }
+
+    bool calibration_collector::on_nvm_response(u16 section, span<const u8> payload) {
+        nvm_access_response response;
+
+        if (!parse_nvm_access_response(payload, response))
+            return false;
+
+        if (response.status != 0)
+            return true;
+
+        span<const u8> stored;
+
+        if (!store(response.data, stored))
+            return false;
+
+        return calibration_add_nvm(_calibration, section, stored);
+    }
+
+    bool calibration_collector::on_notification(u8 cmd, u8 group,
+                                                span<const u8> payload) {
+        if (cmd != hcmd_calib_phy_db || group != 0)
+            return false;
+
+        phy_db_notification notification;
+
+        if (!parse_phy_db_notification(payload, notification))
+            return false;
+
+        span<const u8> stored;
+
+        if (!store(notification.data, stored))
+            return false;
+
+        return calibration_add_phy_db(_calibration, notification.type, stored);
+    }
+
+    bool calibration_collector::stash(u8* out, usz capacity, usz& length) const {
+        return calibration_stash(_calibration, out, capacity, length);
+    }
+
     void build_phy_config_from_calibration(const mvm_calibration& calibration,
                                            u8 out[phy_cfg_cmd_bytes]) {
         build_phy_cfg_cmd(calibration.phy_cfg, calibration.calib_flow,

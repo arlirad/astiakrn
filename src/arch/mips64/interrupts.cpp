@@ -173,11 +173,12 @@ namespace astia::arch {
         frame->epc = handler;
         frame->sp  = stack;
 
-        // Resume the handler in user mode with interrupts open.  ERET clears
-        // EXL from the restored Status, so EXL/ERL/BEV are cleared here.
-        frame->status = (frame->status & ~(mips::cp0::status_exl | mips::cp0::status_erl |
-                                           mips::cp0::status_bev)) |
-                        mips::cp0::status_ksu_user | mips::cp0::status_interrupt_enable;
+        // EXL stays set: ERET clears it and performs the mode change.  With
+        // EXL clear a KSU=user Status would switch to user mode on the next
+        // kernel instruction (address error).
+        frame->status =
+            (frame->status & ~(mips::cp0::status_erl | mips::cp0::status_bev)) |
+            mips::cp0::status_user_entry;
 
         frame->a0 = signo;
         frame->a1 = info;

@@ -10,11 +10,16 @@ namespace astia::arch {
         constexpr u64 config_address = 0xffffffffbbe00cf8ull;
         constexpr u64 config_data    = 0xffffffffbbe00cfcull;
 
+        /// The GT64120 config address register is a little-endian register:
+        /// on this big-endian bus the value must be byte-swapped.
         u32 address_value(pci_bdf address, u16 offset) {
-            return 0x80000000u | (static_cast<u32>(address.bus) << 16) |
-                   (static_cast<u32>(address.device) << 11) |
-                   (static_cast<u32>(address.function) << 8) |
-                   (static_cast<u32>(offset) & 0xfcu);
+            const u32 value = 0x80000000u | (static_cast<u32>(address.bus) << 16) |
+                              (static_cast<u32>(address.device) << 11) |
+                              (static_cast<u32>(address.function) << 8) |
+                              (static_cast<u32>(offset) & 0xfcu);
+
+            return ((value & 0x000000ffu) << 24) | ((value & 0x0000ff00u) << 8) |
+                   ((value & 0x00ff0000u) >> 8) | ((value & 0xff000000u) >> 24);
         }
     } // namespace
 
