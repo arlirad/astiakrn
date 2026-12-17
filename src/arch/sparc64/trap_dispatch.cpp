@@ -74,6 +74,14 @@ namespace astia::arch::sparc64 {
         field("i5", frame->i5);
         field("i6", frame->i6);
         field("i7", frame->i7);
+        field("l0", frame->l0);
+        field("l1", frame->l1);
+        field("l2", frame->l2);
+        field("l3", frame->l3);
+        field("l4", frame->l4);
+        field("l5", frame->l5);
+        field("l6", frame->l6);
+        field("l7", frame->l7);
 
         astia::arch::sparc64::timer::halt();
     }

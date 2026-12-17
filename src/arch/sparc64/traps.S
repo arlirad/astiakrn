@@ -21,6 +21,8 @@
     .globl astia_sparc64_trap_table
 astia_sparc64_trap_table:
 
+    /* Named labels, not numeric ones: LLVM's integrated assembler resolves
+       a forward reference like `2\@f` to the next expansion's label. */
     .macro PUTC reg
     /* 0x1fe020003f8 = (0x1fe02000 << 12) | 0x3f8 */
     sethi %hi(0x1fe02000), %g6
@@ -28,35 +30,35 @@ astia_sparc64_trap_table:
     or    %g6, 0x3f8, %g6
     wr    %g0, 0x15, %asi
     mov   0x10000, %g4          ! bounded poll: a wedged UART must not wedge
-1\@:                             ! the park path (clobbers %g4)
+.Lputc_poll\@:                  ! the park path (clobbers %g4)
     lduba [%g6 + 5] %asi, %g7
     andcc %g7, 0x20, %g0
-    bnz   2\@f
+    bnz   .Lputc_done\@
     nop
     subcc %g4, 1, %g4
-    bnz   1\@b
+    bnz   .Lputc_poll\@
     nop
-2\@:
+.Lputc_done\@:
     stba  \reg, [%g6] %asi
     .endm
 
     .macro PUTHEX reg
     mov   64, %g3
-1\@:
+.Lputhex_loop\@:
     sub   %g3, 4, %g3
     srlx  \reg, %g3, %g5
     and   %g5, 0xf, %g5
     cmp   %g5, 10
-    bl,pn %xcc, 2\@
+    bl,pn %xcc, .Lputhex_digit\@
     nop
     add   %g5, 0x57, %g5
-    ba    3\@
+    ba    .Lputhex_emit\@
     nop
-2\@:
+.Lputhex_digit\@:
     add   %g5, 0x30, %g5
-3\@:
+.Lputhex_emit\@:
     PUTC  %g5
-    brgz  %g3, 1\@b
+    brgz  %g3, .Lputhex_loop\@
     nop
     .endm
 
@@ -470,6 +472,21 @@ delegate_always:
  * These run with MMU globals and must never fault themselves: the code page,
  * the TSB and the console are locked in the TLB by the port.
  */
+    /* Capture the failure inputs: miss_debug = {Tag Target, TSB slot,
+       TTE, spare}.  Bypass ASI only; %g2-%g6 are scratch here. */
+    .macro RECORD_MISS_DEBUG
+    sethi %hi(miss_debug), %g4
+    or    %g4, %lo(miss_debug), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g6
+    or    %g6, %lo(KERNEL_LOAD_DELTA), %g6
+    sub   %g4, %g6, %g4
+    stxa  %g3, [%g4] 0x15
+    add   %g4, 8, %g4
+    stxa  %g2, [%g4] 0x15
+    add   %g4, 8, %g4
+    stxa  %g5, [%g4] 0x15
+    .endm
+
     .globl astia_sparc64_miss_handlers_start
 astia_sparc64_miss_handlers_start:
 fast_instruction_miss:
@@ -497,6 +514,7 @@ fast_instruction_miss:
     ldxa  [%g2] 0x15, %g5
     brlz,pn %g5, 2f            ! V is bit 63: only a valid TTE is installed
     nop
+    RECORD_MISS_DEBUG
     ba    c_trap
     nop
 2:
@@ -548,6 +566,7 @@ fast_data_miss:
     ldxa  [%g2] 0x15, %g5
     brlz,pn %g5, 2f            ! V is bit 63: only a valid TTE is installed
     nop
+    RECORD_MISS_DEBUG
     ba    c_trap
     nop
 2:

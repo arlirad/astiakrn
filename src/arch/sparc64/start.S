@@ -37,6 +37,11 @@ _start:
        firmware and by the early console. */
     wr    %g0, 0x15, %asi
 
+    /* FPRS.FEF gates every floating-point instruction, and compiler-generated
+       code (for example block copies) may use the FP registers.  Enable the
+       FPU once for the whole kernel; per-thread FP state is a later concern. */
+    wr    %g0, 0x4, %fprs
+
     /* The firmware enters with interrupts enabled; the bring-up stage owns
        the trap table and MMU entries before it re-enables them. */
     rdpr  %pstate, %g1
