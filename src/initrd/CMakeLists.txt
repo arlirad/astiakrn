@@ -45,3 +45,13 @@ target_include_directories(initrd PUBLIC
 )
 
 target_link_libraries(initrd PUBLIC libcore mm PRIVATE initrd_decoders)
+
+# decompress.cpp includes the vendored miniz headers directly; give it the
+# same freestanding subset the decoder target uses so <stdio.h>/<time.h> and
+# the malloc-based paths stay out of the kernel build.
+target_compile_definitions(initrd PRIVATE
+        MINIZ_NO_MALLOC
+        MINIZ_NO_STDIO
+        MINIZ_NO_TIME
+        MINIZ_NO_ARCHIVE_APIS
+)

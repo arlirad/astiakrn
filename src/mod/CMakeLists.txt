@@ -72,7 +72,6 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
                     ${_astia_mod_arch_flags} ${_astia_mod_api_flags}
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
-                    
                     -MMD -MF ${ASTIA_DEVFS_MODULE_OBJECT}.d
                     -c ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
                     -o ${ASTIA_DEVFS_MODULE_OBJECT}

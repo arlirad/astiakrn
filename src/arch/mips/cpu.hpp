@@ -135,6 +135,86 @@ namespace astia::arch::mips::cpu {
         __asm__ volatile(".set push\n\t.set mips32r2\n\teret\n\t.set pop" ::: "memory");
     }
 
+    inline void write_user_local(u32 value) {
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $4, 2\n\t.set pop"
+                         :
+                         : "r"(value)
+                         : "memory");
+    }
+
+    inline void enable_user_local() {
+        u32 value = 0;
+
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmfc0 %0, $7, 0\n\t.set pop"
+                         : "=r"(value));
+
+        value |= 1u << 29;
+
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $7, 0\n\t.set pop"
+                         :
+                         : "r"(value)
+                         : "memory");
+    }
+
+    inline u32 read_page_mask() {
+        u32 value = 0;
+
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmfc0 %0, $5, 0\n\t.set pop"
+                         : "=r"(value)
+                         :
+                         : "memory");
+
+        return value;
+    }
+
+    inline void write_page_mask(u32 value) {
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $5, 0\n\t.set pop"
+                         :
+                         : "r"(value)
+                         : "memory");
+    }
+
+    inline u32 read_wired() {
+        u32 value = 0;
+
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmfc0 %0, $6, 0\n\t.set pop"
+                         : "=r"(value)
+                         :
+                         : "memory");
+
+        return value;
+    }
+
+    inline void write_wired(u32 value) {
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $6, 0\n\t.set pop"
+                         :
+                         : "r"(value)
+                         : "memory");
+    }
+
+    inline u32 read_index() {
+        u32 value = 0;
+
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmfc0 %0, $0, 0\n\t.set pop"
+                         : "=r"(value)
+                         :
+                         : "memory");
+
+        return value;
+    }
+
+    inline void write_index(u32 value) {
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $0, 0\n\t.set pop"
+                         :
+                         : "r"(value)
+                         : "memory");
+    }
+
+    /// Execution hazard barrier: make CP0 writes visible before continuing.
+    inline void ehb() {
+        __asm__ volatile(".set push\n\t.set mips32r2\n\tehb\n\t.set pop" ::: "memory");
+    }
+
     inline irq_state irq_save() {
         const u32 status = read_status();
 

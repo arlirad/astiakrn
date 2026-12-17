@@ -168,10 +168,12 @@ namespace astia::arch::mips::exception {
     inline constexpr u32 status_bev_bit             = 22;
 
     inline constexpr u32 exception_code_interrupt = 0;
+    inline constexpr u32 exception_code_tlb_load  = 2;
+    inline constexpr u32 exception_code_tlb_store = 3;
     inline constexpr u32 exception_code_syscall   = 8;
 
     inline constexpr u32 general_exception_vector_offset = 0x180;
-    inline constexpr u32 kernel_exception_base           = 0x80100000u;
+    inline constexpr u32 kernel_exception_base           = 0x80101000u;
 
     inline constexpr u32 exception_code(u32 cause) {
         return (cause >> cause_exception_code_shift) & cause_exception_code_mask;
@@ -205,5 +207,11 @@ namespace astia::arch::mips::exception {
         return (status & (1u << status_im7_bit)) != 0;
     }
 } // namespace astia::arch::mips::exception
+
+namespace astia::arch::mips {
+    /// Install the TLB entry for a refill fault (ExcCode 2/3).  Called from
+    /// the general exception dispatcher after the frame was saved.
+    bool handle_tlb_refill(u32 fault_address);
+} // namespace astia::arch::mips
 
 #endif
