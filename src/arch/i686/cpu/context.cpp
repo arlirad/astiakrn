@@ -2,6 +2,7 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/hw/uart16550.hpp>
 
 #include "gdt.hpp"
 
@@ -39,12 +40,6 @@ namespace astia::arch {
     extern "C" void astia_context_switch_raw(context*, const context*);
 
     namespace {
-        constexpr u32 ia32_gs_base = 0xC0000101u;
-
-        void write_gs_base(u32 value) {
-            asm volatile("wrmsr" : : "c"(ia32_gs_base), "a"(value), "d"(0) : "memory");
-        }
-
         /// Saved image caller_image() stores in the opaque user context.
         struct saved_user_image {
             u32 eax     = 0;
@@ -78,7 +73,9 @@ namespace astia::arch {
 
             asm volatile("fxrstor %0" : : "m"(next_context->fx));
 
-            write_gs_base(next_context->fs_base);
+            // 32-bit protected mode: the TLS base comes from the %gs
+            // descriptor (the IA32_GS_BASE MSR only applies in long mode).
+            i686::gdt::set_user_tls(next_context->fs_base);
         }
 
         astia_context_switch_raw(old_context, next_context);
@@ -92,7 +89,9 @@ namespace astia::arch {
         if (value != nullptr)
             value->fs_base = static_cast<u32>(fs_base);
 
-        write_gs_base(static_cast<u32>(fs_base));
+        // Publish the TLS base for the calling thread: the %gs descriptor in
+        // 32-bit protected mode (the MSR is long-mode only).
+        i686::gdt::set_user_tls(static_cast<u32>(fs_base));
     }
 
     u64 user_resume_flags() {
