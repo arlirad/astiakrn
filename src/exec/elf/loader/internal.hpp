@@ -34,6 +34,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 et_exec = 2;
     inline constexpr u16 et_dyn  = 3;
 
+    inline constexpr u16 em_i386    = 3;
     inline constexpr u16 em_mips    = 8;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
@@ -89,6 +90,14 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_native32_none     = 0;
     inline constexpr u32 r_native32_relative = ~u32{0};
 #endif
+
+    // 32-bit x86 relocation types (ELF psABI, R_386_*).
+    inline constexpr u32 r_386_none     = 0;
+    inline constexpr u32 r_386_32       = 1;
+    inline constexpr u32 r_386_pc32     = 2;
+    inline constexpr u32 r_386_got32    = 3;
+    inline constexpr u32 r_386_plt32    = 4;
+    inline constexpr u32 r_386_relative = 8;
 
     inline constexpr u32 sht_symtab     = 2;
     inline constexpr u32 sht_strtab     = 3;

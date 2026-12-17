@@ -421,6 +421,33 @@ namespace astia::elf::loader {
 
                     u8* const location = reinterpret_cast<u8*>(static_cast<usz>(address));
 
+                    // 32-bit x86 modules are REL: the addend is the value
+                    // already in the patched word (ELF psABI R_386_*).
+                    if (v.eh->e_machine == em_i386) {
+                        switch (type) {
+                        case r_386_none:
+                            continue;
+                        case r_386_32: {
+                            const u32 addend = is_rela ? static_cast<u32>(r_addend)
+                                                       : read_u32_bytes(location);
+
+                            write_u32(location, static_cast<u32>(s + addend));
+                            break;
+                        }
+                        case r_386_pc32: {
+                            const u32 addend = is_rela ? static_cast<u32>(r_addend)
+                                                       : read_u32_bytes(location);
+
+                            write_u32(location, static_cast<u32>(s + addend - address));
+                            break;
+                        }
+                        default:
+                            return false;
+                        }
+
+                        continue;
+                    }
+
                     switch (type) {
                     case r_mips_32: {
                         const u32 addend = is_rela ? static_cast<u32>(r_addend)

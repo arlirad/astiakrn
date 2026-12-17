@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/ usr / bin / env python3
 import struct
 import sys
 
@@ -7,11 +7,20 @@ MAGIC = 0x41535453
 VERSION = 1
 HEADER_SIZE = 20
 ENTRY_SIZE = 16
+STB_LOCAL = 0
 STB_GLOBAL = 1
 STB_WEAK = 2
 STV_DEFAULT = 0
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
+
+#Compiler runtime helpers the linker localizes in the final image.Modules
+#call 64 - bit arithmetic helpers(__umoddi3 on ILP32, ...) and must resolve
+#them against the kernel that already contains them.
+RUNTIME_HELPERS = {
+    b"__udivdi3", b"__umoddi3", b"__divdi3", b"__moddi3", b"__udivmoddi4",
+    b"__muldi3", b"__ashldi3", b"__ashrdi3", b"__lshrdi3",
+}
 
 
 def fail(message):
@@ -92,12 +101,12 @@ def symbols(data, sections, elf_class):
             end = raw.find(b"\0", name)
             if end < 0:
                 fail("unterminated symbol name")
-            if (binding not in (STB_GLOBAL, STB_WEAK) or
-                    visibility != STV_DEFAULT or shndx == 0):
-                continue
-            if end == name:
-                continue
             symbol = raw[name:end]
+            if shndx == 0 or end == name:
+                continue
+            if binding not in (STB_GLOBAL, STB_WEAK) or visibility != STV_DEFAULT:
+                if symbol not in RUNTIME_HELPERS:
+                    continue
             select_symbol(found, symbol, binding, value)
         return sorted((symbol, value) for symbol, (_, value) in found.items())
     fail("kernel symtab is missing")
