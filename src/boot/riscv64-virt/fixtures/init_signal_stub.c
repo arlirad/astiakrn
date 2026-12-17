@@ -2,8 +2,10 @@
  * Bring-up /sbin/init that exercises signal delivery on RISC-V 64-bit.
  *
  * Installs a SIGUSR1 handler, raises the signal on itself, and the handler
- * exits with status 7.  The kernel should log "init exited ... status=1792"
- * (7 << 8), which proves handler entry and the syscall return image.
+ * returns through the restorer, which issues SYS_SIGRETURN with the context
+ * pointer from the signal frame (sp + 8).  After the resumed _start sees the
+ * handler ran, it exits 8: the kernel should log "init exited ... status=2048"
+ * (8 << 8), proving handler entry, the syscall return image and sigreturn.
  */
 
 #include <stdint.h>
@@ -14,6 +16,17 @@ typedef struct {
     uint32_t  flags;
     uintptr_t restorer;
 } sigaction_t;
+
+static volatile int handled;
+
+static inline long syscall1(long nr, long a0) {
+    register long a7 __asm__("a7") = nr;
+    register long r0 __asm__("a0") = a0;
+
+    __asm__ volatile("ecall" : "+r"(r0) : "r"(a7) : "memory");
+
+    return r0;
+}
 
 static inline long syscall3(long nr, long a0, long a1, long a2) {
     register long a7 __asm__("a7") = nr;
@@ -26,20 +39,24 @@ static inline long syscall3(long nr, long a0, long a1, long a2) {
     return r0;
 }
 
-static void restorer(void) {
-    syscall3(29, 0, 0, 0); /* SYS_SIGRETURN */
-
-    for (;;) {
-    }
+__attribute__((naked)) static void restorer(void) {
+    __asm__ volatile(
+        /* The kernel enters the restorer with sp = context - 8 and no
+           prologue may run before this. */
+        "addi a0, sp, 8\n"
+        "li a7, 29\n" /* SYS_SIGRETURN */
+        "ecall\n"
+        /* Only an error returns here. */
+        "li a0, 21\n"
+        "li a7, 8\n" /* SYS_EXIT */
+        "ecall\n"
+        "1: j 1b\n");
 }
 
 static void handler(int signo) {
     (void) signo;
 
-    syscall3(8, 7, 0, 0); /* SYS_EXIT(7): the handler was entered */
-
-    for (;;) {
-    }
+    handled = 1;
 }
 
 void _start(void) {
@@ -55,5 +72,8 @@ void _start(void) {
 
     for (;;) {
         syscall3(9, 0, 0, 0); /* SYS_YIELD */
+
+        if (handled)
+            syscall3(8, 8, 0, 0); /* handler returned through sigreturn */
     }
 }
