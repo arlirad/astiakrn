@@ -79,10 +79,10 @@ namespace astia::arch::mips::cp0 {
     // Index bits.
     inline constexpr u32 index_probe_failure = 1u << 31;
 
-    // Config1.
+    // Config1.MMUSize [30:25] holds TLB entries - 1.
     inline constexpr u32 config1_select         = 1;
-    inline constexpr u32 config1_mmu_size_shift = 22;
-    inline constexpr u32 config1_mmu_size_mask  = 0xfu << 22;
+    inline constexpr u32 config1_mmu_size_shift = 25;
+    inline constexpr u32 config1_mmu_size_mask  = 0x3fu << 25;
 
     // PageMask: 0 selects 4 KiB pages.
     inline constexpr u32 page_mask_4k = 0;

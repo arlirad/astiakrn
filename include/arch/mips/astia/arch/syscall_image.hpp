@@ -53,7 +53,9 @@ namespace astia::arch {
             raw_.arg5   = 0;
             raw_.epc    = handler;
             raw_.sp     = stack;
-            raw_.status = 0; // interrupts open.
+            // Return to user mode: keep the saved KSU and interrupt mask,
+            // clear EXL, and open interrupts.  eret only clears EXL.
+            raw_.status = (raw_.status & ~0x2u) | 0x1u;
 
             for (u64& value : raw_.callee) {
                 value = 0;

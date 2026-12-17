@@ -45,7 +45,11 @@ namespace astia::arch {
 
         frame->epc    = static_cast<u32>(handler);
         frame->sp     = static_cast<u32>(stack);
-        frame->status = 0; // interrupts open.
+        // Return to user mode: keep the saved KSU and interrupt mask, clear
+        // EXL, and open interrupts.  eret only clears EXL, so IE has to be
+        // set here or the handler would run with interrupts disabled, and a
+        // zero status would run it in kernel mode.
+        frame->status = (frame->status & ~0x2u) | 0x1u;
 
         frame->a0 = static_cast<u32>(signo);
         frame->a1 = static_cast<u32>(info);
