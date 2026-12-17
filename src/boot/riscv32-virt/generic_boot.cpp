@@ -260,8 +260,27 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
 
     (void) hart_id;
 
+    console.write_line("ASTIA RISCV32 GENERIC BOOT: KMAIN");
     kmain_entry(nullptr);
     halt();
+}
+
+// Temporary bring-up trace for the generic init plan: the log console is not
+// up yet when the early steps run, so report step names on the UART.
+extern "C" void astia_init_trace(const char* name, int status) {
+    ensure_console();
+
+    console.write("[");
+
+    if (name != nullptr)
+        console.write(name);
+
+    if (status < 0)
+        console.write("?");
+    else if (status == 0)
+        console.write(" FAIL");
+
+    console.write_line("]");
 }
 
 namespace astia::boot::riscv32::virt {
