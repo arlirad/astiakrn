@@ -56,6 +56,60 @@ ASTIA_TEST(i686_page_map_child_sees_parent) {
     ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
 }
 
+ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_grandchildren) {
+    page_map root       = make_map();
+    page_map child      = make_map(&root);
+    page_map grandchild = make_map(&child);
+
+    ASTIA_CHECK(root.valid());
+    ASTIA_CHECK(child.valid());
+    ASTIA_CHECK(grandchild.valid());
+
+    constexpr astia::u64 virt = 0xD9000000;
+    constexpr astia::usz slot = virt >> 22;
+    const astia::u64     phys = astia_test::arena_base + 0x600000;
+
+    const auto* grand_root =
+        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(grandchild.root()));
+
+    ASTIA_CHECK(grand_root[slot] == 0);
+
+    ASTIA_CHECK(root.map_4k(virt, phys, rw));
+
+    const auto* root_root =
+        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(root.root()));
+
+    // The publish walk reaches every level that still inherits the slot.
+    ASTIA_CHECK(root_root[slot] != 0);
+    ASTIA_CHECK(grand_root[slot] == root_root[slot]);
+}
+
+ASTIA_TEST(i686_page_map_publish_stops_at_private_child_table) {
+    page_map root  = make_map();
+    page_map child = make_map(&root);
+
+    constexpr astia::u64 virt       = 0xD9000000;
+    constexpr astia::usz slot       = virt >> 22;
+    const astia::u64     child_phys = astia_test::arena_base + 0x700000;
+    const astia::u64     root_phys  = astia_test::arena_base + 0x800000;
+
+    // The child clones the slot for its own mapping first.
+    ASTIA_CHECK(child.map_4k(virt, child_phys, rw));
+
+    const auto* child_root =
+        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(child.root()));
+    const astia::u32 private_entry = child_root[slot];
+
+    ASTIA_CHECK(private_entry != 0);
+
+    ASTIA_CHECK(root.map_4k(virt, root_phys, rw));
+
+    // The publish walk stops at the child's private table instead of
+    // overwriting its mapping.
+    ASTIA_CHECK(child_root[slot] == private_entry);
+    ASTIA_CHECK(child.translate(virt) == child_phys);
+}
+
 ASTIA_TEST(i686_page_map_new_user_slot_is_user_accessible) {
     page_map map = make_map();
 

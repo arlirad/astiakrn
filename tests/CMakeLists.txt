@@ -1474,6 +1474,13 @@ astia_add_host_test(astia_elf_mips64_reloc_test
 )
 target_compile_definitions(astia_elf_mips64_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS64=1)
 astia_add_test_label(astia_elf_mips64_reloc_test "elf;mips;host;deterministic")
+astia_add_arena_test(astia_tlb_pair_test
+        tlb_pair_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp
+)
+target_include_directories(astia_tlb_pair_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
+astia_add_test_label(astia_tlb_pair_test "deterministic;mips")
 
 # sparc: the R_SPARC relocation cases are selected by the port macro, which an
 # x86_64 host build leaves unset.  This target rebuilds the shipping loader
