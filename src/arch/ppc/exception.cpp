@@ -29,12 +29,17 @@ namespace {
     constexpr astia::u32 esr_store = 0x00800000;
     constexpr astia::u32 spr_esr   = 62;
     constexpr astia::u32 spr_dear  = 61;
-    constexpr astia::u32 spr_srr0  = 26;
-    constexpr astia::u32 spr_srr1  = 27;
 } // namespace
 
 namespace astia::arch::ppc {
     extern "C" const u32 ppc_vector_table[16];
+
+    /// Nesting record owned by vectors.S: [active, exception, srr0, srr1].
+    /// A guarded vector fills it on entry and the return path retires it, so
+    /// a second exception can name both faults instead of recursing.  One
+    /// record is one CPU; the e500 port runs a single CPU in M1, and an SMP
+    /// port would move this into per_cpu and index it from the vector.
+    extern "C" volatile u32 ppc_trap_record[4] = {0, 0, 0, 0};
 
     namespace {
         // IVPR is SPR 0x03F; IVOR0..15 are SPR 400..415.
@@ -52,9 +57,10 @@ namespace astia::arch::ppc {
             write_spr<ivor_base + Number>(ppc_vector_table[Number] & 0xffff);
         }
 
-        /// The generic interrupt image for the interrupted context.  SRR0/1
-        /// travel in the frame (a preempted thread must resume with its own),
-        /// and r3..r10 live in the frame slots the vector stub saved.
+        /// The generic interrupt image for the interrupted context.  The
+        /// vector's return pair travels in the frame as srr0/srr1 (a
+        /// preempted thread must resume with its own), and r3..r10 live in
+        /// the frame slots the vector stub saved.
         astia::arch::interrupt_frame capture_frame(const exception_frame& frame) {
             astia::arch::interrupt_frame out{};
 
@@ -76,8 +82,8 @@ namespace astia::arch::ppc {
         }
 
         /// Publish a signal redirect back into the register image the vector
-        /// stub restores.  SRR0/SRR1 live in the frame, so the rfi takes them
-        /// from there after any thread switch.
+        /// stub restores.  The return pair lives in the frame, so the final
+        /// rfi/rfci takes it from there after any thread switch.
         void apply_frame(const astia::arch::interrupt_frame& image,
                          exception_frame&                    frame) {
             frame.srr0 = image.srr0;
@@ -99,7 +105,10 @@ namespace astia::arch::ppc {
         /// Offer a user-mode fault to the process layer.  Returns true when
         /// the fault was repaired or a signal frame was installed.
         bool dispatch_user_fault(exception_frame& frame, u32 number) {
-            if ((read_spr<spr_srr1>() & msr_problem_state) == 0)
+            // The frame carries the return MSR from the vector's own pair
+            // (SRR1, CSRR1 or MCSRR1), so this works for the debug vector as
+            // well as the storage/program vectors.
+            if ((frame.srr1 & msr_problem_state) == 0)
                 return false;
 
             u64 address = 0;
@@ -119,7 +128,7 @@ namespace astia::arch::ppc {
             case static_cast<u32>(exception_number::instruction_storage):
             case static_cast<u32>(exception_number::instruction_tlb):
             case static_cast<u32>(exception_number::program):
-                address = read_spr<spr_srr0>();
+                address = frame.srr0;
 
                 break;
             default:
@@ -179,6 +188,37 @@ namespace astia::arch::ppc {
         reporter = value;
     }
 
+    /// Entered from vectors.S when a guarded exception faults again.  The
+    /// outer context lives in the nesting record; the inner one is passed in
+    /// because the hardware SRRs still describe it.
+    extern "C" [[noreturn]] void
+    ppc_exception_nested_report(u32 inner_srr0, u32 inner_srr1, u32 inner_exception,
+                                u32 outer_exception, u32 outer_srr0, u32 outer_srr1) {
+        exception_frame outer{};
+
+        outer.exception = outer_exception;
+        outer.srr0      = outer_srr0;
+        outer.srr1      = outer_srr1;
+
+        // The entry path already retired the record; keep it clear so a fault
+        // inside this report is not attributed to the exception being
+        // unwound.
+        ppc_trap_record[0] = 0;
+
+        exception_frame inner{};
+
+        inner.exception = inner_exception;
+        inner.srr0      = inner_srr0;
+        inner.srr1      = inner_srr1;
+
+        if (reporter != nullptr) {
+            reporter(fault_kind::nested_outer, outer);
+            reporter(fault_kind::nested_inner, inner);
+        }
+
+        halt();
+    }
+
     extern "C" void ppc_exception_dispatch(exception_frame* frame) {
         const u32 number = frame->exception;
 
@@ -190,7 +230,7 @@ namespace astia::arch::ppc {
             number == static_cast<u32>(exception_number::instruction_tlb)) {
             const bool instruction =
                 number == static_cast<u32>(exception_number::instruction_tlb);
-            const u64 address = instruction ? read_spr<spr_srr0>() : read_spr<spr_dear>();
+            const u64 address = instruction ? frame->srr0 : read_spr<spr_dear>();
             // ESR[ST] describes the last storage access; an instruction miss
             // is never a write, so a stale store bit must not mark it so.
             const bool write = !instruction && (read_spr<spr_esr>() & esr_store) != 0;
@@ -211,7 +251,7 @@ namespace astia::arch::ppc {
             return;
 
         if (reporter != nullptr)
-            reporter(*frame);
+            reporter(fault_kind::unhandled, *frame);
 
         halt();
     }

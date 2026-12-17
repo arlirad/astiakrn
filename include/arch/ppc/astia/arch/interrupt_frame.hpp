@@ -2,10 +2,11 @@
 
 #include <astia/common.hpp>
 
-// ppc32 interrupt image.  Book E keeps the interrupted NIP/MSR in SRR0/SRR1
-// and the interrupted stack in r1, which vectors.S saves as the first word of
-// its frame.  EL0-style fault delivery does not exist on ppc yet; the fields
-// here are exactly what the M1 stubs can redirect.
+// ppc32 interrupt image.  Book E keeps the interrupted NIP/MSR in a
+// save/restore pair that depends on the interrupt class (SRR, CSRR or
+// MCSRR), and the interrupted stack in r1, which vectors.S saves as the
+// first word of its frame.  EL0-style fault delivery does not exist on ppc
+// yet; the fields here are exactly what the M1 stubs can redirect.
 namespace astia::arch {
     struct interrupt_frame {
         u32 interrupted_stack;

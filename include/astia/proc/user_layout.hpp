@@ -2,6 +2,7 @@
 
 #include <astia/arch/user_layout.hpp>
 #include <astia/common.hpp>
+#include <astia/proc/user_layout_constants.hpp>
 
 namespace astia::proc {
     using user_layout_policy = arch::user_layout_policy;
@@ -19,15 +20,10 @@ namespace astia::proc {
     /// lazy (phys_region::create_lazy), so untouched pages cost no frames.
     /// The default stays at 256 KiB to keep spawn/frame accounting stable;
     /// programs that need more (compilers, deeply recursive tools) raise it
-    /// with setrlimit(RLIMIT_STACK) up to this ceiling.  The ceiling is half
-    /// the stack window (capped at 8 MiB) so a port with a small user address
-    /// limit, such as the ARMv7 A10 layout, still leaves room above the stack.
-    inline constexpr u64 user_stack_bytes = user_layout_policy::stack_top / 2 < 8_mib
-                                                ? user_layout_policy::stack_top / 2
-                                                : 8_mib;
-    inline constexpr u64 user_stack_default_bytes     = 256_kib;
-    inline constexpr u64 thread_stack_alignment_bytes = 16;
-    inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
+    /// with setrlimit(RLIMIT_STACK) up to this ceiling (see
+    /// user_layout_constants.hpp).
+    inline constexpr u64 user_stack_bytes =
+        user_stack_limit(user_layout_policy::stack_top);
 
 #if defined(__mips64__)
     // MIPS64 has a dedicated dynamic-loader window in its layout policy.
@@ -40,16 +36,24 @@ namespace astia::proc {
     inline constexpr u64 user_dynamic_image_first = user_mmap_top;
     inline constexpr u64 user_dynamic_image_last  = user_tls_base;
 #endif
+    /// Optional per-policy mmap floor (defaults to 0 when a port does not
+    /// declare one): the lowest address anonymous mappings may take.
+    template <typename Policy>
+    concept policy_has_mmap_floor = requires { Policy::mmap_floor; };
+
+    template <typename Policy>
+    constexpr u64 mmap_floor_of() {
+        if constexpr (policy_has_mmap_floor<Policy>)
+            return static_cast<u64>(Policy::mmap_floor);
+        else
+            return 0;
+    }
+
+    inline constexpr u64 user_mmap_floor = mmap_floor_of<user_layout_policy>();
+
     inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
     inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
     inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;
-
-    /// Space reserved below the payload's static TLS block for the static TLS
-    /// blocks of interpreted shared objects.  The interpreter lays them out
-    /// downward from `user_tls_base`; the kernel keeps the span as address
-    /// space and materialises only the pages a probe or template copy
-    /// touches, so an unused reserve costs no frames.
-    inline constexpr u64 user_dso_tls_reserve = 64_kib;
 
     static_assert(user_tls_base - user_dso_tls_reserve >=
                   user_layout_policy::process_tls_first);

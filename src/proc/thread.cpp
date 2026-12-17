@@ -1,11 +1,16 @@
 #include "thread.hpp"
 
+#if defined(__mips__)
+extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
+#endif
+
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../core/panic.hpp"
 #include "proc.hpp"
 #include "scheduler.hpp"
 
@@ -17,9 +22,16 @@ namespace astia::proc {
         // top of it; a 16 KiB stack overran its heap block. 64 KiB leaves
         // headroom for the deepest path plus interrupt frames.
         constexpr usz kernel_stack_bytes         = 64_kib;
+        constexpr usz kernel_stack_guard_bytes   = 0x100;
         constexpr u8  kernel_stack_fill          = 0xA5;
         constexpr u32 kernel_stack_sample_period = 16;
         constexpr usz kernel_stack_sample_bytes  = 256;
+
+        // The MIPS exception vector tells a nested handler frame from a user
+        // entry by checking $sp against the top of the thread kernel stack
+        // within this window; keep both in sync.
+        static_assert(kernel_stack_bytes == 0x10000,
+                      "src/arch/mips/exception.S assumes 64 KiB kernel stacks");
 
         extern "C" [[noreturn]] void thread_trampoline() {
             thread* current = proc::current_thread();
@@ -51,9 +63,23 @@ namespace astia::proc {
         arch::context_destroy(_context);
     }
 
+    void thread::check_kernel_stack_guard() const {
+        if (_kernel_stack == nullptr || _kernel_stack_size < kernel_stack_guard_bytes)
+            return;
+
+        const auto* bytes = static_cast<const volatile u8*>(_kernel_stack);
+
+        for (usz offset = 0; offset < kernel_stack_guard_bytes; ++offset) {
+            if (bytes[offset] != kernel_stack_fill)
+                core::kpanic("proc: kernel stack guard overwritten tid=%u", _tid);
+        }
+    }
+
     void thread::sample_kernel_stack() {
         if (_kernel_stack == nullptr || _kernel_stack_size == 0)
             return;
+
+        check_kernel_stack_guard();
 
         if (_kernel_stack_sample_count != 0) {
             --_kernel_stack_sample_count;
@@ -164,6 +190,15 @@ namespace astia::proc {
             return false;
         }
 
+#if defined(__mips__)
+        astia_mips_thread_prepare_snapshot[0] = 1;
+        astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
+        astia_mips_thread_prepare_snapshot[2] =
+            static_cast<u32>(reinterpret_cast<usz>(_context));
+        astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
+        astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+#endif
+
         return true;
     }
 
@@ -181,6 +216,15 @@ namespace astia::proc {
 
             return false;
         }
+
+#if defined(__mips__)
+        astia_mips_thread_prepare_snapshot[0] = 2;
+        astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
+        astia_mips_thread_prepare_snapshot[2] =
+            static_cast<u32>(reinterpret_cast<usz>(_context));
+        astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
+        astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+#endif
 
         return true;
     }

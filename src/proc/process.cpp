@@ -7,6 +7,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
@@ -26,6 +27,8 @@
 #include "tls_slot.hpp"
 
 void* operator new[](astia::usz size, void* where) noexcept;
+
+using logs = astia::log::context<"proc">;
 
 namespace astia::proc {
     core::task<bool>
@@ -357,6 +360,12 @@ namespace astia::proc {
             const auto* bytes = static_cast<const u8*>(src);
 
             while (length != 0) {
+#if defined(__mips__)
+                if (vaddr < base || vaddr >= top || length > top - vaddr)
+                    logs::error("user stack range vaddr=%llx base=%llx top=%llx len=%llu",
+                                vaddr, base, top, length);
+#endif
+
                 if (vaddr < base || vaddr >= top || length > top - vaddr)
                     return false;
 
@@ -365,14 +374,25 @@ namespace astia::proc {
                 if (owner == nullptr || owner->address_space() == nullptr ||
                     (owner->address_space()->translate(page) ==
                          mm::address_space::invalid &&
-                     !owner->cow_fault(page, false)))
+                     !owner->cow_fault(page, false))) {
+#if defined(__mips__)
+                    logs::error("user stack map missing page=%llx", page);
+#endif
+
                     return false;
+                }
 
                 const u64 phys = owner->address_space()->translate(page);
 
                 auto* target = static_cast<u8*>(mm::kernel_frames().to_virt(phys));
-                if (target == nullptr)
+                if (target == nullptr) {
+#if defined(__mips__)
+                    logs::error("user stack phys invalid page=%llx phys=%llx", page,
+                                phys);
+#endif
+
                     return false;
+                }
 
                 const usz within = static_cast<usz>(vaddr - page);
                 usz       chunk  = mm::allocator::frame_size - within;
@@ -479,8 +499,13 @@ namespace astia::proc {
 
             // A spawn always starts from a freshly loaded image; never emit
             // auxv from a process that has no image.
-            if (info.entry == 0)
+            if (info.entry == 0) {
+#if defined(__mips__)
+                logs::error("user stack missing exec entry");
+#endif
+
                 return false;
+            }
 
             const struct {
                 usz type;
@@ -500,8 +525,15 @@ namespace astia::proc {
             const u64 block =
                 sizeof(usz) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(usz);
 
-            if (cursor < base + block)
+            if (cursor < base + block) {
+#if defined(__mips__)
+                logs::error(
+                    "user stack startup block too large base=%llx top=%llx block=%llu",
+                    base, top, block);
+#endif
+
                 return false;
+            }
 
             cursor = (cursor - block) & ~u64{15};
             if (cursor < base)
@@ -1812,12 +1844,23 @@ namespace astia::proc {
     }
 
     bool process::build_user_stack(char* const argv[], char* const envp[], u64* rsp_out) {
-        if (!_address_space.attached() || rsp_out == nullptr)
+        if (!_address_space.attached() || rsp_out == nullptr) {
+#if defined(__mips__)
+            logs::error("user stack unavailable attached=%d out=%p",
+                        _address_space.attached(), rsp_out);
+#endif
+
             return false;
+        }
 
         const u64 stack_bytes = stack_mapping_bytes();
-        if (stack_bytes == 0)
+        if (stack_bytes == 0) {
+#if defined(__mips__)
+            logs::error("user stack bytes zero");
+#endif
+
             return false;
+        }
 
         process*                 caller = current_process();
         const mm::address_space* caller_map =
@@ -1830,6 +1873,17 @@ namespace astia::proc {
             stack_base, stack_bytes, map_protection::read | map_protection::write,
             map_flags::priv | map_flags::anonymous | map_flags::stack);
         if (stack != stack_base) {
+#if defined(__mips__)
+            if (stack >= user_address_limit ||
+                stack + stack_bytes >= user_address_limit) {
+                logs::error("user stack map outside USEG result=%llx", stack);
+
+                if (stack < user_address_limit)
+                    unmap(stack, stack_bytes);
+
+                return false;
+            }
+#else
             if (stack < user_address_limit)
                 unmap(stack, stack_bytes);
 
@@ -1839,6 +1893,7 @@ namespace astia::proc {
                 mm::address_space::kernel().activate();
 
             return false;
+#endif
         }
 
         const char* argv_list[max_argv_entries]{};
@@ -1846,13 +1901,21 @@ namespace astia::proc {
 
         u32 argc = 0, envc = 0;
 
-        if (!stage_vector(argv, argv_list, argc) || !stage_vector(envp, envp_list, envc))
+        if (!stage_vector(argv, argv_list, argc) ||
+            !stage_vector(envp, envp_list, envc)) {
+#if defined(__mips__)
+            logs::error("user stack vector staging failed");
+#endif
+
             return false;
+        }
 
         if (argc == 0)
             argv_list[argc++] = _name;
 
-        const bool built = build_initial_stack(this, stack_base, user_stack_top,
+        const u64  actual_stack_base = stack == stack_base ? stack_base : stack;
+        const u64  actual_stack_top  = actual_stack_base + stack_bytes;
+        const bool built = build_initial_stack(this, actual_stack_base, actual_stack_top,
                                                argv_list, argc, envp_list, envc, rsp_out);
 
         if (caller_map != nullptr)
@@ -1863,7 +1926,7 @@ namespace astia::proc {
         if (!built) {
             // The VMA owns the frame run after register_mapping succeeds.
             // Remove it on a malformed or oversized startup vector.
-            unmap(stack_base, stack_bytes);
+            unmap(actual_stack_base, stack_bytes);
         }
 
         return built;
@@ -2059,12 +2122,21 @@ namespace astia::proc {
 
         u64 user_entry_stack = user_stack_top;
 
-        if (!build_user_stack(argv, envp, &user_entry_stack))
+        if (!build_user_stack(argv, envp, &user_entry_stack)) {
+#if defined(__mips__)
+            logs::error("mips user stack build failed top=%llx", user_stack_top);
+#endif
+
             return {};
+        }
 
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
         if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tp)) {
+#if defined(__mips__)
+            logs::error("mips user context failed entry=%llx sp=%llx tls=%llx", entry,
+                        user_entry_stack, _tls_tp);
+#endif
             unmap(user_stack_top - stack_bytes, stack_bytes);
 
             return {};
@@ -2145,58 +2217,72 @@ namespace astia::proc {
 
         const u64 page_bytes = mm::phys_region::frame_size;
 
-        mmap_region* source = nullptr;
+        u64 base         = 0;
+        u64 new_fs_base  = 0;
+        usz source_pages = 0;
 
-        for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-            if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
-                source = it;
+        mm::phys_region* copy = nullptr;
 
-                break;
+        // The VMA list and the template backing are owned by _mmap_lock:
+        // scan, place and copy under it, then install (which reserves the
+        // address itself) once it is released.  If another thread takes the
+        // chosen base in between, install_mapping fails cleanly.
+        {
+            arch::interrupt_spinlock_guard guard(_mmap_lock);
+
+            mmap_region* source = nullptr;
+
+            for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+                if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
+                    source = it;
+
+                    break;
+                }
             }
-        }
 
-        if (source == nullptr)
-            return false;
+            if (source == nullptr)
+                return false;
 
-        u64 base = 0;
+            const tls_slot_layout layout{process_tls_first, process_tls_stride,
+                                         max_threads_per_process};
 
-        const tls_slot_layout layout{process_tls_first, process_tls_stride,
-                                     max_threads_per_process};
+            if (!place_tls_slot(
+                    layout, id, source->size(),
+                    [this](u64 candidate, u64 bytes) {
+                        return tls_slot_range_free(_mmap_regions, candidate, bytes);
+                    },
+                    base))
+                return false;
 
-        if (!place_tls_slot(
-                layout, id, source->size(),
-                [this](u64 candidate, u64 bytes) {
-                    return tls_slot_range_free(_mmap_regions, candidate, bytes);
-                },
-                base))
-            return false;
+            tls_thread_pointer tp{};
 
-        tls_thread_pointer tp{};
+            if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
+                return false;
 
-        if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
-            return false;
+            // Give the thread its own lazy TLS image: only pages the process
+            // has already materialised are copied, the unused reserve stays
+            // demand-zero.  Sharing the region itself would require lazy page
+            // references, and each thread needs a private copy of the
+            // template anyway for its own errno and TLS variables.
+            source_pages = source->pages;
+            copy         = mm::phys_region::create_lazy(source_pages);
 
-        // Give the thread its own lazy TLS image: only pages the process has
-        // already materialised are copied, the unused reserve stays
-        // demand-zero.  Sharing the region itself would require lazy page
-        // references, and each thread needs a private copy of the template
-        // anyway for its own errno and TLS variables.
-        auto* copy = mm::phys_region::create_lazy(source->pages);
-        if (copy == nullptr)
-            return false;
+            if (copy == nullptr)
+                return false;
 
-        const u64 new_fs_base =
-            base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
+            new_fs_base =
+                base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
 
-        if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
-            copy->release();
+            if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
+                copy->release();
 
-            return false;
+                return false;
+            }
         }
 
         u64 installed = 0;
 
-        if (!install_mapping(base, source->pages,
+        if (!install_mapping(base, source_pages,
                              map_protection::read | map_protection::write, copy, {}, 0,
                              installed, 0, false, false, base, /*cow=*/false)) {
             copy->release();
@@ -2205,7 +2291,7 @@ namespace astia::proc {
         }
 
         mapping_base  = base;
-        mapping_pages = source->pages;
+        mapping_pages = source_pages;
         fs_base       = new_fs_base;
 
         return true;

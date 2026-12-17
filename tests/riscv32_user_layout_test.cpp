@@ -1,3 +1,4 @@
+#include <astia/proc/user_layout_constants.hpp>
 #include <astia/resource_limits.hpp>
 
 #include "../include/arch/riscv32/astia/arch/user_layout.hpp"
@@ -16,11 +17,11 @@ namespace {
 
     constexpr u64 mib = 0x100000;
 
-    // Mirrors include/astia/proc/user_layout.hpp.  That header is not
-    // includable here: it binds the *host* arch policy, and two arch policies
-    // cannot coexist in one translation unit.
-    constexpr u64 tls_reserve = 64 * 1024; // user_dso_tls_reserve
-    constexpr u64 stack_bytes = 8 * mib;   // user_stack_bytes
+    // <astia/proc/user_layout.hpp> binds the host arch policy and cannot be
+    // included next to the riscv32 one - but the arch-independent constants
+    // come from the same shipping header the kernel uses.
+    constexpr u64 tls_reserve = proc::user_dso_tls_reserve;
+    constexpr u64 stack_bytes = proc::user_stack_limit(policy::stack_top);
 
     constexpr u64 max_of(u64 a, u64 b) {
         return a > b ? a : b;
@@ -90,6 +91,17 @@ namespace {
                   "TLS arena image overlaps the mmap ceiling");
     static_assert(tls_slots * policy::process_tls_stride <= policy::process_tls_first,
                   "TLS arena floor underflows below address zero");
+
+    // The mmap floor must protect the whole arena (nominal slots and the
+    // worst-case walk), stay below the placement ceiling and above the stack.
+    static_assert(policy::mmap_floor >= tls_arena_top,
+                  "mmap floor does not cover the TLS arena image");
+    static_assert(policy::mmap_floor > tls_walk_base,
+                  "mmap floor does not cover the worst-case TLS slot walk");
+    static_assert(policy::mmap_floor > policy::stack_top,
+                  "mmap floor is below the main stack top");
+    static_assert(policy::mmap_floor < policy::mmap_top,
+                  "mmap floor leaves no anonymous-mapping window");
 
     ASTIA_TEST(riscv32_user_layout_matches_the_pinned_windows) {
         ASTIA_CHECK(policy::virtual_address_bits == 32);

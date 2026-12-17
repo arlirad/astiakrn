@@ -202,6 +202,7 @@ namespace astia::proc {
         }
 
         void sample_kernel_stack();
+        void check_kernel_stack_guard() const;
 
         u64 user_stack_top() const {
             return _user_stack_top;

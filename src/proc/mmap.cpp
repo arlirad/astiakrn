@@ -7,6 +7,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "mmap_chunk.hpp"
+#include "mmap_place.hpp"
 #include "process.hpp"
 #include "scheduler.hpp"
 
@@ -157,70 +158,39 @@ namespace astia::proc {
         /// above user_mmap_top holds the process TLS blocks, so a stack
         /// placed there would overwrite them.
         u64 place(mmap_region* list, u64 hint, u64 want,
-                  const mm::address_space* space = nullptr) {
+                  const mm::address_space* space = nullptr, u64 floor = 0) {
             const u64 page_bytes = mm::phys_region::frame_size;
 
-            auto overlaps = [&](u64 at) -> bool {
-                for (mmap_region* it = list; it != nullptr; it = it->next) {
-                    if (at < it->end() && it->base < at + want)
+            return place_mapping(
+                list, hint, want, user_mmap_top, floor, page_bytes,
+                [&](u64 at) -> bool {
+                    for (mmap_region* it = list; it != nullptr; it = it->next) {
+                        if (at < it->end() && it->base < at + want)
+                            return true;
+                    }
+
+                    return false;
+                },
+                [&](u64 at) -> bool {
+                    /* The AIO ring slots are mapped directly, bypassing the
+                     * VMA list, so placement must keep their whole window
+                     * free even though no region describes it.  The VMA list
+                     * and the page tables can disagree (a range may be
+                     * reserved without an entry, or entries may outlive the
+                     * node): never hand out a span whose ends are present. */
+                    if (at == 0)
+                        return false;
+
+                    if (in_aio_ring_window(at, want))
+                        return false;
+
+                    if (space == nullptr)
                         return true;
-                }
-                return false;
-            };
 
-            /* The AIO ring slots are mapped directly, bypassing the VMA
-             * list, so placement must keep their whole window free even
-             * though no region describes it. */
-
-            /* The VMA list and the page tables can disagree (a range may be
-             * reserved without an entry, or entries may outlive the node).
-             * Never hand out a span whose ends are already present. */
-            auto available = [&](u64 at) -> bool {
-                if (at == 0)
-                    return false;
-
-                if (in_aio_ring_window(at, want))
-                    return false;
-
-                if (space == nullptr)
-                    return true;
-
-                return space->translate(at) == mm::address_space::invalid &&
-                       space->translate(at + want - page_bytes) ==
-                           mm::address_space::invalid;
-            };
-
-            const u64 ceiling = user_mmap_top;
-
-            if (hint != 0 && (hint % page_bytes) == 0 && hint + want >= hint &&
-                hint + want <= ceiling && !overlaps(hint) && available(hint))
-                return hint;
-
-            // Top-down first-fit over every hole, base-ascending: each
-            // candidate is the top slice of one hole — [previous end,
-            // this base) — and the last hole runs to the placement
-            // ceiling.  Keeping the highest slice that fits preserves
-            // first-fit-from-the-top, and — unlike a slice taken
-            // against a ceiling that later entries were never checked
-            // against — can never hand out an address a live mapping
-            // already occupies.
-            u64 best  = 0;
-            u64 lower = 0;
-
-            for (mmap_region* it = list; it != nullptr; it = it->next) {
-                const u64 upper = it->base < ceiling ? it->base : ceiling;
-
-                if (upper >= lower && upper - lower >= want && available(upper - want))
-                    best = upper - want;
-
-                lower = it->end();
-            }
-
-            if (user_mmap_top >= lower && user_mmap_top - lower >= want &&
-                available(user_mmap_top - want))
-                best = user_mmap_top - want;
-
-            return best;
+                    return space->translate(at) == mm::address_space::invalid &&
+                           space->translate(at + want - page_bytes) ==
+                               mm::address_space::invalid;
+                });
         }
 
         /// A range may gain write access only when every shared file
@@ -413,7 +383,7 @@ namespace astia::proc {
                                   mm::phys_region*                region,
                                   const mm::shptr<fs::open_file>& file, u64 file_offset,
                                   u64& base_out, usz region_page, bool shared, bool stack,
-                                  u64 fixed_base, bool cow, bool beyond_eof) {
+                                  u64 fixed_base, bool cow, bool beyond_eof, u64 floor) {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         // A copy-on-write range is writable as a VMA but starts read-only in
@@ -455,7 +425,7 @@ namespace astia::proc {
                 }
             }
             else {
-                base = place(_mmap_regions, hint, want, &_address_space);
+                base = place(_mmap_regions, hint, want, &_address_space, floor);
             }
 
             astia_rlimit address_limit{};
@@ -704,9 +674,14 @@ namespace astia::proc {
 
         const u64 want  = pages * page_bytes;
         const int fixed = has(flags, map_flags::fixed);
+        // The main stack lives below the TLS arena floor on purpose; only
+        // ordinary anonymous mappings are kept above it.
+        const bool stack = has(flags, map_flags::stack);
+        const u64  floor = stack ? 0 : user_mmap_floor;
 
-        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit || in_aio_ring_window(addr, want)))
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr < floor ||
+                      addr + want < addr || addr + want > user_address_limit ||
+                      in_aio_ring_window(addr, want)))
             return -EINVAL;
 
         astia_rlimit address_limit{};
@@ -729,8 +704,8 @@ namespace astia::proc {
 
         u64        base = 0;
         const bool installed =
-            install_mapping(addr, pages, prot, region, {}, 0, base, 0, false,
-                            has(flags, map_flags::stack), fixed ? addr : 0);
+            install_mapping(addr, pages, prot, region, {}, 0, base, 0, false, stack,
+                            fixed ? addr : 0, false, false, floor);
         if (!installed) {
             region->release();
 

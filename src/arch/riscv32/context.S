@@ -10,6 +10,8 @@
  * carried with the context.
  */
 
+#include "trap_state.hpp"
+
 .equ CONTEXT_RA,  0x00
 .equ CONTEXT_SP,  0x04
 .equ CONTEXT_S0,  0x08
@@ -20,6 +22,12 @@
 .global context_switch
 .type context_switch, @function
 context_switch:
+    /* The nesting guard follows the running stack: the outgoing thread's
+       suspended trap frames stay on its own stack, so re-base the hart's
+       counter instead of charging them to the resumed thread. */
+    la t0, riscv32_cpus
+    sw zero, RISCV32_TRAP_NESTING_OFFSET(t0)
+
     sw x1, CONTEXT_RA(a0)
     sw x2, CONTEXT_SP(a0)
     sw x8, CONTEXT_S0 + 0*4(a0)

@@ -162,10 +162,10 @@ namespace astia::wifi {
         }
 
         i32 mutate_ap_eapol_send(span<const u8> body) {
-            if (body.size() < sizeof(astia_wifi_eapol))
+            if (body.size() < sizeof(astia_wifi_ap_eapol))
                 return -EINVAL;
 
-            astia_wifi_eapol frame{};
+            astia_wifi_ap_eapol frame{};
 
             __builtin_memcpy(&frame, body.data(), sizeof frame);
 
@@ -176,7 +176,7 @@ namespace astia::wifi {
             if (entry == nullptr)
                 return -ENODEV;
 
-            return entry->ap_eapol(frame.frame, frame.length) ? 0 : -EIO;
+            return entry->ap_eapol(frame.address, frame.frame, frame.length) ? 0 : -EIO;
         }
 
         i32 mutate_start_ap(span<const u8> body) {
@@ -362,12 +362,12 @@ namespace astia::wifi {
                                   astia::net::message_kind::event,
                                   ASTIA_WIFI_EAPOL_GROUP> {
             static usz event(const void* value, span<u8> payload) {
-                if (value == nullptr || payload.size() < sizeof(astia_wifi_eapol))
+                if (value == nullptr || payload.size() < sizeof(astia_wifi_ap_eapol))
                     return 0;
 
-                __builtin_memcpy(payload.data(), value, sizeof(astia_wifi_eapol));
+                __builtin_memcpy(payload.data(), value, sizeof(astia_wifi_ap_eapol));
 
-                return sizeof(astia_wifi_eapol);
+                return sizeof(astia_wifi_ap_eapol);
             }
         };
 

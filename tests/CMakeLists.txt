@@ -406,6 +406,8 @@ astia_add_host_test(astia_aarch64_exception_frame_test
         aarch64_exception_frame_test.cpp)
 target_include_directories(astia_aarch64_exception_frame_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/aarch64)
+astia_add_host_test(astia_ppc_exception_frame_test ppc_exception_frame_test.cpp)
+astia_add_test_label(astia_ppc_exception_frame_test "ppc;host;deterministic")
 astia_add_host_test(astia_aarch64_gic_test aarch64_gic_test.cpp)
 target_include_directories(astia_aarch64_gic_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
@@ -417,6 +419,8 @@ astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic"
 # process::clone_tls_for_thread stays clear of the virt MMIO block.
 astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
 astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
+astia_add_host_test(astia_mmap_place_test mmap_place_test.cpp)
+astia_add_test_label(astia_mmap_place_test "host;deterministic")
 
 # riscv32 signal: compile the shipping port sources against the riscv32 arch
 # headers.  The host build selects include/arch/x86_64 first, so this target
@@ -450,6 +454,20 @@ else ()
     add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
 endif ()
 astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
+# riscv32 user-fault dispatch: the plumbing lives in its own shipping TU so a
+# host test can drive it against the riscv32 arch headers.
+add_executable(astia_riscv32_user_fault_test
+        riscv32_user_fault_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/user_fault.cpp)
+target_link_libraries(astia_riscv32_user_fault_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv32_user_fault_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv32
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32)
+target_include_directories(astia_riscv32_user_fault_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv32_user_fault_test PRIVATE -fno-threadsafe-statics)
+astia_apply_host_sanitizers(astia_riscv32_user_fault_test)
+add_test(NAME astia_riscv32_user_fault_test COMMAND astia_riscv32_user_fault_test)
+astia_add_test_label(astia_riscv32_user_fault_test "riscv32;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
@@ -1481,6 +1499,14 @@ astia_add_arena_test(astia_tlb_pair_test
 target_include_directories(astia_tlb_pair_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
 astia_add_test_label(astia_tlb_pair_test "deterministic;mips")
+
+astia_add_arena_test(astia_mips_page_table_test
+        mips_page_table_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/page_table.cpp
+)
+target_include_directories(astia_mips_page_table_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
+astia_add_test_label(astia_mips_page_table_test "deterministic;mips")
 
 # sparc: the R_SPARC relocation cases are selected by the port macro, which an
 # x86_64 host build leaves unset.  This target rebuilds the shipping loader
