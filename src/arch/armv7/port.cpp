@@ -54,7 +54,7 @@ namespace astia::arch {
         u32 timer_interval_ticks = 0;
 
         void timer_interrupt() {
-            astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
+            (void) astia::arch::armv7::timer::arm(timer_interval_ticks);
 
             if (tick_hook != nullptr)
                 tick_hook(false);
@@ -243,17 +243,22 @@ namespace astia::arch {
         // counter, the period only bounds how late a deadline can fire.
         constexpr u32 tick_hz = 100;
 
-        const u32 frequency = astia::arch::armv7::timer::frequency();
+        const astia::arch::timers::timer_source& source =
+            astia::arch::armv7::timer::source();
 
-        if (frequency == 0)
+        if (!astia::arch::armv7::timer::available() || source.arm == nullptr ||
+            source.frequency_hz < tick_hz) {
+            astia::log::error("timer: no usable platform timer source registered");
+
             return false;
+        }
 
         const u32 ppi = astia::arch::armv7::gicv2::timer_irq;
 
         if (!register_irq_handler(static_cast<u8>(ppi), timer_interrupt))
             return false;
 
-        timer_interval_ticks = frequency / tick_hz;
+        timer_interval_ticks = source.frequency_hz / tick_hz;
 
         // QEMU's Non-secure view only delivers group-0 PPIs to IRQ on this
         // machine, so the timer stays in group 0 (the bring-up proof found
@@ -263,14 +268,13 @@ namespace astia::arch {
         astia::arch::armv7::gicv2::set_target(ppi, 0x01);
         astia::arch::armv7::gicv2::enable_interrupt(ppi);
 
-        astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
-        astia::arch::armv7::timer::enable_physical_interrupt();
+        (void) astia::arch::armv7::timer::arm(timer_interval_ticks);
 
         return true;
     }
 
     u64 timer_ticks() {
-        return astia::arch::armv7::timer::physical_count();
+        return astia::arch::armv7::timer::count();
     }
 
     u32 timer_hz() {
@@ -278,11 +282,12 @@ namespace astia::arch {
     }
 
     u64 timer_ns() {
-        const u32 frequency = timer_hz();
-        if (frequency == 0)
+        u64 ns = 0;
+
+        if (!timer_ticks_to_ns(timer_ticks(), timer_hz(), ns))
             return 0;
 
-        return (timer_ticks() * 1000000000ull) / frequency;
+        return ns;
     }
 
     u32 timer_resolution_ns() {
@@ -292,17 +297,33 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
-        const u32 frequency = timer_hz();
-        if (frequency == 0)
+        const astia::arch::timers::timer_source& source =
+            astia::arch::armv7::timer::source();
+
+        if (!astia::arch::armv7::timer::available() || source.arm == nullptr ||
+            deadline_ns == 0)
             return;
 
-        const u64 now    = timer_ticks();
-        const u64 target = (deadline_ns * frequency) / 1000000000ull;
+        u64 deadline_ticks = 0;
 
-        if (target <= now)
+        if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
             return;
 
-        astia::arch::armv7::timer::set_physical_compare(now + (target - now));
+        const u64 now = source.counter(source.context);
+
+        // An already-reached deadline is serviced by the next periodic tick;
+        // arming it for one tick would re-enter the handler immediately.
+        if (timer_deadline_reached(now, deadline_ticks, source.counter_mask))
+            return;
+
+        u64 relative = timer_relative_ticks(now, deadline_ticks, source.counter_mask);
+
+        // Never push the periodic tick past its own period: the one-shot is
+        // shared between the tick and parked-event deadlines.
+        if (timer_interval_ticks != 0 && relative > timer_interval_ticks)
+            relative = timer_interval_ticks;
+
+        (void) astia::arch::armv7::timer::arm(relative);
     }
 
     timer_source current_timer_source() {
@@ -325,7 +346,7 @@ namespace astia::arch {
     }
 
     u64 cycle_counter() {
-        return astia::arch::armv7::timer::physical_count();
+        return astia::arch::armv7::timer::count();
     }
 
     bool wall_clock(u64& stamp) {

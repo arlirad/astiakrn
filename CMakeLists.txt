@@ -204,6 +204,18 @@ if (NOT EXISTS "${ASTIA_LINKER_SCRIPT}")
             "${ASTIA_LINKER_SCRIPT}")
 endif ()
 
+# ARMv7 kernel identity window.  The address-space port shares
+# [base, 4 GiB) into every process map, so a platform lowers it to its lowest
+# device address (the A10 peripherals start at 0x01c0_0000).  The user layout
+# derives its regions from the value; override at configure time with
+# -DASTIA_ARMV7_KERNEL_WINDOW_BASE=0x01000000.
+if (ARCH STREQUAL "armv7")
+    set(ASTIA_ARMV7_KERNEL_WINDOW_BASE "0x08000000" CACHE STRING
+            "First address of the ARMv7 kernel identity window")
+    add_compile_definitions(
+            ASTIA_ARMV7_KERNEL_WINDOW_BASE=${ASTIA_ARMV7_KERNEL_WINDOW_BASE})
+endif ()
+
 # Generate compile_commands.json for tooling
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 

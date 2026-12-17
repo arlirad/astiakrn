@@ -2,68 +2,54 @@
 
 namespace astia::arch::armv7::timer {
     namespace {
-        constexpr u32 physical_timer_control_enable = 1u << 0;
-
-        /// CNTP_TVAL is a signed 32-bit down-counter: a value with bit 31 set
-        /// is already expired.  The largest deadline we can program is thus
-        /// INT32_MAX ticks away; anything further out is clamped and the
-        /// periodic tick re-checks it.
-        constexpr u32 max_physical_interval = 0x7fffffffu;
+        astia::arch::timers::timer_source installed_source{};
     } // namespace
 
+    bool install_source(const astia::arch::timers::timer_source& descriptor) {
+        if (descriptor.frequency_hz == 0 || descriptor.counter == nullptr)
+            return false;
+
+        installed_source = descriptor;
+
+        return true;
+    }
+
+    const astia::arch::timers::timer_source& source() {
+        return installed_source;
+    }
+
+    bool available() {
+        return installed_source.frequency_hz != 0 && installed_source.counter != nullptr;
+    }
+
+    u64 count() {
+        if (!available())
+            return 0;
+
+        return installed_source.counter(installed_source.context);
+    }
+
     u32 frequency() {
-        u32 value = 0;
-
-        __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(value));
-
-        return value;
+        return installed_source.frequency_hz;
     }
 
-    u64 physical_count() {
-        u32 low  = 0;
-        u32 high = 0;
+    bool arm(u64 relative_ticks) {
+        if (!available() || installed_source.arm == nullptr || relative_ticks == 0)
+            return false;
 
-        __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(low), "=r"(high));
+        const u64 longest = timer_max_interval(installed_source);
+        if (longest == 0)
+            return false;
 
-        return (static_cast<u64>(high) << 32) | low;
-    }
+        // Read-to-ack sources must clear the pending status before the next
+        // interval is programmed; the shared contract asks the policy to do
+        // this rather than the arm callback itself.
+        if (installed_source.ack != nullptr)
+            installed_source.ack(installed_source.context);
 
-    void set_physical_interval(u32 ticks) {
-        __asm__ volatile("mcr p15, 0, %0, c14, c2, 0" : : "r"(ticks) : "memory");
-    }
+        installed_source.arm(installed_source.context,
+                             relative_ticks > longest ? longest : relative_ticks);
 
-    void enable_physical_interrupt() {
-        __asm__ volatile("mcr p15, 0, %0, c14, c2, 1"
-                         :
-                         : "r"(physical_timer_control_enable)
-                         : "memory");
-    }
-
-    void disable_physical_interrupt() {
-        __asm__ volatile("mcr p15, 0, %0, c14, c2, 1" : : "r"(0) : "memory");
-    }
-
-    void set_physical_compare(u64 deadline) {
-        // AArch32 reaches CNTP_CVAL only through a 64-bit MCRR write (ARM ARM:
-        // MCRR p15, 0, Rt, Rt2, c14).  QEMU's generic timer does not implement
-        // that write and raises the undefined-instruction exception on its
-        // ARMv7-A models, so program CNTP_TVAL instead: writing it sets
-        // CNTP_CVAL = CNTPCT + TVAL, the same result the MCRR write has.
-        const u64 now   = physical_count();
-        const u64 delta = deadline > now ? deadline - now : 0;
-
-        set_physical_interval(delta > max_physical_interval ? max_physical_interval
-                                                            : static_cast<u32>(delta));
-    }
-
-    u64 physical_compare() {
-        // CNTP_CVAL has no AArch32 read encoding - MRRC p15, 0, Rt, Rt2, c14
-        // reads CNTPCT - so reconstruct it from the counter and the remaining
-        // ticks in the down-counter (sign-extended, as CNTP_TVAL is signed).
-        u32 remaining = 0;
-
-        __asm__ volatile("mrc p15, 0, %0, c14, c2, 0" : "=r"(remaining));
-
-        return physical_count() + static_cast<u64>(static_cast<int>(remaining));
+        return true;
     }
 } // namespace astia::arch::armv7::timer
