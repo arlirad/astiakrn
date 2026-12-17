@@ -14,6 +14,15 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 ei_data      = 5;
     inline constexpr u8  elfclass64   = 2;
     inline constexpr u8  elfdatal2lsb = 1;
+    inline constexpr u8  elfdatal2msb = 2;
+
+    // The parser overlays host structs on the file bytes, so the accepted
+    // encoding is the target's own: little on x86_64/AArch64, big on SPARC.
+#if defined(__sparc64__)
+    inline constexpr u8 elfdatanative = elfdatal2msb;
+#else
+    inline constexpr u8 elfdatanative = elfdatal2lsb;
+#endif
 
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
@@ -307,8 +316,8 @@ namespace astia::elf::loader::detail {
             eh->e_ident[2] != elf_magic[2] || eh->e_ident[3] != elf_magic[3])
             return false;
 
-        if (eh->e_ident[ei_class] != elfclass64 || eh->e_ident[ei_data] != elfdatal2lsb ||
-            eh->e_machine != em_native)
+        if (eh->e_ident[ei_class] != elfclass64 ||
+            eh->e_ident[ei_data] != elfdatanative || eh->e_machine != em_native)
             return false;
 
         type_out = eh->e_type;
