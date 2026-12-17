@@ -303,9 +303,8 @@ namespace astia::boot::pseries {
                 }
 
                 if (value.length == 8) {
-                    result =
-                        (static_cast<u64>(core::be<u32>::load(value.value)) << 32) |
-                        core::be<u32>::load(value.value + 4);
+                    result = (static_cast<u64>(core::be<u32>::load(value.value)) << 32) |
+                             core::be<u32>::load(value.value + 4);
 
                     return true;
                 }
