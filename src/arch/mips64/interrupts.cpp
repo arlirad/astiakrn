@@ -8,6 +8,87 @@
 // produced.  The legacy IRQ handler path is the one that will be filled in.
 
 namespace astia::arch {
+    namespace {
+        constexpr u8 irq_lines = 16;
+
+        struct irq_line {
+            irq_callback* callbacks = nullptr;
+            bool          claimed   = false;
+            bool          masked    = false;
+            bool          in_flight = false;
+        };
+
+        irq_line lines[irq_lines]{};
+    } // namespace
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= irq_lines || callback.handler == nullptr)
+            return false;
+
+        irq_callback** slot = &lines[irq].callbacks;
+
+        while (*slot != nullptr) {
+            if (*slot == &callback)
+                return false;
+
+            slot = &(*slot)->next;
+        }
+
+        callback.next      = nullptr;
+        *slot              = &callback;
+        lines[irq].claimed = true;
+
+        return true;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= irq_lines || lines[irq].in_flight)
+            return false;
+
+        irq_callback** slot = &lines[irq].callbacks;
+
+        while (*slot != nullptr) {
+            if (*slot == &callback) {
+                *slot         = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+
+            slot = &(*slot)->next;
+        }
+
+        return false;
+    }
+
+    bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi) {
+        // Malta has no IOAPIC in this stage: legacy ISA lines go through the
+        // PIIX4 pair.  Report not-routed instead of pretending.
+        (void) irq;
+        (void) ioapic_base;
+        (void) gsi;
+
+        return false;
+    }
+
+    bool mask_irq_handler(u8 irq) {
+        if (irq >= irq_lines || !lines[irq].claimed)
+            return false;
+
+        lines[irq].masked = true;
+
+        return true;
+    }
+
+    bool unmask_irq_handler(u8 irq) {
+        if (irq >= irq_lines || !lines[irq].claimed)
+            return false;
+
+        lines[irq].masked = false;
+
+        return true;
+    }
+
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
         return frame == nullptr ? 0 : frame->sp;
     }
