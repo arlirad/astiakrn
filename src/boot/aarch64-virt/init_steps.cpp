@@ -11,6 +11,7 @@
 #include "early_boot.hpp"
 #include "gic.hpp"
 #include "irq.hpp"
+#include "pci_intx.hpp"
 #include "port.hpp"
 #include "smp.hpp"
 #include "timer.hpp"
@@ -138,6 +139,14 @@ namespace astia::boot::aarch64::virt::early {
 
         boot_redistributor_base = gic.redistributor_base;
         boot_affinity           = gic.affinity;
+
+        // Publish the host bridge INTx routes now that the GIC is up; a PCI
+        // driver later claims its pin through pci_irq without ACPI.
+        astia::arch::aarch64::install_pci_intx(
+            platform.pci.intx,
+            astia::arch::aarch64::gicv3::region{platform.gic.distributor_base,
+                                                platform.gic.distributor_size},
+            gic.affinity);
 
         if (irq::register_route(timer::ppi_id, timer_ppi, nullptr) !=
             irq::route_error::none)
