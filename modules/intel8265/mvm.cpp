@@ -95,4 +95,68 @@ namespace astia::intel8265 {
             return mvm_notification::other;
         }
     }
+
+    bool build_phy_db_cmd(u16 type, span<const u8> data, u8* out, usz capacity,
+                          usz& length) {
+        length = phy_db_header_bytes + data.size();
+
+        if (out == nullptr || capacity < length)
+            return false;
+
+        put_le16(out, type);
+        put_le16(out + 2, static_cast<u16>(data.size()));
+
+        for (usz index = 0; index < data.size(); ++index) {
+            out[phy_db_header_bytes + index] = data[index];
+        }
+
+        return true;
+    }
+
+    span<const mvm_command_desc> mvm_boot_sequence() {
+        static constexpr mvm_command_desc sequence[] = {
+            {hcmd_tx_ant, 0x1, "TX_ANT"},
+            {hcmd_phy_cfg, 0x1, "PHY_CONFIGURATION"},
+            {hcmd_mcc_update, 0x1, "MCC_UPDATE"},
+        };
+
+        return span<const mvm_command_desc>(sequence,
+                                            sizeof sequence / sizeof sequence[0]);
+    }
+
+    span<const mvm_command_desc> mvm_interface_sequence() {
+        static constexpr mvm_command_desc sequence[] = {
+            {hcmd_tx_ant, 0x1, "TX_ANT"},
+            {hcmd_phy_cfg, 0x1, "PHY_CONFIGURATION"},
+            {hcmd_paging_block, 0x1, "FW_PAGING_BLOCK"},
+            {hcmd_shared_mem, group_shared_mem, "SHARED_MEM_CFG"},
+            {hcmd_sf_cfg, 0x1, "REPLY_SF_CFG"},
+            {hcmd_tx_ant, 0x1, "TX_ANT"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_db, 0x1, "PHY_DB"},
+            {hcmd_phy_cfg, 0x1, "PHY_CONFIGURATION"},
+            {hcmd_bt_config, 0x1, "BT_CONFIG"},
+            {hcmd_dqa_enable, group_dqa, "DQA_ENABLE"},
+            {hcmd_scd_queue_cfg, 0x1, "SCD_QUEUE_CFG"},
+            {hcmd_add_sta, 0x1, "ADD_STA"},
+        };
+
+        return span<const mvm_command_desc>(sequence,
+                                            sizeof sequence / sizeof sequence[0]);
+    }
 } // namespace astia::intel8265
