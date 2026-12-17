@@ -45,6 +45,18 @@ namespace astia::mm::heap::detail {
         _head->magic     = block_magic;
         _head->free      = true;
         _free            = _head;
+
+#if defined(ASTIA_HEAP_DEBUG)
+        // Self-read through the real TLB mapping (a debugger read of this
+        // not-yet-faulted VA is unreliable).  If this differs from what was
+        // just stored, the store and the load used different translations.
+        if (_head->size != bytes - sizeof(block) || _head->magic != block_magic ||
+            !_head->free || _free != _head) {
+            report_fatal("initialize", "header self-read mismatch",
+                         reinterpret_cast<u64>(_head),
+                         reinterpret_cast<u64>(base), _head->size);
+        }
+#endif
     }
 
     /// Carve `need` bytes off `b` when the leftover could stand on its own
