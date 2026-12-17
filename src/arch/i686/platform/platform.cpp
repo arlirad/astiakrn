@@ -1,5 +1,6 @@
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/dev/uart_platform.hpp>
 
 #include "io.hpp"
@@ -13,6 +14,35 @@
 namespace {
     using namespace astia;
     using namespace astia::arch::i686;
+
+    constexpr u16  cmos_index_port        = 0x70;
+    constexpr u16  cmos_data_port         = 0x71;
+    constexpr u8   cmos_register_status_a = 0x0A;
+    constexpr u8   cmos_register_status_b = 0x0B;
+    core::spinlock cmos_lock;
+
+    u8 cmos_read(u8 index) {
+        outb(cmos_index_port, index);
+
+        return inb(cmos_data_port);
+    }
+
+    /// BCD or binary RTC field, per status register B bit 2.
+    u32 rtc_component(u8 value, bool binary) {
+        return binary ? value : static_cast<u32>((value & 0x0Fu) + (value >> 4) * 10);
+    }
+
+    /// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+    i64 days_from_civil(i64 year, u32 month, u32 day) {
+        year -= month <= 2;
+
+        const i64 era = (year >= 0 ? year : year - 399) / 400;
+        const u32 yoe = static_cast<u32>(year - era * 400);
+        const u32 doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+        const u32 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+
+        return era * 146097 + static_cast<i64>(doe) - 719468;
+    }
 
     u8 pio_read8(void*, u16 port) {
         return inb(port);
@@ -101,9 +131,52 @@ namespace astia::arch {
     }
 
     bool wall_clock(u64& stamp) {
-        (void) stamp;
+        // The CMOS RTC is the platform clock: strong entropy for the pool
+        // (there is no architectural RNG on i686).  Serialise port access:
+        // the index port is shared state.
+        core::spinlock_guard guard(cmos_lock);
 
-        return false;
+        // A read during the once-a-second update can tear: wait for UIP
+        // (register A bit 7) to clear, bounded so a broken RTC cannot hang.
+        for (u32 spins = 0; spins < 1'000'000; ++spins) {
+            if ((cmos_read(cmos_register_status_a) & 0x80u) == 0)
+                break;
+        }
+
+        const u8   status_b = cmos_read(cmos_register_status_b);
+        const bool binary   = (status_b & 0x04u) != 0;
+        const bool hour_24  = (status_b & 0x02u) != 0;
+
+        const u32 second = rtc_component(cmos_read(0x00), binary);
+        const u32 minute = rtc_component(cmos_read(0x02), binary);
+        u32       hour   = rtc_component(cmos_read(0x04), binary);
+        const u32 day    = rtc_component(cmos_read(0x07), binary);
+        const u32 month  = rtc_component(cmos_read(0x08), binary);
+        u32       year   = rtc_component(cmos_read(0x09), binary);
+
+        if (!hour_24) {
+            const bool afternoon = (hour & 0x80u) != 0;
+
+            hour &= 0x7Fu;
+
+            if (afternoon && hour != 12)
+                hour += 12;
+            else if (!afternoon && hour == 12)
+                hour = 0;
+        }
+
+        // Two-digit year with no century register: the POSIX window.
+        year += year < 70 ? 2000 : 1900;
+
+        if (second > 59 || minute > 59 || hour > 23 || day == 0 || day > 31 ||
+            month == 0 || month > 12)
+            return false;
+
+        stamp = static_cast<u64>(days_from_civil(static_cast<i64>(year), month, day)) *
+                    86'400 +
+                hour * 3'600 + minute * 60 + second;
+
+        return true;
     }
 
     bool set_wall_clock(u64 stamp) {
