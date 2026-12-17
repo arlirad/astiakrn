@@ -630,9 +630,12 @@ namespace astia::core {
         };
 
         inline static frame_slot _frame_pool[frame_slot_count]{};
-        inline static u32        _frame_head        = 0;
-        inline static u32        _frame_initialized = 0;
-        inline static u32        _pool_allocations  = 0;
+        // Tagged Treiber-stack head: [31:0] slot index, [63:32] generation.
+        // The generation is bumped on every push so a pop that raced with a
+        // push cannot succeed on a recycled index (ABA).
+        inline static u64 _frame_head        = 0;
+        inline static u32 _frame_initialized = 0;
+        inline static u32 _pool_allocations  = 0;
 
         static void initialize_pool() {
             u32 state = astia::atomic_ref<u32>(_frame_initialized)
@@ -651,7 +654,7 @@ namespace astia::core {
 
                 _frame_pool[frame_slot_count - 1].next = frame_slot_count;
 
-                astia::atomic_ref<u32>(_frame_head)
+                astia::atomic_ref<u64>(_frame_head)
                     .store(0, astia::memory_order::release);
                 astia::atomic_ref<u32>(_frame_initialized)
                     .store(2, astia::memory_order::release);
@@ -669,19 +672,23 @@ namespace astia::core {
 
             initialize_pool();
 
-            u32 head =
-                astia::atomic_ref<u32>(_frame_head).load(astia::memory_order::acquire);
+            u64 head =
+                astia::atomic_ref<u64>(_frame_head).load(astia::memory_order::acquire);
 
-            while (head != frame_slot_count) {
-                u32 next = _frame_pool[head].next;
+            while (static_cast<u32>(head) != frame_slot_count) {
+                const u32 index = static_cast<u32>(head);
+                const u32 next  = _frame_pool[index].next;
 
-                if (astia::atomic_ref<u32>(_frame_head)
-                        .compare_exchange_strong(head, next, astia::memory_order::acq_rel,
-                                                 astia::memory_order::acquire)) {
+                const u64 desired = (head & 0xffffffff00000000ull) | next;
+
+                if (astia::atomic_ref<u64>(_frame_head)
+                        .compare_exchange_weak(head, desired,
+                                               astia::memory_order::acq_rel,
+                                               astia::memory_order::acquire)) {
                     astia::atomic_ref<u32>(_pool_allocations)
                         .add_fetch(1, astia::memory_order::relaxed);
 
-                    return _frame_pool[head].storage;
+                    return _frame_pool[index].storage;
                 }
             }
 
@@ -715,15 +722,20 @@ namespace astia::core {
             if (!owns_frame(value, index))
                 return;
 
-            u32 head =
-                astia::atomic_ref<u32>(_frame_head).load(astia::memory_order::relaxed);
+            u64 head =
+                astia::atomic_ref<u64>(_frame_head).load(astia::memory_order::relaxed);
 
-            do {
-                _frame_pool[index].next = head;
-            } while (!astia::atomic_ref<u32>(_frame_head)
-                          .compare_exchange_strong(head, index,
-                                                   astia::memory_order::release,
-                                                   astia::memory_order::relaxed));
+            while (true) {
+                _frame_pool[index].next = static_cast<u32>(head);
+
+                const u64 desired = (((head >> 32) + 1) << 32) | index;
+
+                if (astia::atomic_ref<u64>(_frame_head)
+                        .compare_exchange_weak(head, desired,
+                                               astia::memory_order::release,
+                                               astia::memory_order::relaxed))
+                    return;
+            }
         }
 
         public:
