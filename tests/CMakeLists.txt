@@ -454,6 +454,31 @@ else ()
     add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
 endif ()
 astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
+
+# armv7 signal: the pure context decisions and FSR translation, compiled
+# against the armv7 arch headers.  signal.cpp itself is not host-buildable
+# (its capture helpers are ARM inline assembly), so the test drives the
+# header-level logic that file delegates to.
+add_executable(astia_armv7_signal_test
+        armv7_signal_test.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_armv7_signal_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_armv7_signal_test PRIVATE c astia_test_support)
+target_include_directories(astia_armv7_signal_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/armv7
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7)
+target_include_directories(astia_armv7_signal_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_armv7_signal_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_armv7_signal_test PRIVATE -Wl,--gc-sections)
+astia_apply_host_sanitizers(astia_armv7_signal_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_armv7_signal_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_armv7_signal_test>)
+else ()
+    add_test(NAME astia_armv7_signal_test COMMAND astia_armv7_signal_test)
+endif ()
+astia_add_test_label(astia_armv7_signal_test "armv7;signal;host;deterministic")
 # riscv32 user-fault dispatch: the plumbing lives in its own shipping TU so a
 # host test can drive it against the riscv32 arch headers.
 add_executable(astia_riscv32_user_fault_test
