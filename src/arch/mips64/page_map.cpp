@@ -206,8 +206,9 @@ namespace astia::arch {
         }
 
         void purge_all() {
-            const u32 wired = cp0::read_wired();
-            const u32 count = tlb_entry_count();
+            const u64 saved_hi = cp0::read_entry_hi();
+            const u32 wired    = cp0::read_wired();
+            const u32 count    = tlb_entry_count();
 
             for (u32 index = wired; index < count; ++index) {
                 cp0::write_index(index);
@@ -217,12 +218,16 @@ namespace astia::arch {
                 cp0::tlb_write_indexed();
             }
 
+            cp0::write_entry_hi(saved_hi);
             cp0::ehb();
         }
 
         void purge_asid(u32 asid) {
-            const u32 wired = cp0::read_wired();
-            const u32 count = tlb_entry_count();
+            // tlb_read overwrites EntryHi with each entry's VPN2/ASID: put the
+            // caller's back or the next user refill walks the wrong map.
+            const u64 saved_hi = cp0::read_entry_hi();
+            const u32 wired    = cp0::read_wired();
+            const u32 count    = tlb_entry_count();
 
             for (u32 index = wired; index < count; ++index) {
                 cp0::write_index(index);
@@ -236,10 +241,13 @@ namespace astia::arch {
                 cp0::tlb_write_indexed();
             }
 
+            cp0::write_entry_hi(saved_hi);
             cp0::ehb();
         }
 
         void invalidate_page(u64 address, u32 asid) {
+            const u64 saved_hi = cp0::read_entry_hi();
+
             cp0::write_entry_hi(static_cast<u32>(address & ~(mips::page_size - 1)) |
                                 (asid & cp0::entry_hi_asid_mask));
             cp0::tlb_probe();
@@ -247,12 +255,16 @@ namespace astia::arch {
 
             const u32 index = cp0::read_index();
 
-            if ((index & cp0::index_probe_failure) != 0)
+            if ((index & cp0::index_probe_failure) != 0) {
+                cp0::write_entry_hi(saved_hi);
+
                 return;
+            }
 
             cp0::write_entry_lo0(0u);
             cp0::write_entry_lo1(0u);
             cp0::tlb_write_indexed();
+            cp0::write_entry_hi(saved_hi);
             cp0::ehb();
         }
 

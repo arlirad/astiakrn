@@ -184,6 +184,37 @@
     ld      $29, FRAME_SP($29)
     .endm
 
+    /*
+     * Run the kernel C handler with EXL clear and KSU=kernel.  With EXL set
+     * (the hardware state on entry) a nested exception does not update EPC,
+     * so its return would ERET to the stale user EPC and resume user code
+     * with the kernel registers and stack.  Clearing EXL gives the nested
+     * exception a valid EPC - the faulting kernel PC - to return to.  KSU is
+     * cleared too: with EXL clear, KSU decides the CPU mode.  Interrupts
+     * stay masked, as they were under EXL.
+     */
+    .macro enter_kernel_mode
+    mfc0    $27, $12
+    andi    $27, $27, 0xffe4
+    mtc0    $27, $12
+    ehb
+    .endm
+
+    /*
+     * Return through this frame.  ERET reads CP0 EPC/Status, which a nested
+     * exception or a context switch inside the handler may have replaced,
+     * so reload the pair this frame saved before restoring the registers.
+     */
+    .macro leave_frame
+    ld      $27, FRAME_EPC($29)
+    dmtc0   $27, $14
+    ld      $27, FRAME_STATUS($29)
+    mtc0    $27, $12
+    ehb
+    restore_frame
+    eret
+    .endm
+
     .section .bss
     .balign 16
 mips64_exception_stack:
@@ -223,17 +254,18 @@ mips64_tlb_refill_entry:
     ehb
 
     enter_frame
+    enter_kernel_mode
 
     jal     astia_mips64_tlb_refill
     nop
 
-    restore_frame
-    eret
+    leave_frame
     .size   mips64_tlb_refill_entry, . - mips64_tlb_refill_entry
 
     .type   mips64_exception_general, @function
 mips64_exception_general:
     enter_frame
+    enter_kernel_mode
 
     /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status,
        u64 sysnum, u64 argument) - the last two are only meaningful for a
@@ -251,8 +283,7 @@ mips64_exception_general:
     beq     $2, $zero, mips64_exception_halt
     nop
 
-    restore_frame
-    eret
+    leave_frame
 
 mips64_exception_halt:
     wait

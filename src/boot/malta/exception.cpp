@@ -347,14 +347,21 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
         arch::mips64::timer::account_tick(false);
 
-        hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
-                              plat::malta::uart_access};
+        // Bounded: a tick trace on every interrupt floods the serial line
+        // (megabytes per boot).  The first ticks are the useful ones.
+        constexpr u32 traced_ticks = 16;
 
-        console.write("irq: timer=0x");
-        console.write_hex(boot::malta::irq::timer_ticks, 8);
-        console.write(" count=0x");
-        console.write_hex(arch::mips64::timer::count(), 8);
-        console.write_line("");
+        if (boot::malta::irq::timer_ticks <= traced_ticks) {
+            hw::uart16550 console{plat::malta::uart_base,
+                                  plat::malta::uart_register_shift,
+                                  plat::malta::uart_access};
+
+            console.write("irq: timer=0x");
+            console.write_hex(boot::malta::irq::timer_ticks, 8);
+            console.write(" count=0x");
+            console.write_hex(arch::mips64::timer::count(), 8);
+            console.write_line("");
+        }
 
         arch::mips64::timer::rearm(boot::malta::irq::timer_interval);
 
@@ -411,10 +418,6 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         canary_require_unchanged(1, frame, canary_after_save);
 #endif
 
-        console.write("epc in=0x");
-        console.write_hex(frame.epc, 16);
-        console.write_line("");
-
         astia::arch::syscall_entry_capture(image, args, frame.epc + advance, frame.status,
                                            frame.sp, callee, frame.fp, frame.ra);
 
@@ -468,12 +471,6 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
         astia::arch::syscall_entry_return(image, args, frame.epc, frame.status, frame.sp,
                                           callee, frame.fp, frame.ra, result);
-
-        console.write("epc out=0x");
-        console.write_hex(frame.epc, 16);
-        console.write(" sp out=0x");
-        console.write_hex(frame.sp, 16);
-        console.write_line("");
 
         frame.a0 = args[0];
         frame.a1 = args[1];
