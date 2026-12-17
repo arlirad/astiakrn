@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/ usr / bin / env python3
 import struct
 import sys
 
@@ -15,9 +15,9 @@ STV_HIDDEN = 2
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 
-# Compiler runtime helpers the linker localizes in the final image.  Modules
-# call 64-bit arithmetic helpers (__umoddi3 on ILP32, ...) and must resolve
-# them against the kernel that already contains them.
+#Compiler runtime helpers the linker localizes in the final image.Modules
+#call 64 - bit arithmetic helpers(__umoddi3 on ILP32, ...) and must resolve
+#them against the kernel that already contains them.
 RUNTIME_HELPERS = {
     b"__udivdi3", b"__umoddi3", b"__divdi3", b"__moddi3", b"__udivmoddi4",
     b"__muldi3", b"__ashldi3", b"__ashrdi3", b"__lshrdi3",
@@ -28,53 +28,16 @@ def fail(message):
     raise SystemExit(message)
 
 
-def elf_prefix(data):
-    # Only the input ELF follows the target endianness; the emitted module
-    # symbol table stays little-endian because that is the loader format.
-    if data[5] == 1:
-        return "<"
-    if data[5] == 2:
-        return ">"
-    fail("unsupported ELF data encoding")
-
-
-def elf_layout(data):
-    if len(data) < 6 or data[:4] != b"\x7fELF":
-        fail("not an ELF image")
-    prefix = elf_prefix(data)
-    if data[4] == 1:
-        return {
-            "word": 32,
-            "header": struct.Struct(prefix + "16sHHIIIIIHHHHHH"),
-            "section": struct.Struct(prefix + "IIIIIIIIII"),
-            "symbol": struct.Struct(prefix + "IIIBBH"),
-        }
-    if data[4] == 2:
-        return {
-            "word": 64,
-            "header": struct.Struct(prefix + "16sHHIQQQIHHHHHH"),
-            "section": struct.Struct(prefix + "IIQQQQIIQQ"),
-            "symbol": struct.Struct(prefix + "IBBHQQ"),
-        }
-    fail("unknown ELF class")
-
-
-def symbol_fields(layout, entry):
-    if layout["word"] == 32:
-        name, value, _, info, other, shndx = entry
-    else:
-        name, info, other, shndx, value, _ = entry
-    return name, info, other, shndx, value
-
-
-def section_headers(data, header, layout):
+def section_headers(data, header, elf_class, order):
     _, _, _, _, _, _, shoff, _, _, _, _, shentsize, shnum, shstrndx = header
-    if shentsize != layout["section"].size or shnum == 0 or shstrndx >= shnum:
+    expected = 40 if elf_class == 32 else 64
+    fmt = order + ("IIIIIIIIII" if elf_class == 32 else "IIQQQQIIQQ")
+    if shentsize != expected or shnum == 0 or shstrndx >= shnum:
         fail("invalid section header table")
     end = shoff + shentsize * shnum
     if end > len(data):
         fail("truncated section header table")
-    return [layout["section"].unpack_from(data, shoff + i * shentsize)
+    return [struct.unpack_from(fmt, data, shoff + i * shentsize)
             for i in range(shnum)], shstrndx
 
 
@@ -109,13 +72,13 @@ def select_symbol(found, symbol, binding, value):
         fail("conflicting addresses for symbol " + repr(symbol))
 
 
-def symbols(data, sections, layout):
+def symbols(data, sections, elf_class, order):
     for index, section in enumerate(sections):
         if section[1] != SHT_SYMTAB:
             continue
         off, size, entsize, link = section[4], section[5], section[9], section[6]
-        if entsize != layout["symbol"].size or size % entsize != 0 or \
-                link >= len(sections):
+        expected = 16 if elf_class == 32 else 24
+        if entsize != expected or size % entsize != 0 or link >= len(sections):
             fail("invalid kernel symtab")
         if off > len(data) or size > len(data) - off:
             fail("truncated kernel symtab")
@@ -126,8 +89,12 @@ def symbols(data, sections, layout):
         raw = bytes(data[strings[4]:strings[4] + strings[5]])
         found = {}
         for cursor in range(off, off + size, entsize):
-            name, info, other, shndx, value = symbol_fields(
-                layout, layout["symbol"].unpack_from(data, cursor))
+            if elf_class == 32:
+                name, value, _, info, other, shndx = struct.unpack_from(
+                    order + "IIIBBH", data, cursor)
+            else:
+                name, info, other, shndx, value, _ = struct.unpack_from(
+                    order + "IBBHQQ", data, cursor)
             binding = info >> 4
             visibility = other & 0x3
             if name >= len(raw):
@@ -141,15 +108,11 @@ def symbols(data, sections, layout):
             if binding == STB_LOCAL:
                 # libgcc marks the ARM EABI runtime helpers hidden, which the
                 # linker turns into local hidden symbols; modules still call
-                # them by name (32-bit ARM synthesises __aeabi_* calls for
-                # operations like 64-bit division).
+                # them by name (32-bit ARM synthesises __aeabi_* calls).
                 if visibility not in (STV_DEFAULT, STV_HIDDEN) or \
                         not symbol.startswith(b"__aeabi_"):
                     continue
-            elif (binding not in (STB_GLOBAL, STB_WEAK) or
-                    visibility != STV_DEFAULT):
-                # The linker localizes some libgcc helpers; modules still
-                # reference them, so export the known runtime set by name.
+            elif binding not in (STB_GLOBAL, STB_WEAK) or visibility != STV_DEFAULT:
                 if symbol not in RUNTIME_HELPERS:
                     continue
             select_symbol(found, symbol, binding, value)
@@ -163,11 +126,21 @@ def main():
     path = sys.argv[1]
     with open(path, "rb") as stream:
         data = bytearray(stream.read())
-    layout = elf_layout(data)
-    if len(data) < layout["header"].size:
-        fail("truncated ELF header")
-    header = layout["header"].unpack_from(data, 0)
-    sections, shstrndx = section_headers(data, header, layout)
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[5] not in (1, 2):
+        fail("not an ELF image")
+    # The kernel may be big-endian (ppc); the ELF structures follow EI_DATA.
+    order = ">" if data[5] == 2 else "<"
+    if data[4] == 1:
+        elf_class = 32
+        header = struct.unpack_from(order + "16sHHIIIIIHHHHHH", data, 0)
+    elif data[4] == 2:
+        elf_class = 64
+        if len(data) < 64:
+            fail("truncated ELF header")
+        header = struct.unpack_from(order + "16sHHIQQQIHHHHHH", data, 0)
+    else:
+        fail("unsupported ELF class")
+    sections, shstrndx = section_headers(data, header, elf_class, order)
     table_index = next((i for i in range(len(sections))
                         if section_name(data, sections, shstrndx, i) == ".kernel_symbols"),
                        None)
@@ -178,25 +151,28 @@ def main():
     if section_offset + section_size > len(data):
         fail("truncated .kernel_symbols section")
 
-    entries = symbols(data, sections, layout)
+    entries = symbols(data, sections, elf_class, order)
     names = bytearray()
     encoded_entries = bytearray()
     for name, address in entries:
         name_offset = len(names)
         names.extend(name)
         names.append(0)
+        # The module ABI table is little-endian by definition: the kernel
+        # reader (src/mod/exports.cpp) assembles each field LE regardless of
+        # the kernel's own byte order.
         encoded_entries.extend(struct.pack("<QI", address, name_offset))
         encoded_entries.extend(b"\0\0\0\0")
     strings_offset = HEADER_SIZE + len(encoded_entries)
     total_size = strings_offset + len(names)
     if total_size > section_size:
         fail(".kernel_symbols section is too small: the image has {} exported "
-             "symbols needing {} bytes, the linker reserves {}. Grow the "
-             "reservation in the port's linker script.".format(
+             "symbols needing {} bytes, the linker script reserves {}. Grow "
+             "the reservation in the port linker script.".format(
                  len(entries), total_size, section_size))
     if total_size * 100 >= section_size * 85:
         print("warning: .kernel_symbols is {}% full ({} of {} bytes, {} "
-              "symbols); grow the reservation in the port's linker script "
+              "symbols); grow the reservation in the port linker script "
               "before it overflows".format(
                   (total_size * 100) // section_size, total_size,
                   section_size, len(entries)), file=sys.stderr)

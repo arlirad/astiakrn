@@ -23,6 +23,7 @@
 #include "cpu.hpp"
 #include "exception.hpp"
 #include "timer.hpp"
+#include "tlb.hpp"
 #include "user_image.hpp"
 
 namespace astia::arch {
@@ -116,8 +117,10 @@ namespace astia::arch {
             if (from_user && !user_preempt_logged) {
                 user_preempt_logged = true;
 
-                log::context<"sched">::info("preempted user context tick=%u",
-                                            static_cast<unsigned>(tick_count));
+                log::context<"sched">::info(
+                    "preempted user context tick=%u pid=%u",
+                    static_cast<unsigned>(tick_count),
+                    static_cast<unsigned>(ppc::tlb::current_pid()));
             }
 
             if (tick_hook != nullptr)
