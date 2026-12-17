@@ -219,21 +219,32 @@ namespace {
     struct tracked_payload {
         static constexpr u32 magic_value = 0xC0FFEE42;
 
-        u32              magic = magic_value;
-        u32              key   = 0;
-        std::atomic<u32> refs{1};
+        u32                magic = magic_value;
+        u32                key   = 0;
+        std::atomic<u32>   refs{1};
+        std::atomic<long>* live = nullptr;
     };
 
-    std::atomic<long> tracked_live{0};
+    // Bounded spin so a lost handshake fails the test instead of hanging it.
+    bool wait_for(const std::atomic<bool>& flag) {
+        for (astia::usz spins = 0; spins < 100'000'000; ++spins) {
+            if (flag.load(std::memory_order::acquire))
+                return true;
+        }
+
+        return false;
+    }
 
     struct tracked_value {
         tracked_payload* value = nullptr;
 
         tracked_value() = default;
 
-        explicit tracked_value(u32 key)
-            : value(new tracked_payload{tracked_payload::magic_value, key, 1}) {
-            tracked_live.fetch_add(1, std::memory_order::relaxed);
+        // Each test owns its live counter, so a leak in one test cannot fail
+        // another by order.
+        tracked_value(u32 key, std::atomic<long>& live)
+            : value(new tracked_payload{tracked_payload::magic_value, key, 1, &live}) {
+            live.fetch_add(1, std::memory_order::relaxed);
         }
 
         tracked_value(const tracked_value& other) : value(other.value) {
@@ -298,9 +309,11 @@ namespace {
 
             ASTIA_CHECK(payload->magic == tracked_payload::magic_value);
 
+            std::atomic<long>* live = payload->live;
+
             delete payload;
 
-            tracked_live.fetch_sub(1, std::memory_order::relaxed);
+            live->fetch_sub(1, std::memory_order::relaxed);
         }
     };
 } // namespace
@@ -309,12 +322,12 @@ ASTIA_TEST(rcu_tree_walk_keeps_value_alive_across_removal) {
     tree<u32, tracked_value> values;
     std::atomic<bool>        in_walk{false};
     std::atomic<bool>        removed{false};
+    std::atomic<long>        live{0};
 
-    ASTIA_CHECK(values.insert(7, 0, tracked_value(7)));
+    ASTIA_CHECK(values.insert(7, 0, tracked_value(7, live)));
 
     std::thread writer([&] {
-        while (!in_walk.load(std::memory_order::acquire)) {
-        }
+        ASTIA_CHECK(wait_for(in_walk));
 
         tracked_value taken;
 
@@ -329,8 +342,7 @@ ASTIA_TEST(rcu_tree_walk_keeps_value_alive_across_removal) {
     values.for_each([&](u32 key, u32, const tracked_value& value) {
         in_walk.store(true, std::memory_order::release);
 
-        while (!removed.load(std::memory_order::acquire)) {
-        }
+        ASTIA_CHECK(wait_for(removed));
 
         // The read guard keeps this snapshot's reference even though the
         // entry is already unlinked from the published tree.
@@ -343,17 +355,17 @@ ASTIA_TEST(rcu_tree_walk_keeps_value_alive_across_removal) {
 
     ASTIA_CHECK(removed.load(std::memory_order::acquire));
     ASTIA_CHECK(values.size() == 0);
+    ASTIA_CHECK(live.load(std::memory_order::acquire) == 0);
 }
 
 ASTIA_TEST(rcu_tree_concurrent_value_lifetime) {
     tree<u32, tracked_value> values;
     std::atomic<bool>        stop{false};
     std::atomic<u32>         errors{0};
-
-    ASTIA_CHECK(tracked_live.load(std::memory_order::acquire) == 0);
+    std::atomic<long>        live{0};
 
     for (u32 key = 1; key <= 128; ++key) {
-        ASTIA_CHECK(values.insert(key, 0, tracked_value(key)));
+        ASTIA_CHECK(values.insert(key, 0, tracked_value(key, live)));
     }
 
     std::thread readers[4];
@@ -378,7 +390,8 @@ ASTIA_TEST(rcu_tree_concurrent_value_lifetime) {
 
     for (u32 round = 0; round < 64; ++round) {
         for (u32 key = 1; key <= 128; ++key) {
-            ASTIA_CHECK(values.insert_or_assign(key, round + 1, tracked_value(key)));
+            ASTIA_CHECK(
+                values.insert_or_assign(key, round + 1, tracked_value(key, live)));
         }
 
         for (u32 key = 1; key <= 128; ++key) {
@@ -390,7 +403,7 @@ ASTIA_TEST(rcu_tree_concurrent_value_lifetime) {
         }
 
         for (u32 key = 1; key <= 128; ++key) {
-            ASTIA_CHECK(values.insert(key, round + 100, tracked_value(key)));
+            ASTIA_CHECK(values.insert(key, round + 100, tracked_value(key, live)));
         }
     }
 
@@ -404,5 +417,5 @@ ASTIA_TEST(rcu_tree_concurrent_value_lifetime) {
 
     values.clear();
 
-    ASTIA_CHECK(tracked_live.load(std::memory_order::acquire) == 0);
+    ASTIA_CHECK(live.load(std::memory_order::acquire) == 0);
 }
