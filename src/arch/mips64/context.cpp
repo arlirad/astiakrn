@@ -5,6 +5,7 @@
 
 extern "C" void astia_mips64_context_bootstrap();
 extern "C" void astia_mips64_user_bootstrap();
+extern "C" void astia_mips64_user_fork_bootstrap();
 
 // A kernel entry point is not supposed to return.  The bring-up stage has no
 // scheduler to retire the context into, so park the CPU.
@@ -73,6 +74,42 @@ namespace astia::arch {
                               u64 entry, u64 fs_base) {
         return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
                                           fs_base, 0, 0);
+    }
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || image == nullptr)
+            return false;
+
+        constexpr usz image_words = 25;
+        constexpr usz image_bytes = image_words * sizeof(u64);
+        constexpr usz guard_bytes = 64;
+
+        const u64 stack = kernel_stack_top & ~static_cast<u64>(0xf);
+
+        if (stack < image_bytes + guard_bytes)
+            return false;
+
+        // Stage the parent image at the top of the child's kernel stack and
+        // leave the stack pointer below it for any interrupt taken before
+        // the trampoline erets.
+        auto* staged =
+            reinterpret_cast<u64*>((stack - image_bytes) & ~static_cast<u64>(0xf));
+
+        const auto* source = static_cast<const u64*>(image->data());
+
+        for (usz index = 0; index < image_words; ++index) {
+            staged[index] = source[index];
+        }
+
+        *value = context{};
+
+        value->s0 = reinterpret_cast<u64>(staged);
+        value->sp =
+            (reinterpret_cast<u64>(staged) - guard_bytes) & ~static_cast<u64>(0xf);
+        value->ra = reinterpret_cast<u64>(&astia_mips64_user_fork_bootstrap);
+
+        return true;
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {

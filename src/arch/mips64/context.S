@@ -130,3 +130,49 @@ astia_mips64_user_bootstrap:
     move    $29, $17               /* user stack, last */
     eret
     .size astia_mips64_user_bootstrap, . - astia_mips64_user_bootstrap
+
+/*
+ * First entry of a forked user context.  s0 points at the parent's n64 image
+ * staged on this kernel stack by context_prepare_fork:
+ *   0 mode  1 v0  2 v1  3 a0  4 a1  5 a2  6 a3  7 a4  8 a5
+ *   9 epc  10 status  11 sp  12..19 s0-s7  20 fp  21 ra  22 hi  23 lo
+ *   24 userlocal
+ * The child resumes exactly where the parent sat in the syscall, with
+ * fork() returning 0.
+ */
+    .balign 16
+    .globl astia_mips64_user_fork_bootstrap
+    .type astia_mips64_user_fork_bootstrap, @function
+astia_mips64_user_fork_bootstrap:
+    move    $26, $16                /* k0 = staged image */
+    ld      $8, 72($26)              /* EPC */
+    mtc0    $8, $14
+    ld      $8, 80($26)              /* Status */
+    mtc0    $8, $12
+    ld      $8, 176($26)             /* HI */
+    mthi    $8
+    ld      $8, 184($26)             /* LO */
+    mtlo    $8
+    ld      $8, 192($26)             /* UserLocal */
+    mtc0    $8, $4, 2
+    ld      $3, 16($26)              /* v1 */
+    ld      $4, 24($26)
+    ld      $5, 32($26)
+    ld      $6, 40($26)
+    ld      $7, 48($26)
+    ld      $8, 56($26)
+    ld      $9, 64($26)
+    move    $2, $0                  /* fork() == 0 in the child */
+    ld      $16, 96($26)
+    ld      $17, 104($26)
+    ld      $18, 112($26)
+    ld      $19, 120($26)
+    ld      $20, 128($26)
+    ld      $21, 136($26)
+    ld      $22, 144($26)
+    ld      $23, 152($26)
+    ld      $30, 160($26)
+    ld      $31, 168($26)
+    ld      $29, 88($26)             /* user SP last */
+    eret
+    .size astia_mips64_user_fork_bootstrap, . - astia_mips64_user_fork_bootstrap
