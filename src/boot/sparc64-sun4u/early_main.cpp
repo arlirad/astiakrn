@@ -12,6 +12,7 @@ extern "C" char       astia_sparc64_miss_handlers_start[];
 extern "C" char       astia_sparc64_miss_handlers_end[];
 extern "C" void       astia_sparc64_adopt_windows();
 extern "C" void       astia_sparc64_reset_window_state();
+extern "C" void       astia_sparc64_activate_tsb(astia::u64 d, astia::u64 i);
 extern "C" char       early_stack_bottom[];
 extern "C" char       early_stack_top[];
 extern "C" char       trap_stack_bottom[];
@@ -190,8 +191,10 @@ extern "C" void astia_sparc64_early_main() {
     // firmware can translate its stack pages.
     astia_sparc64_adopt_windows();
 
-    install_trap_table();
-    astia_sparc64_reset_window_state();
+    // Fill the TSB while the firmware still owns the MMU registers.
+    if (!mmu::prepare_tsb(kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end),
+                          kernel_load_delta))
+        fail("TSB initialization failed");
 
     serial::write("traps: tba=");
     serial::write_hex(read_tba(), 16);
@@ -215,6 +218,8 @@ extern "C" void astia_sparc64_early_main() {
              reinterpret_cast<astia::u64>(trap_frame_storage) + 0x1000},
             {reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch),
              reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch) + 8},
+            {reinterpret_cast<astia::u64>(&astia_sparc64_activate_tsb),
+             reinterpret_cast<astia::u64>(&astia_sparc64_activate_tsb) + 8},
         };
 
         for (const auto& range : locked) {
@@ -224,12 +229,14 @@ extern "C" void astia_sparc64_early_main() {
         }
     }
 
-    // The port owns the MMUs from here on: the miss handlers and the TSB
-    // stay installed, so every miss follows the same path.
-    if (!mmu::initialize_tsb(kernel_virtual_base,
-                             reinterpret_cast<astia::u64>(__image_end),
-                             kernel_load_delta))
-        fail("TSB initialization failed");
+    install_trap_table();
+
+    // The port owns the MMUs from here on: program the TSB registers and
+    // open the miss gate, then leave the firmware's window vectors behind.
+    const astia::u64 tsb_register = mmu::tsb_register_value();
+
+    astia_sparc64_activate_tsb(tsb_register, tsb_register);
+    astia_sparc64_reset_window_state();
 
     if (!prove_translation())
         fail("MMU translation proof failed");

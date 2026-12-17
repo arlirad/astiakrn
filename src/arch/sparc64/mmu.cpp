@@ -189,8 +189,8 @@ namespace astia::arch::sparc64::mmu {
         }
     } // namespace
 
-    bool initialize_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
-                        astia::u64 load_delta) {
+    bool prepare_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
+                     astia::u64 load_delta) {
         const astia::u64 page_mask = page_size_8k - 1;
 
         for (astia::u64 address = virtual_start & ~page_mask; address < virtual_end;
@@ -209,13 +209,11 @@ namespace astia::arch::sparc64::mmu {
                 return false;
         }
 
-        const astia::u64 tsb_register = (tsb_start & ~page_mask) | tsb_size_field;
-
-        asi_store<dmmu>(tsb_register_address, tsb_register);
-        asi_store<immu>(tsb_register_address, tsb_register);
-        __asm__ volatile("membar #Sync" : : : "memory");
-
         return true;
+    }
+
+    astia::u64 tsb_register_value() {
+        return (tsb_address() & ~(page_size_8k - 1)) | tsb_size_field;
     }
 
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,

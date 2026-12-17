@@ -105,12 +105,13 @@ astia_sparc64_trap_table:
     .rept 0x64 - 0x4f
     TRAP_ENTRY delegate_trap
     .endr
-    /* TT 0x64-0x67: instruction MMU miss; 0x68-0x6b: data MMU miss. */
+    /* TT 0x64-0x67: instruction MMU miss; 0x68-0x6b: data MMU miss.  They
+       stay with the firmware until the port's TSB is active. */
     .rept 4
-    TRAP_ENTRY fast_instruction_miss
+    TRAP_ENTRY miss_gate
     .endr
     .rept 4
-    TRAP_ENTRY fast_data_miss
+    TRAP_ENTRY miss_gate
     .endr
     .rept 0x80 - 0x6c
     TRAP_ENTRY delegate_trap
@@ -269,6 +270,28 @@ astia_sparc64_reset_window_state:
     nop
 
 /*
+ * Program the I/D TSB registers and open the miss gate.  The caller locks
+ * this page in the TLB first, so no instruction fetch can miss between the
+ * register writes and the flag store.
+ */
+    .globl astia_sparc64_activate_tsb
+astia_sparc64_activate_tsb:
+    mov   0x28, %g1
+    stxa  %o0, [%g1] 0x58       ! D-MMU TSB register
+    stxa  %o1, [%g1] 0x50       ! I-MMU TSB register
+    membar #Sync
+    sethi %hi(tsb_ready), %g1
+    or    %g1, %lo(tsb_ready), %g1
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    mov   1, %g2
+    stxa  %g2, [%g1] 0x15
+    membar #Sync
+    retl
+    nop
+
+/*
  * Probe pad on the handler page: start.S calls it so the page holding the
  * miss/clean-window handlers is resident before TBA switches over.
  */
@@ -303,6 +326,39 @@ clean_window:
     clr   %l6
     clr   %l7
     retry
+
+/*
+ * Miss gate: the port's fast miss handlers may only run once its TSB is the
+ * one in the MMU registers.  Until astia_sparc64_activate_tsb sets the flag,
+ * a miss is handed straight to the firmware entry.
+ */
+miss_gate:
+    sethi %hi(tsb_ready), %g4
+    or    %g4, %lo(tsb_ready), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    ldxa  [%g4] 0x15, %g4
+    brz   %g4, delegate_always
+    nop
+    and   %g1, 8, %g4
+    brz   %g4, fast_instruction_miss
+    nop
+    ba    fast_data_miss
+    nop
+
+/* Chain to the firmware entry for TT (%g1) without the origin check. */
+delegate_always:
+    sethi %hi(firmware_tba), %g4
+    or    %g4, %lo(firmware_tba), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    ldxa  [%g4] 0x15, %g4
+    sllx  %g1, 5, %g5
+    add   %g4, %g5, %g5
+    jmp   %g5
+    nop
 
 /*
  * Fast TLB miss handlers.  The hardware has already loaded the Tag Access
@@ -534,6 +590,9 @@ window_spill_count:
     .xword 0
     .globl window_fill_count
 window_fill_count:
+    .xword 0
+    .globl tsb_ready
+tsb_ready:
     .xword 0
 
     /*

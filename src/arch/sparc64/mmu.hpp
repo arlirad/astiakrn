@@ -17,12 +17,15 @@ namespace astia::arch::sparc64::mmu {
     inline constexpr astia::u64 page_size_4m = 0x400000;
     inline constexpr astia::u32 tlb_entries  = 64;
 
-    /// Fill the TSB for [virtual_start, virtual_end) plus the TSB itself,
-    /// then program the I/D TSB registers.  `load_delta` is
-    /// virtual minus physical for the kernel image.  The TSB lives in .data
-    /// so it is reachable before the port's own mappings exist.
-    bool initialize_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
-                        astia::u64 load_delta);
+    /// Fill the TSB for [virtual_start, virtual_end) plus the TSB itself.
+    /// `load_delta` is virtual minus physical for the kernel image.  The TSB
+    /// lives in .data so it is reachable before the port's own mappings
+    /// exist.  The MMU keeps using the firmware TSB until activate_tsb().
+    bool prepare_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
+                     astia::u64 load_delta);
+
+    /// Value to program into the I/D TSB registers (base plus size field).
+    [[nodiscard]] astia::u64 tsb_register_value();
 
     /// Add one mapping to the TSB (used by the MMU translation proof and by
     /// device discovery).  `load_delta` is virtual minus physical for the

@@ -5,10 +5,14 @@
 #include "mmu.hpp"
 #include "serial.hpp"
 
-extern "C" void       kmain_entry(void* start_info);
+extern "C" void kmain_entry(void* start_info);
+namespace astia::boot::sparc64::sun4u {
+    void register_serial_console();
+}
 extern "C" void       astia_sparc64_initialize_page_map();
 extern "C" void       astia_sparc64_adopt_windows();
 extern "C" void       astia_sparc64_reset_window_state();
+extern "C" void       astia_sparc64_activate_tsb(astia::u64 d, astia::u64 i);
 extern "C" char       astia_sparc64_trap_table[];
 extern "C" char       astia_sparc64_miss_handlers_start[];
 extern "C" char       astia_sparc64_miss_handlers_end[];
@@ -58,13 +62,18 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
     firmware_tba = read_tba();
 
     // Flush the firmware's windows while its own handlers can still
-    // translate its stack pages, then take over the trap table.
+    // translate its stack pages.
     astia_sparc64_adopt_windows();
-    install_trap_table();
-    astia_sparc64_reset_window_state();
+
+    // Fill the TSB while the firmware still owns the MMU registers.
+    if (!mmu::prepare_tsb(kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end),
+                          kernel_load_delta))
+        fail("TSB initialization failed");
 
     // Lock the trap path in the TLB while the firmware MMU still translates:
-    // a fault path must never depend on a TSB lookup of its own code.
+    // a fault path must never depend on a TSB lookup of its own code.  The
+    // activation routine is included because it runs with the gate closed
+    // between the TSB register writes and the ready flag.
     {
         const mmu::address_range kernel_image = {
             kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end)};
@@ -79,6 +88,8 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
              reinterpret_cast<astia::u64>(trap_frame_storage) + 0x1000},
             {reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch),
              reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch) + 8},
+            {reinterpret_cast<astia::u64>(&astia_sparc64_activate_tsb),
+             reinterpret_cast<astia::u64>(&astia_sparc64_activate_tsb) + 8},
         };
 
         for (const auto& range : locked) {
@@ -88,14 +99,20 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
         }
     }
 
-    if (!mmu::initialize_tsb(kernel_virtual_base,
-                             reinterpret_cast<astia::u64>(__image_end),
-                             kernel_load_delta))
-        fail("TSB initialization failed");
+    install_trap_table();
+
+    const astia::u64 tsb_register = mmu::tsb_register_value();
+
+    astia_sparc64_activate_tsb(tsb_register, tsb_register);
+    astia_sparc64_reset_window_state();
 
     serial::write_line("ASTIA SPARC64 SUN4U GENERIC: mmu ready");
 
     astia_sparc64_initialize_page_map();
+
+    serial::write_line("ASTIA SPARC64 SUN4U GENERIC: page map ready");
+
+    astia::boot::sparc64::sun4u::register_serial_console();
 
     kmain_entry(nullptr);
 

@@ -2,6 +2,7 @@ if (ASTIA_SPARC64_GENERIC)
     # Generic kernel boot handoff: enters kmain_entry with the boot
     # information the generic graph expects.
     add_library(boot_sparc64_sun4u STATIC
+            console.cpp
             generic_main.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
     )
