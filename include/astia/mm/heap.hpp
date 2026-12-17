@@ -57,7 +57,7 @@ namespace astia::mm::heap {
             return;
 
         if (physical != arch::page_map::invalid)
-            kernel_frames().release(physical & ~static_cast<u64>(4095), 1);
+            kernel_frames().release(physical & ~static_cast<u64>(page_mask), 1);
     }
 
     /// Back the region with frames and build the free list. Registered as a
