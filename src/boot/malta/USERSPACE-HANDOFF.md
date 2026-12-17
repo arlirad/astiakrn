@@ -69,6 +69,21 @@ Next: reproduce with a `-O0` build of the heap/loader (parameters visible),
 or add a magic/size self-check after every allocator mutation, and diff
 against the MIPS32 path.
 
+## Open: syscall dispatch (branch mips64-syscall-dispatch, head 0c483b33)
+
+The n64 entry now passes the on-stack exception frame to C, mirrors it with
+static_asserts, captures and returns the generic return image, calls
+`astia_syscall_dispatch` (weak, so the self-contained bring-up still links),
+and honours `Cause.BD` when advancing EPC.
+
+- EPC round trip verified: in 0x801029dc -> out 0x801029e0.
+- Remaining bug: after ERET the bring-up probe's epilogue (`ld ra,40(sp);
+  jr ra`) finds a stack address in its saved ra slot. The 272-byte frame
+  mirror ends exactly at the interrupted sp, so the write came from outside
+  the exception path. Find the writer with an in-code canary around that save
+  area in a fresh session.
+- `mips64-port` stays green at 883b116d meanwhile.
+
 ## Next steps
 
 1. Get the tty TX path draining without IRQs (or keep the early backend as the
