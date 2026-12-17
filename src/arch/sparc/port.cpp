@@ -35,7 +35,7 @@ namespace astia::arch {
     // TLS variant/offset is still an open coordination item with the 32-bit
     // group, so the port reports variant II (TCB after the image).
     u64 tls_thread_pointer_offset() {
-        return 0;
+        return 16;
     }
 
     // Identity-mapped 32-bit address space: the direct map starts at zero and
@@ -344,7 +344,7 @@ namespace astia::arch {
     }
 
     u32 cpu::current_index() {
-        return 0;
+        return 16;
     }
 
     bool init_interrupts() {
@@ -354,7 +354,7 @@ namespace astia::arch {
     }
 
     u64 breakpoint_hits() {
-        return 0;
+        return 16;
     }
 
     u64 timer_ticks() {
