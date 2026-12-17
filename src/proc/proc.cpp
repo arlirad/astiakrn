@@ -20,6 +20,7 @@
 #include <new>
 
 namespace astia::proc {
+    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
     namespace {
         process* kernel = nullptr;
         thread*  current[arch::platform::max_cpu_count]{};
@@ -129,12 +130,26 @@ namespace astia::proc {
         registry = ::new (registry_storage) process_registry;
 
         auto kernel_ref = mm::share<process>(pid_t{}, pid_t{}, "kernel");
-        if (!kernel_ref)
+        if (!kernel_ref) {
+            if (astia_init_trace != nullptr)
+                astia_init_trace("proc:share-process", 0);
+
             return false;
+        }
 
         kernel = kernel_ref.get();
 
-        if (!registry->insert(0, 0, kernel_ref) || !kernel->install_standard_streams()) {
+        const bool inserted = registry->insert(0, 0, kernel_ref);
+
+        if (!inserted && astia_init_trace != nullptr)
+            astia_init_trace("proc:registry-insert", 0);
+
+        const bool streams = inserted && kernel->install_standard_streams();
+
+        if (!streams && astia_init_trace != nullptr)
+            astia_init_trace("proc:standard-streams", 0);
+
+        if (!inserted || !streams) {
             mm::shptr<process> removed;
 
             (void) registry->remove(0, removed);
@@ -147,6 +162,9 @@ namespace astia::proc {
         auto bootstrap = mm::share<thread>(kernel, allocate_tid());
 
         if (!bootstrap || !kernel->add_thread(bootstrap)) {
+            if (astia_init_trace != nullptr)
+                astia_init_trace("proc:share-thread", 0);
+
             mm::shptr<process> removed;
 
             (void) registry->remove(0, removed);

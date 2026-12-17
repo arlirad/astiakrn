@@ -9,13 +9,22 @@
 #include "../dev/console.hpp"
 
 namespace astia::proc {
+    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
+
     bool fd_table::install_standard_streams() {
         auto input  = dev::open_console(ASTIA_AIO_O_RDWR);
         auto output = dev::open_console(ASTIA_AIO_O_RDWR);
         auto error  = dev::open_console(ASTIA_AIO_O_RDWR);
 
-        if (!input || !output || !error)
+        if (!input || !output || !error) {
+            if (astia_init_trace != nullptr)
+                astia_init_trace(!input    ? "fd:stdin"
+                                 : !output ? "fd:stdout"
+                                           : "fd:stderr",
+                                 0);
+
             return false;
+        }
 
         arch::interrupt_spinlock_guard guard(_lock);
 
