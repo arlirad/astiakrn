@@ -468,6 +468,112 @@ static void thread_check(void) {
         astia_exit(0x12);
 }
 
+/* A second thread whose stack is an mmap'd page range instead of .bss: the
+ * libc pthreads shape, and the mapping must be a VMA the thread can use.
+ * The entry is naked: a C prologue would itself use the fresh stack, muddying
+ * whether the stack mapping or the bootstrap is at fault.  Exit with a known
+ * result through the raw trap instead. */
+__attribute__((naked, noreturn)) static void mmap_thread_main(void*) {
+    __asm__ volatile(
+        "li 0, 17\n\t"  /* SYS_THREAD_EXIT */
+        "li 3, 0xabd\n\t"
+        "sc\n\t"
+        "1: b 1b\n\t");
+}
+
+static void thread_mmap_stack_check(void) {
+    const long stack = astia_mmap(0, 16384, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (stack <= 0)
+        astia_exit(0x17);
+
+    char* const stack_base = (char*) stack;
+
+    /* Touch every page from the init thread: anonymous mappings are eager,
+     * so a fault here would mean the mmap itself is wrong. */
+    for (unsigned long offset = 0; offset < 16384; offset += 4096)
+        stack_base[offset] = 0x33;
+
+    const long tid = astia_thread_create(mmap_thread_main, stack_base + 16384, (void*) 0);
+    if (tid <= 0)
+        astia_exit(0x18);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x19);
+
+    if ((unsigned long) joined != 0xabdUL)
+        astia_exit(0x1a);
+
+    if (astia_munmap(stack_base, 16384) < 0)
+        astia_exit(0x1b);
+}
+
+/* mmap on a unified-address-space port: the hint check must accept the user
+ * window even though kernel_base is 0, while non-user and overflowing ranges
+ * stay rejected.  Anonymous private memory is the normal libc request. */
+static void mmap_check(void) {
+    const unsigned long page = 4096;
+
+    /* No hint: the placer chooses an address in the user arena. */
+    long mapped = astia_mmap(0, page, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapped <= 0)
+        astia_exit(0x30);
+
+    volatile unsigned char* data = (volatile unsigned char*) mapped;
+
+    data[0]        = 0x5a;
+    data[page - 1] = 0xa5;
+
+    if (data[0] != 0x5a || data[page - 1] != 0xa5)
+        astia_exit(0x31);
+
+    /* mprotect: drop write, read back, restore write. */
+    if (astia_mprotect((void*) data, page, PROT_READ) < 0)
+        astia_exit(0x32);
+
+    if (data[0] != 0x5a)
+        astia_exit(0x33);
+
+    if (astia_mprotect((void*) data, page, PROT_READ | PROT_WRITE) < 0)
+        astia_exit(0x34);
+
+    /* msync on a real (private anonymous) mapping: nothing to write back. */
+    if (astia_msync((void*) data, page, MS_SYNC) < 0)
+        astia_exit(0x35);
+
+    /* MAP_FIXED inside the user window lands exactly where asked. */
+    mapped = astia_mmap((void*) 0x50000000ul, page, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (mapped != 0x50000000l)
+        astia_exit(0x36);
+
+    volatile unsigned char* fixed = (volatile unsigned char*) mapped;
+
+    fixed[0] = 0x11;
+    if (fixed[0] != 0x11)
+        astia_exit(0x37);
+
+    /* Non-user and limit-crossing hints stay rejected. */
+    if (astia_mmap((void*) 0x80000000ul, page, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) >= 0)
+        astia_exit(0x38);
+
+    if (astia_mmap((void*) 0x7ffff000ul, 2 * page, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) >= 0)
+        astia_exit(0x39);
+
+    if (astia_munmap(0, page) >= 0)
+        astia_exit(0x3a);
+
+    if (astia_munmap((void*) fixed, page) < 0)
+        astia_exit(0x3b);
+
+    if (astia_munmap((void*) data, page) < 0)
+        astia_exit(0x3c);
+}
+
 /* Fork: the child must resume inside the syscall with its own pid, the
  * parent's callee-saved register image and a private address space.  The
  * probe drives the trap from inline asm so r20/r30 are provably live across
@@ -596,7 +702,9 @@ void init_main(unsigned long* initial_stack) {
     busy_loop();
 
     thread_check();
+    thread_mmap_stack_check();
     fork_check();
+    mmap_check();
 
 #if WITH_SIGNAL_HANDLER
     crash_with_bad_access();
