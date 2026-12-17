@@ -201,8 +201,12 @@ Open issues, in order:
    dispatcher and then the kill/exit path was deterministic but not green:
    after the SIGSEGV offer the exit path faults in `thread::resume_pending`
    (unaligned `ld [%i0 + 0x9c]`, `%i0 = 1`) after heavy window churn, so the
-   trap handler needs a safe trap-to-exit boundary first.  Reverted; the
-   illegal instruction in the current init still ends in the fatal dump.
+   trap handler needs a safe trap-to-exit boundary first.  A deferred variant
+   (pending-exit check in trap.S after the dispatcher returns, outside the
+   fault dispatch) was also tried: same fault, now reported as
+   `EXCEPTION type=0x07` at `resume_pending+0x70` with `%i0 = 1` instead of a
+   QEMU abort.  Reverted; the illegal instruction in the current init still
+   ends in the fatal dump.
 
 ## Coordination
 
