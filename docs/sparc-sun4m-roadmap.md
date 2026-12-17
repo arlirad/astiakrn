@@ -233,15 +233,11 @@ Open issues, in order:
    part of the thread context, so a thread abandoned in a trap keeps its
    slice and two threads suspended in traps share slices (deferred, see the
    review-fix notes below).
-5. The spill handler still trusts `%sp`.  Backing the stack VMA closes the
-   lazy-growth case, and the fill paths now range-check the address against
-   the user policy before reading supervisor memory into the user window.
-   The spill side cannot be classified the same way (a trap from ring 3 may
-   legitimately spill a window whose `%sp` is a kernel stack), and an
-   in-range but unmapped `%sp` still faults with traps disabled.  A
-   kernel-owned spill area for user windows (pcb-style) is the real fix;
-   it needs incarnation tracking, because a naive per-window slot loses
-   contents when a window is spilled twice between fills.
+5. The spill handler trusted `%sp`.  Closed by the kernel-owned spill
+   area (per-window LIFO with incarnation tracking, see
+   docs/sparc-v8-window-protocol.md): a spill never stores through `%sp`
+   and a fill never loads through it, so no ring-3-controlled address is
+   used as a window spill/fill area any more.
 
 ### Review fixes (branch sparc-review-fixes)
 
@@ -258,13 +254,13 @@ orders its PSR/%o6 writes and derives CWP from the live WIM.
 
 Deferred, in order of need:
 
-- Kernel-owned spill area with incarnation tracking.  The handler needs a
-  per-thread stack of saved window images (`depth[8]` plus images), because
-  a window can be spilled again before its fill when trap levels nest; the
-  area must travel with the thread context, and `context_switch` would
-  have to migrate the boot thread's working state into the first switched
-  context.  This is also the clean fix for the spill-side `%sp` trust and
-  for refilling an unmapped user stack.
+- Kernel-owned spill area with incarnation tracking: DONE on branch
+  sparc-context-size-probe.  Each context carries eight per-window LIFOs
+  (`spill_slot`: depth at +0, images at +0x40); `active_spill_state` names
+  the running one and `context_switch` migrates the boot scratch into the
+  first switched-out context.  The spill and fill handlers, the trap-entry
+  normalization and the pre-RETT refill all use it, so neither side ever
+  reads or writes a user `%sp` (docs/sparc-v8-window-protocol.md).
 - Per-thread trap state.  `trap_nest_depth`, the frame array and the trap C
   stacks are globals; a thread switched out inside a trap keeps a slice and
   a resumed thread can recover the wrong frame.  The fix is a per-thread
@@ -289,14 +285,17 @@ What was learned while attempting them:
 - The kernel-owned spill area with incarnation tracking was prototyped as a
   per-thread LIFO in `context` (spill pushes the 16 registers of one window,
   fill pops; depth is the incarnation counter), with `start.S` seeding the
-  boot stack from the ring flush and `context_switch` carrying the state.
-  It cannot land before a separate problem is understood: a context of that
-  size reproducibly hangs the boot at `init: proc`.  Verified on the
-  unmodified branch by adding 32 KiB of padding to the 600-byte context -
-  two of two boots hang - while the 600-byte context boots; the same
-  sensitivity explains the range of intermittent hangs seen with larger
-  contexts.  A smaller spill area is not a workaround, since the needed
-  depth is set by the call chain.
+  boot LIFO from the ring flush and `context_switch` carrying the state.
+  The apparent "a larger context hangs the boot" blocker was a stack
+  overflow, not the ring: `context_prepare_kernel_entry`/`_user_start` did
+  `*value = context{}`, which materializes the whole context as a stack
+  temporary.  The boot stack is 32 KiB (STACK_SIZE in the sun4m linker
+  script) and sits at the end of .bss; the temporary ran off its bottom
+  into the .bss objects below, overwriting the early console's
+  `current_sink`/`current_address`.  Console output stopped after
+  `init: proc` while the boot kept running to ring 3 - not a hang.  Zeroing
+  the context in place fixes it; the padded context then boots fully
+  (20/20, both initrds), and the spill area itself is 32 KiB per context.
 - A per-thread trap state that removes the shared three-slice trap stack
   (trap C dispatch on the thread's own kernel stack, depth in `context`) was
   also prototyped.  With a periodic timer, threads suspended inside traps
