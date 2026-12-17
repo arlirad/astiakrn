@@ -107,4 +107,39 @@ astia_sparc_context_entry:
         nop
         .size astia_sparc_context_entry, . - astia_sparc_context_entry
 
+/*
+ * First user entry.  context_prepare_user_start set PSR.CWP to one below the
+ * user window and cleared PSR.PS, so RETT advances into the user window and
+ * restores PSR.S from PS (0 = user mode).  %l0 holds the user entry, while
+ * this window's %i registers are the user window's %o registers.
+ */
+        .align 4
+        .global astia_sparc_user_entry
+        .type astia_sparc_user_entry, #function
+astia_sparc_user_entry:
+        mov     %l0, %l1
+        add     %l1, 4, %l2
+        rd      %psr, %g1
+        andn    %g1, 0xf00, %g1
+        or      %g1, 0x20, %g1
+        wr      %g1, %psr
+        nop
+        nop
+        jmp     %l1
+        rett    %l2
+        .size astia_sparc_user_entry, . - astia_sparc_user_entry
+
+/* Minimal ring-3 probe: one syscall, then spin. */
+        .align 4
+        .global astia_sparc_user_probe
+        .type astia_sparc_user_probe, #function
+astia_sparc_user_probe:
+        sethi   %hi(0x00001234), %g1
+        or      %g1, %lo(0x00001234), %g1
+        ta      0x10
+1:
+        ba      1b
+        nop
+        .size astia_sparc_user_probe, . - astia_sparc_user_probe
+
         .section .note.GNU-stack,"",@progbits

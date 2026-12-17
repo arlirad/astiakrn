@@ -40,7 +40,7 @@ namespace astia::boot::sparc::sun4m::exception {
 extern "C" void astia_sparc_timer_tick(void) __attribute__((weak));
 
 extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::u32 psr,
-                                          astia::u32 tbr) {
+                                          astia::u32 tbr, astia::u32 syscall_number) {
     const astia::u32 type = (tbr >> 4) & 0xff;
 
     if (type >= 0x11 && type <= 0x1f) {
@@ -50,6 +50,17 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
             astia_sparc_timer_tick();
 
         return;
+    }
+
+    if (type == 0x90) {
+        // First ring-3 syscall proof: report the number and stop.
+        namespace emergency = astia::boot::sparc::sun4m::emergency;
+
+        emergency::put_text("\nASTIA SPARC SUN4M BOOT: USER SYSCALL nr=0x");
+        emergency::put_hex(syscall_number);
+        emergency::put_text("\nASTIA SPARC SUN4M BOOT: USER MODE OK\n");
+
+        astia::plat::sparc_sun4m::power::power_down();
     }
 
     if (type >= 0x80) {

@@ -154,6 +154,7 @@ namespace astia::arch {
     }
 
     extern "C" void astia_sparc_context_entry();
+    extern "C" void astia_sparc_user_entry();
 
     context* context_create() {
         // The static pool serves early boot, before the heap exists.
@@ -198,14 +199,54 @@ namespace astia::arch {
         return context_prepare_kernel_entry(value, stack_top, entry, 0);
     }
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        // User mode entry/return (PSR.S clear, user windows, TA vector) is
-        // milestone M4.
-        return false;
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        return false;
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (user_stack_top & 7u) != 0)
+            return false;
+
+        *value = context{};
+
+        // The user window is two above the invalid one, so RETT into it is
+        // always a valid restore.
+        const u32 wim     = sparc_cpu::read_wim();
+        u32       invalid = 7;
+
+        for (u32 window = 0; window < 8; ++window) {
+            if ((wim & (1u << window)) != 0) {
+                invalid = window;
+
+                break;
+            }
+        }
+
+        const u32 user_window = (invalid + 2) & 7;
+
+        u32 psr = sparc_cpu::read_psr();
+
+        psr &= ~sparc_cpu::psr_pil_mask;
+        psr &= ~0x40u; // PS = 0: RETT returns to user mode.
+        psr = (psr & ~0x1fu) | ((user_window + 7) & 0x1f);
+
+        const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_user_entry);
+
+        value->psr  = psr;
+        value->sp   = static_cast<u32>(kernel_stack_top);
+        value->o7   = trampoline - 8;
+        value->l[0] = static_cast<u32>(entry);
+        value->i[0] = static_cast<u32>(argument0);
+        value->i[1] = static_cast<u32>(argument1);
+        value->i[6] = static_cast<u32>(user_stack_top);
+        value->tp   = static_cast<u32>(fs_base);
+
+        return true;
     }
 
     bool context_prepare_fork(context*, u64, const user_context*) {
