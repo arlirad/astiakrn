@@ -47,12 +47,24 @@ namespace astia::boot::aarch64::virt {
         u32 size = 0;
     };
 
+    inline constexpr u32 max_pci_mmio_windows = 4;
+
+    /// One CPU-address MMIO window from the PCI host bridge `ranges`.
+    struct pci_mmio_window {
+        u64 base = 0;
+        u64 size = 0;
+    };
+
     struct pci_ecam_info {
         u64  base      = 0;
         u64  size      = 0;
         u8   bus_start = 0;
         u8   bus_end   = 0;
         bool present   = false;
+        /// Memory-space windows (32-bit and 64-bit, prefetchable or not).
+        /// BARs are only valid inside one of these.
+        pci_mmio_window mmio[max_pci_mmio_windows]{};
+        u32             mmio_count = 0;
     };
 
     struct psci_info {

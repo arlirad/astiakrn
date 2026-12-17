@@ -28,7 +28,6 @@ namespace astia::proc::scheduler {
     bool init_cpu(u32 cpu_index);
 }
 #endif
-#include "page_map_policy.hpp"
 #include "timer.hpp"
 
 namespace astia::arch {
@@ -222,45 +221,14 @@ namespace astia::arch {
         return {kernel_base, kernel_base + 0x400000000000ull};
     }
 
-    // No high-BAR window yet (the port has no page_map or PCI host).
+    // PCI BARs are identity mapped at their physical address (see
+    // pci_mmio.cpp), so there is no separate high-BAR virtual window.
     mmio_window_bounds pci_high_window() {
         return {0, 0};
     }
 
     bool write_combining_supported() {
         return false;
-    }
-
-    bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
-        if (size == 0 || (physical & (aarch64::page_map_policy::page_size - 1)) != 0 ||
-            (size & (aarch64::page_map_policy::page_size - 1)) != 0)
-            return false;
-
-        page_map* map = kernel_page_map();
-
-        if (map == nullptr || !map->valid())
-            return false;
-
-        for (u64 address = physical; address < physical + size;
-             address += aarch64::page_map_policy::page_size) {
-            if (!map->map_4k(address, address, mmio_device_page_flags()))
-                return false;
-        }
-
-        mapping = {physical, physical, physical, size};
-
-        return true;
-    }
-
-    void pci_mmio_unmap(u64 virtual_address, u64 size) {
-        page_map* map = kernel_page_map();
-        if (map == nullptr)
-            return;
-
-        for (u64 address = virtual_address; address < virtual_address + size;
-             address += aarch64::page_map_policy::page_size) {
-            (void) map->unmap(address);
-        }
     }
 
     const u64 image_base = 0xFFFFFF8000000000ull;

@@ -5,6 +5,8 @@
 #include <astia/dev/tty_input.hpp>
 
 #include "../../arch/aarch64/entropy.hpp"
+#include "../../arch/aarch64/pci_config.hpp"
+#include "../../arch/aarch64/pci_mmio.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
@@ -200,6 +202,29 @@ namespace astia::boot::aarch64::virt::early {
 
         if (parse_error != fdt::error::none)
             return false;
+
+        // Publish the host bridge's MMIO windows before any BAR is mapped:
+        // the PCI mapper accepts a BAR only inside one of them.
+        if (st.parsed.pci.present) {
+            using pci_mmio_window = astia::arch::aarch64::pci_mmio_window;
+
+            pci_mmio_window windows[astia::arch::aarch64::max_pci_mmio_windows]{};
+            const u32       count =
+                st.parsed.pci.mmio_count < astia::arch::aarch64::max_pci_mmio_windows
+                    ? st.parsed.pci.mmio_count
+                    : astia::arch::aarch64::max_pci_mmio_windows;
+
+            for (u32 index = 0; index < count; ++index) {
+                windows[index].base = st.parsed.pci.mmio[index].base;
+                windows[index].size = st.parsed.pci.mmio[index].size;
+            }
+
+            astia::arch::aarch64::set_pci_mmio_windows(windows, count);
+
+            astia::arch::aarch64::set_pci_ecam(st.parsed.pci.base, st.parsed.pci.size,
+                                               st.parsed.pci.bus_start,
+                                               st.parsed.pci.bus_end);
+        }
 
         pl011_uart console{st.parsed.console.base != 0 ? st.parsed.console.base
                                                        : pl011_base};

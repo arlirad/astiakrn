@@ -8,6 +8,7 @@
 #include "gic.hpp"
 #include "page_map_policy.hpp"
 #include "pci_config.hpp"
+#include "pci_mmio.hpp"
 #include "port.hpp"
 #include "psci.hpp"
 #include "scheduler.hpp"
@@ -1223,9 +1224,25 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         astia::arch::aarch64::set_pci_ecam(info.pci.base, info.pci.size,
                                            info.pci.bus_start, info.pci.bus_end);
 
+        using pci_mmio_window = astia::arch::aarch64::pci_mmio_window;
+
+        pci_mmio_window  mmio_windows[astia::arch::aarch64::max_pci_mmio_windows]{};
+        const astia::u32 mmio_count =
+            info.pci.mmio_count < astia::arch::aarch64::max_pci_mmio_windows
+                ? info.pci.mmio_count
+                : astia::arch::aarch64::max_pci_mmio_windows;
+
+        for (astia::u32 index = 0; index < mmio_count; ++index) {
+            mmio_windows[index].base = info.pci.mmio[index].base;
+            mmio_windows[index].size = info.pci.mmio[index].size;
+        }
+
+        astia::arch::aarch64::set_pci_mmio_windows(mmio_windows, mmio_count);
+
         write_field(console, "pci: ecam=", info.pci.base, 16);
         write_field(console, " size=", info.pci.size, 8);
         console.write_line("");
+        write_line_field(console, "pci: mmio-windows=", mmio_count, 8);
 
         astia::u32 devices        = 0;
         astia::u32 virtio_devices = 0;

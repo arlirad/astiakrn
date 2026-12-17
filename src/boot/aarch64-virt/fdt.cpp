@@ -180,6 +180,8 @@ namespace astia::boot::aarch64::fdt {
         struct node_frame {
             u32           address_cells           = 2;
             u32           size_cells              = 1;
+            u32           own_address_cells       = 0;
+            u32           own_size_cells          = 0;
             u64           register_base           = 0;
             u64           register_size           = 0;
             bool          has_register            = false;
@@ -202,6 +204,8 @@ namespace astia::boot::aarch64::fdt {
             bool          has_pci_bus_range       = false;
             u32           pci_bus_start           = 0;
             u32           pci_bus_end             = 0;
+            const u8*     ranges_value            = nullptr;
+            u32           ranges_length           = 0;
             u32           interrupt_cells         = 0;
             u32           interrupt_type          = 0;
             u32           interrupt_number        = 0;
@@ -357,6 +361,11 @@ namespace astia::boot::aarch64::fdt {
                     info_.pci.bus_start = static_cast<u8>(bus_start);
                     info_.pci.bus_end   = static_cast<u8>(bus_end);
                     info_.pci.present   = true;
+
+                    const error ranges = parse_pci_ranges(frame);
+
+                    if (ranges != error::none)
+                        return reject(ranges);
                 }
 
                 if (frame.is_memory && frame.device_type_memory) {
@@ -592,6 +601,80 @@ namespace astia::boot::aarch64::fdt {
                 return error::none;
             }
 
+            /// The host bridge `ranges` property translates child PCI
+            /// addresses to CPU addresses.  Keep the memory-space windows: a
+            /// BAR outside every one of them is not ours to map.
+            [[nodiscard]] error parse_pci_ranges(const node_frame& frame) {
+                if (frame.ranges_value == nullptr || frame.ranges_length == 0)
+                    return error::none;
+
+                const u32 child_address_cells =
+                    frame.own_address_cells != 0 ? frame.own_address_cells : 2;
+                const u32 parent_address_cells = frame.address_cells;
+                const u32 child_size_cells =
+                    frame.own_size_cells != 0 ? frame.own_size_cells : 1;
+
+                if (child_address_cells == 0 || child_address_cells > max_cell_count ||
+                    parent_address_cells == 0 ||
+                    parent_address_cells > max_decode_cells || child_size_cells == 0 ||
+                    child_size_cells > max_decode_cells)
+                    return error::bad_cells;
+
+                const u32 entry_cells =
+                    child_address_cells + parent_address_cells + child_size_cells;
+                const u32 entry_bytes = entry_cells * 4;
+
+                if (entry_bytes == 0 || (frame.ranges_length % entry_bytes) != 0)
+                    return error::bad_cells;
+
+                for (u32 offset = 0; offset < frame.ranges_length;
+                     offset += entry_bytes) {
+                    const u8* entry = frame.ranges_value + offset;
+                    const u32 flags = core::be<u32>::load(entry);
+                    const u32 space = (flags >> 24) & 0x3u;
+
+                    // Configuration and I/O space are not MMIO windows.
+                    if (space != 0x2u && space != 0x3u)
+                        continue;
+
+                    u64 base = 0;
+                    u64 size = 0;
+
+                    const u8* parent = entry + child_address_cells * 4;
+
+                    if (!decode_cells(parent, parent_address_cells, base) ||
+                        !decode_cells(parent + parent_address_cells * 4, child_size_cells,
+                                      size))
+                        return error::bad_cells;
+
+                    if (size == 0)
+                        continue;
+
+                    u64 end = 0;
+
+                    if (!add_checked(base, size, end))
+                        return error::bad_cells;
+
+                    bool duplicate = false;
+
+                    for (u32 index = 0; index < info_.pci.mmio_count; ++index) {
+                        if (info_.pci.mmio[index].base == base &&
+                            info_.pci.mmio[index].size == size)
+                            duplicate = true;
+                    }
+
+                    if (duplicate)
+                        continue;
+
+                    if (info_.pci.mmio_count >= virt::max_pci_mmio_windows)
+                        return error::too_many_regions;
+
+                    info_.pci.mmio[info_.pci.mmio_count++] = {base, size};
+                }
+
+                return error::none;
+            }
+
             [[nodiscard]] error parse_property(const shared::property& value) {
                 node_frame& frame = frames_[depth_ - 1];
 
@@ -599,9 +682,20 @@ namespace astia::boot::aarch64::fdt {
 
                 if (equal_text(name, "#address-cells") ||
                     equal_text(name, "#size-cells")) {
-                    u32 ignored = 0;
+                    u32 cells = 0;
 
-                    return parse_cells_property(value.value, value.length, ignored);
+                    const error status =
+                        parse_cells_property(value.value, value.length, cells);
+
+                    if (status != error::none)
+                        return status;
+
+                    if (equal_text(name, "#address-cells"))
+                        frame.own_address_cells = cells;
+                    else
+                        frame.own_size_cells = cells;
+
+                    return error::none;
                 }
 
                 if (frame.is_chosen) {
@@ -773,6 +867,13 @@ namespace astia::boot::aarch64::fdt {
                 if (equal_text(name, "#redistributor-regions"))
                     return parse_cells_property(value.value, value.length,
                                                 frame.redistributor_regions);
+
+                if (equal_text(name, "ranges")) {
+                    frame.ranges_value  = value.value;
+                    frame.ranges_length = value.length;
+
+                    return error::none;
+                }
 
                 if (equal_text(name, "reg"))
                     return parse_register(value.value, value.length, frame);

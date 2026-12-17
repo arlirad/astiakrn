@@ -10,6 +10,7 @@ if (ARCH STREQUAL "aarch64")
             timer.cpp
             port.cpp
             pci_config.cpp
+            pci_mmio.cpp
             generic_support.cpp
     )
     target_include_directories(arch_aarch64 PUBLIC
@@ -27,7 +28,8 @@ set(_astia_aarch64_experimental_dir
         "${CMAKE_CURRENT_BINARY_DIR}/experimental-aarch64")
 set(_astia_aarch64_experimental_sources
         port.cpp
-        pci_config.cpp)
+        pci_config.cpp
+        pci_mmio.cpp)
 
 set(ASTIA_AARCH64_CXX_COMPILER "" CACHE FILEPATH
         "Cross C++ compiler for the compile-only AArch64 bring-up target")

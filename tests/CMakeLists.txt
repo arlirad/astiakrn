@@ -357,6 +357,14 @@ target_include_directories(astia_sparc_timer_test PRIVATE
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_host_test(astia_aarch64_pci_mmio_test
+        aarch64_pci_mmio_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/pci_mmio.cpp)
+target_include_directories(astia_aarch64_pci_mmio_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
+target_compile_definitions(astia_aarch64_pci_mmio_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(astia_aarch64_pci_mmio_test "aarch64;host;deterministic")
 astia_add_host_test(astia_csprng_test
         csprng_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/crypto/csprng.cpp)
