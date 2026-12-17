@@ -380,8 +380,21 @@ namespace astia::arch {
         if (frame == nullptr)
             return;
 
-        u64 args[6]    = {frame->args[0], frame->args[1], frame->args[2],
-                          frame->args[3], frame->args[4], frame->args[5]};
+        // The ppc32 ABI carries one 32-bit GPR per kernel long, and a 32-bit
+        // two's-complement value is the only encoding a signed argument
+        // (offset, length, fd, status) has.  Sign-extend each register into
+        // the u64 dispatch so a negative value stays negative instead of
+        // turning into a large positive one: every valid user address is
+        // below the 2 GiB user limit, so sign extension is the identity for
+        // pointers, and lengths that fit the address space; unsigned 32-bit
+        // handler parameters truncate back to the same bits.
+        u64 args[6];
+
+        for (u32 index = 0; index < 6; ++index) {
+            args[index] =
+                static_cast<u64>(static_cast<i64>(static_cast<i32>(frame->args[index])));
+        }
+
         u64 callee[18] = {frame->callee[0],  frame->callee[1],  frame->callee[2],
                           frame->callee[3],  frame->callee[4],  frame->callee[5],
                           frame->callee[6],  frame->callee[7],  frame->callee[8],
