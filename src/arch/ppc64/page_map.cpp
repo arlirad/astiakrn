@@ -21,8 +21,9 @@ namespace astia::arch {
         constexpr u64 segment_size = 0x10000000;
         constexpr u64 segment_mask = ~(segment_size - 1);
 
-        constexpr u64 h_remove    = 0x01;
-        constexpr u64 h_protect   = 0x04;
+        // PAPR hypercall opcodes (byte offsets into the hcall vector).
+        constexpr u64 h_remove    = 0x04;
+        constexpr u64 h_protect   = 0x18;
         constexpr u64 h_enter     = 0x08;
         constexpr u64 h_success   = 0;
         constexpr u64 h_pteg_full = static_cast<u64>(-6);
@@ -38,6 +39,9 @@ namespace astia::arch {
         constexpr u64 hpte_r_m = 0x0000000000000010;
         constexpr u64 hpte_r_c = 0x0000000000000080;
         constexpr u64 hpte_r_r = 0x0000000000000100;
+
+        constexpr u64 hpte_r_key_hi = 0x3000000000000000;
+        constexpr u64 hpte_r_pp0    = 0x4000000000000000;
 
         constexpr u64 seed_vsid = 0x0000000000001234;
 
@@ -515,8 +519,11 @@ namespace astia::arch {
                           (hpte_r_for(0, flags) &
                            (hpte_r_wimg | hpte_r_n | hpte_r_pp));
 
-        // PAPR H_PROTECT: R4 = flags (0), R5 = HPTE index, R6 = new value.
-        const u64 status = ppc64::hypercall(h_protect, 0, hpte_index, new_r, 0);
+        // PAPR H_PROTECT: R4 carries the new protection bits (its layout
+        // mirrors the HPTE R word at documented positions), R5 = HPTE index.
+        const u64 protect_flags = (new_r & 0xf) | ((new_r & hpte_r_key_hi) >> 48) |
+                                  ((new_r & hpte_r_pp0) >> 55);
+        const u64 status = ppc64::hypercall(h_protect, protect_flags, hpte_index, 0, 0);
 
         if (status != h_success)
             last_hash_status = status;
