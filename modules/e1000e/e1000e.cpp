@@ -3,7 +3,7 @@
 /* Spin-wait hint: x86 uses pause, AArch64 yield. */
 static inline void cpu_relax_hint() {
 #if defined(__x86_64__) || defined(__i386__)
-    cpu_relax_hint();
+    asm volatile("pause");
 #elif defined(__aarch64__)
     asm volatile("yield");
 #endif
