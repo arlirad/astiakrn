@@ -163,6 +163,12 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     astia::boot::armv7::sun4i::parse(dtb_hint, info);
 
+    // u-boot hands ATAGS/DTB in r2, but a bare-metal loader may place the
+    // DTB at the RAM base without setting r2; probe there as a fallback.
+    if (info.kind == astia::boot::armv7::sun4i::handoff_kind::none)
+        astia::boot::armv7::sun4i::parse(
+            static_cast<astia::u32>(astia::plat::sun4i::ram_base), info);
+
     console.write_line("ASTIA SUN4I A10 BOOT: GENERIC STAGE");
     console.write("handoff: kind=");
     console.write(handoff_name(info.kind));
