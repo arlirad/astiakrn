@@ -111,6 +111,18 @@ namespace astia {
         return signal == signal_number::kill || signal == signal_number::stop;
     }
 
+    /// A fault is synchronous, so a blocked fault signal cannot wait for an
+    /// unblock the way a sent signal does: POSIX takes its default action
+    /// instead.  The automatic mask blocks a signal while its own handler
+    /// runs, which is what bounds a handler that faults again - the second
+    /// fault terminates the process rather than re-entering the handler.
+    /// An ignored or defaulted fault signal is fatal regardless of the mask.
+    constexpr bool fault_takes_default_action(signal_disposition disposition,
+                                              signal_mask blocked, signal_number signal) {
+        return disposition.action != signal_action::handler ||
+               (blocked & signal_bit(signal)) != 0;
+    }
+
     constexpr signal_default default_action(signal_number signal) {
         switch (signal) {
         case signal_number::chld:
