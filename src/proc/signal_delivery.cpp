@@ -250,7 +250,12 @@ namespace astia::proc {
             };
             const auto disposition = owner->signals().disposition(signal);
 
-            if (disposition.action != signal_action::handler)
+            // A fault cannot stay pending until its signal is unblocked, so
+            // a blocked fault takes the default action.  In particular the
+            // automatic mask blocks SIGSEGV while its own handler runs: a
+            // handler that faults again dies here instead of recursing.
+            if (fault_takes_default_action(disposition, self->signals().blocked(),
+                                           signal))
                 return fatal_signal();
 
             constexpr usz capacity    = arch::max_signal_context_bytes;
