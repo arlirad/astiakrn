@@ -158,6 +158,14 @@ target_include_directories(astia_test_support PUBLIC
 # The real kernel sources are compiled straight into the test binaries, so the
 # tests exercise shipping code rather than copies.
 set(_astia_test_includes
+
+# The 32-bit userspace ABI marker (<astia/api/aio.h>): fixtures compiled by
+# direct compiler invocations do not inherit add_compile_definitions, so
+# every such command appends this list.
+set(ASTIA_API_WIDTH_FLAGS "")
+if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(ASTIA_API_WIDTH_FLAGS -DASTIA_API_32BIT)
+endif ()
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc
@@ -2835,7 +2843,7 @@ if (ARCH STREQUAL "x86_64")
         function(astia_add_boot_fixture output source)
             cmake_parse_arguments(B "" "" "FLAGS;LIBS;DEPENDS;COMMENT" ${ARGN})
             astia_add_compile_command("${output}"
-                    COMMAND ${CMAKE_C_COMPILER} ${B_FLAGS}
+                    COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} ${B_FLAGS}
                             -o "${output}" "${source}" ${B_LIBS}
                     DEPENDS "${source}" ${B_LIBS} ${B_DEPENDS}
                     COMMENT "${B_COMMENT}")

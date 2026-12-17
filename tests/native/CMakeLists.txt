@@ -24,7 +24,7 @@ function(astia_add_native_program name source extra_include)
         get_filename_component(_extra_name ${_extra_source} NAME_WE)
         set(_extra_object ${_fix_dir}/${name}-${_extra_name}.o)
         astia_add_compile_command(${_extra_object}
-                COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
+                COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} -c -fPIE -ffreestanding
                 -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                 -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 -I${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
@@ -37,7 +37,7 @@ function(astia_add_native_program name source extra_include)
         list(APPEND _native_sources ${_extra_source})
     endforeach ()
     astia_add_compile_command(${_native_object}
-            COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
+            COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} -c -fPIE -ffreestanding
             -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
             -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
             -I${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
