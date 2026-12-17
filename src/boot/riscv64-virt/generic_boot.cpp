@@ -293,42 +293,6 @@ namespace astia::boot::riscv64::virt {
     }
 } // namespace astia::boot::riscv64::virt
 
-// Temporary bring-up trace for the generic init plan.
-extern "C" void astia_init_trace(const char* name, int status) {
-    using astia::arch::riscv64::sbi::console_putchar;
-
-    console_putchar('[');
-
-    while (*name != '\0') {
-        console_putchar(*name++);
-    }
-
-    if (status == 0) {
-        console_putchar(' ');
-        console_putchar('F');
-        console_putchar('A');
-        console_putchar('I');
-        console_putchar('L');
-    }
-    else if (status != 1) {
-        const astia::u32 code = static_cast<astia::u32>(status);
-
-        console_putchar(' ');
-        console_putchar('=');
-
-        for (astia::u32 index = 0; index < 8; ++index) {
-            const astia::u32 shift = (7 - index) * 4;
-            const astia::u32 digit = (code >> shift) & 0xf;
-
-            console_putchar(
-                static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10)));
-        }
-    }
-
-    console_putchar(']');
-    console_putchar('\n');
-}
-
 // S-mode trap dispatcher installed through stvec by the generic boot path.
 extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u64 tval,
                                       astia::u64* frame) {
