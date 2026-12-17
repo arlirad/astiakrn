@@ -12,7 +12,9 @@
 #include "cpu.hpp"
 #include "sun4i_ccu.hpp"
 #include "sun4i_intc.hpp"
+#include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
+#include "timer.hpp"
 
 extern "C" char __vector_table[];
 extern "C" char __image_start[];
@@ -153,6 +155,10 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
     astia::plat::sun4i::ccu::enable_uart0();
 
     console.initialize(astia::plat::sun4i::uart_clock_hz);
+
+    // The Cortex-A8 has no ARM generic timer: hand the arch the A10 PIT
+    // descriptor before anything reads a clock or initializes interrupts.
+    (void) astia::arch::armv7::timer::install_source(astia::plat::sun4i::timer::source());
 
     astia::boot::armv7::sun4i::boot_info info{};
 
