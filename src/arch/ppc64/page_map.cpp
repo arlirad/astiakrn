@@ -44,6 +44,7 @@ namespace astia::arch {
         struct segment {
             u64  esid          = 0;
             u64  vsid          = 0;
+            u32  slb_index     = 0;
             bool used          = false;
             bool slb_installed = false;
         };
@@ -53,6 +54,11 @@ namespace astia::arch {
             bool    kernel = false;
             segment segments[max_segments]{};
             u32     count = 0;
+            // User segments are installed downward from index 31: that is the
+            // last entry on POWER9-class CPUs with 32 SLB entries, and still
+            // valid on CPUs with 64, while staying clear of the kernel's low
+            // entries.
+            u32 next_user_slb = 31;
         };
 
         root_table     roots[max_roots]{};
@@ -118,11 +124,25 @@ namespace astia::arch {
             return 0;
         }
 
-        void install_slb_entry(const root_table& root, segment& value) {
+        void install_slb_entry(root_table& root, segment& value) {
             if (value.slb_installed)
                 return;
 
-            const u32 index = slb_index_base + segment_index(root, value);
+            u32 index = 0;
+
+            if (root.kernel)
+                index = slb_index_base + segment_index(root, value);
+            else {
+                if (value.slb_index == 0) {
+                    if (root.next_user_slb < 16)
+                        return;
+
+                    value.slb_index = root.next_user_slb--;
+                }
+
+                index = value.slb_index;
+            }
+
             if (index >= 64)
                 return;
 
@@ -421,8 +441,7 @@ namespace astia::arch {
             return false;
         }
 
-        if (root.kernel)
-            install_slb_entry(root, *value);
+        install_slb_entry(root, *value);
 
         return enter_hpte(*value, virt, phys, flags);
     }
