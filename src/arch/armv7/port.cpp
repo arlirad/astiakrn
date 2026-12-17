@@ -24,11 +24,11 @@ namespace astia::arch {
         return "armv7";
     }
 
-    // ARMv7 TLS variant I: the thread pointer (TPIDRURW) addresses the TCB and
-    // the static TLS image follows it.  The TCB header is two words (the DTV
-    // pointer and the self pointer), so the first variable is at TP + 8.
+    // ARMv7 TLS variant I: the thread pointer (TPIDRURO) addresses the TCB and
+    // the static TLS image follows it.  The userspace ABI fixes the TCB header
+    // at two words (16 bytes), so the first variable is at TP + 16.
     u64 tls_thread_pointer_offset() {
-        return 8;
+        return 16;
     }
 
     namespace {
