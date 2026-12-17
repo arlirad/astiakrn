@@ -74,6 +74,11 @@ namespace astia::mm {
             (void) try_add(base, size, type);
         }
 
+        /// Drop every stored region, keeping the fixed storage.
+        void clear() {
+            _count = 0;
+        }
+
         usz count() const {
             return _count;
         }

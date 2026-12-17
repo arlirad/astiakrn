@@ -179,14 +179,16 @@ namespace astia::arch {
         frame[4] = user_data_selector;
 
         frame -= 8;
-        frame[0] = 0; // child's fork() returns 0: eax
-        frame[1] = saved.ecx;
-        frame[2] = saved.edx;
-        frame[3] = saved.ebx;
-        frame[4] = 0; // popal discards the saved esp
-        frame[5] = saved.ebp;
-        frame[6] = saved.esi;
-        frame[7] = saved.edi;
+        // popal restores edi, esi, ebp, skips esp, then ebx, edx, ecx, eax -
+        // lowest address first.
+        frame[0] = saved.edi;
+        frame[1] = saved.esi;
+        frame[2] = saved.ebp;
+        frame[3] = 0; // popal discards the saved esp
+        frame[4] = saved.ebx;
+        frame[5] = saved.edx;
+        frame[6] = saved.ecx;
+        frame[7] = 0; // child's fork() returns 0: eax
 
         value->esp     = reinterpret_cast<u32>(frame);
         value->eip     = reinterpret_cast<u32>(&context_fork_iret);
@@ -202,18 +204,24 @@ namespace astia::arch {
 
     user_context caller_image(const syscall_return& image, u64 rdi, u64 rsi, u64 rdx,
                               u64 r10, u64 r8, u64 r9, u64 fs_base) {
-        (void) rdi;
-        (void) rsi;
-        (void) rdx;
-        (void) r10;
-        (void) r8;
-        (void) r9;
-
         user_context result{};
 
         auto& saved = *reinterpret_cast<saved_user_image*>(result.data());
 
-        saved.eflags  = static_cast<u32>(user_resume_flags());
+        // On i386 the ABI registers are ebx, ecx, edx, esi, edi, ebp, and the
+        // syscall layer hands them back through the generic argument slots.
+        saved.ebx = static_cast<u32>(rdi);
+        saved.ecx = static_cast<u32>(rsi);
+        saved.edx = static_cast<u32>(rdx);
+        saved.esi = static_cast<u32>(r10);
+        saved.edi = static_cast<u32>(r8);
+        saved.ebp = static_cast<u32>(r9);
+
+        // The fork child resumes at the parent's return address after the
+        // trap - an image that left eip/esp zero started every child at
+        // address zero (the tty-exec SIGSEGV at eip=0).
+        saved.eip     = static_cast<u32>(image.instruction_pointer());
+        saved.eflags  = static_cast<u32>(image.flags());
         saved.esp     = static_cast<u32>(image.stack_pointer());
         saved.fs_base = static_cast<u32>(fs_base);
 
