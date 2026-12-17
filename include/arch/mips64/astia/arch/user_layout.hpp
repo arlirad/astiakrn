@@ -40,9 +40,17 @@ namespace astia::arch::mips64 {
 
         /// USEG has no sign extension: every address below the 2 GiB limit is
         /// canonical.
+        /// USEG has no sign extension.  Note that the KSEG2 alias window
+        /// [0x40000000, 0x60000000) cannot be forbidden yet: current userspace
+        /// passes pointers there (a rejection makes spawnve return EFAULT),
+        /// so it is tracked in #598 until the libc lane moves them.
         static constexpr bool is_canonical(u64 address) {
             return address < address_limit;
         }
+
+        /// Ring slots the layout is spaced for: process TLS must clear the
+        /// maximum ring window.
+        inline static constexpr u32 max_ring_slots = 1536;
     };
 
     static_assert((user_layout_policy::dynamic_image_first % 0x200000ull) == 0,
@@ -58,6 +66,15 @@ namespace astia::arch::mips64 {
                   "the dl window must stay below the process TLS slots");
     static_assert(user_layout_policy::dynamic_image_last <= user_layout_policy::mmap_top,
                   "the dl window must stay below the mmap ceiling");
+    static_assert(user_layout_policy::ring_base +
+                          user_layout_policy::max_ring_slots *
+                              user_layout_policy::ring_slot_span <=
+                      user_layout_policy::process_tls_first,
+                  "the AIO ring window must clear the process TLS slots");
+    static_assert(user_layout_policy::process_tls_first +
+                          user_layout_policy::process_tls_stride <=
+                      user_layout_policy::tls_base,
+                  "at least one process TLS slot must fit below tls_base");
 } // namespace astia::arch::mips64
 
 namespace astia::arch {
