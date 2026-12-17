@@ -47,14 +47,14 @@ ASTIA_TEST(armv7_fault_status_translation_is_maperr) {
     ASTIA_CHECK(armv7::generic_fault_error((1u << 11) | 0x7) == 0);
 
     // Long-descriptor (LPAE) format: FSR[10] set, 6-bit status in FSR[5:0].
-    ASTIA_CHECK(armv7::classify_fault((1u << 10) | 0x5) ==
+    ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0x5) ==
                 armv7::fault_class::translation);
-    ASTIA_CHECK(armv7::classify_fault((1u << 10) | 0x7) ==
+    ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0x7) ==
                 armv7::fault_class::translation);
-    ASTIA_CHECK(armv7::classify_fault((1u << 10) | 0x9) ==
+    ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0x9) ==
                 armv7::fault_class::translation);
-    ASTIA_CHECK(armv7::generic_fault_error((1u << 10) | 0x5) == 0);
-    ASTIA_CHECK(armv7::generic_fault_error((1u << 10) | 0x9) == 0);
+    ASTIA_CHECK(armv7::generic_fault_error((1u << 9) | 0x5) == 0);
+    ASTIA_CHECK(armv7::generic_fault_error((1u << 9) | 0x9) == 0);
 }
 
 ASTIA_TEST(armv7_fault_status_translation_is_accerr) {
@@ -65,11 +65,10 @@ ASTIA_TEST(armv7_fault_status_translation_is_accerr) {
     ASTIA_CHECK(armv7::generic_fault_error(0xf) == 1);
 
     // Long-descriptor permission faults: levels 1-3.
-    ASTIA_CHECK(armv7::classify_fault((1u << 10) | 0xd) ==
+    ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0xd) == armv7::fault_class::permission);
+    ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0x11) ==
                 armv7::fault_class::permission);
-    ASTIA_CHECK(armv7::classify_fault((1u << 10) | 0x11) ==
-                armv7::fault_class::permission);
-    ASTIA_CHECK(armv7::generic_fault_error((1u << 10) | 0xf) == 1);
+    ASTIA_CHECK(armv7::generic_fault_error((1u << 9) | 0xf) == 1);
 
     // Alignment faults and an undefined instruction (zero status) are not
     // missing translations either.

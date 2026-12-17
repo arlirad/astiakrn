@@ -29,7 +29,9 @@ namespace astia::arch::armv7 {
     };
 
     [[nodiscard]] constexpr fault_class classify_fault(u32 fsr) noexcept {
-        const bool long_descriptor = (fsr & (1u << 10)) != 0;
+        // Long-descriptor (LPAE) format is indicated by DFSR[9]/IFSR[9];
+        // the fault status itself is FS[5:0] there and FS[4:0] otherwise.
+        const bool long_descriptor = (fsr & (1u << 9)) != 0;
         const u32  status          = fsr & (long_descriptor ? 0x3fu : 0x1fu);
 
         if (long_descriptor) {
