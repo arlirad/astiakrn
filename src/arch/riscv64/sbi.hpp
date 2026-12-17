@@ -19,6 +19,10 @@ namespace astia::arch::riscv64::sbi {
     /// `deadline` in time CSR ticks.
     void set_timer(u64 deadline);
 
+    /// Legacy console putchar (extension 0x01): one byte to the firmware
+    /// console.  Used for diagnostics before the UART is mapped.
+    void console_putchar(char value);
+
     /// SRST extension: power the machine off.  Does not return.
     [[noreturn]] void shutdown();
 } // namespace astia::arch::riscv64::sbi

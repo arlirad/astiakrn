@@ -1,9 +1,14 @@
 add_library(arch_riscv64 STATIC
         start.S
         exception.S
+        context.S
+        context.cpp
+        cpu.cpp
         page_map.cpp
         plic.cpp
+        port.cpp
         sbi.cpp
+        signal.cpp
         support.cpp
         timer.cpp
 )

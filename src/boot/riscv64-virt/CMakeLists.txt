@@ -33,3 +33,30 @@ set_target_properties(astia_riscv64_bringup PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
         LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )
+
+# Generic handoff image entry used by astiakrn.
+if (ASTIA_RISCV64_GENERIC)
+    add_library(boot_riscv64_virt STATIC
+            generic_boot.cpp
+            fdt.cpp
+            init_steps.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp
+    )
+
+    target_include_directories(boot_riscv64_virt PUBLIC
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv64-virt
+    )
+
+    target_link_libraries(boot_riscv64_virt PUBLIC arch_riscv64 plat_riscv64_virt
+            libcore)
+
+    # Reusable bring-up initrd: a freestanding /sbin/init that stays resident.
+    add_custom_target(riscv64_initrd
+            COMMAND ${ASTIA_KERNEL_SOURCE_DIR}/scripts/make-riscv-initrd.sh
+                    ${CMAKE_BINARY_DIR}/riscv64-initrd.cpio
+            BYPRODUCTS ${CMAKE_BINARY_DIR}/riscv64-initrd.cpio
+            COMMENT "Building the RISC-V bring-up initrd")
+endif ()
