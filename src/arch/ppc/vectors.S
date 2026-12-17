@@ -43,6 +43,30 @@
 .set SPRG2, 274
 .set SPRG3, 275
 
+/* Close the interrupt gate before the interrupted image is restored.
+ *
+ * The vector frame is pushed onto r1, which is only a kernel stack while
+ * MSR[PR] is clear, and it saves SRR0/SRR1, which drive the final rfi.  A
+ * blocking syscall (waitpid, join) re-enables MSR[EE] before it returns, so
+ * an interrupt can arrive while the return path is restoring that image.
+ * The same recursion is behind #537 and #584.  Two failures follow:
+ *   - after r1 is restored to the user stack, SRR1[PR] is 0 for the nested
+ *     exception, so the vector pushes its frame onto the user stack.  If
+ *     that page's TLB entry is gone (an address-space switch flushes TLB0),
+ *     the push faults and IVOR13 re-enters with the same r1, never reaching
+ *     the C dispatcher that could refill it;
+ *   - after SRR0/SRR1 are restored, the nested handler's rfi jumps straight
+ *     to the user entry with a kernel r1, skipping the rest of the restore.
+ *
+ * rfi restores MSR[EE] from SRR1 anyway, so masking here loses nothing.
+ * r0 is scratch at both call sites. */
+.macro ASTIA_MASK_INTERRUPTS
+    mfmsr %r0
+    rlwinm %r0, %r0, 0, 17, 15
+    mtmsr %r0
+    isync
+.endm
+
 /* Every vector switches to the thread's kernel stack when the interrupted
  * context was problem state (SRR1[PR]); the interrupted r1 travels in SPRG1
  * and is stored in the frame for the rfi back to user mode.  CR is stashed in
@@ -199,6 +223,10 @@ ppc_vector_8:
     mr %r3, %r1
     bl ppc_syscall_entry
 
+    /* Returning to user mode: close the gate before the image below is
+     * restored (ASTIA_MASK_INTERRUPTS). */
+    ASTIA_MASK_INTERRUPTS
+
     lwz %r3, SYSCALL_ARGS + 0(%r1)
     lwz %r4, SYSCALL_ARGS + 4(%r1)
     lwz %r5, SYSCALL_ARGS + 8(%r1)
@@ -282,6 +310,10 @@ ppc_exception_common:
      * point.  Both may switch away; this thread resumes here later. */
     bl ppc_exception_epilogue
 #endif
+
+    /* Returning to the interrupted context: close the gate before the image
+     * below is restored (ASTIA_MASK_INTERRUPTS). */
+    ASTIA_MASK_INTERRUPTS
 
     lwz %r0, FRAME_CR(%r1)
     mtcrf 255, %r0
