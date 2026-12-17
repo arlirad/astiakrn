@@ -132,6 +132,11 @@ astia_sparc64_trap_table:
     .rept 0x20
     TRAP_ENTRY c_trap
     .endr
+    /* TT 0x100-0x1ff: software traps (ta) and reserved.  They complete the
+       first 16 KiB so the TL>1 half starts exactly at TBA + 0x4000. */
+    .rept 0x200 - 0x100
+    TRAP_ENTRY delegate_trap
+    .endr
 
     /*
      * Second half of the TBA region: traps taken at TL>1.  Alternate globals
@@ -497,12 +502,16 @@ bad_trap:
     mov   0xa, %g5
     PUTC  %g5
 
-    /* Record the trap for a debugger; the handler parks right after. */
+    /* Record the trap for a debugger; the handler parks right after.
+       Through the bypass ASI: a translated access here could itself miss. */
     sethi %hi(bad_trap_count), %g2
     or    %g2, %lo(bad_trap_count), %g2
-    ldx   [%g2], %g3
+    sethi %hi(KERNEL_LOAD_DELTA), %g4
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2
+    ldxa  [%g2] 0x15, %g3
     add   %g3, 1, %g3
-    stx   %g3, [%g2]
+    stxa  %g3, [%g2] 0x15
 
 park:
     ba    park
