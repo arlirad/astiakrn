@@ -16,6 +16,7 @@ namespace astia::plat::pseries {
         console(u64 uart_base, u32 register_shift, u32 io_width, u32 clock_hz);
 
         void write(const char* text) const;
+        void write_byte(u8 value) const;
         void write_line(const char* text) const;
         void write_hex(u64 value, u32 digits) const;
 

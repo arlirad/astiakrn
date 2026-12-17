@@ -1,9 +1,38 @@
-# ppc64 pseries bring-up stage.  The image is deliberately self-contained:
-# it links the arch and platform libraries only, not the generic kernel graph.
-add_executable(astia_ppc64_bringup
+# pseries boot support.
+#
+# boot_pseries carries the pieces the generic kernel image needs (generic
+# entry, boot-info handoff, init steps, FDT interpretation).  The
+# astia_ppc64_bringup image is the self-contained early-boot proof.
+add_library(boot_pseries STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp
         handoff.cpp
         fdt.cpp
+)
+
+target_include_directories(boot_pseries PUBLIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/pseries
+)
+
+target_include_directories(boot_pseries PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64
+)
+
+target_link_libraries(boot_pseries PUBLIC libcore)
+
+if (ASTIA_PPC64_GENERIC)
+    target_sources(boot_pseries PRIVATE
+            generic_boot.cpp
+            boot_handoff.cpp
+            init_steps.cpp
+    )
+
+    target_compile_definitions(boot_pseries PUBLIC ASTIA_PPC64_GENERIC=1)
+    target_link_libraries(boot_pseries PUBLIC arch_ppc64 plat_pseries)
+endif ()
+
+add_executable(astia_ppc64_bringup
         kmain.cpp
 )
 
@@ -15,6 +44,7 @@ target_include_directories(astia_ppc64_bringup PRIVATE
 
 target_link_libraries(astia_ppc64_bringup PRIVATE
         arch_ppc64
+        boot_pseries
         plat_pseries
         libcore
 )

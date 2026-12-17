@@ -39,13 +39,18 @@
 
 #include <stdint.h>
 
-#if defined(__mips__)
-/* The MIPS userspace ABI is not frozen yet (M2b): O32 is 32-bit, N64 is
- * 64-bit.  The kernel builds against this header for the syscall table and
- * ring constants, but pointer-sized fields stay the port's choice until the
- * userspace ABI decision lands; no user mode exists before then. */
-#elif (!defined(__x86_64__) && !defined(__aarch64__)) || UINTPTR_MAX != UINT64_MAX
-#error "Astia userspace ABI requires a 64-bit x86_64 or aarch64 target"
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__powerpc64__) || \
+    (defined(__riscv) && __riscv_xlen == 64) || (defined(__mips__) && defined(__mips64))
+#if UINTPTR_MAX != UINT64_MAX
+#error "Astia userspace ABI requires a 64-bit pointer width on this target"
+#endif
+#elif defined(__arm__) || defined(__i386__) || defined(__mips__) || \
+    defined(__powerpc__) || defined(__riscv) || defined(__sparc__)
+#if UINTPTR_MAX != UINT32_MAX
+#error "Astia userspace ABI requires a 32-bit pointer width on this target"
+#endif
+#else
+#error "Astia userspace ABI is unsupported on this target"
 #endif
 
 #if defined(__cplusplus)

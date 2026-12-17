@@ -34,8 +34,20 @@ namespace astia::dev {
             return _active;
         }
 
+        bool message_signaled() const override {
+            return _active && !_legacy && !_polled_mode;
+        }
+
+        bool polled() const override {
+            return _polled_mode;
+        }
+
         u32 line() const override {
             return _line;
+        }
+
+        void prefer_polled(bool value) override {
+            _prefer_polled = value;
         }
 
         private:
@@ -61,6 +73,7 @@ namespace astia::dev {
         u32                       _line           = 0;
         bool                      _legacy         = false;
         bool                      _polled_mode    = false;
+        bool                      _prefer_polled  = false;
         bool                      _active         = false;
     };
 

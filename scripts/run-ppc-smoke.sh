@@ -69,6 +69,10 @@ port_require_marker 'ASTIA PPC BOOT: EXCEPTION VECTORS'
 port_require_pattern '^timer: reload=0x[0-9a-f]{8}$'
 port_require_marker 'ASTIA PPC BOOT: TIMER ARMED'
 
+port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION'
+port_require_pattern '^tlb0: pid-a=0xaaaaaaaa pid-b=0xbbbbbbbb$'
+port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION OK'
+
 port_require_ordered \
     'ASTIA PPC BOOT: TIMER TICK 1' \
     'ASTIA PPC BOOT: TIMER TICK 2' \

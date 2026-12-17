@@ -41,11 +41,20 @@ namespace astia_test {
     }
 }
 
-void* operator new(std::size_t size) {
+// The failure-injection path deliberately returns null so the kernel's
+// out-of-memory handling can be exercised; the standard's nonnull contract
+// does not hold there, so keep UBSan's nonnull-attribute check out of it.
+#if defined(__clang__) || defined(__GNUC__)
+#define ASTIA_TEST_ALLOCATION_MAY_FAIL __attribute__((no_sanitize("nonnull-attribute")))
+#else
+#define ASTIA_TEST_ALLOCATION_MAY_FAIL
+#endif
+
+ASTIA_TEST_ALLOCATION_MAY_FAIL void* operator new(std::size_t size) {
     return host_allocate(size);
 }
 
-void* operator new[](std::size_t size) {
+ASTIA_TEST_ALLOCATION_MAY_FAIL void* operator new[](std::size_t size) {
     return host_allocate(size);
 }
 
@@ -63,21 +72,25 @@ void* operator new[](std::size_t size, std::align_val_t alignment) {
     return ::operator new(size, alignment);
 }
 
-void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+ASTIA_TEST_ALLOCATION_MAY_FAIL void* operator new(std::size_t size,
+                                                  const std::nothrow_t&) noexcept {
     return host_allocate(size);
 }
 
-void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+ASTIA_TEST_ALLOCATION_MAY_FAIL void* operator new[](std::size_t size,
+                                                    const std::nothrow_t&) noexcept {
     return host_allocate(size);
 }
 
-void* operator new(std::size_t size, std::align_val_t alignment,
-                   const std::nothrow_t&) noexcept {
+ASTIA_TEST_ALLOCATION_MAY_FAIL void* operator new(std::size_t      size,
+                                                  std::align_val_t alignment,
+                                                  const std::nothrow_t&) noexcept {
     return host_allocate_aligned(size, alignment);
 }
 
-void* operator new[](std::size_t size, std::align_val_t alignment,
-                     const std::nothrow_t&) noexcept {
+ASTIA_TEST_ALLOCATION_MAY_FAIL void* operator new[](std::size_t      size,
+                                                    std::align_val_t alignment,
+                                                    const std::nothrow_t&) noexcept {
     return host_allocate_aligned(size, alignment);
 }
 

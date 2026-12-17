@@ -13,6 +13,18 @@ elseif (ARCH STREQUAL "aarch64")
 elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
     list(APPEND _gfx_sources
             mips_stub.cpp)
+elseif (ARCH STREQUAL "i686")
+    list(APPEND _gfx_sources
+            i686_stub.cpp)
+elseif (ARCH STREQUAL "armv7")
+    list(APPEND _gfx_sources
+            armv7_stub.cpp)
+elseif (ARCH STREQUAL "ppc")
+    list(APPEND _gfx_sources
+            ppc_stub.cpp)
+elseif (ARCH STREQUAL "ppc64")
+    list(APPEND _gfx_sources
+            ppc64_stub.cpp)
 endif ()
 
 add_library(gfx STATIC ${_gfx_sources})

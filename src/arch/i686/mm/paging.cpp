@@ -86,6 +86,13 @@ namespace astia::arch::i686::paging {
         return value;
     }
 
+    void enable() {
+        asm volatile("movl %0, %%cr0"
+                     :
+                     : "r"(read_cr0() | cr0_paging | cr0_write_protect)
+                     : "memory");
+    }
+
     u32 read_cr3() {
         u32 value = 0;
 

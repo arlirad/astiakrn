@@ -514,17 +514,27 @@ namespace astia::rcu {
         /// pin, revalidate the version, and retain the root before leaving the
         /// window.  The validation makes a reader that raced with a publish
         /// restart instead of traversing a version it never counted in.
+        ///
+        /// The pin, the revalidation and the writer's drain below are
+        /// seq_cst: the reader may load the root just before a writer
+        /// publishes, and the writer may check the pin counter just before
+        /// the reader announces.  On a weakly ordered CPU the reader's
+        /// revalidation could then still read the old version and retain a
+        /// root the writer has already freed.  With seq_cst that store-buffer
+        /// interleaving is forbidden: either the writer observes the pin and
+        /// waits, or the reader observes the incremented version and
+        /// restarts.
         node* pin_root() const {
             while (true) {
-                const u64 version = _version.load(memory_order::acquire);
+                const usz version = _version.load(memory_order::acquire);
 
                 node* root = _root.load(memory_order::acquire);
 
                 const u32 parity = static_cast<u32>(version & 1u);
 
-                (void) _pins[parity].fetch_add(1, memory_order::acq_rel);
+                (void) _pins[parity].fetch_add(1, memory_order::seq_cst);
 
-                if (_version.load(memory_order::acquire) == version) {
+                if (_version.load(memory_order::seq_cst) == version) {
                     retain_node(root);
                     (void) _pins[parity].fetch_sub(1, memory_order::release);
 
@@ -540,16 +550,16 @@ namespace astia::rcu {
         /// Publish a new root and release the registry's reference to the old
         /// one once no reader is still inside the old version's pin window.
         void publish(node* next) {
-            const u64 version = _version.load(memory_order::relaxed);
+            const usz version = _version.load(memory_order::relaxed);
 
             node* old = _root.load(memory_order::relaxed);
 
             _root.store(next, memory_order::release);
-            (void) _version.fetch_add(1, memory_order::release);
+            (void) _version.fetch_add(1, memory_order::seq_cst);
 
             const u32 parity = static_cast<u32>(version & 1u);
 
-            while (_pins[parity].load(memory_order::acquire) != 0) {
+            while (_pins[parity].load(memory_order::seq_cst) != 0) {
                 arch::cpu::relax();
             }
 
@@ -557,7 +567,7 @@ namespace astia::rcu {
         }
 
         mutable astia::atomic<u32> _pins[2]{};
-        astia::atomic<u64>         _version{0};
+        astia::atomic<usz>         _version{0};
         astia::atomic<node*>       _root{nullptr};
         astia::atomic<u32>         _size{0};
         core::spinlock             _writer;

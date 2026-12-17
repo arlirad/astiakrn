@@ -1,16 +1,28 @@
 #include <astia/acpi.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/common.hpp>
 #include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
+
+void* operator new(astia::usz size, void* where) noexcept;
 
 namespace astia::dev {
     namespace {
         struct irq_slot {
-            pci_irq value{};
-            bool    used = false;
+            alignas(pci_irq) u8 storage[sizeof(pci_irq)];
+            bool used = false;
+
+            pci_irq* value() {
+                return reinterpret_cast<pci_irq*>(storage);
+            }
         };
 
-        irq_slot slots[astia::hw::pci_registry::max_devices];
+        irq_slot* slots() {
+            // Keep first use in process context; IRQs only use published slots.
+            static irq_slot value[astia::hw::pci_registry::max_devices]{};
+
+            return value;
+        }
     } // namespace
 
     pci_irq::~pci_irq() {
@@ -104,7 +116,7 @@ namespace astia::dev {
     bool pci_irq::claim_source() {
         const bool legacy = astia::acpi::rsdp() != 0 && claim_legacy();
 
-        if (legacy || claim_msix()) {
+        if (legacy || (!_prefer_polled && claim_msix())) {
             _active = true;
 
             return true;
@@ -249,13 +261,16 @@ namespace astia::dev {
             if (info == nullptr || &info->mutable_device() != &device)
                 continue;
 
-            if (!slots[index].used) {
-                slots[index].value.reset(device);
+            if (!slots()[index].used) {
+                auto* value =
+                    ::new (static_cast<void*>(slots()[index].storage)) pci_irq{};
 
-                slots[index].used = true;
+                value->reset(device);
+
+                slots()[index].used = true;
             }
 
-            return &slots[index].value;
+            return slots()[index].value();
         }
 
         return nullptr;

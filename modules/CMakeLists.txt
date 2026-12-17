@@ -38,6 +38,7 @@ add_subdirectory(virtio-blk)
 add_subdirectory(usb)
 add_subdirectory(rtl8139)
 add_subdirectory(rtl8168)
+add_subdirectory(ppp)
 add_subdirectory(ps2-keyboard)
 add_subdirectory(ip)
 add_subdirectory(udp)
@@ -68,6 +69,7 @@ if(ASTIA_BUILD_TESTS)
             intel8265_rx_unit_target
             intel8265_tx_unit_target
             intel8265_alive_unit_target
+            intel8265_mvm_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
@@ -99,7 +101,10 @@ if(ASTIA_BUILD_TESTS)
             ext4_journal_unit_target
             fat_unit_target
             fat_image_tool_target
-            eth_unit_target)
+            eth_unit_target
+            ppp_unit_target
+            ppp_link_unit_target
+            ppp_control_unit_target)
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")

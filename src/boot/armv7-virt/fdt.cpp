@@ -59,6 +59,21 @@ namespace astia::boot::armv7::fdt {
             return true;
         }
 
+        /// Big-endian FDT value of 4 or 8 bytes: the initrd range properties
+        /// are one or two cells depending on the loader.
+        [[nodiscard]] bool read_be_value(const u8* bytes, u32 length, u64& out) {
+            if (length != 4 && length != 8)
+                return false;
+
+            out = 0;
+
+            for (u32 index = 0; index < length; ++index) {
+                out = (out << 8) | bytes[index];
+            }
+
+            return true;
+        }
+
         [[nodiscard]] bool read_string(const u8* bytes, u32 length, char* destination,
                                        usz capacity) {
             u32 index = 0;
@@ -85,8 +100,14 @@ namespace astia::boot::armv7::fdt {
         struct node_state {
             bool      is_pl011   = false;
             bool      is_gic     = false;
+            bool      is_chosen  = false;
             const u8* reg        = nullptr;
             u32       reg_length = 0;
+
+            bool has_initrd_start = false;
+            bool has_initrd_end   = false;
+            u64  initrd_start     = 0;
+            u64  initrd_end       = 0;
         };
 
         class virt_interpreter final : public astia::boot::fdt::visitor {
@@ -101,8 +122,9 @@ namespace astia::boot::armv7::fdt {
                     return false;
                 }
 
-                states_[value.depth] = node_state{};
-                current_depth_       = value.depth;
+                states_[value.depth]           = node_state{};
+                states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
+                current_depth_                 = value.depth;
 
                 return true;
             }
@@ -132,6 +154,41 @@ namespace astia::boot::armv7::fdt {
                                                               "arm,cortex-a9-gic") ||
                         astia::boot::fdt::compatible_contains(compatible, "arm,gic"))
                         state.is_gic = true;
+
+                    return true;
+                }
+
+                if (state.is_chosen && equal_text(value.name, "bootargs")) {
+                    if (!read_string(value.value, value.length, info_.cmdline,
+                                     sizeof info_.cmdline)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    return true;
+                }
+
+                if (state.is_chosen && equal_text(value.name, "linux,initrd-start")) {
+                    if (!read_be_value(value.value, value.length, state.initrd_start)) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.has_initrd_start = true;
+
+                    return true;
+                }
+
+                if (state.is_chosen && equal_text(value.name, "linux,initrd-end")) {
+                    if (!read_be_value(value.value, value.length, state.initrd_end)) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.has_initrd_end = true;
 
                     return true;
                 }
@@ -173,6 +230,23 @@ namespace astia::boot::armv7::fdt {
 
                 if (base_name_is(value.name, "memory"))
                     return finish_memory(state, value);
+
+                if (state.is_chosen) {
+                    if (!state.has_initrd_start && !state.has_initrd_end)
+                        return true;
+
+                    if (!state.has_initrd_start || !state.has_initrd_end ||
+                        state.initrd_end <= state.initrd_start) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    info_.initrd = {state.initrd_start,
+                                    state.initrd_end - state.initrd_start};
+
+                    return true;
+                }
 
                 if (state.is_pl011)
                     return finish_pl011(state, value);
