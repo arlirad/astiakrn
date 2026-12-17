@@ -353,6 +353,20 @@ namespace astia::arch {
         handle_lower_fault(frame);
     }
 
+    /// Data storage interrupt from the assembly vector: give the process layer
+    /// a chance to repair the fault (lazy stack page, copy-on-write).  True
+    /// means the instruction can be re-executed; the full register frame and
+    /// signal delivery are a later milestone.
+    extern "C" bool astia_ppc64_data_fault(u64 address, u64 dsisr) {
+        const bool write = (dsisr & 0x02000000) != 0; /* DSISR[6] */
+
+        // Run the repair in the kernel address space: the interrupted SLB
+        // may hold user entries with different keys for the same ESIDs.
+        astia::arch::kernel_page_map()->activate();
+
+        return fault_handler != nullptr && fault_handler(address, write);
+    }
+
     u32 hardware_random(u64* words, u32 capacity) {
         if (words == nullptr || capacity == 0)
             return 0;

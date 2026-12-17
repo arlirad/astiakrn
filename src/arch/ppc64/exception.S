@@ -37,7 +37,89 @@
     .size \name, . - \name
 .endm
 
-fatal_stub __ppc64_vector_data_storage, 0x300
+
+/*
+ * Data storage interrupt: repair a user fault (lazy stack page, CoW) and
+ * return to the interrupted instruction, or report it fatally.  The frame
+ * lives on the static exception stack; the interrupted volatile GPRs, LR,
+ * CTR, XER and CR are saved because the C handler may clobber them.
+ *
+ * Frame (u64 slots): 0 r0, 8..80 r3..r12, 88 LR, 96 CTR, 104 interrupted r1,
+ * 112 XER, 120 CR, 128 repair result.
+ */
+    .globl __ppc64_vector_data_storage
+    .type __ppc64_vector_data_storage, @function
+__ppc64_vector_data_storage:
+    mtsprg 1, 12
+    lis 12, __ppc64_exception_stack_end@h
+    ori 12, 12, __ppc64_exception_stack_end@l
+    stdu 12, -144(12)
+    std 1, 104(12)
+    std 0, 0(12)
+    std 3, 8(12)
+    std 4, 16(12)
+    std 5, 24(12)
+    std 6, 32(12)
+    std 7, 40(12)
+    std 8, 48(12)
+    std 9, 56(12)
+    std 10, 64(12)
+    std 11, 72(12)
+    mfsprg 0, 1
+    std 0, 80(12)
+    mflr 0
+    std 0, 88(12)
+    mfctr 0
+    std 0, 96(12)
+    mfxer 0
+    std 0, 112(12)
+    mfcr 0
+    std 0, 120(12)
+
+    mr 1, 12
+    /* The fault handler walks process and heap objects, which only exist in
+       the translated kernel half: turn the MMU back on for the C call. */
+    mfmsr 0
+    ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 0
+    isync
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    mfspr 3, 19 /* DAR */
+    mfspr 4, 18 /* DSISR */
+    bl astia_ppc64_data_fault
+    std 3, 128(1)
+
+    ld 0, 120(1)
+    mtcrf 0xff, 0
+    ld 0, 112(1)
+    mtxer 0
+    ld 0, 96(1)
+    mtctr 0
+    ld 0, 88(1)
+    mtlr 0
+    ld 3, 8(1)
+    ld 4, 16(1)
+    ld 5, 24(1)
+    ld 6, 32(1)
+    ld 7, 40(1)
+    ld 8, 48(1)
+    ld 9, 56(1)
+    ld 10, 64(1)
+    ld 11, 72(1)
+    ld 12, 80(1)
+    ld 0, 128(1)
+    cmpdi 0, 0
+    ld 0, 0(1)
+    beq 3f
+    ld 1, 104(1)
+    rfid
+3:
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+    li 3, 0x300
+    b fatal_exception
+    .size __ppc64_vector_data_storage, . - __ppc64_vector_data_storage
 fatal_stub __ppc64_vector_instruction_storage, 0x400
 /* External interrupts (XICS/IPIs) are not delivered to the guest kernel yet:
    during M1/M2 bring-up the stage's IVT owns them.  Tracked for the next
