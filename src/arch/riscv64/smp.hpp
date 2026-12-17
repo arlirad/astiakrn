@@ -18,6 +18,9 @@ namespace astia::arch::riscv64::smp {
     /// Harts currently online, boot hart included.
     u32 online_harts();
 
+    /// Logical CPUs assigned so far (boot hart included).
+    u32 hart_count();
+
     /// Kernel satp the secondary entry installs before touching C code.  It
     /// is global because the entry runs before paging is enabled.
     extern "C" u64 astia_secondary_satp;

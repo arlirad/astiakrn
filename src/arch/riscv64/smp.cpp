@@ -136,6 +136,10 @@ namespace astia::arch::riscv64::smp {
         return online.load();
     }
 
+    u32 hart_count() {
+        return hart_total;
+    }
+
     extern "C" void astia_riscv64_secondary_main(u64 hart_id) {
         // The entry mapped this hart's SBI id through astia_hart_index_map;
         // verify the logical index leads back to the same physical hart.
