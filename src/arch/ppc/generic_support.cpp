@@ -398,6 +398,7 @@ namespace astia::arch {
         syscall_return image{};
 
         syscall_entry_capture(image, args, srr0, srr1, sp, callee, lr, cr);
+        image.capture_thread_pointer(*frame);
 
         const i64 result =
             astia_syscall_dispatch == nullptr
@@ -411,6 +412,7 @@ namespace astia::arch {
             astia_reschedule_if_needed();
 
         syscall_entry_return(image, args, srr0, srr1, sp, callee, lr, cr, result);
+        image.apply_thread_pointer(*frame);
 
         for (u32 index = 0; index < 6; ++index) {
             frame->args[index] = static_cast<u32>(args[index]);

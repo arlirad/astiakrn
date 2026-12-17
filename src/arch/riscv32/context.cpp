@@ -108,12 +108,20 @@ namespace astia::arch {
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->tp = user_thread_pointer(fs_base);
+
+        // tp is part of the switched context, so this value is installed by
+        // the next context_switch.  execve resumes its own frame without
+        // switching, which is why context_activate_fs_base() also updates
+        // the return image the frame is restored from.
     }
 
-    void context_activate_fs_base(const context*) {
-        // tp is carried in the switched context, so it is installed by
-        // context_switch.  A thread resuming its own trap frame gets tp from
-        // that frame; there is no separate live register to program here.
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // The syscall return path restores x4 from the trap frame, so the new
+        // thread pointer must travel through the image it applies.
+        image.set_thread_pointer(value->tp);
     }
 
     u64 user_resume_flags() {
@@ -153,9 +161,11 @@ namespace astia::arch {
         if (image.mode() == return_mode::ordinary) {
             frame[10] = static_cast<u32>(result);
             frame[32] = image.raw_.sepc;
-            // execve rewrites the whole resume point; for a normal syscall
-            // these are the values captured at entry, so this is a no-op.
+            // execve rewrites the whole resume point and thread pointer; for
+            // a normal syscall these are the values captured at entry, so
+            // this is a no-op.
             frame[2]  = image.raw_.sp;
+            frame[4]  = image.raw_.tp;
             frame[33] = image.raw_.sstatus;
 
             return;

@@ -222,9 +222,13 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
-    void context_activate_fs_base(const context*) {
-        // The thread pointer is r13, part of the switched context image: it
-        // is installed by context_switch, not by a separate register write.
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // The syscall return restores r13 from the trap frame, not from the
+        // live register, so hand the new thread pointer to the return image.
+        image.set_thread_pointer(value->tls);
     }
 
     namespace {

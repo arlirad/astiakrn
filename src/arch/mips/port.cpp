@@ -656,14 +656,21 @@ namespace astia::arch {
         return result;
     }
 
-    void context_set_fs_base(context*, u64) {
-        // UserLocal is installed by the first-entry trampoline.  Full TLS
-        // cloning remains TODO; Porter uses CP0 UserLocal, variant-I offset 16.
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr)
+            value->userlocal = static_cast<u32>(fs_base);
     }
 
-    void context_activate_fs_base(const context*) {
-        // Nothing is stored in the context yet, and the trampoline owns the
-        // live UserLocal register on this port.
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // The O32 TLS thread pointer is CP0 UserLocal, a register the trap
+        // return does not restore from the frame, so write it live.  The
+        // context switch does not clone it yet (the port's TLS TODO), which
+        // is why only the current thread's context is valid here.
+        mips::cpu::enable_user_local();
+        mips::cpu::write_user_local(value->userlocal);
     }
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,

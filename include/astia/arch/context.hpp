@@ -13,12 +13,17 @@ namespace astia::arch {
     /// context is switched in, or explicitly by context_activate_fs_base.
     void context_set_fs_base(context* value, u64 fs_base);
 
-    /// Install the thread pointer saved in `value` into the live register.
-    /// Only valid for the context of the currently running thread: use it
-    /// when that thread resumes its own saved user frame directly instead of
-    /// going through a context switch (execve).  Ports whose thread pointer
-    /// is an ordinary context-switched register implement this as a no-op.
-    void context_activate_fs_base(const context* value);
+    /// Install the thread pointer for a thread that resumes its saved user
+    /// frame directly instead of switching contexts (execve), so the value
+    /// must reach whatever the return path restores.  `value` is the
+    /// currently running thread's context; `image` is the syscall return
+    /// image the entry will apply to that frame.
+    ///
+    /// Ports with a live TLS register write it from `value`.  Ports whose
+    /// thread pointer travels in the trap frame update `image`, and their
+    /// return path applies it.  A port whose return path does not consume the
+    /// image yet documents that and leaves this a no-op.
+    void context_activate_fs_base(const context* value, syscall_return& image);
 
     /// Upper bound on a port's resumable user-context image.  Generic code
     /// owns an opaque buffer of this size; the port asserts its own layout
