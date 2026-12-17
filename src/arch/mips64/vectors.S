@@ -84,6 +84,7 @@
     dla     $29, mips64_exception_stack_top
 1:
     daddiu  $29, $29, -FRAME_SIZE
+    sd      $1, FRAME_AT($29)
     sd      $2, FRAME_V0($29)
     sd      $3, FRAME_V1($29)
     sd      $4, FRAME_A0($29)
