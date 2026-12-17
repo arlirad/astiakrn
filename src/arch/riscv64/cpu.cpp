@@ -8,8 +8,8 @@
 // single boot CPU is index 0.
 namespace astia::arch {
     namespace {
-        constexpr u32 max_cpus     = 8;
-        constexpr u64 sstatus_sie  = u64{1} << 1;
+        constexpr u32 max_cpus    = 8;
+        constexpr u64 sstatus_sie = u64{1} << 1;
 
         struct per_cpu_state {
             volatile u32       interrupt_depth = 0;

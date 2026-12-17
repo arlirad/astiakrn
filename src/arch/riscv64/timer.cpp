@@ -136,8 +136,7 @@ namespace astia::arch {
         constexpr u64 tick_interval_ns = 10'000'000;
         constexpr u64 sstatus_spp      = u64{1} << 8;
 
-        const bool from_user =
-            (riscv64::csr::read_sstatus() & sstatus_spp) == 0;
+        const bool from_user = (riscv64::csr::read_sstatus() & sstatus_spp) == 0;
 
         if (periodic_hook != nullptr)
             periodic_hook(from_user);

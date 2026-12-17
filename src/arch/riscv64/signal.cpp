@@ -11,19 +11,19 @@ namespace astia::arch {
         return sizeof(astia_riscv64_signal_context_t);
     }
 
-    void capture_signal_context(void* storage, const syscall_return& image,
-                                i64 result, u32 blocked, bool alt_stack) {
+    void capture_signal_context(void* storage, const syscall_return& image, i64 result,
+                                u32 blocked, bool alt_stack) {
         if (storage == nullptr)
             return;
 
         auto* saved = static_cast<astia_riscv64_signal_context_t*>(storage);
 
-        *saved        = astia_riscv64_signal_context_t{};
-        saved->mode   = static_cast<u64>(image.mode());
-        saved->a0     = static_cast<u64>(result);
-        saved->sp     = image.stack_pointer();
+        *saved         = astia_riscv64_signal_context_t{};
+        saved->mode    = static_cast<u64>(image.mode());
+        saved->a0      = static_cast<u64>(result);
+        saved->sp      = image.stack_pointer();
         saved->blocked = blocked;
-        saved->flags  = alt_stack ? 1u : 0u;
+        saved->flags   = alt_stack ? 1u : 0u;
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,

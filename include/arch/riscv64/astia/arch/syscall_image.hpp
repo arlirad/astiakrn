@@ -74,7 +74,7 @@ namespace astia::arch {
         private:
         struct layout {
             u64 mode;
-            u64 a[6];       ///< a0..a5 (return value / syscall arguments).
+            u64 a[6]; ///< a0..a5 (return value / syscall arguments).
             u64 sepc;
             u64 sstatus;
             u64 sp;
@@ -87,8 +87,8 @@ namespace astia::arch {
 
         layout raw_{};
 
-        friend user_context caller_image(const syscall_return& image, u64, u64, u64,
-                                         u64, u64, u64, u64);
+        friend user_context caller_image(const syscall_return& image, u64, u64, u64, u64,
+                                         u64, u64, u64);
         friend void capture_signal_context(void* storage, const syscall_return& image,
                                            i64 result, u32 blocked, bool alt_stack);
     };
