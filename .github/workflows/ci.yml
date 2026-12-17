@@ -95,3 +95,107 @@ jobs:
       - name: Report compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+  # Build-only coverage for the other ports.  Boot tests are a later matrix.
+  #
+  # TODO(sparc): sparc and sparc64 are missing here - their ports need GNU
+  # binutils (as/ld) instead of clang's integrated assembler and lld.  Add a
+  # cached binutils build step (or a container) before wiring them in.
+  cross-build:
+    name: astia_build_matrix (${{ matrix.arch }}, ${{ matrix.platform }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - arch: aarch64
+            toolchain: aarch64-virt
+            platform: virt
+            boot: virt
+          - arch: armv7
+            toolchain: armv7-virt
+            platform: virt
+            boot: virt
+          - arch: i686
+            toolchain: i686-pc
+            platform: pc
+            boot: pc
+          - arch: mips
+            toolchain: mips-malta
+            platform: malta
+            boot: malta
+          - arch: mips64
+            toolchain: mips64-malta
+            platform: malta
+            boot: malta
+          - arch: ppc
+            toolchain: ppc-e500
+            platform: e500
+            boot: virt
+          - arch: ppc64
+            toolchain: ppc64-pseries
+            platform: pseries
+            boot: pseries
+          - arch: riscv32
+            toolchain: riscv32-virt
+            platform: virt
+            boot: virt
+          - arch: riscv64
+            toolchain: riscv64-virt
+            platform: virt
+            boot: virt
+    steps:
+      - name: Check out this kernel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          # gcc-multilib supplies the host 32-bit libgcc the i686 link needs
+          # (-lgcc); gcc-arm-none-eabi supplies libgcc and headers for armv7;
+          # the aarch64-linux-gnu packages supply that port's C/C++ runtime.
+          sudo apt-get install --no-install-recommends -y \
+            binutils clang-18 cmake g++ g++-aarch64-linux-gnu \
+            gcc-aarch64-linux-gnu gcc-arm-none-eabi gcc-multilib \
+            lld-18 llvm-18 ninja-build python3 xxd
+
+      - name: Expose the host C++ headers
+        run: |
+          # Bare-metal clang has no C++ standard library of its own and the
+          # kernel only needs the freestanding subset, so point at the host
+          # libstdc++ headers (the same approach the MIPS port takes).
+          version=$(g++ -dumpversion)
+          for dir in "/usr/include/c++/$version" \
+                     "/usr/include/$(g++ -dumpmachine)/c++/$version"; do
+            if [ -d "$dir" ]; then
+              echo "CPLUS_INCLUDE_PATH=$dir${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}" >> "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Expose the pinned LLVM tools
+        run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-${{ matrix.toolchain }}.cmake \
+            -DARCH=${{ matrix.arch }} \
+            -DPLATFORM=${{ matrix.platform }} \
+            -DBOOT=${{ matrix.boot }} \
+            -DASTIA_BUILD_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18
+
+      - name: Build the bring-up image
+        run: |
+          cmake --build build --parallel 4 \
+            --target astia_${{ matrix.arch }}_bringup
+
+      - name: Check the image
+        run: file build/src/astia_${{ matrix.arch }}_bringup
