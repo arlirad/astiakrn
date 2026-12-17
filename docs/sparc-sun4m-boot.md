@@ -79,6 +79,15 @@ download binutils once.  Because the toolchain file overrides the global
 C/C++ link rule, host tests must be built in a separate build tree (the
 usual `build-tests` configuration).
 
+GNU cross-GCC A/B requires two explicit integration choices: its target
+configuration must select big-endian through the compiler's supported target
+flags (the generic shared endian flag spelling is not accepted by every GNU
+SPARC driver), and the freestanding link must add the matching `libgcc`
+runtime explicitly for compiler helpers. The Clang wrapper currently links
+with GNU `sparc-elf-ld` directly and does not need the GCC runtime for this
+stage; a GCC-based wrapper should set `CMAKE_CXX_STANDARD_LIBRARIES` or an
+equivalent target link option to its `-lgcc` path.
+
 Clang finds no C++ standard library for `sparc-unknown-elf`. The stage only
 uses freestanding headers (`<new>`, `<type_traits>`, `<concepts>`,
 `<cstdint>`, `<cstddef>`), so the toolchain file borrows the host libstdc++
