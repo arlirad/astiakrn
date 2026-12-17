@@ -25,6 +25,7 @@
 extern unsigned char astia_devfs_module_image[];
 extern unsigned int  astia_devfs_module_image_len;
 
+bool astia_devfs_builtin_mount();
 #if defined(__powerpc64__)
 // The generic pseries kernel links devfs directly, because the ppc64 ET_REL
 // loader is not reliable yet (astiakrn#422).
@@ -162,6 +163,29 @@ namespace astia::mod {
 
         // Load the required resident devfs module from the embedded image.
         [[maybe_unused]] bool load_required_devfs() {
+#if defined(ASTIA_DEVFS_BUILTIN)
+            // devfs is linked into this kernel: mount /dev directly, no ELF
+            // module loading (the ELF64 module loader is little-endian-only).
+            if (!astia_devfs_builtin_mount()) {
+                logs::error("built-in devfs failed to mount /dev");
+
+                log::flush();
+
+                return false;
+            }
+
+            if (!astia::fs::device_namespace_ready()) {
+                logs::error("built-in devfs did not mount /dev");
+
+                log::flush();
+
+                return false;
+            }
+
+            logs::info("devfs resident rc=0");
+
+            return true;
+#else
             module_load_options options{};
 
             options.resident = true;
@@ -218,6 +242,7 @@ namespace astia::mod {
             logs::info("devfs resident rc=0");
 
             return true;
+#endif
         }
 
         bool visit_initrd_file(void* context, const initrd::file& f) {

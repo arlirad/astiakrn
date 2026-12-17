@@ -35,6 +35,10 @@ namespace astia::mm::heap {
 
     bool ready();
 
+    /// Walk the large allocator's block list and report the first
+    /// inconsistency.  A no-op unless the heap debug canary is enabled.
+    void debug_audit(const char* where);
+
     /// Allocate `bytes` (16-byte aligned) or say why not: enomem when the
     /// heap cannot satisfy the request (including before init() ran),
     /// einval for a zero size. The optional-returning shape is the point —

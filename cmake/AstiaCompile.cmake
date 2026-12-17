@@ -29,8 +29,10 @@ function(astia_add_module_object)
     # entry path provides.  Apply the flags here so a module cannot forget
     # them; the per-module lists that already carry them stay harmless.
     set(_astia_module_register_flags -mno-sse -mno-mmx)
-    # 32-bit x86 keeps x87 (libc++ headers instantiate long double).
-    if (NOT ARCH STREQUAL "i686")
+    # 32-bit x86 keeps x87 (libc++ headers instantiate long double), and the
+    # MIPS clang targets reject -mgeneral-regs-only entirely.
+    if (NOT ARCH STREQUAL "i686" AND NOT ARCH STREQUAL "mips" AND
+        NOT ARCH STREQUAL "mips64")
         list(APPEND _astia_module_register_flags -mgeneral-regs-only)
     endif ()
     # Custom commands do not inherit add_compile_definitions: pass the
