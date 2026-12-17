@@ -354,9 +354,11 @@ namespace astia::arch {
         u32 lr;
         u32 args[6];    ///< r3..r8.
         u32 callee[10]; ///< r14..r23.
+        u32 ctr;
+        u32 gpr13; ///< ppc32 thread pointer (TLS).
     };
 
-    static_assert(sizeof(ppc_syscall_frame) == 96);
+    static_assert(sizeof(ppc_syscall_frame) == 104);
     static_assert(__builtin_offsetof(ppc_syscall_frame, sp) == 8);
     static_assert(__builtin_offsetof(ppc_syscall_frame, nr) == 12);
     static_assert(__builtin_offsetof(ppc_syscall_frame, srr0) == 16);
@@ -365,6 +367,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(ppc_syscall_frame, lr) == 28);
     static_assert(__builtin_offsetof(ppc_syscall_frame, args) == 32);
     static_assert(__builtin_offsetof(ppc_syscall_frame, callee) == 56);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 96);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 100);
 
     extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
                                           u64 a5, syscall_return* image)
