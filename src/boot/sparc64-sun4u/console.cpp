@@ -16,6 +16,10 @@ namespace astia::boot::sparc64::sun4u {
         serial_console_backend backend{};
     } // namespace
 
+    astia::dev::console_backend* serial_console_backend() {
+        return &backend;
+    }
+
     // Register the sun4u serial line as the diagnostic console before the
     // generic graph starts, so its log records reach the QEMU serial output.
     void register_serial_console() {

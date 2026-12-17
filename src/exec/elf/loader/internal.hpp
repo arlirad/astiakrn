@@ -266,15 +266,25 @@ namespace astia::elf::loader::detail {
         return off <= len && size <= len - off;
     }
 
+    // The image bytes are in the target's encoding (elfdatanative), so the
+    // byte-wise helpers below must follow it too: little on x86_64/AArch64,
+    // big on SPARC.  A fixed little-endian order byte-swaps every patched
+    // instruction and address on a big-endian target.
+    inline constexpr bool elf_big_endian = elfdatanative == elfdatal2msb;
+
+    inline constexpr usz elf_byte_shift(usz index, usz width) {
+        return elf_big_endian ? (width - 1 - index) * 8 : index * 8;
+    }
+
     inline void write_u32(u8* destination, u32 value) {
         for (usz i = 0; i < 4; ++i) {
-            destination[i] = static_cast<u8>(value >> (i * 8));
+            destination[i] = static_cast<u8>(value >> elf_byte_shift(i, 4));
         }
     }
 
     inline void write_u64(u8* destination, u64 value) {
         for (usz i = 0; i < 8; ++i) {
-            destination[i] = static_cast<u8>(value >> (i * 8));
+            destination[i] = static_cast<u8>(value >> elf_byte_shift(i, 8));
         }
     }
 
@@ -282,7 +292,7 @@ namespace astia::elf::loader::detail {
         u64 value = 0;
 
         for (usz i = 0; i < 8; ++i) {
-            value |= static_cast<u64>(source[i]) << (i * 8);
+            value |= static_cast<u64>(source[i]) << elf_byte_shift(i, 8);
         }
 
         return value;
@@ -292,7 +302,7 @@ namespace astia::elf::loader::detail {
         u32 value = 0;
 
         for (usz i = 0; i < 4; ++i) {
-            value |= static_cast<u32>(source[i]) << (i * 8);
+            value |= static_cast<u32>(source[i]) << elf_byte_shift(i, 4);
         }
 
         return value;

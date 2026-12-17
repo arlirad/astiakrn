@@ -10,12 +10,15 @@
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../dev/console.hpp"
 #include "board.hpp"
 #include "trap_state.hpp"
 
 extern "C" char __image_end[];
 
 namespace astia::boot::sparc64::sun4u {
+    astia::dev::console_backend* serial_console_backend();
+
     namespace {
         using namespace astia::plat::sparc64_sun4u;
 
@@ -104,6 +107,15 @@ namespace astia::boot::sparc64::sun4u {
         // Single CPU: secondary bring-up is not implemented.
         co_return astia::error_t::enone;
     }
+
+    // Publish the port's serial line as /dev/console so process standard
+    // streams have a character device (the generic 16550 tty is inert here).
+    astia::core::task<void> step_console(astia::init::context&) {
+        if (!astia::dev::serial_console_init(serial_console_backend()))
+            co_return astia::error_t::eio;
+
+        co_return astia::error_t::enone;
+    }
 } // namespace astia::boot::sparc64::sun4u
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::sparc64::sun4u::step_boot)
@@ -112,3 +124,5 @@ ASTIA_INIT_STEP(devices, interrupts, astia::boot::sparc64::sun4u::step_interrupt
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::sparc64::sun4u::step_smp, "boot_info",
                 "interrupts")
+ASTIA_INIT_STEP(devices, console_tty, astia::boot::sparc64::sun4u::step_console,
+                "virtual_tty")

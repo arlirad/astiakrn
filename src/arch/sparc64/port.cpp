@@ -20,8 +20,10 @@
 namespace astia::arch {
     // Direct physical map: physical address `p` of RAM is reachable at
     // kernel_base + p.  The window is chosen so its TSB index range
-    // (VA<28:13>) does not collide with the kernel image or the heap window.
-    const u64 kernel_base      = 0x100000000ull;
+    // (VA<28:13>) does not collide with the kernel image or the heap window,
+    // and so modules loaded through the direct map stay within the 30-bit
+    // PC-relative range of SPARC `call` instructions targeting kernel text.
+    const u64 kernel_base      = 0x50000000ull;
     const u64 image_base       = astia::plat::sparc64_sun4u::kernel_virtual_base;
     const u64 recursive_base   = 0;
     const u64 direct_map_limit = astia::plat::sparc64_sun4u::ram_window;
@@ -69,7 +71,12 @@ namespace astia::arch {
     }
 
     void cpu::interrupts() {
-        __asm__ volatile("wrpr %%g0, 0x2, %%pstate" : : : "memory");
+        __asm__ volatile("rdpr %%pstate, %%g1\n\t"
+                         "or %%g1, 0x2, %%g1\n\t"
+                         "wrpr %%g1, %%pstate"
+                         :
+                         :
+                         : "g1", "memory");
     }
 
     void cpu::nointerrupts() {
