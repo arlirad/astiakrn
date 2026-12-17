@@ -214,6 +214,49 @@ int main() {
     check(!calibration_add_nvm(collected, 0xb, span<const u8>(phy_data, 3)),
           "NVM capacity is enforced");
 
+    // End-to-end: boot sequence, calibration collection, interface sequence.
+    mvm_calibration handoff;
+    mvm_init_engine boot_engine(mvm_boot_sequence());
+
+    boot_engine.start();
+
+    while (const mvm_command_desc* desc = boot_engine.next()) {
+        (void) boot_engine.on_notification(desc->cmd, desc->group);
+    }
+
+    check(boot_engine.state() == mvm_engine_state::complete, "boot sequence replays");
+
+    handoff.phy_cfg     = 0x330018;
+    handoff.calib_flow  = 0x88e10db;
+    handoff.calib_event = 0xb02909b;
+
+    (void) calibration_add_phy_db(handoff, 0x2,
+                                  span<const u8>(phy_data, sizeof phy_data));
+    check(calibration_complete(handoff), "calibration is ready after the boot");
+
+    build_phy_config_from_calibration(handoff, command);
+    check(equals(command, expected_phy, sizeof expected_phy),
+          "the hand-off drives PHY configuration");
+
+    mvm_init_engine interface_engine(mvm_interface_sequence());
+
+    interface_engine.start();
+
+    for (usz step_index = 0; step_index < mvm_interface_sequence().size(); ++step_index) {
+        const mvm_command_desc* desc = interface_engine.next();
+        if (desc == nullptr)
+            break;
+
+        // Synthetic RX: an unrelated packet, then the matching reply.
+        (void) interface_engine.on_notification(0xee, 0x1);
+        (void) interface_engine.on_notification(desc->cmd, desc->group);
+    }
+
+    check(interface_engine.state() == mvm_engine_state::complete,
+          "interface sequence replays");
+    check(interface_engine.completed() == mvm_interface_sequence().size(),
+          "every interface command completes");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
