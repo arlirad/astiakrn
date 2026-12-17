@@ -10,6 +10,11 @@ namespace astia::arch {
 namespace astia::arch {
     using user_layout_policy = aarch64::user_layout_policy;
 }
+#elif defined(__arm__)
+#include <astia/arch/armv7/user_layout.hpp>
+namespace astia::arch {
+    using user_layout_policy = armv7::user_layout_policy;
+}
 #elif defined(__powerpc64__)
 #include <astia/arch/ppc64/user_layout.hpp>
 namespace astia::arch {

@@ -89,6 +89,10 @@ namespace astia::arch::armv7::mmu {
         return true;
     }
 
+    u32* identity_root() {
+        return level1_table;
+    }
+
     u32 read_sctlr() {
         u32 value = 0;
 
