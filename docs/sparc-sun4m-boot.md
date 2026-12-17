@@ -213,8 +213,11 @@ relies on nested window-overflow traps, and QEMU refuses any trap while
 "Error state". Handlers therefore stay shallow: the free-window budget is
 one more than the depth of the interrupted call chain, and the interrupt and
 fatal paths only call leaf code (the fatal reporter is forced-inline direct
-ESCC output). A full window flush/restore around the dispatcher, which would
-lift the depth limit, is the next step.
+ESCC output). The generic kernel's `context_switch` carries the whole ring
+(all eight windows plus `WIM`) across a thread switch, so a switch from
+inside a trap no longer leaves the resumed thread with the trap path's
+window registers (docs/sparc-v8-window-protocol.md section 5). The trap
+stack depth counter is still global, not per thread.
 
 The ragged edge of the ring is also why `start.S` seeds every window's `%o6`
 inside the stage stack: the spill handler writes each window at that address.

@@ -6,6 +6,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/signal.hpp>
+#include <astia/arch/sparc/user_fault.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/user_layout.hpp>
 #include <astia/dbg/panic_report.hpp>
@@ -511,6 +512,15 @@ namespace astia::arch {
         user_fault_signal_hook = handler;
 
         return true;
+    }
+
+    bool offer_user_fault(u64 addr, bool write) {
+        return user_fault_hook != nullptr && user_fault_hook(addr, write);
+    }
+
+    bool offer_user_fault_signal(interrupt_frame* frame, u64 addr, u64 error) {
+        return user_fault_signal_hook != nullptr &&
+               user_fault_signal_hook(frame, addr, error);
     }
 
     usz signal_context_bytes() {

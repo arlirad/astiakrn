@@ -6,20 +6,31 @@
  *   0x00 %o6 (SP)   0x04 %o7 (return)   0x08 PSR
  *   0x0c %l0 ... 0x28 %l7
  *   0x2c %i0 ... 0x48 %i7
+ *   0x4c %g7 (thread pointer)
+ *   0x50 WIM        0x54 ring captured flag
+ *   0x58 ring[8][16]: window w, %l0-%l7 at +0, %i0-%i7 at +0x20
  *
  * context_switch is a leaf routine: no SAVE runs, so %l/%i still belong to
  * the caller's window and %o6/%o7 are the caller's stack and return address.
- * The switch therefore saves exactly the caller's window.  Restoring a
- * different context writes PSR first (changing CWP), then reloads the register
- * window through %g registers, which are global and survive the CWP change.
- * The full window-ring flush is a later milestone; see the header comment.
+ *
+ * The register ring is a CPU-wide resource, so a switch must carry all of it:
+ * saving only the caller's window leaves every other window of the resumed
+ * thread holding the previous thread's (or a trap handler's) registers, and
+ * WIM describes the previous thread's spill boundary.  The save/restore loops
+ * rotate CWP with WRPSR (which does not consult WIM) and keep all loop state
+ * in %g registers, because the %l/%i names follow the rotation.  Traps are
+ * masked at PIL 15 while the scheduler switches, and the loops only touch
+ * mapped context memory, so no window trap can interleave.
  */
-.equ CTX_SP,  0x00
-.equ CTX_O7,  0x04
-.equ CTX_PSR, 0x08
-.equ CTX_L,   0x0c
-.equ CTX_I,   0x2c
-.equ CTX_TP,  0x4c
+.equ CTX_SP,         0x00
+.equ CTX_O7,         0x04
+.equ CTX_PSR,        0x08
+.equ CTX_L,          0x0c
+.equ CTX_I,          0x2c
+.equ CTX_TP,         0x4c
+.equ CTX_WIM,        0x50
+.equ CTX_RING_SAVED, 0x54
+.equ CTX_RING,       0x58
 
         .section .text, "ax"
         .align 4
@@ -27,62 +38,154 @@
         .type context_switch, #function
 context_switch:
         /* Save the caller's window into *old (%o0). */
-        st      %o6, [%o0 + CTX_SP]
-        st      %o7, [%o0 + CTX_O7]
-        rd      %psr, %o2
-        st      %o2, [%o0 + CTX_PSR]
-        st      %l0, [%o0 + CTX_L + 0x00]
-        st      %l1, [%o0 + CTX_L + 0x04]
-        st      %l2, [%o0 + CTX_L + 0x08]
-        st      %l3, [%o0 + CTX_L + 0x0c]
-        st      %l4, [%o0 + CTX_L + 0x10]
-        st      %l5, [%o0 + CTX_L + 0x14]
-        st      %l6, [%o0 + CTX_L + 0x18]
-        st      %l7, [%o0 + CTX_L + 0x1c]
-        st      %i0, [%o0 + CTX_I + 0x00]
-        st      %i1, [%o0 + CTX_I + 0x04]
-        st      %i2, [%o0 + CTX_I + 0x08]
-        st      %i3, [%o0 + CTX_I + 0x0c]
-        st      %i4, [%o0 + CTX_I + 0x10]
-        st      %i5, [%o0 + CTX_I + 0x14]
-        st      %i6, [%o0 + CTX_I + 0x18]
-        st      %i7, [%o0 + CTX_I + 0x1c]
-        st      %g7, [%o0 + CTX_TP]
+        mov     %o0, %g1
+        mov     %o1, %g2
+        st      %o6, [%g1 + CTX_SP]
+        st      %o7, [%g1 + CTX_O7]
+        rd      %psr, %g3
+        st      %g3, [%g1 + CTX_PSR]
+        rd      %wim, %g4
+        st      %g4, [%g1 + CTX_WIM]
+        st      %l0, [%g1 + CTX_L + 0x00]
+        st      %l1, [%g1 + CTX_L + 0x04]
+        st      %l2, [%g1 + CTX_L + 0x08]
+        st      %l3, [%g1 + CTX_L + 0x0c]
+        st      %l4, [%g1 + CTX_L + 0x10]
+        st      %l5, [%g1 + CTX_L + 0x14]
+        st      %l6, [%g1 + CTX_L + 0x18]
+        st      %l7, [%g1 + CTX_L + 0x1c]
+        st      %i0, [%g1 + CTX_I + 0x00]
+        st      %i1, [%g1 + CTX_I + 0x04]
+        st      %i2, [%g1 + CTX_I + 0x08]
+        st      %i3, [%g1 + CTX_I + 0x0c]
+        st      %i4, [%g1 + CTX_I + 0x10]
+        st      %i5, [%g1 + CTX_I + 0x14]
+        st      %i6, [%g1 + CTX_I + 0x18]
+        st      %i7, [%g1 + CTX_I + 0x1c]
+        st      %g7, [%g1 + CTX_TP]
+
+        /* Capture every window: w = 0..7, CWP <- w, store %l/%i. */
+        mov     0, %g5
+1:
+        and     %g3, -32, %g4
+        or      %g4, %g5, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g5, 6, %g6
+        add     %g1, %g6, %g6
+        add     %g6, CTX_RING, %g6
+        st      %l0, [%g6 + 0x00]
+        st      %l1, [%g6 + 0x04]
+        st      %l2, [%g6 + 0x08]
+        st      %l3, [%g6 + 0x0c]
+        st      %l4, [%g6 + 0x10]
+        st      %l5, [%g6 + 0x14]
+        st      %l6, [%g6 + 0x18]
+        st      %l7, [%g6 + 0x1c]
+        st      %i0, [%g6 + 0x20]
+        st      %i1, [%g6 + 0x24]
+        st      %i2, [%g6 + 0x28]
+        st      %i3, [%g6 + 0x2c]
+        st      %i4, [%g6 + 0x30]
+        st      %i5, [%g6 + 0x34]
+        st      %i6, [%g6 + 0x38]
+        st      %i7, [%g6 + 0x3c]
+        inc     %g5
+        cmp     %g5, 8
+        bne     1b
+        nop
+
+        mov     1, %g4
+        st      %g4, [%g1 + CTX_RING_SAVED]
 
         /*
-         * Stage the values needed across the CWP change in globals: after
-         * wr %psr the %o/%l/%i names refer to the next window.
+         * Restore `next` (%g2).  A context that has never been switched out
+         * (fresh thread, first user entry) has no captured ring and keeps the
+         * single-window path.
          */
-        mov     %o1, %g1
-        ld      [%g1 + CTX_PSR], %g2
-        ld      [%g1 + CTX_SP], %g3
-        ld      [%g1 + CTX_O7], %g4
+        ld      [%g2 + CTX_RING_SAVED], %g4
+        cmp     %g4, 0
+        be      5f
+        nop
 
-        wr      %g2, %psr
+        /* Restore every window of the target ring, then its exact PSR/WIM. */
+        ld      [%g2 + CTX_PSR], %g3
+        ld      [%g2 + CTX_WIM], %g4
+        wr      %g4, %wim
         nop
         nop
         nop
+        mov     0, %g5
+2:
+        and     %g3, -32, %g4
+        or      %g4, %g5, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g5, 6, %g6
+        add     %g2, %g6, %g6
+        add     %g6, CTX_RING, %g6
+        ld      [%g6 + 0x00], %l0
+        ld      [%g6 + 0x04], %l1
+        ld      [%g6 + 0x08], %l2
+        ld      [%g6 + 0x0c], %l3
+        ld      [%g6 + 0x10], %l4
+        ld      [%g6 + 0x14], %l5
+        ld      [%g6 + 0x18], %l6
+        ld      [%g6 + 0x1c], %l7
+        ld      [%g6 + 0x20], %i0
+        ld      [%g6 + 0x24], %i1
+        ld      [%g6 + 0x28], %i2
+        ld      [%g6 + 0x2c], %i3
+        ld      [%g6 + 0x30], %i4
+        ld      [%g6 + 0x34], %i5
+        ld      [%g6 + 0x38], %i6
+        ld      [%g6 + 0x3c], %i7
+        inc     %g5
+        cmp     %g5, 8
+        bne     2b
+        nop
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+        ld      [%g2 + CTX_TP], %g7
+        ld      [%g2 + CTX_SP], %o6
+        ld      [%g2 + CTX_O7], %o7
+        jmp     %o7 + 8
+        nop
 
-        ld      [%g1 + CTX_I + 0x00], %i0
-        ld      [%g1 + CTX_I + 0x04], %i1
-        ld      [%g1 + CTX_I + 0x08], %i2
-        ld      [%g1 + CTX_I + 0x0c], %i3
-        ld      [%g1 + CTX_I + 0x10], %i4
-        ld      [%g1 + CTX_I + 0x14], %i5
-        ld      [%g1 + CTX_I + 0x18], %i6
-        ld      [%g1 + CTX_I + 0x1c], %i7
-        ld      [%g1 + CTX_L + 0x00], %l0
-        ld      [%g1 + CTX_L + 0x04], %l1
-        ld      [%g1 + CTX_L + 0x08], %l2
-        ld      [%g1 + CTX_L + 0x0c], %l3
-        ld      [%g1 + CTX_L + 0x10], %l4
-        ld      [%g1 + CTX_L + 0x14], %l5
-        ld      [%g1 + CTX_L + 0x18], %l6
-        ld      [%g1 + CTX_L + 0x1c], %l7
-        ld      [%g1 + CTX_TP], %g7
-
-        mov     %g3, %o6
-        jmp     %g4 + 8
+        /* Single-window restore for a freshly prepared context. */
+5:
+        ld      [%g2 + CTX_PSR], %g3
+        ld      [%g2 + CTX_SP], %g5
+        ld      [%g2 + CTX_O7], %g6
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+        ld      [%g2 + CTX_I + 0x00], %i0
+        ld      [%g2 + CTX_I + 0x04], %i1
+        ld      [%g2 + CTX_I + 0x08], %i2
+        ld      [%g2 + CTX_I + 0x0c], %i3
+        ld      [%g2 + CTX_I + 0x10], %i4
+        ld      [%g2 + CTX_I + 0x14], %i5
+        ld      [%g2 + CTX_I + 0x18], %i6
+        ld      [%g2 + CTX_I + 0x1c], %i7
+        ld      [%g2 + CTX_L + 0x00], %l0
+        ld      [%g2 + CTX_L + 0x04], %l1
+        ld      [%g2 + CTX_L + 0x08], %l2
+        ld      [%g2 + CTX_L + 0x0c], %l3
+        ld      [%g2 + CTX_L + 0x10], %l4
+        ld      [%g2 + CTX_L + 0x14], %l5
+        ld      [%g2 + CTX_L + 0x18], %l6
+        ld      [%g2 + CTX_L + 0x1c], %l7
+        ld      [%g2 + CTX_TP], %g7
+        mov     %g5, %o6
+        jmp     %g6 + 8
         nop
         .size context_switch, . - context_switch
 

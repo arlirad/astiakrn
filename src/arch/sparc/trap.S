@@ -203,6 +203,14 @@ trap_common:
         call    astia_sparc_trap_dispatch
         nop
 
+        /*
+         * Deferred exit boundary: a ring-3 fault may have queued a kill.
+         * The C stack is shallow here and the dispatcher has returned, so
+         * the process teardown runs outside the fault dispatch itself.
+         */
+        call    astia_sparc_pending_exit
+        nop
+
         /* Traps off again before restoring the trap state. */
         rd      %psr, %l4
         andn    %l4, 0x20, %l4
