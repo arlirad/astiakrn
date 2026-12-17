@@ -135,6 +135,14 @@ namespace astia::mm::heap {
         return true;
     }
 
+    void debug_audit(const char* where) {
+#if defined(ASTIA_HEAP_DEBUG)
+        _large.audit(where);
+#else
+        (void) where;
+#endif
+    }
+
     bool ready() {
         arch::interrupt_spinlock_guard guard(_lock);
 
