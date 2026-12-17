@@ -38,15 +38,42 @@ namespace astia::arch {
         return true;
     }
 
-    // Ring-3 entry is not implemented on SPARC64 yet: the trap/return path
-    // and the user window handling land with the process bring-up.
+    // Ring-3 entry: the prepared context resumes in a trampoline that builds
+    // the user return state (TPC/TNPC/TSTATE) at trap level 1 and returns with
+    // `done`, which honours PSTATE.PRIV from TSTATE.  The user window is the
+    // current one: `done` does not rotate CWP, so the window the trampoline
+    // runs in is the window the user starts in.
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        return false;
+    extern "C" void astia_sparc64_user_entry();
+
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        (void) fs_base; // SPARC V9 keeps the thread pointer in %g7.
+
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0)
+            return false;
+
+        *value = context{};
+        value->sp = kernel_stack_top - 0x87f;
+        value->pc = reinterpret_cast<u64>(astia_sparc64_user_entry) - 8;
+        value->i0 = entry;
+        value->i1 = user_stack_top;
+
+        return true;
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        return false;
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (!context_prepare_user(value, kernel_stack_top, user_stack_top, entry,
+                                  fs_base))
+            return false;
+
+        value->i2 = argument0;
+        value->i3 = argument1;
+
+        return true;
     }
 
     bool context_prepare_fork(context*, u64, const user_context*) {

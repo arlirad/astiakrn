@@ -112,13 +112,19 @@ namespace astia::arch::sparc64::mmu {
         }
 
         [[nodiscard]] [[gnu::always_inline]] inline astia::u64
-        make_tte(astia::u64 physical_address, astia::u64 page_size, page_kind kind) {
+        make_tte(astia::u64 physical_address, astia::u64 page_size, page_kind kind,
+                 bool user) {
             const astia::u64 page_mask     = page_size - 1;
             const astia::u64 page_physical = physical_address & ~page_mask;
 
+            // A user page must not carry the privileged bit: the hardware
+            // raises an access fault when ring 3 fetches a supervisor page.
             astia::u64 tte = tte_valid | (size_field(page_size) << 61) |
                              (page_physical & tte_physical_mask) | tte_lock |
-                             tte_privileged | tte_writable;
+                             tte_writable;
+
+            if (!user)
+                tte |= tte_privileged;
 
             if (kind == page_kind::device)
                 tte |= tte_side_effect;
@@ -214,14 +220,14 @@ namespace astia::arch::sparc64::mmu {
     }
 
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
-                         page_kind kind, astia::u64 load_delta) {
+                         page_kind kind, astia::u64 load_delta, bool user) {
         // TTE tag: context<12:0> at 60:48, VA<63:22> at 41:0 (the Tag Target
         // register has the same shape, so the miss handler can XOR them).
         // Kernel accesses run in the firmware's context, which Tag Access
         // reports as 0 (the nucleus context); the primary-context register
         // reads 0x1fff on this firmware and is not what the MMU compares.
         const astia::u64 tag = virtual_address >> 22;
-        const astia::u64 tte = make_tte(physical_address, page_size_8k, kind);
+        const astia::u64 tte = make_tte(physical_address, page_size_8k, kind, user);
 
         for (astia::u32 way = 0; way < tsb_ways; ++way) {
             const astia::u64 slot =
@@ -292,7 +298,7 @@ namespace astia::arch::sparc64::mmu {
 
         const astia::u64 page_virtual  = virtual_address & ~page_mask;
         const astia::u64 page_physical = physical_address & ~page_mask;
-        const astia::u64 tte           = make_tte(page_physical, page_size, kind);
+        const astia::u64 tte           = make_tte(page_physical, page_size, kind, false);
         const astia::u64 index_address = static_cast<astia::u64>(index) << 3;
 
         asi_store<dmmu_demap>(page_virtual, 0);
@@ -363,7 +369,7 @@ namespace astia::arch::sparc64::mmu {
                     return false;
 
                 const astia::u64 tte =
-                    make_tte(address - load_delta, page_size_8k, page_kind::normal);
+                    make_tte(address - load_delta, page_size_8k, page_kind::normal, false);
 
                 if (mmu_index == 0) {
                     asi_store<dmmu>(tag_access_address, address);

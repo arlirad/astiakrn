@@ -81,4 +81,41 @@ context_switch:
     nop
     .size context_switch, .-context_switch
 
+/*
+ * First user entry.  context_prepare_user points %o7 here (minus 8) and
+ * stashes the user entry in %i0 and the user stack top in %i1, plus the
+ * initial argument registers in %i2/%i3.  The context switch restores this
+ * window and jumps, so this runs in kernel mode at TL=0.
+ *
+ * `done` is the V9 trap return: it restores PSTATE and CWP from TSTATE and
+ * jumps to TNPC, decrementing TL.  Take trap level 1 first - the state slot
+ * `done` reads is the one `wrpr %tstate` writes at the same level - then
+ * return to user mode with PRIV clear.  CWP is not rotated, so the window
+ * this trampoline runs in is the window the user starts in.
+ */
+    .balign 4
+    .globl astia_sparc64_user_entry
+    .type astia_sparc64_user_entry, @function
+astia_sparc64_user_entry:
+    mov   %i1, %o6            ! user stack pointer
+    mov   %i2, %o0            ! first argument
+    mov   %i3, %o1            ! second argument
+    mov   %i0, %g1            ! user entry point
+
+    wrpr  %g0, 1, %tl
+    sub   %g1, 4, %g2
+    wrpr  %g2, %tpc
+    wrpr  %g1, %tnpc
+
+    rdpr  %pstate, %g3
+    andn  %g3, 0x7, %g3       ! AG, IE, PRIV
+    or    %g3, 0x2, %g3       ! IE on for userspace
+    rdpr  %cwp, %g2
+    sllx  %g3, 8, %g3
+    or    %g3, %g2, %g3
+    wrpr  %g3, %tstate
+    done                     ! TL 1 -> 0, PRIV = 0, PC = TNPC
+    nop
+    .size astia_sparc64_user_entry, . - astia_sparc64_user_entry
+
     .section .note.GNU-stack, "", @progbits

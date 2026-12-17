@@ -507,6 +507,16 @@ fast_instruction_miss:
     xor   %g3, %g4, %g4
     brz   %g4, 1f
     nop
+    ! Debug: miss_debug = {Tag Target, way1 slot VA}.  The slot contents can
+    ! be read back from the monitor at the parked address.
+    sethi %hi(miss_debug), %g4
+    or    %g4, %lo(miss_debug), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g6
+    or    %g6, %lo(KERNEL_LOAD_DELTA), %g6
+    sub   %g4, %g6, %g4
+    stxa  %g3, [%g4] 0x15
+    add   %g4, 8, %g4
+    stxa  %g2, [%g4] 0x15
     ba    c_trap
     nop
 1:

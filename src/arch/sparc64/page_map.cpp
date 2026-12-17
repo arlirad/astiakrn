@@ -96,7 +96,8 @@ namespace astia::arch {
                                             ? mmu::page_kind::device
                                             : mmu::page_kind::normal;
 
-            return mmu::tsb_add_mapping(virt, phys, kind, kernel_load_delta);
+            return mmu::tsb_add_mapping(virt, phys, kind, kernel_load_delta,
+                                        has_flag(flags, page_flags::user));
         }
 
         page_flags translate_flags(page_flags flags) {
@@ -304,6 +305,16 @@ namespace astia::arch {
         }
 
         state->active = true;
+
+        // The hardware has one TSB, shared by every map, so entries recorded
+        // while this map was inactive (a process image mapped during exec,
+        // before the switch) have to be installed now.  Installing is
+        // idempotent: an existing matching tag is left alone.
+        for (u32 index = 0; index < state->count; ++index) {
+            const entry& recorded = state->entries[index];
+
+            (void) install(recorded.virt, recorded.phys, recorded.flags);
+        }
     }
 
     void page_map::invalidate(vaddr_t virt) {

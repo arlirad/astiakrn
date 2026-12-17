@@ -11,10 +11,10 @@ namespace astia::arch::sparc64 {
 
         // Above the sun4u kernel image (0x4000_4000 plus the loaded size) so a
         // static userspace BSS cannot land on kernel pages.
-        inline static constexpr u64 image_base         = 0x0000000050000000ull;
+        inline static constexpr u64 image_base         = 0x0000000078000000ull;
         inline static constexpr u64 address_limit      = 0x0000800000000000ull;
         inline static constexpr u64 mmap_top           = 0x00007fffe0000000ull;
-        inline static constexpr u64 stack_top          = 0x00007ffffff000ull;
+        inline static constexpr u64 stack_top          = 0x00007fffffe000ull;
         inline static constexpr u64 tls_base           = 0x00007ffff0000000ull;
         inline static constexpr u64 process_tls_first  = 0x00007fffef000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
