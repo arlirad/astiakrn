@@ -79,6 +79,33 @@ namespace astia::arch {
             return nullptr;
         }
 
+        // Debug guard: the same physical frame must never back two virtual
+        // pages.  A double allocation aliases them and silently corrupts the
+        // heap metadata (the frame allocator has no such check of its own).
+        constexpr u32 tracked_limit_bytes = 0x10000000;
+        constexpr u32 tracked_frames      = tracked_limit_bytes / 4096;
+        u64           tracked_bitmap[tracked_frames / 64];
+
+        void track_frame(u64 frame) {
+            const u32 index = static_cast<u32>(frame / 4096);
+            if (index >= tracked_frames)
+                return;
+
+            const u64 bit = 1ull << (index % 64);
+
+            if ((tracked_bitmap[index / 64] & bit) != 0) {
+                astia::log::context<"arch">::child<"mips">::error(
+                    "frame 0x%llx handed out twice",
+                    static_cast<unsigned long long>(frame));
+
+                while (true) {
+                    __asm__ volatile("wait");
+                }
+            }
+
+            tracked_bitmap[index / 64] |= bit;
+        }
+
         /// The shared L1 is 1024 entries = 8 KiB, so the root allocation is
         /// two contiguous frames; every later allocation (L2 tables) is one.
         u64 allocate_frame(void* context, u32 pages) {
@@ -87,22 +114,32 @@ namespace astia::arch {
 
             auto* entry = static_cast<map_entry*>(context);
 
+            u64 frames = 0;
+
             if (entry != nullptr && entry->root_frames == 0 &&
                 pages == mips::root_pages) {
-                const u64 frames = astia::mm::kernel_frames().alloc(
-                    pages, astia::mm::frame_flags::zeroed);
+                frames = astia::mm::kernel_frames().alloc(pages,
+                                                          astia::mm::frame_flags::zeroed);
 
                 if (frames == astia::mm::allocator::invalid_frame)
                     return 0;
 
                 entry->root_frame  = frames;
                 entry->root_frames = pages;
-
-                return frames;
+            }
+            else {
+                frames = astia::mm::kernel_frames().alloc(pages,
+                                                          astia::mm::frame_flags::zeroed);
             }
 
-            return astia::mm::kernel_frames().alloc(pages,
-                                                    astia::mm::frame_flags::zeroed);
+            if (frames == astia::mm::allocator::invalid_frame)
+                return 0;
+
+            for (u32 page = 0; page < pages; ++page) {
+                track_frame(frames + static_cast<u64>(page) * 4096);
+            }
+
+            return frames;
         }
 
         void release_frame(void* context, u64 physical, u32 pages) {
