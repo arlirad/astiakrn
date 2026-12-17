@@ -141,8 +141,9 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        // User mode (KSU=10), interrupts open, EXL clear.
-        return 0x11;
+        // User mode (KSU=10), 64-bit user addressing (UX, n64 instructions),
+        // interrupts open, EXL clear.
+        return 0x20000031;
     }
 
     u64 user_context::stack_pointer() const noexcept {
