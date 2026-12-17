@@ -17,8 +17,6 @@ using logs = astia::log::context<"core">;
 #include "sys/syscall.hpp"
 
 namespace {
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
-
     [[noreturn]] void launch_failed(const char* path) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);
@@ -75,9 +73,6 @@ namespace {
         auto opened = co_await astia::fs::open_path(path, 0, &open_error);
 
         if (!opened || !opened.value) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("kmain:open", 0);
-
             logs::error("unable to open init path=%s error=%ld", path, open_error);
             launch_failed(path);
         }
@@ -86,9 +81,6 @@ namespace {
 
         const long size = file->size();
         if (size <= 0) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("kmain:size", 0);
-
             logs::error("init image is empty path=%s size=%ld", path, size);
             launch_failed(path);
         }
@@ -102,9 +94,6 @@ namespace {
             co_await astia::proc::spawnve(astia::proc::kernel_process(), file,
                                           static_cast<astia::usz>(size), argv, envp);
         if (!result) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("kmain:spawn", static_cast<int>(result.error));
-
             logs::error("spawnve failed path=%s error=%d", path,
                         static_cast<int>(result.error));
             launch_failed(path);
