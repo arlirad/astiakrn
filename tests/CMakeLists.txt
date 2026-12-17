@@ -417,6 +417,8 @@ astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic"
 # process::clone_tls_for_thread stays clear of the virt MMIO block.
 astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
 astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
+astia_add_host_test(astia_mmap_place_test mmap_place_test.cpp)
+astia_add_test_label(astia_mmap_place_test "host;deterministic")
 
 # riscv32 signal: compile the shipping port sources against the riscv32 arch
 # headers.  The host build selects include/arch/x86_64 first, so this target

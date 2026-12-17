@@ -40,6 +40,21 @@ namespace astia::proc {
     inline constexpr u64 user_dynamic_image_first = user_mmap_top;
     inline constexpr u64 user_dynamic_image_last  = user_tls_base;
 #endif
+    /// Optional per-policy mmap floor (defaults to 0 when a port does not
+    /// declare one): the lowest address anonymous mappings may take.
+    template <typename Policy>
+    concept policy_has_mmap_floor = requires { Policy::mmap_floor; };
+
+    template <typename Policy>
+    constexpr u64 mmap_floor_of() {
+        if constexpr (policy_has_mmap_floor<Policy>)
+            return static_cast<u64>(Policy::mmap_floor);
+        else
+            return 0;
+    }
+
+    inline constexpr u64 user_mmap_floor = mmap_floor_of<user_layout_policy>();
+
     inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
     inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
     inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;
