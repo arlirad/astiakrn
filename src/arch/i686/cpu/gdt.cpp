@@ -68,8 +68,10 @@ namespace astia::arch::i686::gdt {
         constexpr u32 tss_type_available =
             0x89; // present, ring 0, 32-bit TSS (available)
 
-        // null, kcode, kdata, udata, ucode, TSS (two entries).
+        // null, kcode, kdata, udata, ucode, TSS, TLS.
         constexpr usz entry_count = 7;
+
+        constexpr usz tls_index = 6;
 
         alignas(8) u64 entries[entry_count]{};
         tss     task_state{};
@@ -121,13 +123,15 @@ namespace astia::arch::i686::gdt {
                                    (static_cast<u64>((tss_limit >> 16) & 0xFu) << 48) |
                                    (static_cast<u64>((tss_base >> 24) & 0xFFu) << 56);
 
-        entries[0] = 0;
-        entries[1] = code_descriptor;
-        entries[2] = data_descriptor;
-        entries[3] = user_data_descriptor;
-        entries[4] = user_code_descriptor;
-        entries[5] = tss_descriptor;
-        entries[6] = 0; // TSS base bits above 32 are zero on i686
+        entries[0]         = 0;
+        entries[1]         = code_descriptor;
+        entries[2]         = data_descriptor;
+        entries[3]         = user_data_descriptor;
+        entries[4]         = user_code_descriptor;
+        entries[5]         = tss_descriptor;
+        entries[tls_index] = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_user_data,
+            x86::descriptor::flags_granularity_4k | x86::descriptor::flags_operand_32);
 
         descriptor.limit = sizeof(entries) - 1;
         descriptor.base  = reinterpret_cast<u32>(entries);
@@ -141,6 +145,15 @@ namespace astia::arch::i686::gdt {
 
     void set_kernel_stack(u32 stack_top) {
         task_state.esp0 = stack_top;
+    }
+
+    void set_user_tls(u32 base) {
+        entries[tls_index] = x86::descriptor::segment(
+            base, 0xFFFFF, x86::descriptor::access_user_data,
+            x86::descriptor::flags_granularity_4k | x86::descriptor::flags_operand_32);
+
+        // Reload %gs so the new base is visible to the next ring-3 code.
+        asm volatile("movw %0, %%gs" : : "rm"(user_tls_selector) : "memory");
     }
 
     u32 base() {
