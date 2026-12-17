@@ -12,6 +12,15 @@
 #include "proc/process.hpp"
 #include "proc/tls_arena.hpp"
 
+namespace astia::arch {
+    // Default TLS thread-pointer placement: Variant I keeps the TCB at TP
+    // (image at TP + lead), while a zero lead puts TP at the image end.
+    // ppc64 overrides this with a strong definition for its fixed TP bias.
+    [[gnu::weak]] i64 tls_thread_pointer_delta(u64 lead, u64 tls_span) {
+        return lead == 0 ? static_cast<i64>(tls_span) : -static_cast<i64>(lead);
+    }
+} // namespace astia::arch
+
 namespace astia::proc {
     namespace {
         bool is_power_of_two(u64 value) {
@@ -376,6 +385,13 @@ namespace astia::proc {
         // frames come as one contiguous run so the block can be filed
         // as a single VMA (fork shares it copy-on-write); frames_out
         // hands the run back for that adoption.
+        /// Thread-pointer offset inside the TLS payload.  The arch hook
+        /// expresses where the ABI puts TP relative to the image start.
+        u64 tls_tp_offset(u64 lead, u64 tls_span) {
+            return static_cast<u64>(static_cast<i64>(lead) +
+                                    arch::tls_thread_pointer_delta(lead, tls_span));
+        }
+
         bool tls_layout(const elf::loader::image& image, u64& tls_span,
                         tls_arena& arena) {
             const u64 align = image.tls_align == 0 ? 1 : image.tls_align;
@@ -389,6 +405,14 @@ namespace astia::proc {
                 tls_span > ~u64{0} - user_tls_tcb_headroom ||
                 lead + tls_span + user_tls_tcb_headroom >
                     ~u64{0} - (elf::loader::page_size - 1))
+                return false;
+
+            // The TCB self-pointer is written at the thread pointer: it must
+            // not land inside the TLS image (ppc64 puts TP 0x7000 bytes in,
+            // so an image larger than that has no room for the TCB).
+            const u64 tp_offset = tls_tp_offset(lead, tls_span);
+
+            if (tp_offset + sizeof(u64) > lead && tp_offset < lead + tls_span)
                 return false;
 
             const u64 payload_bytes =
@@ -440,7 +464,7 @@ namespace astia::proc {
             }
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = lead == 0 ? tls_span : 0;
+            const u64 tp_offset = tls_tp_offset(lead, tls_span);
 
             if (!write_tls_payload(
                     *region, arena, lead,
@@ -876,7 +900,7 @@ namespace astia::proc {
             u64 done = 0;
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = lead == 0 ? tls_span : 0;
+            const u64 tp_offset = tls_tp_offset(lead, tls_span);
 
             while (done < image.tls_filesz) {
                 const u64 within = arena.payload_offset + lead + done;

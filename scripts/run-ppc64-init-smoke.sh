@@ -39,4 +39,24 @@ printf '%s\n' '--- end QEMU serial output ---'
 grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
 grep -Fq 'kernel-half child check=ok' "$log" || die "kernel-half propagation check failed"
 grep -Eq 'init exited pid=1 status=23040' "$log" || die "init was not reaped"
+
+# Negative: a TLS image larger than the ppc64 0x7000 thread-pointer bias must
+# be rejected cleanly - never launched, and never overlapping the TCB into a
+# Machine Check.
+bigtls_initrd="$root/tests/integration/ppc64-init/initrd-bigtls.cpio"
+bigtls_log="$build/qemu-init-bigtls.log"
+
+set +e
+timeout 45 "$qemu" \
+    -M pseries,kernel-addr=0 -m 512M -nographic -monitor none \
+    -kernel "$image" -initrd "$bigtls_initrd" >"$bigtls_log" 2>&1
+bigtls_status=$?
+set -e
+[[ "$bigtls_status" -eq 0 || "$bigtls_status" -eq 124 ]] ||
+    die "big-TLS QEMU exited with status $bigtls_status"
+grep -Fq 'spawnve failed path=/sbin/init' "$bigtls_log" ||
+    die "oversized TLS image was not rejected"
+! grep -Fq 'init launched' "$bigtls_log" || die "oversized TLS image was launched"
+! grep -Fq 'Machine Check' "$bigtls_log" || die "oversized TLS image caused a Machine Check"
+
 printf 'ppc64 init smoke: PASS\n'
