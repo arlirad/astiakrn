@@ -20,7 +20,7 @@ namespace astia::net {
         struct link_registry {
             link_slot      slots[max_live_links]{};
             core::spinlock lock;
-            atomic<u64>    next{1};
+            alignas(8) atomic<u64> next{1};
         };
 
         static_assert(alignof(link_registry) >= 8,
