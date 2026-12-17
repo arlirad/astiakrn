@@ -85,5 +85,17 @@ namespace {
         ASTIA_CHECK(!arch::riscv32::is_user_fault_cause(14)); // reserved
         ASTIA_CHECK(!arch::riscv32::is_user_fault_cause(8));  // ecall from U
         ASTIA_CHECK(!arch::riscv32::is_user_fault_cause(11));
+
+        // stval carries the address for page faults and the load/store
+        // misaligned/access faults, but not for illegal instruction or
+        // breakpoint.
+        ASTIA_CHECK(arch::riscv32::fault_carries_address(4));
+        ASTIA_CHECK(arch::riscv32::fault_carries_address(5));
+        ASTIA_CHECK(arch::riscv32::fault_carries_address(6));
+        ASTIA_CHECK(arch::riscv32::fault_carries_address(7));
+        ASTIA_CHECK(arch::riscv32::fault_carries_address(13));
+        ASTIA_CHECK(!arch::riscv32::fault_carries_address(2));
+        ASTIA_CHECK(!arch::riscv32::fault_carries_address(3));
+        ASTIA_CHECK(!arch::riscv32::fault_carries_address(8));
     }
 } // namespace
