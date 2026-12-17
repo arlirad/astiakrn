@@ -88,6 +88,28 @@ Dependency: the ELF loader currently assumes ELF64 little-endian and knows only
 AArch64/x86-64 machines. The ELF32 class-dispatch loader is owned by the MIPS
 port; SPARC consumes it instead of forking it.
 
+## Register-window budget (measured)
+
+At a trap on window T with an interrupted call chain of depth d, the free
+window budget is exactly `d + 1` saves: the single invalid WIM window sits at
+`T - (d + 1)`. There is no way to widen it by moving WIM: windows beyond the
+invalid one are live callers, and windows before it are only reachable by
+spilling the live ones.
+
+Consequences:
+
+- The current C dispatcher is bounded to two SAVEs (interrupt acknowledge and
+  tick accounting); a depth canary (marker in `%l0` across recursion) passes
+  but the ring is not left consistent afterwards, so the spill/fill pair
+  needs a rework before it can be trusted under a full rotation.
+- A scheduler or console path inside the IRQ handler exceeds the budget.
+  Two designs are on the table: a correct full spill/flush of the live
+  windows around the handler, or a deferred-interrupt model where the handler
+  only acknowledges and marks work, and the scheduler runs at safe points
+  outside the trap.
+- GNU `-mflat` would remove the window pressure but is GCC-only, changes the
+  ABI and is not the port's path (scratch experiment only).
+
 ## Arch-contract gaps specific to SPARC
 
 - Register windows in the generic trap path: the current stage proves the
