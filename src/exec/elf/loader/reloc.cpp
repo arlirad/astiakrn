@@ -470,8 +470,14 @@ namespace astia::elf::loader {
 
                 u64 p = reinterpret_cast<u64>(target) + r_offset;
 
-                if (!is_rela)
+                if (!is_rela) {
+#if defined(__arm__)
                     a = implicit_addend(type, reinterpret_cast<const u8*>(p));
+#else
+                    // REL is not part of the 64-bit module ABI.
+                    return false;
+#endif
+                }
 
                 switch (type) {
 #if defined(__x86_64__)
