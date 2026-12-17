@@ -298,11 +298,20 @@ ASTIA_STATIC_ASSERT(sizeof(astia_dirent) == 272, "dirent ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_stat) == 128, "stat ABI");
 ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
+/* Structures with pointer members follow the target pointer width. */
+#if UINTPTR_MAX == UINT64_MAX
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
+#else
+ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
+#endif
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
+#if UINTPTR_MAX == UINT64_MAX
 ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
+#else
+ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 20, "msghdr ABI");
+#endif
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sq_ring) == 128, "sq ring ABI");

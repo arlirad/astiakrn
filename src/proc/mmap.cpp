@@ -952,7 +952,6 @@ namespace astia::proc {
                                            : fixed    ? addr
                                                       : 0,
                                            false);
-
             if (tail_base == 0) {
                 if (valid != 0)
                     (void) unmap(base, valid * page_bytes);
@@ -1516,7 +1515,8 @@ namespace astia::proc {
             (modes != MS_SYNC && modes != MS_ASYNC))
             co_return -EINVAL;
 
-        if (len == 0 || (addr % page_bytes) != 0 || len > ~u64{0} - mm::page_mask)
+        if (len == 0 || (addr % page_bytes) != 0 ||
+            static_cast<u64>(len) > ~u64{0} - mm::page_mask)
             co_return -EINVAL;
 
         const u64 pages = (static_cast<u64>(len) + mm::page_mask) / page_bytes;
