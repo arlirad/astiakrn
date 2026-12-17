@@ -77,6 +77,7 @@ UNSUPPORTED_FILES = {
     "tests/module_lifecycle_atexit_fixture.cpp",
     "tests/init_user.c",
     "tests/dyn_libc.c",
+    "tests/interp_dlopen.c",
     "tests/fixture_base.c",
     "tests/fixture_lib.c",
     "tests/init_libc.c",
