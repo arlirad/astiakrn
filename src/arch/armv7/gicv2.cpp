@@ -1,12 +1,16 @@
 #include "gicv2.hpp"
 
+#include <astia/atomic.hpp>
+
 namespace astia::arch::armv7::gicv2 {
     namespace {
         constexpr u32 distributor_control  = 0x000;
+        constexpr u32 distributor_type     = 0x004;
         constexpr u32 distributor_group    = 0x080;
         constexpr u32 distributor_enable   = 0x100;
-        constexpr u32 distributor_target   = 0x800;
         constexpr u32 distributor_priority = 0x400;
+        constexpr u32 distributor_target   = 0x800;
+        constexpr u32 distributor_sgi      = 0xf00;
 
         constexpr u32 cpu_control      = 0x0000;
         constexpr u32 cpu_priority     = 0x0004;
@@ -20,84 +24,146 @@ namespace astia::arch::armv7::gicv2 {
         constexpr u32 priority_mask_all = 0xf0;
         constexpr u32 binary_point_1bit = 3;
 
-        constexpr u32 irq_id_mask = 0x3ff;
-
-        u32 distributor = 0;
-        u32 interface   = 0;
+        /// The distributor is set up once by the boot CPU, but every core
+        /// reads it afterwards; atomics keep that publication defined.
+        astia::atomic<u32> distributor{0};
+        /// The CPU interface base is the same address on every core (the
+        /// registers are banked), yet each core stores it for itself.
+        astia::atomic<u32> interface{0};
+        /// GICD_TYPER.SecurityExtn, latched with the distributor setup.
+        astia::atomic<u32> has_security_extensions{0};
 
         [[nodiscard]] volatile u32& word(u32 base, u32 offset) {
             return *reinterpret_cast<volatile u32*>(static_cast<usz>(base) + offset);
         }
     } // namespace
 
-    bool initialize(u32 distributor_base, u32 cpu_interface_base) {
-        if (distributor_base == 0 || cpu_interface_base == 0)
+    bool initialize_distributor(u32 distributor_base) {
+        if (distributor_base == 0)
             return false;
 
-        distributor = distributor_base;
-        interface   = cpu_interface_base;
+        distributor.store(distributor_base, astia::memory_order::release);
 
-        // Priority mask and grouping before enabling anything.
-        word(interface, cpu_binary_point) = binary_point_1bit;
-        word(interface, cpu_priority)     = priority_mask_all;
+        // Latch the security state before any group decision is made.
+        const u32 type = word(distributor_base, distributor_type);
 
-        word(distributor, distributor_control) = control_enable | group1_enable;
-        word(interface, cpu_control)           = control_enable | group1_enable;
+        has_security_extensions.store((type >> 10) & 1u, astia::memory_order::release);
+
+        word(distributor_base, distributor_control) = control_enable | group1_enable;
 
         return true;
     }
 
+    bool security_extensions() {
+        return has_security_extensions.load(astia::memory_order::acquire) != 0;
+    }
+
+    bool initialize_cpu_interface(u32 cpu_interface_base) {
+        if (cpu_interface_base == 0)
+            return false;
+
+        interface.store(cpu_interface_base, astia::memory_order::release);
+
+        // Priority mask and grouping before enabling anything.  The banked
+        // registers belong to the core running this code.
+        word(cpu_interface_base, cpu_binary_point) = binary_point_1bit;
+        word(cpu_interface_base, cpu_priority)     = priority_mask_all;
+        word(cpu_interface_base, cpu_control)      = control_enable | group1_enable;
+
+        return true;
+    }
+
+    bool initialize(u32 distributor_base, u32 cpu_interface_base) {
+        return initialize_distributor(distributor_base) &&
+               initialize_cpu_interface(cpu_interface_base);
+    }
+
     void enable_interrupt(u32 irq) {
-        if (irq >= 1020)
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
             return;
 
-        word(distributor, distributor_enable + (irq / 32) * 4) = 1u << (irq % 32);
+        word(base, distributor_enable + (irq / 32) * 4) = 1u << (irq % 32);
     }
 
     void disable_interrupt(u32 irq) {
-        if (irq >= 1020)
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
             return;
 
-        word(distributor, distributor_enable + 0x80 + (irq / 32) * 4) = 1u << (irq % 32);
+        word(base, distributor_enable + 0x80 + (irq / 32) * 4) = 1u << (irq % 32);
     }
 
     void set_priority(u32 irq, u8 priority) {
-        if (irq >= 1020)
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
             return;
 
-        auto* bytes = reinterpret_cast<volatile u8*>(static_cast<usz>(distributor) +
-                                                     distributor_priority);
+        auto* bytes =
+            reinterpret_cast<volatile u8*>(static_cast<usz>(base) + distributor_priority);
 
         bytes[irq] = priority;
     }
 
     void set_target(u32 irq, u8 targets) {
-        if (irq >= 1020)
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
             return;
 
-        auto* bytes = reinterpret_cast<volatile u8*>(static_cast<usz>(distributor) +
-                                                     distributor_target);
+        auto* bytes =
+            reinterpret_cast<volatile u8*>(static_cast<usz>(base) + distributor_target);
 
         bytes[irq] = targets;
     }
 
     void set_group(u32 irq, bool group_one) {
-        if (irq >= 1020)
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
             return;
 
         const u32 bit = 1u << (irq % 32);
 
         if (group_one)
-            word(distributor, distributor_group + (irq / 32) * 4) |= bit;
+            word(base, distributor_group + (irq / 32) * 4) |= bit;
         else
-            word(distributor, distributor_group + (irq / 32) * 4) &= ~bit;
+            word(base, distributor_group + (irq / 32) * 4) &= ~bit;
+    }
+
+    void send_sgi(u32 irq, u8 targets) {
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq > 15 || targets == 0)
+            return;
+
+        // Make the caller's prior stores visible before the IPI is issued.
+        __asm__ volatile("dsb" ::: "memory");
+
+        // NSATT (bit 15): a Non-secure sender signals a Group 1 SGI.  It only
+        // has meaning when the GIC implements the Security extensions.
+        const u32 nsatt = security_extensions() ? (1u << 15) : 0;
+
+        word(base, distributor_sgi) =
+            (irq & 0xfu) | nsatt | (static_cast<u32>(targets) << 16);
     }
 
     u32 acknowledge() {
-        return word(interface, cpu_acknowledge) & irq_id_mask;
+        const u32 base = interface.load(astia::memory_order::acquire);
+        if (base == 0)
+            return spurious_irq;
+
+        return word(base, cpu_acknowledge);
     }
 
-    void end(u32 irq) {
-        word(interface, cpu_end) = irq;
+    void end(u32 iar) {
+        const u32 base = interface.load(astia::memory_order::acquire);
+        if (base == 0)
+            return;
+
+        word(base, cpu_end) = iar;
     }
 } // namespace astia::arch::armv7::gicv2

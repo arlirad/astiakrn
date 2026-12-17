@@ -46,7 +46,8 @@ namespace astia::boot::armv7::virt::irq {
     void handle(u32* frame) {
         (void) frame;
 
-        const u32 interrupt = astia::arch::armv7::gicv2::acknowledge();
+        const u32 iar       = astia::arch::armv7::gicv2::acknowledge();
+        const u32 interrupt = astia::arch::armv7::gicv2::intid(iar);
 
         if (astia::arch::armv7::gicv2::is_spurious(interrupt))
             return;
@@ -61,7 +62,7 @@ namespace astia::boot::armv7::virt::irq {
             console.write_line("");
         }
 
-        astia::arch::armv7::gicv2::end(interrupt);
+        astia::arch::armv7::gicv2::end(iar);
     }
 } // namespace astia::boot::armv7::virt::irq
 
