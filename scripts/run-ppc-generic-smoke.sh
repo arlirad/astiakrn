@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Boot the generic ppc32 kernel on QEMU ppce500 into a freestanding /sbin/init
-# running in user mode, twice:
+# running in user mode, three times:
 #   - with a SIGSEGV handler installed: a bad load is delivered to the handler,
 #     which writes its own line and exits 66;
 #   - without one: a bad load from an unmapped stack is terminated by the
 #     default action (status 11), which also proves the kernel switched to its
-#     own stack first.
-# In both runs the init also exercises timer preemption, creates a second user
+#     own stack first;
+#   - with a handler that faults again: SIGSEGV is blocked while its handler
+#     runs, so the second fault must take the default action (status 11) after
+#     exactly one handler entry instead of recursing.
+# In every run the init also exercises timer preemption, creates a second user
 # thread (context_prepare_user_start) and forks a child process
 # (context_prepare_fork): both run in problem state with the registers their
 # creator passed, and the parent joins/reaps them.
@@ -461,6 +464,31 @@ __attribute__((noreturn)) static void signal_restorer(void) {
     astia_raw6(SYS_SIGRETURN, 0, 0, 0, 0, 0, 0);
     for (;;)
         ;
+}
+
+/* The handler faults again while SIGSEGV is blocked by the automatic mask.
+ * POSIX takes the default action on that second fault, so this handler runs
+ * exactly once and the process dies with status 11 instead of recursing until
+ * the user stack runs out.  Reaching the exit after the fault would mean the
+ * second fault was swallowed. */
+static void recursive_segv_handler(int32_t signo, astia_siginfo_t* info,
+                                   void* context) {
+    static const char message[] = "ppc32: recursive SIGSEGV handler ran\n";
+
+    (void) signo;
+    (void) info;
+    (void) context;
+
+    if (live_ring != 0 &&
+        claim_write(live_ring, (uint64_t) (uintptr_t) message, sizeof message - 1,
+                    0x5e8) != 0) {
+        astia_sq_publish(live_ring, 1);
+        (void) astia_io_submit(live_ring, 1);
+    }
+
+    *(volatile unsigned long*) 0xdead1000ul = 1;
+
+    astia_exit(0x51);
 }
 
 /* Deliberate user-mode bad access from the ordinary stack. */
@@ -951,8 +979,12 @@ void init_main(unsigned long* initial_stack) {
 
 #if WITH_SIGNAL_HANDLER
     astia_sigaction_t action = {0};
+#if WITH_RECURSIVE_HANDLER
+    action.handler  = (uintptr_t) recursive_segv_handler;
+#else
     action.handler  = (uintptr_t) segv_handler;
     action.flags    = ASTIA_SA_SIGINFO;
+#endif
     action.restorer = (uintptr_t) signal_restorer;
 
     if (astia_sigaction(11 /* SIGSEGV */, &action, 0) < 0)
@@ -1008,17 +1040,31 @@ compile=(
 )
 clang "${compile[@]}" -c "$work/init.S" -o "$work/init_start.o"
 
-# One QEMU boot per case: the same fixture built with or without a SIGSEGV
-# handler.  $3 is the termination line; any further arguments are extra
+# One QEMU boot per case: the same fixture built for one signal mode.
+#   handler:   a SIGSEGV handler runs, checks its siginfo/context and exits 66;
+#   none:      no handler, so the default action terminates the crash;
+#   recursive: the SIGSEGV handler faults again and must die by the default
+#              action after exactly one entry.
+# $3 is the termination line, $4 the exact number of times the LAST extra
+# pattern must appear (0: no count check); remaining arguments are extra
 # patterns the serial log must contain.
 run_case() {
-    local name="$1" handler="$2" expected="$3"
-    shift 3
+    local name="$1" mode="$2" expected="$3" extra_count="${4:-0}"
+    shift 4
     local case_dir="$work/case-$name"
+    local handler=0 recursive=0
+
+    case "$mode" in
+        handler) handler=1 ;;
+        recursive) handler=1; recursive=1 ;;
+        none) ;;
+        *) port_die "unknown signal mode: $mode" ;;
+    esac
 
     mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
 
-    clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" -c "$work/init.c" \
+    clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \
+        -DWITH_RECURSIVE_HANDLER="$recursive" -c "$work/init.c" \
         -o "$case_dir/init.o"
     clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
         -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
@@ -1076,6 +1122,15 @@ run_case() {
         port_require_pattern "$extra"
     done
 
+    if [[ "$extra_count" -gt 0 ]]; then
+        # Pattern count, not exact-line: the UART console turns the written
+        # newline into CRLF.
+        local actual
+        actual="$(grep -Ec "$extra" "$PORT_LOG" || true)"
+        [[ "$actual" -eq "$extra_count" ]] ||
+            port_die "pattern '$extra' appeared $actual times, expected $extra_count"
+    fi
+
     port_reject_pattern 'fault: exception='
     port_reject_pattern 'user context entry not implemented'
     port_reject_pattern 'unable to launch init'
@@ -1086,13 +1141,21 @@ run_case() {
 # a SIGUSR1 delivered at syscall exit runs its handler in user mode (the
 # handler makes syscalls) and returns through sigreturn into the interrupted
 # flow.
-run_case handler 1 'init exited pid=1 status=16896' 'ppc32: SIGSEGV handler ran' \
+run_case handler handler 'init exited pid=1 status=16896' 0 \
+    'ppc32: SIGSEGV handler ran' \
     'ppc32: syscall-exit signal handler syscall ok' \
     'ppc32: syscall-exit signal returned'
 
 # Case 2: no handler, and the crash uses an unmapped stack pointer, so the
 # kernel must have switched stacks before the default SIGSEGV action
 # terminated the process cleanly (status 11).
-run_case default 0 'init exited pid=1 status=11'
+run_case default none 'init exited pid=1 status=11' 0
+
+# Case 3: the handler faults again while SIGSEGV is blocked.  The second fault
+# must take the default action (status 11), and the handler line must appear
+# exactly once - a repeated line means delivery recursed into the handler
+# instead of terminating.
+run_case recursive recursive 'init exited pid=1 status=11' 1 \
+    'ppc32: recursive SIGSEGV handler ran'
 
 port_pass
