@@ -1,3 +1,4 @@
+#include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/arch/timer.hpp>
@@ -8,6 +9,7 @@
 #include "gic.hpp"
 #include "page_map_policy.hpp"
 #include "pci_config.hpp"
+#include "pci_intx.hpp"
 #include "port.hpp"
 #include "psci.hpp"
 #include "scheduler.hpp"
@@ -45,6 +47,7 @@ namespace {
     struct local_irq_state {
         volatile astia::u32 self_sgi_count       = 0;
         volatile astia::u32 timer_count          = 0;
+        volatile astia::u32 intx_count           = 0;
         astia::u32          timer_interval_ticks = 0;
         volatile bool       timer_rearm_failed   = false;
         volatile astia::u32 deadline_a           = 0;
@@ -82,6 +85,12 @@ namespace {
         auto* state = static_cast<local_irq_state*>(context);
 
         state->self_sgi_count = state->self_sgi_count + 1;
+    }
+
+    void handle_pci_intx(void* context) {
+        auto* state = static_cast<local_irq_state*>(context);
+
+        state->intx_count = state->intx_count + 1;
     }
 
     void handle_deadline_a(void* context) {
@@ -881,6 +890,11 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     write_line_field(console, "gic: self-sgi=", gicv3::self_sgi_id, 8);
     console.write_line("ASTIA AARCH64 VIRT BOOT: GIC READY");
 
+    astia::arch::aarch64::install_pci_intx(
+        info.pci.intx,
+        gicv3::region{info.gic.distributor_base, info.gic.distributor_size},
+        gic.affinity);
+
     smp::cpu_result  smp_results[virt::max_cpus]{};
     astia::u32       smp_online     = 1;
     const astia::u32 smp_discovered = info.cpu_count == 0 ? 1 : info.cpu_count;
@@ -1226,9 +1240,16 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         write_field(console, "pci: ecam=", info.pci.base, 16);
         write_field(console, " size=", info.pci.size, 8);
         console.write_line("");
+        write_line_field(console, "pci: intx-entries=", info.pci.intx.count, 8);
+        write_field(console, "pci: intx-mask=", info.pci.intx.address_mask[0], 8);
+        write_line_field(console, " pin-mask=", info.pci.intx.pin_mask, 8);
 
         astia::u32 devices        = 0;
         astia::u32 virtio_devices = 0;
+        astia::u32 intx_bus       = 0;
+        astia::u32 intx_device    = 0;
+        astia::u32 intx_function  = 0;
+        astia::u32 intx_pin       = 0;
 
         for (astia::u32 bus = info.pci.bus_start; bus <= info.pci.bus_end; ++bus) {
             for (astia::u32 device = 0; device < 32; ++device) {
@@ -1249,6 +1270,16 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
                     if (vendor == 0x1af4u)
                         ++virtio_devices;
 
+                    const astia::u32 intx = astia::arch::pci_config_read32(bdf, 0x3c);
+                    const astia::u32 pin  = (intx >> 8) & 0xffu;
+
+                    if (intx_pin == 0 && pin != 0) {
+                        intx_bus      = bus;
+                        intx_device   = device;
+                        intx_function = function;
+                        intx_pin      = pin;
+                    }
+
                     write_field(console, "pci: bus=", bus, 2);
                     write_field(console, " device=", device, 2);
                     write_field(console, " function=", function, 1);
@@ -1260,6 +1291,64 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
 
         write_line_field(console, "pci: devices=", devices, 8);
         write_line_field(console, "pci: virtio=", virtio_devices, 8);
+
+        // Legacy INTx proof: resolve the first function's pin through the
+        // device-tree interrupt-map, route the resulting SPI, software-pend
+        // it, and require the registered line callback to run once.
+        if (intx_pin != 0) {
+            astia::u8  line    = 0;
+            astia::u32 intid   = 0;
+            astia::u32 trigger = 0;
+
+            if (!astia::arch::resolve_pci_intx(
+                    static_cast<astia::u8>(intx_bus), static_cast<astia::u8>(intx_device),
+                    static_cast<astia::u8>(intx_function),
+                    static_cast<astia::u8>(intx_pin), line, intid, trigger))
+                fail(console, "PCI INTx did not resolve");
+
+            astia::arch::irq_callback callback{};
+
+            callback.handler = handle_pci_intx;
+            callback.context = &local_irqs;
+
+            if (!astia::arch::register_irq_callback(line, callback))
+                fail(console, "PCI INTx callback registration failed");
+
+            if (!astia::arch::route_pci_intx(line, intid, trigger))
+                fail(console, "PCI INTx routing failed");
+
+            const gicv3::region distributor{info.gic.distributor_base,
+                                            info.gic.distributor_size};
+
+            if (!gicv3::pend_spi(distributor, intid))
+                fail(console, "SPI pending bit was not accepted");
+
+            __asm__ volatile("msr daifclr, #2" : : : "memory");
+            __asm__ volatile("isb" : : : "memory");
+
+            constexpr astia::u32 intx_spin_limit = 100000000;
+            astia::u32           intx_spin       = 0;
+
+            while (local_irqs.intx_count == 0 && intx_spin < intx_spin_limit) {
+                __asm__ volatile("yield" : : : "memory");
+                ++intx_spin;
+            }
+
+            __asm__ volatile("msr daifset, #2" : : : "memory");
+            __asm__ volatile("isb" : : : "memory");
+
+            if (local_irqs.intx_count != 1)
+                fail(console, "PCI INTx SPI was not delivered");
+
+            write_field(console, "pci: intx-line=", line, 2);
+            write_field(console, " intid=", intid, 8);
+            write_field(console, " trigger=", trigger, 2);
+            console.write_line("");
+            console.write_line("ASTIA AARCH64 VIRT BOOT: PCI INTX OK");
+        }
+        else {
+            console.write_line("pci: intx=none");
+        }
     }
     else {
         console.write_line("pci: none");

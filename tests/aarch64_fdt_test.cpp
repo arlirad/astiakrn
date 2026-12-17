@@ -111,6 +111,16 @@ namespace {
             property(name, bytes, sizeof(bytes));
         }
 
+        void property_cell_list(const char* name, const u32* cells, u32 count) {
+            u8 bytes[512]{};
+
+            for (u32 index = 0; index < count && index < sizeof(bytes) / 4; ++index) {
+                store_be32(bytes + index * 4, cells[index]);
+            }
+
+            property(name, bytes, count * 4);
+        }
+
         void reserve(u64 address, u64 size) {
             reservations_[reservation_count_++] = {address, size};
         }
@@ -783,6 +793,7 @@ namespace {
         bool        reg_before_compatible   = false;
         bool        include_its             = false;
         bool        duplicate               = false;
+        u32         phandle                 = 0;
         u64         distributor_size        = 0x10000ULL;
         u64         redistributor_size      = 0xf60000ULL;
     };
@@ -801,6 +812,9 @@ namespace {
 
         for (u32 instance = 0; instance < (options.duplicate ? 2U : 1U); ++instance) {
             builder.begin_node("intc@8000000");
+
+            if (options.phandle != 0)
+                builder.property_u32("phandle", options.phandle);
 
             if (options.reg_before_compatible) {
                 if (options.two_pairs)
@@ -1026,6 +1040,282 @@ namespace {
 
         ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
                     fdt::error::bad_gic);
+    }
+
+    // QEMU virt-style host bridge interrupt-map.  Child key is the standard
+    // 4 cells (3 PCI address cells + 1 pin); each entry continues with the
+    // parent phandle, 2 parent address cells, and the 3-cell GIC specifier.
+    constexpr u32 intx_map[] = {
+        // Device 0, INTA#..INTD# -> SPI 3..6 on the GIC, level-high.
+        0,
+        0,
+        0,
+        1,
+        0x8002,
+        0,
+        0,
+        0,
+        3,
+        4,
+        0,
+        0,
+        0,
+        2,
+        0x8002,
+        0,
+        0,
+        0,
+        4,
+        4,
+        0,
+        0,
+        0,
+        3,
+        0x8002,
+        0,
+        0,
+        0,
+        5,
+        4,
+        0,
+        0,
+        0,
+        4,
+        0x8002,
+        0,
+        0,
+        0,
+        6,
+        4,
+        // Device 1, INTA#/INTB# share the lines of device 0.
+        0x800,
+        0,
+        0,
+        1,
+        0x8002,
+        0,
+        0,
+        0,
+        4,
+        4,
+        0x800,
+        0,
+        0,
+        2,
+        0x8002,
+        0,
+        0,
+        0,
+        5,
+        4,
+        // Foreign interrupt parent: not the GIC, so it is skipped.
+        0,
+        0,
+        0,
+        1,
+        0x9999,
+        0,
+        0,
+        0,
+        7,
+        4,
+        // Invalid GIC specifier type (2 is neither SPI nor PPI): skipped.
+        0,
+        0,
+        0,
+        2,
+        0x8002,
+        0,
+        0,
+        2,
+        8,
+        4,
+    };
+
+    struct intx_fixture {
+        u32        gic_phandle           = 0x8002;
+        bool       gic_phandle_present   = true;
+        u32        child_address_cells   = 3;
+        u32        child_interrupt_cells = 1;
+        bool       mask_present          = true;
+        u32        mask_cells            = 4;
+        u32        mask[8]               = {0x1800, 0, 0, 0x7, 0, 0, 0, 0};
+        const u32* map                   = nullptr;
+        u32        map_cells             = 0;
+    };
+
+    u32 build_pci_intx_tree(u8* blob, const intx_fixture& fixture) {
+        dtb_builder builder;
+
+        builder.begin_node("");
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+
+        builder.begin_node("memory@40000000");
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, 0x40000000ULL, 0x10000000ULL);
+        builder.end_node();
+
+        builder.begin_node("intc@8000000");
+        builder.property_string("compatible", "arm,gic-v3");
+        builder.property_empty("interrupt-controller");
+        builder.property_u32("#interrupt-cells", 3);
+        builder.property_u32("#redistributor-regions", 1);
+
+        if (fixture.gic_phandle_present)
+            builder.property_u32("phandle", fixture.gic_phandle);
+
+        builder.property_reg_pair("reg", 0x08000000ULL, 0x10000ULL, 0x080a0000ULL,
+                                  0xf60000ULL);
+        builder.end_node();
+
+        builder.begin_node("pcie@10000000");
+
+        // QEMU emits the map before compatible; property order must not matter.
+        if (fixture.mask_present) {
+            builder.property_cell_list("interrupt-map-mask", fixture.mask,
+                                       fixture.mask_cells);
+        }
+
+        if (fixture.map != nullptr)
+            builder.property_cell_list("interrupt-map", fixture.map, fixture.map_cells);
+
+        builder.property_string("device_type", "pci");
+        builder.property_string("compatible", "pci-host-ecam-generic");
+        builder.property_cells("reg", 2, 2, 0x4010000000ULL, 0x10000000ULL);
+        builder.property_u32("#address-cells", fixture.child_address_cells);
+        builder.property_u32("#size-cells", 2);
+        builder.property_u32("#interrupt-cells", fixture.child_interrupt_cells);
+
+        u8 bus_range[8]{};
+
+        store_be32(bus_range + 0, 0);
+        store_be32(bus_range + 4, 0xff);
+        builder.property("bus-range", bus_range, sizeof(bus_range));
+
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+
+        return builder.build(blob);
+    }
+
+    ASTIA_TEST(aarch64_fdt_pci_intx_four_cell_map) {
+        alignas(8) u8 blob[blob_capacity]{};
+        intx_fixture  fixture;
+
+        fixture.map       = intx_map;
+        fixture.map_cells = sizeof(intx_map) / sizeof(intx_map[0]);
+
+        (void) build_pci_intx_tree(blob, fixture);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.pci.present);
+        ASTIA_CHECK(info.pci.intx.count == 6);
+        ASTIA_CHECK(info.pci.intx.address_mask[0] == 0x1800);
+        ASTIA_CHECK(info.pci.intx.address_mask[1] == 0);
+        ASTIA_CHECK(info.pci.intx.pin_mask == 7);
+        ASTIA_CHECK(info.pci.intx.entries[0].address[0] == 0);
+        ASTIA_CHECK(info.pci.intx.entries[0].pin == 1);
+        ASTIA_CHECK(info.pci.intx.entries[0].intid == 35);
+        ASTIA_CHECK(info.pci.intx.entries[0].trigger == 4);
+
+        u32 intid   = 0;
+        u32 trigger = 0;
+
+        ASTIA_CHECK(astia::arch::pci_intx_lookup(info.pci.intx, 0, 1, intid, trigger));
+        ASTIA_CHECK(intid == 35);
+        ASTIA_CHECK(trigger == 4);
+
+        // Device 5 has no entry of its own: 5 << 11 masked by 0x1800 equals
+        // the device-1 entry, which routes INTB# to SPI 5.
+        ASTIA_CHECK(
+            astia::arch::pci_intx_lookup(info.pci.intx, 5u << 11, 2, intid, trigger));
+        ASTIA_CHECK(intid == 37);
+        ASTIA_CHECK(trigger == 4);
+
+        // Pin 5 is outside the PCI INTA#..INTD# range and no entry matches.
+        ASTIA_CHECK(!astia::arch::pci_intx_lookup(info.pci.intx, 0, 5, intid, trigger));
+    }
+
+    ASTIA_TEST(aarch64_fdt_pci_intx_masks_pin) {
+        constexpr u32 map[] = {0, 0, 0, 1, 0x8002, 0, 0, 0, 3, 4};
+
+        alignas(8) u8 blob[blob_capacity]{};
+        intx_fixture  fixture;
+
+        fixture.mask[3]   = 0x1;
+        fixture.map       = map;
+        fixture.map_cells = sizeof(map) / sizeof(map[0]);
+
+        (void) build_pci_intx_tree(blob, fixture);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.pci.intx.count == 1);
+        ASTIA_CHECK(info.pci.intx.pin_mask == 0x1);
+
+        u32 intid   = 0;
+        u32 trigger = 0;
+
+        // Pin 3 masked by 0x1 keeps the low bit, matching the pin-1 entry;
+        // pin 2 (binary 10) does not.
+        ASTIA_CHECK(astia::arch::pci_intx_lookup(info.pci.intx, 0, 3, intid, trigger));
+        ASTIA_CHECK(intid == 35);
+        ASTIA_CHECK(!astia::arch::pci_intx_lookup(info.pci.intx, 0, 2, intid, trigger));
+    }
+
+    ASTIA_TEST(aarch64_fdt_pci_intx_without_gic_phandle_is_empty) {
+        alignas(8) u8 blob[blob_capacity]{};
+        intx_fixture  fixture;
+
+        fixture.gic_phandle_present = false;
+        fixture.map                 = intx_map;
+        fixture.map_cells           = sizeof(intx_map) / sizeof(intx_map[0]);
+
+        (void) build_pci_intx_tree(blob, fixture);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.pci.intx.count == 0);
+    }
+
+    ASTIA_TEST(aarch64_fdt_rejects_partial_intx_entry) {
+        alignas(8) u8 blob[blob_capacity]{};
+        intx_fixture  fixture;
+
+        fixture.map       = intx_map;
+        fixture.map_cells = 9; // one cell short of a full entry
+
+        (void) build_pci_intx_tree(blob, fixture);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::bad_cells);
+    }
+
+    ASTIA_TEST(aarch64_fdt_rejects_intx_mask_length_mismatch) {
+        alignas(8) u8 blob[blob_capacity]{};
+        intx_fixture  fixture;
+
+        fixture.mask_cells = 3; // 3 address + 1 pin cells are required
+        fixture.map        = intx_map;
+        fixture.map_cells  = sizeof(intx_map) / sizeof(intx_map[0]);
+
+        (void) build_pci_intx_tree(blob, fixture);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::bad_cells);
     }
 
     ASTIA_TEST(aarch64_fdt_collects_virtio_mmio) {
