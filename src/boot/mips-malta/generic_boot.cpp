@@ -450,7 +450,12 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     uart.write_hex(frame->badvaddr, 8);
     uart.write_line("");
 
-    if (astia::arch::offer_user_fault(frame))
+    // Only a fault taken from user mode may be handed to the user-fault
+    // resolver.  A kernel-mode fault (EPC in KSEG, or KSU=kernel) must be
+    // fatal: offering it would return to the same instruction forever.
+    const bool from_user = frame->epc < 0x80000000u && (frame->status & 0x18u) != 0;
+
+    if (from_user && astia::arch::offer_user_fault(frame))
         return;
 
     logs::error("mips fault code=%u epc=%08x cause=%08x status=%08x badvaddr=%08x", code,
