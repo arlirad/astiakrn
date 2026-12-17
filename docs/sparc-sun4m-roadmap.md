@@ -164,8 +164,15 @@ Open issues, in order:
 2. The return state must be reconstructed from a static frame right before
    RETT after re-adopting the ring, with the user PSR (S=1, PS=0) written
    back; do not reserve the trap window in WIM.
-3. The ELF loader needs the full SPARC relocation set once init is linked
-   with REL relocations.
+3. The unaligned trap during initrd processing decodes to `ld [%fp - 16]`
+   in `initrd_mount::attach` with an odd, PSR-like `%fp`: a window restore of
+   the wrong window's data.  Next instrumentation: log CWP and the save-area
+   address before/after `wof_entry` and `wuf_entry`, and round-trip a canary
+   per window (spill window N, immediately fill it, compare `%l0`/`%i0`).
+4. The ELF loader needs the full SPARC relocation set once init is linked
+   with REL relocations; the shared relocation-test design from the RISC-V
+   port should include the WDISP30 opcode-preservation regression and the
+   RELA/REL contrast.
 
 ## Coordination
 
