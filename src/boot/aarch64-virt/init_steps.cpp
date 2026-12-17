@@ -1,7 +1,9 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -87,6 +89,15 @@ namespace astia::boot::aarch64::virt::early {
                                    heap_map);
 
         co_return astia::error_t::enone;
+    }
+
+    /// Publish the AArch64 PCI BAR mapper before the late PCI enumeration
+    /// binds drivers: a driver's BAR acquire goes through this hook.
+    core::task<void> step_pci_mmio(init::context&) {
+        const bool registered = astia::hw::pci_set_mmio_mapper(
+            astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
+
+        co_return registered ? astia::error_t::enone : astia::error_t::eio;
     }
 
     /// Bring up GICv3, route the EL1 physical timer PPI, and start the
@@ -186,6 +197,8 @@ namespace astia::boot::aarch64::virt::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::aarch64::virt::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::aarch64::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(memory, pci_mmio, astia::boot::aarch64::virt::early::step_pci_mmio,
+                "paging")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::aarch64::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, console_tty, astia::boot::aarch64::virt::early::step_console,

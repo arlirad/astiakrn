@@ -1106,6 +1106,61 @@ namespace {
         ASTIA_CHECK(info.pci.bus_end == 0xff);
     }
 
+    ASTIA_TEST(aarch64_fdt_collects_pci_mmio_windows_from_ranges) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+
+        builder.begin_node("memory@40000000");
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, 0x40000000ULL, 0x10000000ULL);
+        builder.end_node();
+
+        builder.begin_node("pcie@10000000");
+        builder.property_string("device_type", "pci");
+        builder.property_string("compatible", "pci-host-ecam-generic");
+        builder.property_cells("reg", 2, 2, 0x4010000000ULL, 0x10000000ULL);
+        builder.property_u32("#address-cells", 3);
+        builder.property_u32("#size-cells", 2);
+
+        // One entry per PCI address space: I/O, 32-bit MMIO, 64-bit MMIO.
+        // Each is child address (3 cells), CPU address (2 cells), size
+        // (2 cells).  Only the memory spaces become MMIO windows.
+        const u32 ranges[] = {
+            0x01000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3eff0000u, 0x00000000u,
+            0x00010000u, 0x02000000u, 0x00000000u, 0x10000000u, 0x00000000u, 0x10000000u,
+            0x00000000u, 0x2eff0000u, 0x03000000u, 0x00000080u, 0x00000000u, 0x00000080u,
+            0x00000000u, 0x00000080u, 0x00000000u,
+        };
+
+        u8 ranges_bytes[sizeof(ranges)]{};
+
+        for (usz index = 0; index < sizeof(ranges) / sizeof(ranges[0]); ++index) {
+            store_be32(ranges_bytes + index * 4, ranges[index]);
+        }
+
+        builder.property("ranges", ranges_bytes, sizeof(ranges_bytes));
+        builder.end_node();
+
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.pci.present);
+        ASTIA_CHECK(info.pci.mmio_count == 2);
+        ASTIA_CHECK(info.pci.mmio[0].base == 0x10000000ULL);
+        ASTIA_CHECK(info.pci.mmio[0].size == 0x2eff0000ULL);
+        ASTIA_CHECK(info.pci.mmio[1].base == 0x8000000000ULL);
+        ASTIA_CHECK(info.pci.mmio[1].size == 0x8000000000ULL);
+    }
+
     ASTIA_TEST(aarch64_fdt_counts_only_psci_cpus) {
         alignas(8) u8 blob[blob_capacity]{};
         dtb_builder   builder;
