@@ -579,7 +579,9 @@ ASTIA_TEST(mips64_rela_relocations_use_explicit_addends) {
 ASTIA_TEST(mips64_relocations_reject_unpaired_hi16) {
     module_spec spec = base_spec();
 
-    spec.rela = true;
+    // Only REL defers HI16 to a later LO16: RELA resolves each entry with its
+    // own addend, so an unpaired HI16 is a REL-only rejection.
+    spec.rela = false;
 
     spec.symbols.push_back(
         {"hi_pair", 0, 0, symbol_info(stb_local, stt_object), 0, shn_abs});
@@ -589,6 +591,32 @@ ASTIA_TEST(mips64_relocations_reject_unpaired_hi16) {
     spec.relocs = {{hi_site, r_mips_hi16, 3, 0}};
 
     load_fails(spec);
+}
+
+ASTIA_TEST(mips64_rel_higher_reads_the_unsigned_field) {
+    module_spec spec = base_spec();
+
+    spec.rela = false;
+
+    spec.symbols.push_back(
+        {"abs_high", 0x7fff0000u, 0, symbol_info(stb_local, stt_object), 0, shn_abs});
+
+    put_u32(spec.text, higher_site, 0x3c00ffffu);
+
+    spec.relocs = {{higher_site, r_mips_higher, 3, 0}};
+
+    arena                     a;
+    astia::elf::loader::image loaded{};
+
+    const std::vector<u8> image = build(spec);
+
+    ASTIA_CHECK(load(image, a, loaded));
+
+    const u8* const text = static_cast<const u8*>(loaded.base);
+
+    // S=0x7fff0000, A=0xffff read UNSIGNED: the low addend carries into bit
+    // 32, so the field is 0x0001.  A sign-extended A (-1) would give 0x0000.
+    ASTIA_CHECK((get_u32(text, higher_site) & 0xffffu) == 0x0001u);
 }
 
 ASTIA_TEST(mips64_relocations_reject_64_slot_too_small) {
