@@ -10,13 +10,11 @@ add_executable(astia_ppc_bringup
 )
 
 if (NOT ASTIA_PPC_GENERIC)
-    # The standalone bring-up links the arch page_map (and the cpu::relax that
-    # port.cpp provides in the generic kernel) so the kernel-half proof runs
-    # against the same code the generic kernel uses (#530): kernel mappings
-    # are global TLB1 windows, so a child address space needs no per-map
-    # propagation.
+    # The standalone bring-up links the arch page_map so the kernel-half proof
+    # runs against the same code the generic kernel uses (#530): kernel
+    # mappings are global TLB1 windows, so a child address space needs no
+    # per-map propagation.
     target_sources(astia_ppc_bringup PRIVATE
-            bringup_arch.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc/page_map.cpp)
 endif ()
 
