@@ -13,14 +13,15 @@ namespace astia::arch::i686 {
 
         inline static constexpr u64 image_base    = 0x08048000ull;
         inline static constexpr u64 address_limit = 0xC0000000ull;
-        // Ascending: main stack < per-thread TLS arena < mmap < dynamic
-        // images < TLS payload < address limit.  The stack placement hint is
-        // checked against mmap_top, so it must not exceed it, and the
-        // per-thread TLS slots allocate downwards from process_tls_first,
-        // which must stay below mmap_top so they never enter the dynamic
-        // image range [mmap_top, tls_base).  That range must hold whole
-        // dynamic images aligned to 2 MiB (dl's allocator), so it is tens of
-        // MiB, not the few hundred KiB the original numbers left.
+        // Ascending: per-thread TLS arena < main stack < mmap < dynamic
+        // images < TLS payload < address limit.  The per-thread TLS slots
+        // allocate downwards from process_tls_first, and the main stack grows
+        // down from stack_top, so the two must not meet.  The stack placement
+        // hint is checked against mmap_top, so it must not exceed it, and
+        // process_tls_first must stay below mmap_top so TLS slots never enter
+        // the dynamic image range [mmap_top, tls_base).  That range must hold
+        // whole dynamic images aligned to 2 MiB (dl's allocator), so it is
+        // tens of MiB, not the few hundred KiB the original numbers left.
         inline static constexpr u64 stack_top          = 0xBBE00000ull;
         inline static constexpr u64 process_tls_first  = 0xBB500000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
@@ -36,6 +37,9 @@ namespace astia::arch::i686 {
         // images.
         static_assert(stack_top <= mmap_top);
         static_assert(process_tls_first <= mmap_top);
+        // The main stack (capped at 8 MiB) grows down over the TLS arena's
+        // top if the arena is placed too high.
+        static_assert(process_tls_first + (8 * 1024 * 1024) <= stack_top);
         static_assert(mmap_top < tls_base);
         static_assert(tls_base - mmap_top >= 8 * 1024 * 1024);
 
