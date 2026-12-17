@@ -394,8 +394,14 @@ namespace astia::boot::riscv64::fdt {
                 if (base_name_is(frame.name, "cpus") && frame.has_timebase)
                     info_.timebase_frequency = frame.timebase_frequency;
 
-                if (base_name_is(frame.name, "cpu"))
-                    ++info_.hart_count;
+                if (base_name_is(frame.name, "cpu") && frame.reg_length >= 4) {
+                    if (info_.hart_count < virt::max_harts) {
+                        info_.hart_ids[info_.hart_count] =
+                            astia::core::be<u32>::load(frame.reg);
+
+                        ++info_.hart_count;
+                    }
+                }
             }
 
             console_policy   console_;
