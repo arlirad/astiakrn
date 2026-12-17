@@ -354,14 +354,16 @@ namespace astia::intel8265 {
         if (replay_with_engine) {
             mvm_init_engine engine(mvm_interface_sequence());
 
-            u8 mvm_command[160];
+            u8  mvm_command[160];
+            usz phy_db_index = 0;
 
             engine.start();
 
             while (const mvm_command_desc* step = engine.next()) {
                 usz length = 0;
 
-                if (!mvm_step_payload(*step, mvm_command, sizeof mvm_command, length)) {
+                if (!mvm_step_payload(*step, mvm_command, sizeof mvm_command, length,
+                                      &calibration, &phy_db_index)) {
                     logs::info("mvm step %s needs dynamic payload", step->name);
                     engine.skip();
 
