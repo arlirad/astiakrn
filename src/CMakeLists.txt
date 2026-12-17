@@ -111,6 +111,15 @@ if (ARCH STREQUAL "ppc64")
     )
 
     add_executable(astiakrn kmain.cpp)
+
+    # The ppc64 ET_REL loader cannot execute the resident devfs image reliably
+    # yet (astiakrn#422), so the generic pseries kernel links devfs directly
+    # and runs its entry in the kernel TOC.  The bring-up image does not.
+    if (EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
+        target_sources(astiakrn PRIVATE
+                ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp)
+    endif ()
+
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)
 

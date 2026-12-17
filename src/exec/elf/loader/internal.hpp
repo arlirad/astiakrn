@@ -44,6 +44,13 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfdatal2lsb = 1;
     inline constexpr u8  elfdatal2msb = 2;
 
+    // ELF data encoding of the target: ppc64 images are big-endian.
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    inline constexpr u8 elfdata_native = elfdatal2msb;
+#else
+    inline constexpr u8 elfdata_native = elfdatal2lsb;
+#endif
+
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
     inline constexpr u16 et_dyn     = 3;
@@ -132,6 +139,15 @@ namespace astia::elf::loader::detail {
     inline constexpr i64 dt_rela    = 7;
     inline constexpr i64 dt_relasz  = 8;
     inline constexpr i64 dt_relaent = 9;
+
+    inline constexpr u32 r_ppc64_none        = 0;
+    inline constexpr u32 r_ppc64_rel24       = 10;
+    inline constexpr u32 r_ppc64_addr64      = 38;
+    inline constexpr u32 r_ppc64_toc16_lo    = 48;
+    inline constexpr u32 r_ppc64_toc16_ha    = 50;
+    inline constexpr u32 r_ppc64_toc16_lo_ds = 64;
+    inline constexpr u32 r_ppc64_rel16_lo    = 250;
+    inline constexpr u32 r_ppc64_rel16_ha    = 252;
 
     inline constexpr u32 r_x86_64_none     = 0;
     inline constexpr u32 r_x86_64_64       = 1;
@@ -631,7 +647,7 @@ namespace astia::elf::loader::detail {
             return false;
 
         if (eh->e_ident[ei_class] != elfclass_native ||
-            eh->e_ident[ei_data] != elfdatal2lsb || eh->e_machine != em_native)
+            eh->e_ident[ei_data] != elfdata_native || eh->e_machine != em_native)
             return false;
 
         type_out = eh->e_type;

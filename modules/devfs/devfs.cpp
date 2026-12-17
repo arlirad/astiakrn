@@ -13,6 +13,8 @@
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/module.hpp>
+
+#include <new>
 #endif
 
 namespace {
