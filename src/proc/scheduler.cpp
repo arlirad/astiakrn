@@ -603,7 +603,10 @@ namespace astia::proc::scheduler {
         // path.
         proc::reap_dead_threads();
         proc::reap_dead_processes();
-        restore_gate(previous->gate_open());
+        // reap_dead_threads() may have dropped the last reference and freed
+        // `previous` (~thread frees the kernel stack): restore the gate from
+        // the value cached before the switch, never from the object.
+        restore_gate(gate_open);
     }
 
     bool ready() {
