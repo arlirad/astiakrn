@@ -90,14 +90,18 @@ namespace astia::plat::sun4i::timer {
     astia::arch::timers::timer_source source() {
         // Free-running 32-bit down-counter: the inverted value is the
         // monotonic source, so its frequency is the 24 MHz timer clock.
-        *register_at(timer1_intv) = 0xffffffffu;
-        *register_at(timer1_ctrl) = ctrl_enable | ctrl_reload | ctrl_clock_24m;
+        // Start it only once: a second source() call must not reset the
+        // counter and break monotonicity.
+        if ((*register_at(timer1_ctrl) & ctrl_enable) == 0) {
+            *register_at(timer1_intv) = 0xffffffffu;
+            *register_at(timer1_ctrl) = ctrl_enable | ctrl_reload | ctrl_clock_24m;
+        }
 
         astia::arch::timers::timer_source result{};
 
         result.frequency_hz       = timer_clock_hz;
         result.counter_mask       = counter_mask;
-        result.max_interval_ticks = counter_mask;
+        result.max_interval_ticks = (counter_mask >> 1) + 1; // half the 32-bit range
         result.counter            = pit_counter;
         result.arm                = pit_arm;
         result.ack                = pit_ack;

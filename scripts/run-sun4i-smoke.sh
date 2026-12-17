@@ -91,7 +91,7 @@ done
 port_require_pattern '^timer: delivered=0x00000005 cur=0x[0-9a-f]{8}$'
 port_require_marker 'ASTIA SUN4I A10 BOOT: TIMER TICK OK'
 
-port_require_marker 'timer-source: hz=0x016e3600 mask=0xffffffff max=0xffffffff'
+port_require_marker 'timer-source: hz=0x016e3600 mask=0xffffffff max=0x80000000'
 port_reject_pattern '^timer-source: delta=0x00000000$'
 port_require_pattern '^timer-source: delta=0x[0-9a-f]{8}$'
 
