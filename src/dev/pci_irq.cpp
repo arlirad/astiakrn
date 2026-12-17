@@ -10,7 +10,11 @@ namespace astia::dev {
             bool    used = false;
         };
 
-        irq_slot slots[astia::hw::pci_registry::max_devices];
+        irq_slot* slots() {
+            static irq_slot value[astia::hw::pci_registry::max_devices];
+
+            return value;
+        }
     } // namespace
 
     pci_irq::~pci_irq() {
@@ -249,13 +253,13 @@ namespace astia::dev {
             if (info == nullptr || &info->mutable_device() != &device)
                 continue;
 
-            if (!slots[index].used) {
-                slots[index].value.reset(device);
+            if (!slots()[index].used) {
+                slots()[index].value.reset(device);
 
-                slots[index].used = true;
+                slots()[index].used = true;
             }
 
-            return &slots[index].value;
+            return &slots()[index].value;
         }
 
         return nullptr;
