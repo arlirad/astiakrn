@@ -27,32 +27,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 # on the host, so point at the host libstdc++ headers and its target config
 # directory.  The ppc64 C library overlays under include/arch/ppc64 keep host
 # glibc headers out of the way.
-#
-# The host GCC version is not fixed, so discover the newest libstdc++ tree
-# instead of hardcoding it: a hardcoded /usr/include/c++/16 only works on
-# hosts that happen to ship GCC 16.
-set(_astia_host_cxx_root "")
-file(GLOB _astia_host_cxx_candidates LIST_DIRECTORIES true "/usr/include/c++/*")
-foreach (_dir IN LISTS _astia_host_cxx_candidates)
-    get_filename_component(_name "${_dir}" NAME)
-    if (_name MATCHES "^[0-9]+$")
-        if (_astia_host_cxx_root STREQUAL "" OR _name GREATER _astia_host_cxx_best)
-            set(_astia_host_cxx_root "${_dir}")
-            set(_astia_host_cxx_best "${_name}")
-        endif ()
-    endif ()
-endforeach ()
-if (_astia_host_cxx_root STREQUAL "")
-    message(FATAL_ERROR "No host libstdc++ headers found under /usr/include/c++")
-endif ()
-set(_astia_host_cxx_includes "-isystem ${_astia_host_cxx_root}")
-file(GLOB _astia_host_cxx_arch_dirs LIST_DIRECTORIES true
-        "${_astia_host_cxx_root}/*")
-foreach (_dir IN LISTS _astia_host_cxx_arch_dirs)
-    get_filename_component(_name "${_dir}" NAME)
-    if (_name MATCHES "-")
-        string(APPEND _astia_host_cxx_includes " -isystem ${_dir}")
-    endif ()
-endforeach ()
+astia_port_find_host_cxx_includes()
 set(CMAKE_CXX_FLAGS_INIT
-        "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ ${_astia_host_cxx_includes}")
+        "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")
