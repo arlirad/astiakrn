@@ -17,10 +17,10 @@ namespace astia::arch::mips64 {
 
         inline static constexpr u64 image_base         = 0x00400000ull;
         inline static constexpr u64 address_limit      = 0x80000000ull;
-        inline static constexpr u64 mmap_top           = 0x70000000ull;
+        inline static constexpr u64 mmap_top           = 0x7ffff000ull;
         inline static constexpr u64 stack_top          = 0x7ffff000ull;
-        inline static constexpr u64 tls_base           = 0x7f000000ull;
-        inline static constexpr u64 process_tls_first  = 0x7e000000ull;
+        inline static constexpr u64 tls_base           = 0x77000000ull;
+        inline static constexpr u64 process_tls_first  = 0x76000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
         inline static constexpr u64 ring_base          = 0x60000000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;

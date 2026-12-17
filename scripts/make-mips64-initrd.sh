@@ -45,8 +45,11 @@ SECTIONS
 {
     . = ${base};
     .text : { *(.text .text.*) }
+    . = ALIGN(4096);
     .rodata : { *(.rodata .rodata.*) }
+    . = ALIGN(4096);
     .data : { *(.data .data.*) }
+    . = ALIGN(4096);
     .bss : { *(.bss .bss.*) *(COMMON) }
 }
 EOF
@@ -54,7 +57,7 @@ EOF
 "$cc" --target=mips64-linux-gnuabi64 \
     "-march=${march}" "-mabi=${mabi}" \
     -mbig-endian -mno-abicalls -mno-gpopt -msoft-float \
-    -nostdlib -fuse-ld=lld -T "$work/init.ld" \
+    -nostdlib -static -Wl,--no-dynamic-linker -fuse-ld=lld -T "$work/init.ld" \
     "$stub" -o "$work/init.elf"
 
 python3 - "$work/init.elf" "$output" <<'PY'
