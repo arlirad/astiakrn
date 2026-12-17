@@ -15,6 +15,7 @@
 #include "page_map.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
+#include "smp.hpp"
 #include "timer.hpp"
 #include "virt_layout.hpp"
 
@@ -258,6 +259,8 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
         console.write_line("page-map: error");
         halt();
     }
+
+    astia::arch::riscv64::smp::configure(info.hart_count);
 
     console.write_line("ASTIA RISCV GENERIC BOOT: SV39 ON");
     console.write("page-map: satp=0x");
