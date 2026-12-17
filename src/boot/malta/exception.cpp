@@ -83,12 +83,7 @@ extern "C" int astia_mips64_tlb_refill() {
     // must equal bit 31 of the address.
     bad = static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(bad))));
 
-    u64 physical = 0;
-
-    const bool translated = arch::mips::kernel_tlb_translate(bad, physical);
-    const bool installed  = translated && arch::mips::kernel_tlb_refill(bad);
-
-    if (installed)
+    if (arch::mips::handle_tlb_refill(bad))
         return 1;
 
     hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,

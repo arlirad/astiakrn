@@ -70,9 +70,11 @@ namespace astia::boot::malta::early {
         }
 
         bool heap_map(u64 virtual_address, u64 physical_address) {
-            return arch::mips::kernel_tlb_map(virtual_address, physical_address,
-                                              arch::mips::pte_present |
-                                                  arch::mips::pte_writable);
+            auto* map = arch::kernel_page_map();
+
+            return map != nullptr &&
+                   map->map_4k(virtual_address, physical_address,
+                               arch::page_flags::present | arch::page_flags::writable);
         }
     } // namespace
 
