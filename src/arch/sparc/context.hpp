@@ -26,9 +26,10 @@ namespace astia::arch {
         u32 wim;         ///< Window invalid mask of the saved ring.
         u32 ring_saved;  ///< Nonzero once `ring` holds a captured ring.
         u32 ring[8][16]; ///< Per window: %l0-%l7 at +0, %i0-%i7 at +0x20.
+        u8  probe_padding[32768]; // TEMPORARY: size-sensitivity probe.
     };
 
-    static_assert(sizeof(context) == 600);
+    static_assert(sizeof(context) == 600 + 32768);
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);

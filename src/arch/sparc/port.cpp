@@ -171,7 +171,11 @@ namespace astia::arch {
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
-                context_pool[index]      = context{};
+
+                auto* bytes = reinterpret_cast<u8*>(&context_pool[index]);
+
+                for (usz offset = 0; offset < sizeof(context); ++offset)
+                    bytes[offset] = 0;
 
                 return &context_pool[index];
             }
@@ -270,7 +274,11 @@ namespace astia::arch {
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (&context_pool[index] == value) {
                 context_pool_used[index] = false;
-                context_pool[index]      = context{};
+
+                auto* bytes = reinterpret_cast<u8*>(&context_pool[index]);
+
+                for (usz offset = 0; offset < sizeof(context); ++offset)
+                    bytes[offset] = 0;
 
                 return;
             }
