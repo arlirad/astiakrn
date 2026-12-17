@@ -9,6 +9,11 @@ namespace astia::mm::heap {
     /// sees the page map itself. Returns false if the mapping failed.
     using map_fn = bool (*)(u64 virt, u64 phys);
 
+    /// Optional rollback hook: drop one page previously installed by map_fn.
+    /// Without it a failed init leaves the heap unpublished and the pages
+    /// leaked, which the boot treats as fatal anyway.
+    using unmap_fn = void (*)(u64 virt);
+
     /// The heap's virtual window size; the arch paging step publishes the
     /// window address (image window, right after the kernel image).
     ///
@@ -27,7 +32,7 @@ namespace astia::mm::heap {
     /// Register the region. The arch paging step calls this before init();
     /// init() then backs `base` page by page through `map`, taking the
     /// frames from the kernel frame allocator.
-    void configure(void* base, usz bytes, map_fn map);
+    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap = nullptr);
 
     /// Back the region with frames and build the free list. Registered as a
     /// DAG step (needs "paging"); also callable directly in tests.  Idempotent

@@ -379,3 +379,35 @@ ASTIA_TEST(heap_alloc_traps_when_walk_budget_is_exhausted) {
     ASTIA_CHECK(waitpid(child, &status, 0) == child);
     ASTIA_CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
 }
+
+namespace {
+    astia::u32 failing_map_calls = 0;
+    astia::u32 rollback_unmaps   = 0;
+
+    // Succeeds twice, then reports the machine out of memory.
+    bool failing_map(astia::u64, astia::u64) {
+        ++failing_map_calls;
+
+        return failing_map_calls <= 2;
+    }
+
+    void counting_unmap(astia::u64) {
+        ++rollback_unmaps;
+    }
+} // namespace
+
+// Last in the file: configure() resets the heap and init() then fails, so
+// nothing after it could rely on a ready heap.
+ASTIA_TEST(heap_failed_mapping_rolls_back_and_stays_unpublished) {
+    init_frames();
+
+    failing_map_calls = 0;
+    rollback_unmaps   = 0;
+
+    astia::mm::heap::configure(region, sizeof(region), failing_map, counting_unmap);
+
+    ASTIA_CHECK(!astia::mm::heap::init());
+    ASTIA_CHECK(!astia::mm::heap::ready());
+    // The two pages that were installed before the failure are unwound.
+    ASTIA_CHECK(rollback_unmaps == 2);
+}
