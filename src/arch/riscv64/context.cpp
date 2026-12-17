@@ -1,9 +1,10 @@
-#include <astia/arch/context.hpp>
-
 #include "context.hpp"
+
+#include <astia/arch/context.hpp>
 
 extern "C" void astia_riscv64_context_bootstrap();
 extern "C" void astia_riscv64_context_returned();
+extern "C" void astia_riscv64_user_start();
 
 namespace astia::arch {
     namespace {
@@ -18,7 +19,7 @@ namespace astia::arch {
             if (context_used[index])
                 continue;
 
-            context_used[index]  = true;
+            context_used[index] = true;
             context_pool[index] = context{};
 
             return &context_pool[index];
@@ -52,31 +53,30 @@ namespace astia::arch {
         return true;
     }
 
-    // The user-mode entry path is the next milestone; the kernel context
-    // switch is what the scheduler needs first.
-    bool context_prepare_user(context* value, u64 kernel_stack_top,
-                              u64 user_stack_top, u64 entry, u64 fs_base) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) user_stack_top;
-        (void) entry;
-        (void) fs_base;
-
-        return false;
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) user_stack_top;
-        (void) entry;
-        (void) fs_base;
-        (void) argument0;
-        (void) argument1;
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0)
+            return false;
 
-        return false;
+        *value    = context{};
+        value->sp = kernel_stack_top;
+        value->ra = reinterpret_cast<u64>(&astia_riscv64_user_start);
+        value->s0 = entry;
+        value->s1 = user_stack_top;
+        value->s2 = argument0;
+        value->s3 = argument1;
+        value->s4 = fs_base;
+        value->tp = fs_base;
+
+        return true;
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,

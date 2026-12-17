@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/syscall_image.hpp>
 #include <astia/boot.hpp>
 #include <astia/boot/riscv64/fdt.hpp>
 #include <astia/common.hpp>
@@ -17,7 +18,12 @@
 #include "virt_layout.hpp"
 
 extern "C" void kmain_entry(void* start_info);
-extern "C" char __trap_vector[];
+
+extern "C" astia::i64 astia_syscall_dispatch(astia::u64 number, astia::u64 a0,
+                                             astia::u64 a1, astia::u64 a2, astia::u64 a3,
+                                             astia::u64 a4, astia::u64 a5,
+                                             astia::arch::syscall_return* image);
+extern "C" char       __trap_vector[];
 
 namespace {
     using namespace astia::plat::riscv64_virt;
@@ -336,6 +342,20 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
 
             return;
         }
+    }
+
+    // Environment call from U-mode: the generic syscall door.
+    if (cause == 8) {
+        astia::arch::syscall_return image{};
+
+        const astia::i64 result =
+            astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
+                                   frame[14], frame[15], &image);
+
+        frame[10] = static_cast<astia::u64>(result);
+        frame[32] = frame[32] + 4; // sepc: skip the ecall instruction
+
+        return;
     }
 
     ensure_console();
