@@ -439,9 +439,9 @@ namespace astia::elf::loader::detail {
         return other & 0x03;
     }
 
-#if defined(__arm__) || defined(__i386__) || \
-    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) ||                     \
-    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||                       \
+#if defined(__arm__) || defined(__i386__) ||                    \
+    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) || \
+    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||   \
     (defined(ASTIA_ELF_SPARC) && ASTIA_ELF_SPARC_XLEN == 32)
     // ELF32 r_info packs the symbol in the high 24 bits and the type in the
     // low 8.  RISC-V 32-bit uses the same split as ARM even though its
@@ -597,9 +597,9 @@ namespace astia::elf::loader::detail {
         }
     }
 
-#if defined(__arm__) || defined(__i386__) || \
-    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) ||                     \
-    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||                       \
+#if defined(__arm__) || defined(__i386__) ||                    \
+    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) || \
+    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||   \
     (defined(ASTIA_ELF_SPARC) && ASTIA_ELF_SPARC_XLEN == 32)
     inline u64 elf_pointer(const u8* source) {
         return read_u32_bytes(source);
