@@ -6,14 +6,17 @@
  *   0x00 ra   0x08 sp   0x10 s0 ... 0x68 s11   0x70 tp
  *
  * Only the callee-saved subset of the RISC-V calling convention survives a
- * normal call; sp is switched explicitly and tp (the user thread pointer) is
- * carried with the context.
+ * normal call; sp is switched explicitly.  tp is not part of the switched
+ * context: in S-mode it is this hart's per-CPU index (see cpu.cpp), and a
+ * thread's user thread pointer travels in its trap frame or user image.
  */
 
 .equ CONTEXT_RA,  0x00
 .equ CONTEXT_SP,  0x08
 .equ CONTEXT_S0,  0x10
-.equ CONTEXT_TP,  0x70
+
+/* exception_frame_size in include/arch/riscv64/astia/arch/exception_frame.hpp */
+.equ TRAP_FRAME_SIZE, 0x230
 
 .section .text
 .balign 4
@@ -34,7 +37,6 @@ context_switch:
     sd x25, CONTEXT_S0 + 9*8(a0)
     sd x26, CONTEXT_S0 + 10*8(a0)
     sd x27, CONTEXT_S0 + 11*8(a0)
-    sd x4, CONTEXT_TP(a0)
 
     ld x1, CONTEXT_RA(a1)
     ld x2, CONTEXT_SP(a1)
@@ -50,7 +52,6 @@ context_switch:
     ld x25, CONTEXT_S0 + 9*8(a1)
     ld x26, CONTEXT_S0 + 10*8(a1)
     ld x27, CONTEXT_S0 + 11*8(a1)
-    ld x4, CONTEXT_TP(a1)
     ret
 .size context_switch, . - context_switch
 
@@ -78,6 +79,10 @@ astia_riscv64_context_bootstrap:
 .type astia_riscv64_user_start, @function
 astia_riscv64_user_start:
     csrw sscratch, sp
+    /* Hand this hart's per-CPU index to the trap entry (frame x0 slot):
+       tp becomes the user thread pointer below. */
+    addi t0, sp, -TRAP_FRAME_SIZE
+    sd tp, 0(t0)
     mv a0, s2
     mv a1, s3
     mv tp, s4
@@ -108,6 +113,10 @@ astia_riscv64_user_start:
 astia_riscv64_user_fork_bootstrap:
     mv t0, s0
     csrw sscratch, sp
+    /* Same handoff as user_start: sp is the kernel stack top here and the
+       image below never reaches the frame's x0 slot. */
+    addi t1, sp, -TRAP_FRAME_SIZE
+    sd tp, 0(t1)
 
     ld t1, 56(t0)
     csrw sepc, t1

@@ -12,9 +12,11 @@
 #include "boot_state.hpp"
 #include "csr.hpp"
 #include "fault.hpp"
+#include "irq_dispatch.hpp"
 #include "page_map.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
+#include "smp.hpp"
 #include "timer.hpp"
 #include "virt_layout.hpp"
 
@@ -259,6 +261,9 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
         halt();
     }
 
+    astia::arch::riscv64::smp::configure(info.hart_ids, info.hart_count,
+                                         static_cast<astia::u32>(hart_id));
+
     console.write_line("ASTIA RISCV GENERIC BOOT: SV39 ON");
     console.write("page-map: satp=0x");
     console.write_hex(astia::arch::riscv64::csr::read_satp(), 16);
@@ -277,8 +282,6 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
     console.write_line("ASTIA RISCV GENERIC BOOT: TIMER READY");
 
     build_boot_info(info, dtb_base);
-
-    (void) hart_id;
 
     kmain_entry(nullptr);
     halt();
@@ -314,9 +317,11 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
 
             const astia::u32 irq = astia::arch::riscv64::plic::claim(
                 astia::plat::riscv64_virt::plic_base, plic_context);
-            if (irq != 0)
+            if (irq != 0) {
+                astia::arch::riscv64::dispatch_irq(irq);
                 astia::arch::riscv64::plic::complete(astia::plat::riscv64_virt::plic_base,
                                                      plic_context, irq);
+            }
 
             astia::arch::cpu::interrupt_exit();
 
