@@ -233,7 +233,7 @@ namespace astia::arch {
 
         psr &= ~sparc_cpu::psr_pil_mask;
         psr &= ~0x40u; // PS = 0: RETT returns to user mode.
-        psr = (psr & ~0x1fu) | ((user_window + 7) & 0x1f);
+        psr = (psr & ~0x1fu) | ((user_window + 7) & 7u);
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_user_entry);
 
