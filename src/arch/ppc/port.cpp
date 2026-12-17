@@ -182,6 +182,8 @@ namespace astia::arch {
 
     bool context_prepare_user(context*, u64, u64, u64, u64) {
         // User mode (MSR[PR], TLB PID isolation, rfi entry) is not part of M1.
+        log::context<"arch">::error("ppc: user context entry not implemented");
+
         return false;
     }
 
