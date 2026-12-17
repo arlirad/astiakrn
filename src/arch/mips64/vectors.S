@@ -257,7 +257,7 @@ mips64_tlb_refill_entry:
     enter_kernel_mode
 
     jal     astia_mips64_tlb_refill
-    nop
+    move    $4, $29            /* frame base, in the delay slot */
 
     leave_frame
     .size   mips64_tlb_refill_entry, . - mips64_tlb_refill_entry

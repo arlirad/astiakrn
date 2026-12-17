@@ -156,8 +156,8 @@ namespace astia::arch {
     }
 
     namespace {
-        [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
-        [[maybe_unused]] user_fault_signal_handler fault_signal_handler = nullptr;
+        [[maybe_unused]] user_fault_handler fault_handler        = nullptr;
+        user_fault_signal_handler           fault_signal_handler = nullptr;
     } // namespace
 
     bool register_user_fault_handler(user_fault_handler handler) {
@@ -176,5 +176,12 @@ namespace astia::arch {
         fault_signal_handler = handler;
 
         return true;
+    }
+
+    /// Exception entry helper: offer an unrepairable user fault to the process
+    /// layer, which may redirect the frame at a signal handler.
+    bool offer_user_fault_signal(interrupt_frame* frame, u64 address, u64 error) {
+        return fault_signal_handler != nullptr &&
+               fault_signal_handler(frame, address, error);
     }
 } // namespace astia::arch
