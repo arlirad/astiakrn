@@ -66,7 +66,16 @@ trap_common:
         st      %l2, [%sp + 0x28]
         rd      %y, %l4
         st      %l4, [%sp + 0x2c]
+        rd      %wim, %l4
+        st      %l4, [%sp + 0x34]
         st      %i6, [%sp + 0x30]
+        /* Keep C dispatch from taking a nested overflow with ET=0. The
+           complete window flush is the next step; this makes the bounded
+           handler's free-window budget explicit for the generic graph. */
+        wr      %g0, %wim
+        nop
+        nop
+        nop
 
         mov     %l1, %o0
         mov     %l2, %o1
@@ -84,6 +93,11 @@ trap_common:
         ld      [%sp + 0x18], %g7
         ld      [%sp + 0x2c], %l4
         wr      %l4, %y
+        ld      [%sp + 0x34], %l4
+        wr      %l4, %wim
+        nop
+        nop
+        nop
         ld      [%sp + 0x24], %l1
         ld      [%sp + 0x28], %l2
         /*
