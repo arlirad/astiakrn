@@ -1,7 +1,7 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
-#include <astia/arch/layout.hpp>
 #include <astia/core/task.hpp>
+#include <astia/proc/user_layout.hpp>
 
 #include "../../mapping.hpp"
 #include "../../proc.hpp"
@@ -17,8 +17,11 @@ namespace astia::proc::syscalls {
             if (process == nullptr)
                 co_return -ESRCH;
 
-            if (len <= 0 || addr >= astia::arch::kernel_base ||
-                static_cast<u64>(len) > astia::arch::kernel_base - addr)
+            // The user half comes from the layout policy, not kernel_base
+            // (0 on unified-address-space ports such as ppc32).  Null is
+            // never a valid mapping address here: the VMA placer refuses it.
+            if (len <= 0 || addr == 0 ||
+                !is_user_address_range(addr, static_cast<u64>(len)))
                 co_return -EINVAL;
 
             auto mapped_prot = mapper<map_protection>::from(prot);
