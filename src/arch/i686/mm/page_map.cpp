@@ -94,6 +94,7 @@ namespace astia::arch {
                     if (candidate.root == 0) {
                         candidate.root = root;
                         record         = &candidate;
+
                         break;
                     }
                 }
@@ -109,8 +110,11 @@ namespace astia::arch {
             for (auto& record : ownership_records) {
                 if (record.root == root) {
                     record.root = 0;
-                    for (auto& word : record.words)
+
+                    for (auto& word : record.words) {
                         word = 0;
+                    }
+
                     return;
                 }
             }
@@ -217,7 +221,6 @@ namespace astia::arch {
 
     page_map::~page_map() {
         const u32 root_frame = static_cast<u32>(_root);
-
         if (root_frame == 0)
             return;
 
@@ -228,8 +231,9 @@ namespace astia::arch {
         const bool has_children = _first_child != nullptr;
 
         for (page_map* child = _first_child; child != nullptr;
-             child           = child->_next_sibling)
+             child           = child->_next_sibling) {
             child->_parent = _parent;
+        }
 
         // Always leave the parent's child list, even when the map is still
         // loaded: a dangling registry entry would outlive the object.
@@ -289,14 +293,16 @@ namespace astia::arch {
                     if (candidate.root == 0) {
                         candidate.root = static_cast<u32>(frame);
                         record         = &candidate;
+
                         break;
                     }
                 }
             }
 
             if (record != nullptr) {
-                for (auto& word : record->words)
+                for (auto& word : record->words) {
                     word = 0;
+                }
             }
         }
 
