@@ -28,7 +28,15 @@ namespace astia::arch::mips64 {
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
         inline static constexpr u64 ring_base          = 0x30000000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
-        inline static constexpr u64 tls_tcb_headroom   = 256;
+
+        /// Window for the dynamic loader and its shared objects, agreed with
+        /// the astiadl N64 lane: 2 MiB aligned (dl rounds reservations to
+        /// 2 MiB), 64 MiB, and disjoint from the AIO ring, the process TLS
+        /// slots [process_tls_first, tls_base), the TLS arena (from tls_base -
+        /// user_dso_tls_reserve) and the stack reservation below stack_top.
+        inline static constexpr u64 dynamic_image_first = 0x32000000ull;
+        inline static constexpr u64 dynamic_image_last  = 0x36000000ull;
+        inline static constexpr u64 tls_tcb_headroom    = 256;
 
         /// USEG has no sign extension: every address below the 2 GiB limit is
         /// canonical.
@@ -36,6 +44,20 @@ namespace astia::arch::mips64 {
             return address < address_limit;
         }
     };
+
+    static_assert((user_layout_policy::dynamic_image_first % 0x200000ull) == 0,
+                  "dl rounds reservations to 2 MiB");
+    static_assert(user_layout_policy::dynamic_image_first >
+                      user_layout_policy::ring_base +
+                          16 * user_layout_policy::ring_slot_span,
+                  "the dl window must clear the AIO ring");
+    static_assert(user_layout_policy::dynamic_image_first <
+                  user_layout_policy::dynamic_image_last);
+    static_assert(user_layout_policy::dynamic_image_last <=
+                      user_layout_policy::process_tls_first,
+                  "the dl window must stay below the process TLS slots");
+    static_assert(user_layout_policy::dynamic_image_last <= user_layout_policy::mmap_top,
+                  "the dl window must stay below the mmap ceiling");
 } // namespace astia::arch::mips64
 
 namespace astia::arch {
