@@ -2,21 +2,22 @@
 
 #include <astia/common.hpp>
 
-// RISC-V 64-bit uses Sv39.  The kernel runs identity-mapped from 0x80200000,
-// so the user window is kept below 0x80000000: user mappings and the kernel
-// image never share a page.  A later high-half kernel split can widen this.
+// RISC-V 64-bit uses Sv39.  The kernel runs identity-mapped in the low half
+// (slots 0..255), so user space lives in the canonical high half (slots
+// 256..511); page_map::create shares the low half with child address spaces
+// and leaves the user half private.
 namespace astia::arch::riscv64 {
     struct user_layout_policy {
         inline static constexpr u32 virtual_address_bits = 39;
 
-        inline static constexpr u64 image_base         = 0x0000000040000000ull;
-        inline static constexpr u64 address_limit      = 0x0000000080000000ull;
-        inline static constexpr u64 mmap_top           = 0x0000000060000000ull;
-        inline static constexpr u64 stack_top          = 0x000000007ff00000ull;
-        inline static constexpr u64 tls_base           = 0x0000000078000000ull;
-        inline static constexpr u64 process_tls_first  = 0x0000000070000000ull;
+        inline static constexpr u64 image_base         = 0xFFFFFFC000000000ull;
+        inline static constexpr u64 address_limit      = 0xFFFFFFC080000000ull;
+        inline static constexpr u64 mmap_top           = 0xFFFFFFC040000000ull;
+        inline static constexpr u64 stack_top          = 0xFFFFFFC050000000ull;
+        inline static constexpr u64 tls_base           = 0xFFFFFFC030000000ull;
+        inline static constexpr u64 process_tls_first  = 0xFFFFFFC010000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0x0000000050000000ull;
+        inline static constexpr u64 ring_base          = 0xFFFFFFC060000000ull;
         inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
