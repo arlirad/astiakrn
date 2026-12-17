@@ -476,16 +476,16 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
                                           fp, ra, hi, lo, result);
         uart.write("Y");
 
-        frame->v0     = static_cast<u32>(out_args[0]);
-        frame->v1     = 0;
-        frame->a0     = static_cast<u32>(out_args[1]);
-        frame->a1     = static_cast<u32>(out_args[2]);
-        frame->a2     = static_cast<u32>(out_args[3]);
-        frame->a3     = static_cast<u32>(out_args[4]);
-        frame->epc    = static_cast<u32>(
-            image.mode() == astia::arch::return_mode::ordinary
-                ? epc + (cause_has_branch_delay(cause) ? 8u : 4u)
-                : epc);
+        frame->v0 = static_cast<u32>(out_args[0]);
+        frame->v1 = 0;
+        frame->a0 = static_cast<u32>(out_args[1]);
+        frame->a1 = static_cast<u32>(out_args[2]);
+        frame->a2 = static_cast<u32>(out_args[3]);
+        frame->a3 = static_cast<u32>(out_args[4]);
+        frame->epc =
+            static_cast<u32>(image.mode() == astia::arch::return_mode::ordinary
+                                 ? epc + (cause_has_branch_delay(cause) ? 8u : 4u)
+                                 : epc);
         frame->status = static_cast<u32>(status);
         frame->sp     = static_cast<u32>(sp);
         frame->fp     = static_cast<u32>(fp);
