@@ -194,7 +194,7 @@ namespace astia::elf::loader {
         // each needs `*loc = bias + addend` to be usable at its run address.
         // Any other dynamic relocation type means real dynamic linking, which
         // this loader deliberately does not do, so we reject it.
-        [[maybe_unused]] bool apply_relative_relocs_64(span<const u8> bytes,
+        [[maybe_unused]] bool apply_relative_relocs_64(span<const u8>  bytes,
                                                        const elf_phdr* ph, u16 phnum,
                                                        u64 mapped_addr, u64 span_start,
                                                        u64 span_end) {
@@ -324,7 +324,7 @@ namespace astia::elf::loader {
         // the patched word) or RELA (explicit addend).  R_MIPS_REL32 with
         // symbol index 0 means "add the load bias", the 32-bit relative form
         // a PIE needs.
-        [[maybe_unused]] bool apply_relative_relocs_32(span<const u8> bytes,
+        [[maybe_unused]] bool apply_relative_relocs_32(span<const u8>    bytes,
                                                        const elf32_phdr* ph, u16 phnum,
                                                        u64 mapped_addr, u64 span_start,
                                                        u64 span_end) {
@@ -343,13 +343,12 @@ namespace astia::elf::loader {
 
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type == pt_dynamic) {
-                    if (ph[i].p_filesz == 0 ||
-                        ph[i].p_filesz % sizeof(elf32_dyn) != 0 ||
+                    if (ph[i].p_filesz == 0 || ph[i].p_filesz % sizeof(elf32_dyn) != 0 ||
                         !in_bounds(ph[i].p_offset, ph[i].p_filesz, len))
                         return false;
 
-                    dyn = reinterpret_cast<const elf32_dyn*>(bytes.data() +
-                                                             ph[i].p_offset);
+                    dyn =
+                        reinterpret_cast<const elf32_dyn*>(bytes.data() + ph[i].p_offset);
                     dyn_count = ph[i].p_filesz / sizeof(elf32_dyn);
 
                     break;
@@ -407,8 +406,7 @@ namespace astia::elf::loader {
             const usz entry_size = is_rela ? sizeof(elf32_rela) : sizeof(elf32_rel);
 
             if (!terminated || rel_tag != relsz_tag || rel_size % entry_size != 0 ||
-                (rel_size != 0 && rel_vaddr == 0) ||
-                (rel_size == 0 && rel_vaddr != 0))
+                (rel_size != 0 && rel_vaddr == 0) || (rel_size == 0 && rel_vaddr != 0))
                 return false;
 
             if (rel_size == 0)
@@ -449,12 +447,11 @@ namespace astia::elf::loader {
 
                 u8* const slot = reinterpret_cast<u8*>(static_cast<usz>(location));
 
-                const u32 field = read_u32_bytes(slot, elf_big_endian);
-                const i64 addend =
-                    is_rela
-                        ? static_cast<i64>(
-                              static_cast<i32>(read_u32_bytes(entry + 8, elf_big_endian)))
-                        : static_cast<i64>(field);
+                const u32 field  = read_u32_bytes(slot, elf_big_endian);
+                const i64 addend = is_rela
+                                       ? static_cast<i64>(static_cast<i32>(
+                                             read_u32_bytes(entry + 8, elf_big_endian)))
+                                       : static_cast<i64>(field);
 
                 if (type != r_native_relative || r_sym(r_info) != 0) {
                     if (has_interp)
@@ -477,15 +474,13 @@ namespace astia::elf::loader {
 
         bool apply_relative_relocs(span<const u8> bytes, const elf_phdr* ph, u16 phnum,
                                    u64 mapped_addr, u64 span_start, u64 span_end) {
-            if constexpr (elfclass_native == elfclass32) {
-                return apply_relative_relocs_32(
-                    bytes, reinterpret_cast<const elf32_phdr*>(ph), phnum, mapped_addr,
-                    span_start, span_end);
-            }
-            else {
+            if constexpr (elfclass_native == elfclass32)
+                return apply_relative_relocs_32(bytes,
+                                                reinterpret_cast<const elf32_phdr*>(ph),
+                                                phnum, mapped_addr, span_start, span_end);
+            else
                 return apply_relative_relocs_64(bytes, ph, phnum, mapped_addr, span_start,
                                                 span_end);
-            }
         }
     } // namespace
 
@@ -820,11 +815,11 @@ namespace astia::elf::loader {
         if (image_span > static_cast<u64>(~usz{0}))
             co_return error_t::einval;
 
-        u64  rela_vaddr = 0;
-        u64  rela_size  = 0;
-        usz  rela_entry = sizeof(elf_rela);
-        bool rela_tag   = false;
-        bool relasz_tag = false;
+        u64  rela_vaddr   = 0;
+        u64  rela_size    = 0;
+        usz  rela_entry   = sizeof(elf_rela);
+        bool rela_tag     = false;
+        bool relasz_tag   = false;
         bool rela_is_rela = true;
 
         for (u16 i = 0; i < header.e_phnum; ++i) {
@@ -862,8 +857,8 @@ namespace astia::elf::loader {
                     u64 value = 0;
 
                     if constexpr (elfclass_native == elfclass32) {
-                        tag = static_cast<i64>(static_cast<i32>(
-                            read_u32_bytes(entry, elf_big_endian)));
+                        tag = static_cast<i64>(
+                            static_cast<i32>(read_u32_bytes(entry, elf_big_endian)));
                         value = read_u32_bytes(entry + 4, elf_big_endian);
                     }
                     else {
@@ -878,10 +873,10 @@ namespace astia::elf::loader {
                     }
 
                     if (tag == dt_rela) {
-                        rela_vaddr    = value;
-                        rela_tag      = true;
-                        rela_entry    = sizeof(elf_rela);
-                        rela_is_rela  = true;
+                        rela_vaddr   = value;
+                        rela_tag     = true;
+                        rela_entry   = sizeof(elf_rela);
+                        rela_is_rela = true;
                     }
                     else if (tag == dt_relasz) {
                         rela_size  = value;
@@ -1081,9 +1076,8 @@ namespace astia::elf::loader {
                         r_info         = read_u32_bytes(entry + 4, elf_big_endian);
 
                         if (rela_is_rela) {
-                            addend =
-                                static_cast<i32>(read_u32_bytes(entry + 8,
-                                                                elf_big_endian));
+                            addend = static_cast<i32>(
+                                read_u32_bytes(entry + 8, elf_big_endian));
                             have_addend = true;
                         }
                     }
@@ -1119,8 +1113,7 @@ namespace astia::elf::loader {
 
                     if (location_vaddr < span_start || location_vaddr > span_end ||
                         width > span_end - location_vaddr ||
-                        !vaddr_range_in_load(ph, header.e_phnum, location_vaddr,
-                                             width) ||
+                        !vaddr_range_in_load(ph, header.e_phnum, location_vaddr, width) ||
                         location_vaddr - span_start > ~u64{0} - mapped_addr)
                         co_return fail(error_t::einval);
 

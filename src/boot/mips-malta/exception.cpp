@@ -74,6 +74,13 @@ namespace {
     }
 } // namespace
 
+extern "C" [[noreturn]] void astia_mips_exception_stack_overflow() {
+    malta_console console = ensure_console();
+
+    console.write_line("exception: EXCEPTION STACK GUARD OVERWRITTEN");
+    halt();
+}
+
 extern "C" void
 astia_mips_exception_dispatch(astia::arch::mips::exception::exception_frame* frame) {
     using namespace astia::arch::mips::exception;

@@ -8,6 +8,7 @@ extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
 #include <astia/atomic.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../core/panic.hpp"
 #include "proc.hpp"
 #include "scheduler.hpp"
 
@@ -19,6 +20,7 @@ namespace astia::proc {
         // top of it; a 16 KiB stack overran its heap block. 64 KiB leaves
         // headroom for the deepest path plus interrupt frames.
         constexpr usz kernel_stack_bytes         = 64_kib;
+        constexpr usz kernel_stack_guard_bytes   = 0x100;
         constexpr u8  kernel_stack_fill          = 0xA5;
         constexpr u32 kernel_stack_sample_period = 16;
         constexpr usz kernel_stack_sample_bytes  = 256;
@@ -53,9 +55,23 @@ namespace astia::proc {
         arch::context_destroy(_context);
     }
 
+    void thread::check_kernel_stack_guard() const {
+        if (_kernel_stack == nullptr || _kernel_stack_size < kernel_stack_guard_bytes)
+            return;
+
+        const auto* bytes = static_cast<const volatile u8*>(_kernel_stack);
+
+        for (usz offset = 0; offset < kernel_stack_guard_bytes; ++offset) {
+            if (bytes[offset] != kernel_stack_fill)
+                core::kpanic("proc: kernel stack guard overwritten tid=%u", _tid);
+        }
+    }
+
     void thread::sample_kernel_stack() {
         if (_kernel_stack == nullptr || _kernel_stack_size == 0)
             return;
+
+        check_kernel_stack_guard();
 
         if (_kernel_stack_sample_count != 0) {
             --_kernel_stack_sample_count;
@@ -160,7 +176,7 @@ namespace astia::proc {
         _user_stack_top = user_stack_top;
 
         if (!arch::context_prepare_user(_context, _kernel_stack_top, _user_stack_top,
-                                         entry, fs_base)) {
+                                        entry, fs_base)) {
             release_kernel_stack();
 
             return false;
@@ -172,6 +188,7 @@ namespace astia::proc {
             static_cast<u32>(reinterpret_cast<usz>(_context));
         astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
         astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+
         return true;
     }
 
@@ -196,6 +213,7 @@ namespace astia::proc {
             static_cast<u32>(reinterpret_cast<usz>(_context));
         astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
         astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+
         return true;
     }
 

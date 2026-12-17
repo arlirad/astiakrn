@@ -39,6 +39,24 @@ _start:
     nop
 
 2:
+    /* Paint the exception-stack guard with a known pattern so an overflow
+       off the bottom of the dedicated exception stack fails the handler-exit
+       check instead of silently corrupting the .bss below it. */
+    lui $t0, %hi(__exception_stack_guard)
+    addiu $t0, $t0, %lo(__exception_stack_guard)
+    lui $t1, %hi(__exception_stack)
+    addiu $t1, $t1, %lo(__exception_stack)
+    lui $t2, 0xdead
+    ori $t2, $t2, 0xbeef
+4:
+    beq $t0, $t1, 5f
+    nop
+    sw $t2, 0($t0)
+    addiu $t0, $t0, 4
+    b 4b
+    nop
+5:
+
     move $a0, $s0
     move $a1, $s1
     move $a2, $s2

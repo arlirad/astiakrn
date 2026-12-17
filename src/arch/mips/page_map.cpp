@@ -151,10 +151,13 @@ namespace astia::arch {
 
             if (has_flag(flags, page_flags::present))
                 value |= pte_present;
+
             if (has_flag(flags, page_flags::writable))
                 value |= pte_writable;
+
             if (has_flag(flags, page_flags::user))
                 value |= pte_user;
+
             if (has_flag(flags, page_flags::device))
                 value |= pte_device;
 
@@ -258,7 +261,6 @@ namespace astia::arch {
 
     page_map page_map::create(const page_map* parent) {
         map_entry* entry = free_entry();
-
         if (entry == nullptr)
             return page_map{};
 
@@ -276,11 +278,13 @@ namespace astia::arch {
             // Every ASID is in use: drop the TLB state and start over.
             purge_all();
             asids.reset();
+
             asid = asids.allocate(entry);
         }
 
         if (asid == 0) {
             release_frame(nullptr, entry->table.root(), mips::root_pages);
+
             entry->used = false;
 
             return page_map{};
@@ -296,19 +300,16 @@ namespace astia::arch {
             return phys == direct_physical(virt);
 
         map_entry* entry = entry_of(_root);
-
         if (entry == nullptr)
             return false;
 
         const bool mapped = entry->table.map_4k(virt, phys, to_pte_flags(flags));
-
-        if (!mapped) {
+        if (!mapped)
             astia::log::context<"arch">::child<"mips">::error(
                 "map_4k failed virt=%llx phys=%llx root=%llx",
                 static_cast<unsigned long long>(virt),
                 static_cast<unsigned long long>(phys),
                 static_cast<unsigned long long>(entry->table.root()));
-        }
 
         return mapped;
     }
@@ -318,7 +319,6 @@ namespace astia::arch {
             return phys == direct_physical(virt);
 
         map_entry* entry = entry_of(_root);
-
         if (entry == nullptr)
             return false;
 
@@ -341,7 +341,6 @@ namespace astia::arch {
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
         map_entry* entry = entry_of(_root);
-
         if (entry == nullptr)
             return false;
 
@@ -428,7 +427,8 @@ namespace astia::arch {
 
     void page_map::activate() const {
         map_entry* entry = entry_of(_root);
-        const u32  asid  = entry != nullptr ? entry->asid : 0;
+
+        const u32 asid = entry != nullptr ? entry->asid : 0;
 
         cp0::write_entry_hi((cp0::read_entry_hi() & ~cp0::entry_hi_asid_mask) | asid);
         mips::cpu::ehb();

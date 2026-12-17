@@ -342,8 +342,7 @@ namespace astia::elf::loader {
                             break;
                         default:
                             return detail::note(
-                                diagnostic,
-                                relocatable_problem::unsupported_relocation);
+                                diagnostic, relocatable_problem::unsupported_relocation);
                         }
 
                         continue;

@@ -362,6 +362,7 @@ namespace astia::proc {
                 if (vaddr < base || vaddr >= top || length > top - vaddr)
                     logs::error("user stack range vaddr=%llx base=%llx top=%llx len=%llu",
                                 vaddr, base, top, length);
+
                 if (vaddr < base || vaddr >= top || length > top - vaddr)
                     return false;
 
@@ -372,6 +373,7 @@ namespace astia::proc {
                          mm::address_space::invalid &&
                      !owner->cow_fault(page, false))) {
                     logs::error("user stack map missing page=%llx", page);
+
                     return false;
                 }
 
@@ -381,6 +383,7 @@ namespace astia::proc {
                 if (target == nullptr) {
                     logs::error("user stack phys invalid page=%llx phys=%llx", page,
                                 phys);
+
                     return false;
                 }
 
@@ -486,6 +489,7 @@ namespace astia::proc {
             // auxv from a process that has no image.
             if (info.entry == 0) {
                 logs::error("user stack missing exec entry");
+
                 return false;
             }
 
@@ -511,6 +515,7 @@ namespace astia::proc {
                 logs::error(
                     "user stack startup block too large base=%llx top=%llx block=%llu",
                     base, top, block);
+
                 return false;
             }
 
@@ -521,12 +526,10 @@ namespace astia::proc {
             u64 at = cursor;
 
             auto write_word = [&](u64 address, u64 value) {
-                if constexpr (word_bytes == sizeof(u32)) {
+                if constexpr (word_bytes == sizeof(u32))
                     return write_user(owner, base, top, address, &value, sizeof(u32));
-                }
-                else {
+                else
                     return write_user(owner, base, top, address, &value, sizeof(value));
-                }
             };
 
             if (!write_word(at, argc))
@@ -1832,12 +1835,14 @@ namespace astia::proc {
         if (!_address_space.attached() || rsp_out == nullptr) {
             logs::error("user stack unavailable attached=%d out=%p",
                         _address_space.attached(), rsp_out);
+
             return false;
         }
 
         const u64 stack_bytes = stack_mapping_bytes();
         if (stack_bytes == 0) {
             logs::error("user stack bytes zero");
+
             return false;
         }
 
@@ -1856,13 +1861,16 @@ namespace astia::proc {
             if (stack >= user_address_limit ||
                 stack + stack_bytes >= user_address_limit) {
                 logs::error("user stack map outside USEG result=%llx", stack);
+
                 if (stack < user_address_limit)
                     unmap(stack, stack_bytes);
+
                 return false;
             }
 #else
             logs::error("user stack map failed base=%llx bytes=%llu result=%llx",
                         stack_base, stack_bytes, stack);
+
             if (stack < user_address_limit)
                 unmap(stack, stack_bytes);
 
@@ -1883,6 +1891,7 @@ namespace astia::proc {
         if (!stage_vector(argv, argv_list, argc) ||
             !stage_vector(envp, envp_list, envc)) {
             logs::error("user stack vector staging failed");
+
             return false;
         }
 
@@ -2097,6 +2106,7 @@ namespace astia::proc {
 
         if (!build_user_stack(argv, envp, &user_entry_stack)) {
             logs::error("mips user stack build failed top=%llx", user_stack_top);
+
             return {};
         }
 

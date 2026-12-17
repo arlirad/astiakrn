@@ -25,7 +25,7 @@ namespace astia::arch {
         u64 hi;
         u64 lo;
         u64 blocked;
-        u64 flags;     // bit 0: alt stack, bit 1: fault
+        u64 flags; // bit 0: alt stack, bit 1: fault
         u64 fault_epc;
     };
 } // namespace astia::arch
