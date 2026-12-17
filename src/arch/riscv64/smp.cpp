@@ -3,6 +3,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 
+#include "../../proc/scheduler.hpp"
 #include "csr.hpp"
 #include "sbi.hpp"
 #include "timer.hpp"
@@ -22,6 +23,7 @@ namespace astia::arch::riscv64::smp {
 
         astia::atomic<u32> online{1};
         astia::atomic<u32> identity_mismatch{0};
+        astia::atomic<u32> scheduler_online{0};
 
         // Logical CPU index -> physical hart id (index 0 is the boot hart)
         // and the count of assigned indices.
@@ -140,6 +142,14 @@ namespace astia::arch::riscv64::smp {
         return hart_total;
     }
 
+    void note_scheduler_ready() {
+        scheduler_online.store(1, memory_order::release);
+    }
+
+    bool scheduler_ready() {
+        return scheduler_online.load(memory_order::acquire) != 0;
+    }
+
     extern "C" void astia_riscv64_secondary_main(u64 hart_id) {
         // The entry mapped this hart's SBI id through astia_hart_index_map;
         // verify the logical index leads back to the same physical hart.
@@ -151,6 +161,28 @@ namespace astia::arch::riscv64::smp {
             identity_mismatch.fetch_or(1u << (index & 31), memory_order::acq_rel);
 
         online.fetch_add(1, memory_order::acq_rel);
+
+        // The boot CPU publishes this hart's scheduler state during its
+        // scheduler init step; then this hart owns its idle thread.
+        while (!scheduler_ready())
+            astia::arch::cpu::relax();
+
+        if (astia::proc::scheduler::start_cpu(index)) {
+            // The idle thread is current now; this hart's timer is its
+            // wake source (each SBI call programs the calling hart).
+            if (timer::boot_timer.frequency_hz != 0)
+                timer::set_interval(timer::boot_timer.frequency_hz / 100);
+
+            timer::enable_interrupt();
+
+            while (true) {
+                csr::wait_for_interrupt();
+
+                if (astia::arch::cpu::consume_reschedule() ||
+                    astia::arch::cpu::consume_should_yield())
+                    astia::proc::scheduler::yield();
+            }
+        }
 
         while (true) {
             csr::wait_for_interrupt();
