@@ -76,6 +76,17 @@ namespace astia::arch {
         return 0;
     }
 
+    i64 tls_thread_pointer_delta(u64 lead, u64 tls_span) {
+        // PowerPC ELFv2 TLS: lld encodes tprel = S - TLS_start - 0x7000 for
+        // local-exec, so the thread pointer sits 0x7000 bytes into the
+        // static TLS block (the TCB is at TP).  Measured on our toolchain:
+        // a _Thread_local at the block start links to -0x7000.
+        (void) lead;
+        (void) tls_span;
+
+        return 0x7000;
+    }
+
     bool init_scheduler() {
         current_cpu_index = 0;
 
@@ -467,9 +478,11 @@ namespace astia::arch {
 
         *image = user_image{};
 
-        image->gpr[1]  = user_stack_top;
-        image->gpr[3]  = argument0;
-        image->gpr[4]  = argument1;
+        image->gpr[1] = user_stack_top;
+        image->gpr[3] = argument0;
+        image->gpr[4] = argument1;
+        // ELFv2 global entry: the startup code derives r2 (TOC) from r12.
+        image->gpr[12] = entry;
         image->gpr[13] = fs_base;
         image->srr0    = entry;
         image->srr1    = user_msr;
