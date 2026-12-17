@@ -17,7 +17,6 @@ _GLOBAL__sub_I_epoll.cpp
 _GLOBAL__sub_I_futex.cpp
 _GLOBAL__sub_I_i915.cpp
 _GLOBAL__sub_I_init.cpp
-_GLOBAL__sub_I_interrupts.cpp
 _GLOBAL__sub_I_pty_vfs.cpp
 _GLOBAL__sub_I_uart16550.cpp
 _GLOBAL__sub_I_init.cpp
