@@ -21,6 +21,11 @@ namespace astia::arch::riscv64::smp {
     /// Logical CPUs assigned so far (boot hart included).
     u32 hart_count();
 
+    /// Set by the scheduler init step once per-CPU scheduler state exists;
+    /// the parked harts wait for it before entering their idle threads.
+    void note_scheduler_ready();
+    bool scheduler_ready();
+
     /// Kernel satp the secondary entry installs before touching C code.  It
     /// is global because the entry runs before paging is enabled.
     extern "C" u64 astia_secondary_satp;

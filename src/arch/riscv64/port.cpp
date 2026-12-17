@@ -189,6 +189,8 @@ namespace astia::arch {
                 return false;
         }
 
+        riscv64::smp::note_scheduler_ready();
+
         return true;
     }
 
