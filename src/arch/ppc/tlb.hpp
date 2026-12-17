@@ -36,16 +36,30 @@ namespace astia::arch::ppc::tlb {
         u64  physical  = 0;
         u64  size      = 0;
         bool device    = false;
+        /// MAS1[TS] of the entry: true for translation space 1 (the space the
+        /// kernel runs in), false for the space-0 duplicates exception
+        /// handlers fetch through.
+        bool address_space_one = true;
     };
 
-    /// Find the installed TLB1 window covering `effective`.  The software
-    /// registry mirrors the hardware entries the port wrote itself.
-    bool lookup(u64 effective, mapping& result);
+    /// Find the installed TLB1 window covering `effective` in the requested
+    /// translation space.  The software registry mirrors the hardware entries
+    /// the port wrote itself.
+    bool lookup(u64 effective, mapping& result, bool address_space_one = true);
 
-    /// Invalidate the exact window starting at `effective`.  A window that is
-    /// only covered by a larger entry cannot be split here; the caller gets
-    /// false instead of a silently wrong translation.
-    bool unmap(u64 effective);
+    /// Large-page promotion: install the largest aligned power-of-four TLB1
+    /// window that covers the 4 KiB page at `effective` and agrees with the
+    /// requested `physical` translation, without overlapping an installed
+    /// window.  Returns false when only a 4 KiB entry could cover the page;
+    /// the caller then installs that entry itself.
+    bool promote(u64 effective, u64 physical, bool device, bool address_space_one,
+                 mapping& result);
+
+    /// Invalidate the exact window starting at `effective` in translation
+    /// space `address_space_one`.  A window that is only covered by a larger
+    /// entry cannot be split here; the caller gets false instead of a
+    /// silently wrong translation.
+    bool unmap(u64 effective, bool address_space_one = true);
 
     /// TLB1 entries installed so far.
     u32 used_entries();

@@ -230,14 +230,39 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     // The DTB lives in RAM and the console is behind the 36-bit CCSR, so the
     // first translation map covers both before anything is printed.  TS=0
     // windows go in first: they serve real-mode accesses during setup and
-    // exception handlers, which Book E enters with MSR[IS] cleared.  TS=1
-    // windows then serve normal execution once both MSR bits are on.
-    if (!ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
-                             info.memory[0].size, false, false) ||
+    // exception handlers, which Book E enters with MSR[IS] (and possibly
+    // MSR[DS]) cleared.  TS=1 windows then serve normal execution once both
+    // MSR bits are on.
+    //
+    // The generic kernel reserves the heap window for itself, so the kernel's
+    // own (TS=1) direct map leaves it out: the heap step installs it with TLB1
+    // large pages instead of asking for one 4 KiB translation per heap page.
+    // The TS=0 map stays complete so an exception handler can always reach
+    // kernel data.
+    const auto map_ram = [&info](bool address_space_one) {
+        astia::u64 base = info.memory[0].base;
+        astia::u64 size = info.memory[0].size;
+
+#if defined(ASTIA_PPC_GENERIC)
+        namespace early = astia::boot::ppc::virt::early;
+
+        const astia::u64 heap_start = early::heap_base;
+        const astia::u64 heap_end   = early::heap_base + early::heap_bytes;
+
+        if (address_space_one && base <= heap_start && heap_end <= base + size)
+            return ppc_tlb::map_region(base, base, heap_start - base, false,
+                                       address_space_one) &&
+                   ppc_tlb::map_region(heap_end, heap_end, base + size - heap_end, false,
+                                       address_space_one);
+#endif
+
+        return ppc_tlb::map_region(base, base, size, false, address_space_one);
+    };
+
+    if (!map_ram(false) ||
         !ppc_tlb::map_region(ccsr_effective_base, info.ccsr.base, info.ccsr.size, true,
                              false) ||
-        !ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
-                             info.memory[0].size, false, true) ||
+        !map_ram(true) ||
         !ppc_tlb::map_region(ccsr_effective_base, info.ccsr.base, info.ccsr.size, true,
                              true))
         astia::arch::ppc::halt();
