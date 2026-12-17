@@ -56,7 +56,24 @@ namespace astia::arch {
             raw_.gpr[5] = 0;
             raw_.srr0   = static_cast<u32>(handler);
             raw_.sp     = static_cast<u32>(stack);
-            raw_.srr1   = 0; // handler runs with the interrupted MSR
+
+            // The rfi that enters the handler restores MSR from srr1
+            // wholesale.  srr1 is the interrupted MSR captured by the syscall
+            // vector (Book E puts the complete old MSR in SRR1), and a
+            // syscall can only come from problem state, so it already
+            // describes a user context.  Force PR and EE anyway: the handler
+            // must run in user mode with interrupts open even if the resume
+            // image was rewritten on the way out (execve does).  Do not
+            // rebuild the word from the live kernel MSR the way user_msr()
+            // does for first entry: during delivery the kernel may have EE
+            // masked and its own translation space selected, and none of
+            // that may leak into the handler.  The interrupted image itself
+            // is saved in `context` before this runs, so sigreturn still
+            // restores it unchanged.
+            constexpr u32 msr_problem_state      = 1u << 14; // MSR[PR]
+            constexpr u32 msr_external_interrupt = 1u << 15; // MSR[EE]
+
+            raw_.srr1 |= msr_problem_state | msr_external_interrupt;
 
             for (u32& value : raw_.callee) {
                 value = 0;
