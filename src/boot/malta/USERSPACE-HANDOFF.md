@@ -1,0 +1,71 @@
+# MIPS64 userspace-init handoff
+
+State: `mips64-port` kernel `bd0fad87` (after the superseded checkpoint
+`7e303543`). The bring-up smoke passes and the generic kernel graph links and
+boots into `kmain_entry` on QEMU Malta.
+
+## What works
+
+- Early bring-up (`astia_mips64_bringup`): UART, EBase vectors, Count/Compare
+  with five interrupts, TLB user mapping, TLB pair allocator, software page
+  table + ASID, n64 context switch, syscall/ERET.
+- Generic graph (`ASTIA_MIPS64_GENERIC=ON`, `astiakrn`): every generic library
+  compiles and links for big-endian ELF64 MIPS, and the image enters
+  `kmain_entry` with a Malta `boot_info`.
+
+There is no remaining undefined arch-contract symbol at link time.
+
+## Key findings (do not regress)
+
+1. **lld MIPS HI16 relocation bug.** With `.kernel_symbols` inside `.rodata`,
+   lld 23.1.5 produced MIPS absolute addresses exactly one `.kernel_symbols`
+   size too high, so every `.rodata` reference pointed into the symbol table.
+   `cmake/linker/port-common.ld` now places `.kernel_symbols` after `.data`.
+   Shared file - needs the usual review.
+2. **Big-endian ELF.** `scripts/generate_module_symbols.py` honors `EI_DATA`
+   when reading the ELF. The embedded table payload stays little-endian
+   because `astia::mod::resolve` reads it explicitly little-endian.
+3. **Vector page.** `src/arch/mips64/vectors.S` keeps the exception entry in
+   `.vectors`: the PC16 branches cannot reach `.text` in the full-size image.
+   EBase is a dedicated 4 KiB page at `0xffffffff80101000`.
+4. **Malta prom table is 32-bit.** `a1` points at `u32` slots (`a2 = a1 + 8` is
+   not envp). Sign-extend each slot to the 64-bit KSEG0 form.
+5. **UART.** FPGA 16550 at physical `0x1f000900` = `serial_hd(2)`
+   (`-serial null -serial null -serial stdio`), regshift 3, 32-bit native
+   accesses, character in the low byte lane. CPU IP4 is the UART line.
+6. **EBase needs MIPS64r2.** The QEMU `20Kc` default takes a RI exception on
+   the EBase write; use `-cpu MIPS64R2-generic`.
+
+## Current blocker
+
+`init::run` returns `eio` and `kmain` panics with `init failed` (confirmed in
+GDB, `s1 = 9 = eio`). The failing init step is not yet named: once the tty
+console registers, log records are routed into the tty ring, which is only
+drained by the interrupt path. The early console backend in
+`src/boot/malta/boot.cpp` proves the UART path itself works.
+
+## Next steps
+
+1. Get the tty TX path draining without IRQs (or keep the early backend as the
+   diagnostic mirror) so the `FAILED <step>` / `skip <step>` line is visible.
+2. Fix the failing init step. Expect more arch contract to be exercised:
+   `init_interrupts`, the timer hook, and the scheduler.
+3. User entry: `caller_image`, `context_prepare_fork` (done: fork trampoline),
+   `context_set_fs_base` (done), `UserLocal`/HWRena enable, ELF load and
+   `/init` spawn. Porter owns the MIPS userspace build (TLS variant I,
+   `rdhwr $3, $29`, offset 16).
+
+## Coordination references
+
+- **mips (family pair):** owns the 32-bit refill asm, generic-graph CMake and
+  CI matrix, o32 frame and ELF32; reviews 32-bit width guards. Its current
+  eret/EPC trace is `R C B E F G` then repeated `EXC=2/TLBL` with `EPC=0`,
+  `BadVAddr=0`, `Status=0x8002` - consistent with ERET restoring an image
+  whose EPC was never written (EXL set, jump to 0). Settled rules: interrupt
+  and TLB returns leave EPC unchanged; syscall is `+4` (`+8` when `Cause.BD`);
+  `eret` clears EXL only if the restored Status has EXL=0; the handler runs
+  with `KSU=user | IE` (`0x11`).
+- **aarch64:** the ring-3 reference and the generic init sequence.
+- **Porter:** libc/init build, TLS decision (UserLocal, variant I, offset 16).
+- **64-bit group:** context/scheduler/timebase shapes.
+- **orchestrator:** merge gate; no merge without its check.
