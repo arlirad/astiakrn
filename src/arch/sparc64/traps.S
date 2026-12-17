@@ -271,24 +271,10 @@ delegate_trap:
     nop
 
 1:
-    /* Trace: 'D' plus the trap type being delegated.  PUTHEX/PUTC use
-       %g3-%g7 only, so %g1 (TT) survives. */
-    mov   0x44, %g5
-    PUTC  %g5
-    PUTHEX %g1
-    mov   0x20, %g5
-    PUTC  %g5
-    rdpr  %tpc, %g2
-    PUTHEX %g2
-    mov   0x20, %g5
-    PUTC  %g5
-
-    sethi %hi(firmware_tba), %g2
-    or    %g2, %lo(firmware_tba), %g2
-    ldx   [%g2], %g2
-    sllx  %g1, 5, %g3
-    add   %g2, %g3, %g3
-    jmp   %g3
+    /* Once the port owns the MMUs, firmware mappings no longer exist in the
+       TSB: a firmware handler would miss and hang.  Park with the register
+       report instead; only the pre-activation miss gate delegates. */
+    ba    bad_trap
     nop
 
 /*
@@ -319,9 +305,12 @@ spill_handler:
     stx   %i7, [%sp + 2167]
     sethi %hi(window_spill_count), %g1
     or    %g1, %lo(window_spill_count), %g1
-    ldx   [%g1], %g2
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    ldxa  [%g1] 0x15, %g2
     add   %g2, 1, %g2
-    stx   %g2, [%g1]
+    stxa  %g2, [%g1] 0x15
     saved
     retry
 
@@ -346,9 +335,12 @@ fill_handler:
     ldx   [%sp + 2167], %i7
     sethi %hi(window_fill_count), %g1
     or    %g1, %lo(window_fill_count), %g1
-    ldx   [%g1], %g2
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    ldxa  [%g1] 0x15, %g2
     add   %g2, 1, %g2
-    stx   %g2, [%g1]
+    stxa  %g2, [%g1] 0x15
     restored
     retry
 
