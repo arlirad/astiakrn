@@ -43,4 +43,9 @@ namespace astia::boot::armv7::sun4i {
     /// anything else leaves `info.kind` as `none` and the caller applies
     /// platform defaults.
     void parse(u32 hint, boot_info& info);
+
+    /// Parse one in-memory blob of at most `window` readable bytes: ATAGS or
+    /// FDT, decided by magic.  The pointer half of parse() after validation;
+    /// host tests drive this directly.
+    void parse_blob(const u8* blob, u32 window, boot_info& info);
 } // namespace astia::boot::armv7::sun4i
