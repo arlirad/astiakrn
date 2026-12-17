@@ -35,7 +35,6 @@ namespace astia::arch::aarch64 {
                 return false;
 
             const u32 spi = intid - irq::first_spi_id;
-
             if (spi > 0xff)
                 return false;
 

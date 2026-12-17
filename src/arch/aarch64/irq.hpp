@@ -360,6 +360,7 @@ namespace astia::arch::aarch64::irq {
         }
 
         astia::atomic_ref<u32>(dispatch_depth).store(0, astia::memory_order::release);
+
         handoff_callback = nullptr;
         counters         = evidence{};
     }

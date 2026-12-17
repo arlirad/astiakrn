@@ -1081,6 +1081,7 @@ namespace astia::boot::aarch64::fdt {
 
                 for (u32 offset = 0; offset < total_cells; offset += entry_cells) {
                     const u8* entry  = intx_map_ + offset * 4;
+
                     u32       cursor = 0;
                     u32       address[astia::arch::pci_intx_address_cells]{};
 
