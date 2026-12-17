@@ -38,6 +38,11 @@ namespace astia::arch {
     // header at 16 bytes -- the self pointer the kernel writes at TP followed
     // by the DTV slot, the same header armv7 and aarch64 use -- so the first
     // TLS variable is at TP + 16.
+    //
+    // Compiler @tprel sequences do not address r13: the ppc32 SysV ABI
+    // reserves r2 as their thread pointer, fixed 0x7000 bytes past the first
+    // byte of the static TLS block.  User entry therefore also derives r2
+    // from r13; see the TLS codegen base in prepare_user_context.
     u64 tls_thread_pointer_offset() {
         return 16;
     }
@@ -218,6 +223,23 @@ namespace astia::arch {
     }
 
     namespace {
+        /// The ppc32 SysV TLS ABI reserves r2 as the compiler's thread pointer
+        /// and fixes it 0x7000 bytes past the first byte of the static TLS
+        /// block (glibc's TLS_TCB_OFFSET).  Astia's thread pointer is r13,
+        /// which addresses the TCB header with the image at
+        /// r13 + tls_thread_pointer_offset(), so user code needs
+        /// r2 = r13 + 0x7000 + that offset.  r2 is reserved by the ABI for
+        /// exactly this use, so the alias costs no general-purpose register;
+        /// the e500 EABI has no TOC pointer to preserve either.
+        constexpr u32 tls_codegen_offset = 0x7000;
+
+        u32 tls_codegen_base(u64 thread_pointer) {
+            return thread_pointer == 0
+                       ? 0
+                       : static_cast<u32>(thread_pointer + tls_codegen_offset +
+                                          tls_thread_pointer_offset());
+        }
+
         /// Shared user-entry context builder.  `called_entry` is true for a new
         /// thread, whose entry is entered like a called function, and false for
         /// a process entry point, which receives the startup vector at SP.
@@ -248,6 +270,9 @@ namespace astia::arch {
             value->sp  = static_cast<u32>(kernel_stack_top);
             value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
             value->tls = static_cast<u32>(fs_base);
+            // The bootstrap enters user mode with this r2: compiler TLS code
+            // addresses r2, while the kernel's thread pointer stays in r13.
+            value->toc = tls_codegen_base(fs_base);
             // The switch itself stays masked; the user image's EE bit is in
             // SRR1.
             value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
@@ -321,7 +346,6 @@ namespace astia::arch {
         }
 
         value->sp  = static_cast<u32>(reinterpret_cast<usz>(frame));
-        value->toc = 0;
         value->lr  = reinterpret_cast<u32>(&astia_ppc_user_fork_bootstrap);
         value->cr  = in.cr;
         value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
@@ -334,6 +358,10 @@ namespace astia::arch {
         asm volatile("mr %0, 13" : "=r"(thread_pointer));
 
         value->tls = thread_pointer;
+        // The child's first kernel entry is the fork bootstrap, which does
+        // not call C: r2 can already carry the compiler's TLS base so the
+        // child's __thread code works before it ever returns to user.
+        value->toc = tls_codegen_base(thread_pointer);
 
         return true;
     }

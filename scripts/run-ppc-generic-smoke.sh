@@ -217,17 +217,22 @@ static long say(const char* text, unsigned long length) {
 }
 
 /* ---- TLS ---------------------------------------------------------------
- * The kernel puts the TCB header at the thread pointer (r13 on ppc32) and
- * the PT_TLS image at TP + tls_thread_pointer_offset().  The astia userspace
- * ABI fixes that header at 16 bytes, so the first TLS variable is TP + 16.
- * tls_probe gives this image a PT_TLS segment; it is never named in C because
- * clang's ppc32 TLS sequences address r2 (the SysV thread-pointer register),
- * while this port switches r13 as the thread pointer.  The accesses below
- * are explicit r13-relative instead, and r13 is reserved by the ppc32 ABI so
- * the compiler never allocates it. */
+ * Settled convention (issue #544): r13 is the astia thread pointer.  The TCB
+ * header sits at r13 and the PT_TLS image at r13 + tls_thread_pointer_offset()
+ * (16 bytes), so the first TLS variable is TP + 16.
+ *
+ * Compiler @tprel sequences do not address r13: the ppc32 SysV ABI reserves
+ * r2 as the thread pointer used by codegen and fixes it 0x7000 bytes past the
+ * first byte of the static TLS block (glibc's TLS_TCB_OFFSET).  The kernel
+ * derives r2 = r13 + 0x7000 + 16 on user entry, so ordinary __thread code
+ * works while r13 still owns the astia TCB.  tls_probe is accessed both
+ * through clang-generated code and explicitly through r13, and the two views
+ * must name the same object. */
 #define TLS_HEADER_BYTES 16
+/* Keep in sync with tls_codegen_offset in kernel/src/arch/ppc/port.cpp. */
+#define TLS_CODEGEN_OFFSET (0x7000 + TLS_HEADER_BYTES)
 
-__thread unsigned long tls_probe = 0xA5A5A5A5ul;
+__thread volatile unsigned long tls_probe = 0xA5A5A5A5ul;
 
 static unsigned long tls_load(unsigned int offset) {
     unsigned long value;
@@ -249,6 +254,15 @@ static unsigned long thread_pointer(void) {
     return value;
 }
 
+/* r2, the base clang's ppc32 @tprel sequences address. */
+static unsigned long compiler_thread_pointer(void) {
+    unsigned long value;
+
+    __asm__ volatile("mr %0, 2" : "=r"(value));
+
+    return value;
+}
+
 /* The kernel writes the thread pointer as a u64 self reference at TP; ppc32
  * is big-endian, so the low word of the 32-bit pointer sits at TP + 4. */
 static int tcb_self_matches(unsigned long thread_pointer_value) {
@@ -258,7 +272,11 @@ static int tcb_self_matches(unsigned long thread_pointer_value) {
 static volatile unsigned long tls_thread_tp;
 static volatile unsigned long tls_thread_seen;
 static volatile unsigned long tls_thread_readback;
+static volatile unsigned long tls_thread_compiler_seen;
+static volatile unsigned long tls_thread_compiler_readback;
+static volatile unsigned long tls_thread_compiler_address;
 static volatile int          tls_thread_ok;
+static volatile int          tls_thread_compiler_ok;
 
 static void tls_thread_main(void* argument0, void* argument1) {
     (void) argument0;
@@ -266,6 +284,19 @@ static void tls_thread_main(void* argument0, void* argument1) {
 
     tls_thread_tp   = thread_pointer();
     tls_thread_seen = tls_load(TLS_HEADER_BYTES);
+
+    /* Ordinary __thread code first: at clone time this thread's copy still
+     * holds main's 0xA5A5A5A5.  The kernel-derived r2 must address this
+     * thread's copy, not main's. */
+    tls_thread_compiler_seen     = tls_probe;
+    tls_probe                    = 0xCCCCCCCCul;
+    tls_thread_compiler_readback = tls_probe;
+    tls_thread_compiler_address  = (unsigned long) &tls_probe;
+    tls_thread_compiler_ok =
+        tls_thread_compiler_seen == 0xA5A5A5A5ul &&
+        tls_thread_compiler_readback == 0xCCCCCCCCul &&
+        tls_thread_compiler_address == tls_thread_tp + TLS_HEADER_BYTES &&
+        compiler_thread_pointer() == tls_thread_tp + TLS_CODEGEN_OFFSET;
 
     tls_store(TLS_HEADER_BYTES, 0xBBBBBBBBul);
     tls_thread_readback = tls_load(TLS_HEADER_BYTES);
@@ -293,6 +324,24 @@ static int tls_check(void) {
 
     if (tls_load(TLS_HEADER_BYTES) != 0xA5A5A5A5ul)
         return 3;
+
+    /* Compiler-generated local-exec accesses: r2 is the ppc32 TLS base the
+     * kernel derived from r13, and tls_probe is the first byte of the image. */
+    if (compiler_thread_pointer() != tp + TLS_CODEGEN_OFFSET)
+        return 14;
+
+    if (tls_probe != 0xA5A5A5A5ul)
+        return 15;
+
+    if ((unsigned long) &tls_probe != tp + TLS_HEADER_BYTES)
+        return 16;
+
+    tls_probe = 0x12345678ul;
+
+    if (tls_load(TLS_HEADER_BYTES) != 0x12345678ul)
+        return 17;
+
+    tls_probe = 0xA5A5A5A5ul; /* the new thread clones this value */
 
     const long tid = astia_thread_create2(
         tls_thread_main, thread_stack + sizeof thread_stack, (void*) &tls_thread_tp,
@@ -325,11 +374,17 @@ static int tls_check(void) {
     if (!tls_thread_ok)
         return 8;
 
+    if (!tls_thread_compiler_ok)
+        return 18;
+
     if (tls_thread_tp == tp)
         return 9;
 
     if (tls_load(TLS_HEADER_BYTES) != 0x11111111ul)
         return 10;
+
+    if (tls_probe != 0x11111111ul)
+        return 19;
 
     return 0;
 }
@@ -615,6 +670,15 @@ static long fork_child(void) {
 
         if (observed13 != 0x1313UL)
             astia_exit(0x25);
+
+        /* The fork bootstrap derives the compiler TLS base from the thread
+         * pointer it inherited, even though this probe made r13 deliberately
+         * non-canonical. */
+        unsigned long observed2;
+        __asm__ volatile("mr %0, 2" : "=r"(observed2));
+
+        if (observed2 != 0x1313UL + TLS_CODEGEN_OFFSET)
+            astia_exit(0x26);
 
         if (astia_getpid() == init_pid || astia_getppid() != init_pid)
             astia_exit(0x22);
