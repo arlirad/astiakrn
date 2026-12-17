@@ -315,7 +315,10 @@ namespace astia::elf::loader::detail {
         return other & 0x03;
     }
 
-#if defined(__arm__)
+#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
+    // ELF32 r_info packs the symbol in the high 24 bits and the type in the
+    // low 8.  RISC-V 32-bit uses the same split as ARM even though its
+    // relocation types are RELA-based.
     constexpr u32 r_sym(u32 info) {
         return info >> 8;
     }
@@ -441,7 +444,7 @@ namespace astia::elf::loader::detail {
         return value;
     }
 
-#if defined(__arm__)
+#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
     inline u64 elf_pointer(const u8* source) {
         return read_u32_bytes(source);
     }
