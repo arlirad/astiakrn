@@ -602,7 +602,9 @@ namespace astia::arch {
 
         const u32 shift = level == leaf_level::section ? section_ap_shift : page_ap_shift;
 
-        return ((leaf >> shift) & 0x3) != 0;
+        // User access exists only when AP[1] is set; AP[2] only narrows the
+        // privileged side to read-only.
+        return ((leaf >> shift) & 0x2) != 0;
     }
 
     bool page_map::executable(vaddr_t virt) const {
