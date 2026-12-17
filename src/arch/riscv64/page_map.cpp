@@ -10,11 +10,10 @@
 // shared API so the arena can be replaced by the frame allocator for process
 // address spaces later.
 //
-// The kernel occupies the low identity-mapped half at 0x80000000, so slots
-// 0 and 1 (below 2 GiB) are the private user half and slots 2..511 are the
-// shared kernel half that a child map clones from its parent.  Devices below
-// 2 GiB are reachable from the kernel map itself; a future high-half kernel
-// split removes that overlap.
+// Sv39 splits at slot 256: slots 0..255 are the kernel's identity-mapped low
+// half (RAM at 0x80000000, devices below it, the heap window) and are shared
+// with every child address space; slots 256..511 are the private high-half
+// user space.
 
 namespace astia::arch {
     namespace {
@@ -390,33 +389,15 @@ namespace astia::arch {
         page_map map(frame, parent);
 
         if (parent != nullptr && parent->valid()) {
-            // Clone the kernel half; the user half stays private.  Later
-            // parent updates reach children through publish_kernel_entry.
+            // Share the kernel half's top-level entries: these are the
+            // kernel map's own tables, so later kernel mappings propagate to
+            // every child without a publish step.  The user half stays
+            // private and a child never maps into the kernel half.
             u64* source      = table_pointer(parent->root());
             u64* destination = table_pointer(frame);
 
             for (usz slot = 0; slot < kernel_split_slot; ++slot) {
-                if (!is_table(source[slot])) {
-                    destination[slot] = source[slot];
-
-                    continue;
-                }
-
-                const paddr_t child = alloc_table();
-                if (child == 0) {
-                    release_map(frame);
-
-                    return page_map{};
-                }
-
-                destination[slot] = pte_address(child) | pte_valid;
-
-                const u64* from = table_pointer(entry_physical(source[slot]));
-                u64*       to   = table_pointer(child);
-
-                for (usz index = 0; index < table_entries; ++index) {
-                    to[index] = from[index];
-                }
+                destination[slot] = source[slot];
             }
 
             if (parent->_first_child == nullptr) {
