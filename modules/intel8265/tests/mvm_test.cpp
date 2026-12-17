@@ -186,6 +186,34 @@ int main() {
     check(equals(command, expected_phy, sizeof expected_phy),
           "calibration feeds the PHY config payload");
 
+    mvm_calibration collected;
+
+    check(calibration_add_nvm(collected, 0xb, span<const u8>(phy_data, 3)),
+          "an NVM section is collected");
+    check(calibration_add_phy_db(collected, 0x1, span<const u8>(phy_data, 3)),
+          "a PHY DB section is collected");
+    check(!calibration_complete(collected), "sections alone are not complete");
+
+    collected.phy_cfg = 0x330018;
+
+    check(calibration_complete(collected), "PHY config completes the hand-off");
+
+    for (usz index = 1; index < phy_db_section_max; ++index) {
+        check(calibration_add_phy_db(collected, 0x1, span<const u8>(phy_data, 3)),
+              "PHY DB sections fill up");
+    }
+
+    check(!calibration_add_phy_db(collected, 0x1, span<const u8>(phy_data, 3)),
+          "PHY DB capacity is enforced");
+
+    for (usz index = 1; index < nvm_section_max; ++index) {
+        check(calibration_add_nvm(collected, 0xb, span<const u8>(phy_data, 3)),
+              "NVM sections fill up");
+    }
+
+    check(!calibration_add_nvm(collected, 0xb, span<const u8>(phy_data, 3)),
+          "NVM capacity is enforced");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 

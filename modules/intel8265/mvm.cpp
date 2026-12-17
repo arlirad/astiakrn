@@ -113,6 +113,26 @@ namespace astia::intel8265 {
         return true;
     }
 
+    bool calibration_add_nvm(mvm_calibration& calibration, u16 type,
+                             span<const u8> data) {
+        if (calibration.nvm_count == nvm_section_max)
+            return false;
+
+        calibration.nvm[calibration.nvm_count++] = {type, data};
+
+        return true;
+    }
+
+    bool calibration_add_phy_db(mvm_calibration& calibration, u16 type,
+                                span<const u8> data) {
+        if (calibration.section_count == phy_db_section_max)
+            return false;
+
+        calibration.sections[calibration.section_count++] = {type, data};
+
+        return true;
+    }
+
     bool calibration_complete(const mvm_calibration& calibration) {
         return calibration.phy_cfg != 0 && calibration.section_count != 0;
     }
