@@ -121,7 +121,8 @@ astia_sparc_user_entry:
         add     %l1, 4, %l2
         rd      %psr, %g1
         andn    %g1, 0xf00, %g1
-        or      %g1, 0x20, %g1
+        /* RETT is a trap return: PSR.ET must be clear when it executes. */
+        andn    %g1, 0x20, %g1
         wr      %g1, %psr
         nop
         nop
