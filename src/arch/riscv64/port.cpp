@@ -13,8 +13,10 @@
 #include <astia/common.hpp>
 #include <astia/dbg/panic_report.hpp>
 
+#include "../../proc/scheduler.hpp"
 #include "csr.hpp"
 #include "sbi.hpp"
+#include "smp.hpp"
 #include "virt_layout.hpp"
 
 // Architecture port glue for the generic RISC-V kernel.  The QEMU virt
@@ -177,6 +179,16 @@ namespace astia::arch {
     } // namespace platform
 
     bool init_scheduler() {
+        // Secondary harts are already online (the SMP init step started
+        // them); publish their scheduler state so a later slice can drop
+        // them into their idle threads.  The boot hart is logical CPU 0.
+        const u32 harts = riscv64::smp::hart_count();
+
+        for (u32 index = 1; index < harts; ++index) {
+            if (!proc::scheduler::init_cpu(index))
+                return false;
+        }
+
         return true;
     }
 
