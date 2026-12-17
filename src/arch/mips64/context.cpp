@@ -54,9 +54,28 @@ namespace astia::arch {
         return context_prepare_kernel_entry(value, stack_top, entry, 0);
     }
 
+    namespace {
+        constexpr u32 config3_ulri = 1u << 13;
+
+        u32 read_config3() {
+            u32 value = 0;
+
+            __asm__ volatile("mfc0 %0, $16, 3" : "=r"(value));
+
+            return value;
+        }
+    } // namespace
+
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
+        // clang's MIPS codegen hardcodes "rdhwr $3, $29" for every __thread
+        // access (errno is _Thread_local), so a CPU without Config3.ULRI
+        // cannot run TLS userspace at all.  Refuse instead of trapping later;
+        // QEMU Malta should use -cpu P5600 (or I7200).
+        if ((read_config3() & config3_ulri) == 0)
+            return false;
+
         *value = context{};
 
         value->s0 = entry;

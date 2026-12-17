@@ -72,3 +72,6 @@ Two details matter:
 - EBase needs a MIPS64r2 CPU; the `20Kc` default of `qemu-system-mips64` does
   not implement it and takes a reserved-instruction exception on the first
   boot instruction.
+- Userspace needs `Config3.ULRI` for the UserLocal TLS register (`rdhwr $29`);
+  use `-cpu P5600` (or I7200) for init smokes. `24Kf` and other CPUs without
+  ULRI cannot run TLS userspace and `context_prepare_user_start` refuses them.
