@@ -407,6 +407,12 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         uart.write_hex(frame->ra, 8);
         uart.write(" sp=0x");
         uart.write_hex(frame->sp, 8);
+        for (astia::u32 index = 0; index < 6; ++index) {
+            uart.write(" a");
+            uart.write_hex(index, 1);
+            uart.write("=0x");
+            uart.write_hex(args[index], 8);
+        }
         uart.write_line("");
         uart.write("D");
         const i64 result = astia_syscall_dispatch(frame->v0, args[0], args[1], args[2],
