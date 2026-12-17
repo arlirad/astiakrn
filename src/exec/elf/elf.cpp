@@ -305,8 +305,8 @@ namespace astia::elf::loader {
                 if ((sh_flags(v, static_cast<u16>(info)) & shf_alloc) == 0)
                     continue;
 
-                if (machine != em_arm && machine != em_i386 &&
-                    machine != em_mips && machine != em_sparc)
+                if (machine != em_arm && machine != em_i386 && machine != em_mips &&
+                    machine != em_sparc)
                     return detail::note(diagnostic,
                                         relocatable_problem::unsupported_relocation);
 
