@@ -3,6 +3,7 @@
 
 #include "board.hpp"
 #include "pl011.hpp"
+#include "syscall_entry.hpp"
 
 namespace {
     using namespace astia::plat::armv7_virt;
@@ -93,7 +94,12 @@ extern "C" void armv7_svc_dispatch(astia::arch::armv7::exception_frame* frame) {
 
     // USR mode CPSR: an unprivileged caller.  Its SVCs are syscalls and the
     // stub returns to it through RFEIA unless the handler stops the stage.
+    // The generic kernel dispatches them through the astia::sys path; the
+    // bring-up image has no sys graph and keeps the proof below.
     if ((saved_spsr & 0x1fu) == 0x10u) {
+        if (astia::arch::armv7::handle_user_svc(*frame))
+            return;
+
         if (immediate == 4) {
             console.write_line("user: exit");
             console.write_line("ASTIA ARMV7 VIRT BOOT: USER MODE OK");
