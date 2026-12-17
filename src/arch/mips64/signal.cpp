@@ -17,7 +17,7 @@ namespace astia::arch {
     } // namespace
 
     usz signal_context_bytes() {
-        return sizeof(mips64_signal_context);
+        return sizeof(astia_mips64_signal_context_t);
     }
 
     user_context caller_image(const syscall_return& image, u64 a0, u64 a1, u64 a2, u64 a3,
@@ -59,9 +59,9 @@ namespace astia::arch {
         if (storage == nullptr)
             return;
 
-        auto& out = *static_cast<mips64_signal_context*>(storage);
+        auto& out = *static_cast<astia_mips64_signal_context_t*>(storage);
 
-        out           = mips64_signal_context{};
+        out           = astia_mips64_signal_context_t{};
         out.mode      = static_cast<u64>(return_mode::ordinary);
         out.v0        = static_cast<u64>(result);
         out.v1        = image.mode() == return_mode::ordinary ? 0 : 1;
@@ -75,9 +75,9 @@ namespace astia::arch {
         if (storage == nullptr)
             return;
 
-        auto& out = *static_cast<mips64_signal_context*>(storage);
+        auto& out = *static_cast<astia_mips64_signal_context_t*>(storage);
 
-        out           = mips64_signal_context{};
+        out           = astia_mips64_signal_context_t{};
         out.mode      = static_cast<u64>(return_mode::ordinary);
         out.a0        = frame.a0;
         out.a1        = frame.a1;
@@ -160,7 +160,7 @@ namespace astia::arch {
         if (storage == nullptr)
             return state;
 
-        const auto& in = *static_cast<const mips64_signal_context*>(storage);
+        const auto& in = *static_cast<const astia_mips64_signal_context_t*>(storage);
 
         state.valid = in.epc != 0 && in.sp != 0 &&
                       in.epc < user_layout_policy::address_limit &&
