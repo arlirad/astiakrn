@@ -78,7 +78,36 @@ namespace astia::arch::i686::gdt {
         extern "C" void astia_load_gdt(const pointer*, u16 tss_selector);
     } // namespace
 
+    namespace {
+        // x86-64 userspace has SSE2 baked into its ABI, and the i686 libc is
+        // also built with SSE: ring 3 may only execute it once the kernel
+        // enables the unit (CR0.EM clear, CR0.MP, CR4.OSFXSR/OSXMMEXCPT).
+        // The kernel itself stays -mno-sse and never touches xmm.
+        void enable_sse() {
+            u32 cr0 = 0;
+            u32 cr4 = 0;
+
+            asm volatile("movl %%cr0, %0" : "=r"(cr0));
+
+            cr0 &= ~(1u << 2); // EM: no x87 emulation
+            cr0 |= (1u << 1);  // MP: monitor co-processor
+
+            asm volatile("movl %0, %%cr0" : : "r"(cr0) : "memory");
+
+            asm volatile("movl %%cr4, %0" : "=r"(cr4));
+
+            cr4 |= (1u << 9);  // OSFXSR: FXSAVE/FXRSTOR + SSE
+            cr4 |= (1u << 10); // OSXMMEXCPT: unmasked #XM
+
+            asm volatile("movl %0, %%cr4" : : "r"(cr4) : "memory");
+
+            asm volatile("fninit");
+        }
+    } // namespace
+
     void install() {
+        enable_sse();
+
         task_state.iomap_base = sizeof(tss);
         task_state.ss0        = kernel_stack_selector;
 
