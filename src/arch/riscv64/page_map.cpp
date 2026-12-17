@@ -506,7 +506,6 @@ namespace astia::arch {
             return false;
 
         const u64 entry = table_pointer(_root)[slot];
-
         if (entry == 0)
             return false;
 
