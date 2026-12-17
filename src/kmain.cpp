@@ -17,7 +17,6 @@ using logs = astia::log::context<"core">;
 #include "sys/syscall.hpp"
 
 namespace {
-
     [[noreturn]] void launch_failed(const char* path) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);

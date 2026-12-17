@@ -3,7 +3,6 @@
 #include <astia/resource_limits.hpp>
 
 namespace astia::init {
-
     namespace {
 #ifndef ASTIA_HOST_TEST
         /// This module's log source.

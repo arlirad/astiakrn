@@ -9,7 +9,6 @@
 #include "filesystems/overlay/overlay.hpp"
 
 namespace astia::fs {
-
     namespace {
         /// This module's log source.
         using logs = astia::log::context<"fs">::child<"initrd">;
@@ -49,9 +48,8 @@ namespace astia::fs {
 
         initrd::archive archive;
 
-        if (!initrd::open_boot_archive(archive)) {
+        if (!initrd::open_boot_archive(archive))
             co_return astia::error_t::eio;
-        }
 
         logs::info("%s container, %llu -> %llu bytes",
                    initrd::container_name(initrd::boot_archive_container()),
