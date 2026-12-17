@@ -210,6 +210,7 @@ mips64_exception_general:
        is safe. */
     move    $7, $2
     move    $8, $4
+    move    $9, $29
     mfc0    $4, $13
     dmfc0   $5, $14
     mfc0    $6, $12
