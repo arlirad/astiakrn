@@ -199,8 +199,12 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
 
     namespace emergency = astia::boot::sparc::sun4m::emergency;
 
-    const astia::u32 sfsr = read_mmu_register(0x300);
-    const astia::u32 sfar = read_mmu_register(0x400);
+    // Only the MMU data faults carry SFSR/SFAR state.  Trap 0x07 (memory
+    // address not aligned) is raised by the alignment check before the MMU is
+    // consulted and leaves both registers stale: classify it by PC/TBR.
+    const bool       is_data = type == 0x09 || type == 0x29;
+    const astia::u32 sfsr    = is_data ? read_mmu_register(0x300) : 0;
+    const astia::u32 sfar    = is_data ? read_mmu_register(0x400) : 0;
 
     // Ring-3 synchronous fault: give the process layer its repair and
     // signal offers before declaring the fault fatal.  The saved PSR has
@@ -212,10 +216,8 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
         astia::arch::offer_user_fault_signal != nullptr) {
         auto* image = reinterpret_cast<astia::arch::interrupt_frame*>(frame);
 
-        const bool       is_data = type == 0x07 || type == 0x09 || type == 0x29;
-
-        const astia::u32 addr    = is_data ? sfar : pc;
-        const astia::u32 error   = is_data ? sfsr : tbr;
+        const astia::u32 addr  = is_data ? sfar : pc;
+        const astia::u32 error = is_data ? sfsr : tbr;
 
         // SRMMU fault status: SFSR bit 2 is the write access mode.
         if (is_data && astia::arch::offer_user_fault(addr, (sfsr & 0x4) != 0))
