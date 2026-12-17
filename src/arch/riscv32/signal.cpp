@@ -107,9 +107,10 @@ namespace astia::arch {
 
         const auto& saved = *static_cast<const astia_riscv32_signal_context_t*>(storage);
 
-        state.valid = saved.sepc != 0 &&
-                      saved.sepc < riscv32::user_layout_policy::address_limit &&
-                      saved.sp != 0 && (saved.sstatus & sstatus_spp) == 0;
+        state.valid =
+            saved.sepc != 0 && saved.sepc < riscv32::user_layout_policy::address_limit &&
+            saved.sp != 0 && saved.sp < riscv32::user_layout_policy::address_limit &&
+            (saved.sstatus & sstatus_spp) == 0;
         state.faults =
             (saved.flags & signal_context_fault) != 0 && saved.sepc == saved.fault_sepc;
         state.blocked   = saved.blocked;
