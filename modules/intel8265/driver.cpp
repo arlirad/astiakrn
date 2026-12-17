@@ -27,7 +27,9 @@ namespace astia::intel8265 {
                                                           << 8;
         }
 
-        constexpr char       firmware_path[]    = "/firmware/iwlwifi-8265-36.ucode";
+        constexpr char firmware_path[] = "/firmware/iwlwifi-8265-36.ucode";
+        // DMA region slot for the paging blocks (RX uses 0-2, TX 3-5).
+        constexpr astia::usz paging_region      = 6;
         constexpr astia::usz firmware_max_bytes = 4 * 1024 * 1024;
 
         driver instance;
@@ -282,6 +284,8 @@ namespace astia::intel8265 {
 
         log_device_state("runtime alive");
         log_scd_state("runtime alive");
+
+        if (parsed.paging_size != 0) (void) send_paging(parsed.runtime, parsed.paging_size);
 
         {
             u8 mvm_command[32];
@@ -721,6 +725,78 @@ namespace astia::intel8265 {
             static_cast<unsigned>(_link.read_prph(scd_dram_base_addr)));
         _link.release_nic_access();
         astia::log::flush();
+    }
+
+    bool driver::send_paging(const firmware_image& image, u32 paging_size) {
+        // iwl_init_paging: the sections after the paging separator are the
+        // CSS page and the paging image.  The runtime image is paged, so the
+        // uCode needs the paging blocks in DRAM before it can run paged code.
+        usz separator = 0;
+
+        while (separator < image.count &&
+               image.sections[separator].offset != paging_separator) {
+            ++separator;
+        }
+
+        if (separator + 2 >= image.count)
+            return false;
+
+        const span<const u8> css     = image.sections[separator + 1].data;
+        const span<const u8> payload = image.sections[separator + 2].data;
+
+        constexpr usz page_bytes  = 4096;
+        constexpr usz block_bytes = 32768;
+
+        const usz pages      = paging_size / page_bytes;
+        const usz blocks     = (pages + 7) / 8;
+        const usz pages_last = pages - 8 * (blocks - 1);
+        const usz total      = page_bytes + blocks * block_bytes;
+
+        if (blocks == 0 || blocks >= paging_block_max)
+            return false;
+
+        span<u8> host;
+
+        u64      device = 0;
+
+        if (!_rx_dma.region(paging_region, total, host, device))
+            return false;
+
+        for (usz index = 0; index < page_bytes; ++index) {
+            host[index] = index < css.size() ? css[index] : 0;
+        }
+
+        for (usz index = 0; index < payload.size(); ++index) {
+            const usz block  = index / block_bytes;
+            const usz within = index % block_bytes;
+
+            if (block >= blocks)
+                break;
+
+            host[page_bytes + block * block_bytes + within] = payload[index];
+        }
+
+        u32 addresses[paging_block_max]{};
+
+        for (usz block = 0; block <= blocks; ++block) {
+            const u64 address =
+                device + (block == 0 ? 0 : page_bytes + (block - 1) * block_bytes);
+
+            addresses[block] = static_cast<u32>(address >> 12);
+        }
+
+        u8 command[paging_block_cmd_bytes];
+
+        build_paging_block_cmd((1u << 9) | (1u << 8) | pages_last, 15,
+                               static_cast<u32>(blocks), addresses, blocks + 1, command);
+
+        logs::info("paging blocks=%u last=%u dma=%llx", static_cast<unsigned>(blocks),
+                   static_cast<unsigned>(pages_last),
+                   static_cast<unsigned long long>(device));
+        astia::log::flush();
+
+        return send_mvm_command(hcmd_paging_block, 0x1,
+                                span<const u8>(command, sizeof command));
     }
 
     bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload) {
