@@ -151,6 +151,71 @@ namespace astia::fs::filesystems {
             return true;
         }
 
+        int compare_names(const char* lhs, u32 lhs_length, const char* rhs,
+                          u32 rhs_length) {
+            const u32 common = lhs_length < rhs_length ? lhs_length : rhs_length;
+
+            for (u32 i = 0; i < common; ++i) {
+                const u8 left  = static_cast<u8>(lhs[i]);
+                const u8 right = static_cast<u8>(rhs[i]);
+
+                if (left != right)
+                    return left < right ? -1 : 1;
+            }
+
+            if (lhs_length == rhs_length)
+                return 0;
+
+            return lhs_length < rhs_length ? -1 : 1;
+        }
+
+        /// In-place heap sort: O(n log n) time and O(1) extra memory, so the
+        /// duplicate scan in readdir needs no second heap allocation.
+        template <typename value_type, typename less_type>
+        void sort_values(value_type* values, u32 count, less_type less) {
+            if (count < 2)
+                return;
+
+            auto sift_down = [&](u32 root, u32 end) {
+                while (true) {
+                    const u32 child = root * 2 + 1;
+
+                    if (child >= end)
+                        return;
+
+                    u32 largest = root;
+
+                    if (less(values[largest], values[child]))
+                        largest = child;
+
+                    if (child + 1 < end && less(values[largest], values[child + 1]))
+                        largest = child + 1;
+
+                    if (largest == root)
+                        return;
+
+                    value_type swap = values[root];
+
+                    values[root]    = values[largest];
+                    values[largest] = swap;
+                    root            = largest;
+                }
+            };
+
+            for (u32 start = count / 2; start > 0; --start) {
+                sift_down(start - 1, count);
+            }
+
+            for (u32 end = count - 1; end > 0; --end) {
+                value_type swap = values[0];
+
+                values[0]   = values[end];
+                values[end] = swap;
+
+                sift_down(0, end);
+            }
+        }
+
         bool name_is_parent_directory(const char* entry_path, u32 entry_length,
                                       const char* path, u32 path_length) {
             if (entry_path == nullptr || entry_length <= path_length)
@@ -509,27 +574,55 @@ namespace astia::fs::filesystems {
                                 _entries[i].path_length, candidate))
                     continue;
 
-                // The archive may carry the same child name twice (a file
-                // and its directory form, say).  The duplicate rule is
-                // relative to the directory being listed, so it runs once
-                // while the cached child list is built, not per index.
-                bool duplicate = false;
-
-                for (u32 p = 0; p < i && !duplicate; ++p) {
-                    child_name_view prior;
-
-                    if (child_name(path, path_length, _entries[p].path,
-                                   _entries[p].path_length, prior) &&
-                        names_equal(candidate.name, candidate.length, prior.name,
-                                    prior.length))
-                        duplicate = true;
-                }
-
-                if (duplicate)
-                    continue;
-
                 _readdir_entries[_readdir_count++] = i;
             }
+
+            // The archive may carry the same child name twice (a file and
+            // its directory form, say).  Group equal names by sorting on
+            // (name, archive index); the index tie-break puts the first
+            // occurrence of a duplicate at the front of its group.  This
+            // replaces the old per-entry rescan of every prior entry, which
+            // was O(n^2) in the number of children.
+            sort_values(_readdir_entries, _readdir_count, [&](u32 lhs, u32 rhs) {
+                child_name_view left;
+                child_name_view right;
+
+                child_name(path, path_length, _entries[lhs].path,
+                           _entries[lhs].path_length, left);
+                child_name(path, path_length, _entries[rhs].path,
+                           _entries[rhs].path_length, right);
+
+                const int order =
+                    compare_names(left.name, left.length, right.name, right.length);
+
+                return order != 0 ? order < 0 : lhs < rhs;
+            });
+
+            u32             unique = 0;
+            child_name_view previous;
+
+            for (u32 i = 0; i < _readdir_count; ++i) {
+                child_name_view current;
+
+                if (!child_name(path, path_length, _entries[_readdir_entries[i]].path,
+                                _entries[_readdir_entries[i]].path_length, current))
+                    continue;
+
+                if (unique != 0 &&
+                    names_equal(previous.name, previous.length, current.name,
+                                current.length))
+                    continue;
+
+                _readdir_entries[unique++] = _readdir_entries[i];
+                previous                   = current;
+            }
+
+            _readdir_count = unique;
+
+            // Sorting by name scrambled archive order; readdir still walks
+            // the archive in order.
+            sort_values(_readdir_entries, _readdir_count,
+                        [](u32 lhs, u32 rhs) { return lhs < rhs; });
 
             for (u32 i = 0; i < path_length; ++i) {
                 _readdir_path[i] = path[i];

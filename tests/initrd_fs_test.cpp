@@ -16,6 +16,7 @@
 
 #include "../src/fs/filesystems/initrd/initrd.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -30,7 +31,9 @@ namespace astia::proc {
 } // namespace astia::proc
 
 namespace {
-    alignas(16) astia::u8 initrd_heap_storage[256_kib];
+    // Enough for the entry table, the path index, the readdir cache and the
+    // cpio image of the large-directory test (a few thousand entries).
+    alignas(16) astia::u8 initrd_heap_storage[2048_kib];
 
     bool no_mapping(astia::u64, astia::u64) {
         return true;
@@ -280,6 +283,113 @@ ASTIA_TEST(initrd_read_directory_reports_short_names) {
     ASTIA_CHECK(type == astia::fs::file_type::regular);
     ASTIA_CHECK(inode == 0);
     ASTIA_CHECK(mount.read_directory_sync("/", 1, name, sizeof name, &type, &inode) == 0);
+}
+
+ASTIA_TEST(initrd_read_directory_lists_duplicate_names_once) {
+    astia_test::cpio_writer writer;
+    const astia::u8         payload[] = {0x5a};
+
+    // "alpha" is a file whose directory form follows later; "beta" is the
+    // reverse.  The first occurrence in archive order must win for both, and
+    // the listing must stay in archive order ("zeta" is added first even
+    // though it sorts last by name).
+    writer.add_regular("tree/zeta", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/alpha", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/alpha/child",
+                       astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/beta/inner",
+                       astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/beta", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/gamma", astia::span<const astia::u8>(payload, sizeof payload));
+
+    std::vector<astia::u8> image = writer.finish();
+
+    astia::initrd::archive archive;
+
+    ASTIA_CHECK(astia::initrd::open(image.data(), image.size(), archive));
+
+    astia::fs::filesystems::initrd_mount mount;
+
+    ASTIA_CHECK(mount.attach(archive));
+
+    struct expected_entry {
+        const char*          name;
+        astia::fs::file_type type;
+    };
+
+    const expected_entry expected[] = {
+        {"zeta", astia::fs::file_type::regular},
+        {"alpha", astia::fs::file_type::regular},
+        {"beta", astia::fs::file_type::directory},
+        {"gamma", astia::fs::file_type::regular},
+    };
+
+    char name[astia::fs::path_max]{};
+
+    astia::fs::file_type type  = astia::fs::directory_unknown;
+    astia::u64           inode = 1;
+
+    for (astia::u32 i = 0; i < sizeof expected / sizeof expected[0]; ++i) {
+        ASTIA_CHECK(mount.read_directory_sync("/tree", i, name, sizeof name, &type,
+                                              &inode) == 1);
+        ASTIA_CHECK(std::strcmp(name, expected[i].name) == 0);
+        ASTIA_CHECK(type == expected[i].type);
+        ASTIA_CHECK(inode == 0);
+    }
+
+    ASTIA_CHECK(
+        mount.read_directory_sync("/tree", 4, name, sizeof name, &type, &inode) == 0);
+}
+
+ASTIA_TEST(initrd_read_directory_handles_thousands_of_children) {
+    astia_test::cpio_writer writer;
+    const astia::u8         payload[] = {0x7b};
+    constexpr astia::u32    pairs     = 1000;
+
+    // Every name appears twice: first as a regular file, then as its
+    // directory form.  2000 entries in one directory would make the old
+    // quadratic duplicate scan the dominant cost of the first readdir.
+    for (astia::u32 i = 0; i < pairs; ++i) {
+        char file[32];
+        char child[40];
+
+        std::snprintf(file, sizeof file, "big/e%04u", static_cast<unsigned>(i));
+        std::snprintf(child, sizeof child, "big/e%04u/child", static_cast<unsigned>(i));
+
+        writer.add_regular(file, astia::span<const astia::u8>(payload, sizeof payload));
+        writer.add_regular(child, astia::span<const astia::u8>(payload, sizeof payload));
+    }
+
+    std::vector<astia::u8> image = writer.finish();
+
+    astia::initrd::archive archive;
+
+    ASTIA_CHECK(astia::initrd::open(image.data(), image.size(), archive));
+
+    astia::fs::filesystems::initrd_mount mount;
+
+    ASTIA_CHECK(mount.attach(archive));
+
+    char name[astia::fs::path_max]{};
+
+    astia::fs::file_type type  = astia::fs::directory_unknown;
+    astia::u64           inode = 1;
+
+    for (astia::u32 i = 0; i < pairs; ++i) {
+        ASTIA_CHECK(mount.read_directory_sync("/big", i, name, sizeof name, &type,
+                                              &inode) == 1);
+
+        char expected[16];
+
+        std::snprintf(expected, sizeof expected, "e%04u", static_cast<unsigned>(i));
+
+        ASTIA_CHECK(std::strcmp(name, expected) == 0);
+        ASTIA_CHECK(type == astia::fs::file_type::regular);
+        ASTIA_CHECK(inode == 0);
+    }
+
+    ASTIA_CHECK(
+        mount.read_directory_sync("/big", pairs, name, sizeof name, &type, &inode) == 0);
 }
 
 ASTIA_TEST(initrd_mount_is_read_only) {
