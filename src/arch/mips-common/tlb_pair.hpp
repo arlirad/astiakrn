@@ -13,8 +13,9 @@ namespace astia::arch::mips {
         u64  odd_physical  = 0;
         bool even_valid    = false;
         bool odd_valid     = false;
-        u32  cache         = 3; ///< 3 = cached write-back.
-        u32  page_mask     = 0; ///< 0 = 4 KiB pages.
+        bool global        = false; ///< EntryLo.G: matches every ASID.
+        u32  cache         = 3;     ///< 3 = cached write-back.
+        u32  page_mask     = 0;     ///< 0 = 4 KiB pages.
     };
 
     /// Hardware access the allocator needs, implemented per port on top of its
@@ -45,7 +46,9 @@ namespace astia::arch::mips {
         bool initialize(const tlb_backend& backend, u32 wired);
 
         /// Map one 4 KiB page, preserving the other half of its pair.
-        bool map_4k(u64 virtual_address, u64 physical_address, u32 asid);
+        /// `global` sets EntryLo.G so the entry matches every ASID (kernel).
+        bool map_4k(u64 virtual_address, u64 physical_address, u32 asid,
+                    bool global = false);
 
         /// Remove one 4 KiB page.  An emptied pair is invalidated and freed.
         bool unmap_4k(u64 virtual_address, u32 asid);

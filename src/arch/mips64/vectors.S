@@ -1,17 +1,24 @@
 /*
- * MIPS64 exception vector table and the general exception entry.
+ * MIPS64 exception vector table and entries.
  *
- * With Status.BEV=0 the CPU vectors through EBase.  Status.IV is left clear,
- * so interrupts and every non-TLB-refill exception enter at EBase+0x180.  The
- * entry saves the interrupted context in one static frame: Status.EXL stays
- * set while the handler runs, so exceptions cannot nest and overwrite it.
+ * With Status.BEV=0 the CPU vectors through EBase, which points at a dedicated
+ * page (the shared linker script aligns .vectors to 4 KiB):
  *
- * The C side decides whether the exception is the timer interrupt (rearm and
- * return) or fatal (report and halt).  Interrupts return through ERET.
+ *   +0x000 TLB refill      +0x080 XTLB refill    +0x100 cache error
+ *   +0x180 general exception                      +0x200 special interrupt
  *
- * General-purpose registers are named numerically: the o32 aliases $t4-$t7
- * do not exist under the n64 ABI, and this file must assemble identically in
- * both register-naming worlds.
+ * TLB refill enters with Status.EXL clear (that is what makes the fast path
+ * possible), so its entry raises EXL itself, switches to a dedicated
+ * exception stack and only then calls C.  The general entry already has EXL
+ * set and keeps the interrupted stack pointer.
+ *
+ * Every register the interrupted context can observe is saved in one static
+ * frame; EXL keeps the entries from nesting.  The entry code stays in
+ * .vectors because the PC-relative branches cannot reach .text in a full-size
+ * image.
+ *
+ * Registers are named numerically: the o32 aliases $t4-$t7 do not exist under
+ * the n64 ABI.
  */
 
     .set noreorder
@@ -47,38 +54,11 @@
     .equ FRAME_EPC,     216
     .equ FRAME_CAUSE,   224
     .equ FRAME_STATUS,  232
-    .equ FRAME_SIZE,    240
+    .equ FRAME_SP,      240
+    .equ FRAME_SIZE,    256
 
-    .section .bss
-    .balign 16
-mips64_exception_frame:
-    .space  FRAME_SIZE
-
-    .section .vectors, "ax"
-    .balign 4096
-    .globl  __vector_table
-__vector_table:
-    /* +0x000: TLB refill.  No TLB is in use, so this is fatal too. */
-    b       mips64_exception_general
-    nop
-
-    .org    __vector_table + 0x180
-    /* +0x180: general exception (interrupts, faults, syscalls). */
-    b       mips64_exception_general
-    nop
-
-    .org    __vector_table + 0x200
-    /* +0x200: special interrupt vector, unused while Status.IV=0. */
-    b       mips64_exception_general
-    nop
-
-    /* The entry code stays in .vectors: the branches above are PC-relative
-       with a 128 KiB range, and the generic kernel image grows well past
-       that.  The page has room after the table. */
-    .type   mips64_exception_general, @function
-mips64_exception_general:
-    dla     $26, mips64_exception_frame          /* k0 */
-    sd      $1, FRAME_AT($26)                    /* at */
+    .macro save_context
+    dla     $26, mips64_exception_frame
     sd      $2, FRAME_V0($26)
     sd      $3, FRAME_V1($26)
     sd      $4, FRAME_A0($26)
@@ -105,26 +85,18 @@ mips64_exception_general:
     sd      $25, FRAME_T9($26)
     sd      $30, FRAME_FP($26)
     sd      $31, FRAME_RA($26)
-
-    dmfc0   $27, $14                            /* k1 = EPC */
+    sd      $29, FRAME_SP($26)
+    dmfc0   $27, $14
     sd      $27, FRAME_EPC($26)
-    mfc0    $27, $13                            /* k1 = Cause */
+    mfc0    $27, $13
     sd      $27, FRAME_CAUSE($26)
-    mfc0    $27, $12                            /* k1 = Status */
+    mfc0    $27, $12
     sd      $27, FRAME_STATUS($26)
+    sd      $1, FRAME_AT($26)
+    .endm
 
-    /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status) */
-    mfc0    $4, $13
-    dmfc0   $5, $14
-    mfc0    $6, $12
-    jal     astia_mips64_exception_entry
-    nop
-
-    beq     $2, $zero, mips64_exception_halt
-    nop
-
+    .macro restore_context
     dla     $26, mips64_exception_frame
-    ld      $1, FRAME_AT($26)
     ld      $2, FRAME_V0($26)
     ld      $3, FRAME_V1($26)
     ld      $4, FRAME_A0($26)
@@ -151,6 +123,74 @@ mips64_exception_general:
     ld      $25, FRAME_T9($26)
     ld      $30, FRAME_FP($26)
     ld      $31, FRAME_RA($26)
+    ld      $1, FRAME_AT($26)
+    ld      $29, FRAME_SP($26)
+    .endm
+
+    .section .bss
+    .balign 16
+mips64_exception_stack:
+    .space  16384
+mips64_exception_stack_top:
+
+mips64_exception_frame:
+    .space  FRAME_SIZE
+
+    .section .vectors, "ax"
+    .balign 4096
+    .globl  __vector_table
+__vector_table:
+    b       mips64_tlb_refill_entry
+    nop
+
+    .org    __vector_table + 0x080
+    b       mips64_tlb_refill_entry
+    nop
+
+    .org    __vector_table + 0x100
+    b       mips64_exception_general
+    nop
+
+    .org    __vector_table + 0x180
+    b       mips64_exception_general
+    nop
+
+    .org    __vector_table + 0x200
+    b       mips64_exception_general
+    nop
+
+    .type   mips64_tlb_refill_entry, @function
+mips64_tlb_refill_entry:
+    save_context
+
+    /* Refill enters with EXL=0; raise it before using the static frame. */
+    mfc0    $8, $12
+    ori     $8, $8, 0x2
+    mtc0    $8, $12
+    ehb
+    dla     $29, mips64_exception_stack_top
+    jal     astia_mips64_tlb_refill
+    nop
+
+    restore_context
+    eret
+    .size   mips64_tlb_refill_entry, . - mips64_tlb_refill_entry
+
+    .type   mips64_exception_general, @function
+mips64_exception_general:
+    save_context
+
+    /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status) */
+    mfc0    $4, $13
+    dmfc0   $5, $14
+    mfc0    $6, $12
+    jal     astia_mips64_exception_entry
+    nop
+
+    beq     $2, $zero, mips64_exception_halt
+    nop
+
+    restore_context
     eret
 
 mips64_exception_halt:

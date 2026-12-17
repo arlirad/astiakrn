@@ -7,6 +7,14 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+    # clang is the compiler here (there is no MIPS GNU cross driver), so the
+    # target triple and CPU flags must be passed explicitly to every manual
+    # module compile.
+    separate_arguments(_astia_mod_mips_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE} ${_astia_mod_mips_flags}
+            -isystem ${ASTIA_PORT_CXX_HEADERS}
+            -isystem ${_astia_cxx_target_headers})
 endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)

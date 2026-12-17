@@ -69,7 +69,8 @@ namespace astia::arch::mips {
         free_index(index);
     }
 
-    bool tlb_pair_allocator::map_4k(u64 virtual_address, u64 physical_address, u32 asid) {
+    bool tlb_pair_allocator::map_4k(u64 virtual_address, u64 physical_address, u32 asid,
+                                    bool global) {
         constexpr u64 pair_mask = 0x1fffull;
 
         if ((virtual_address & 0xfffull) != 0 || (physical_address & 0xfffull) != 0)
@@ -85,6 +86,8 @@ namespace astia::arch::mips {
                 return false;
 
             tlb_entry entry = backend_.read(index);
+
+            entry.global = global;
 
             if (even) {
                 entry.even_physical = physical_address;
@@ -109,6 +112,7 @@ namespace astia::arch::mips {
 
         entry.virtual_page = virtual_page;
         entry.asid         = asid;
+        entry.global       = global;
 
         if (even) {
             entry.even_physical = physical_address;

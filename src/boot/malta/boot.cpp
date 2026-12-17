@@ -156,6 +156,12 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
 
     info.memory.add(kernel_physical, kernel_size, mm::memory_type::reserved);
 
+    // The frame allocator only subtracts ranges from boot_reservations, not
+    // same-map reserved entries: publish the image there or its metadata can
+    // overwrite the kernel.
+    info.boot_data.paddr = kernel_physical;
+    info.boot_data.size  = kernel_size;
+
     // The prom table is an array of 32-bit char* values (QEMU writes
     // uint32_t slots), not 64-bit pointers.  Sign-extend each KSEG0 address
     // into the 64-bit register form - reading it as u64 would pair two slots
