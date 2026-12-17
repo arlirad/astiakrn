@@ -103,6 +103,24 @@ extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* f
     if (from_user && astia::arch::repair_user_fault(fault_address, write))
         return;
 
+    if (from_user) {
+        // Diagnostic: the banked USR sp/lr are not in the exception frame,
+        // and reading them by switching to USR would fault on the next
+        // instruction fetch (kernel text is privileged-only), so report
+        // only what the frame carries.
+        astia::plat::sun4i::sun4i_uart console{astia::plat::sun4i::uart0_base};
+
+        console.write("user-abort: pc=0x");
+        console.write_hex(frame->pc, 8);
+        console.write(" spsr=0x");
+        console.write_hex(frame->cpsr, 8);
+        console.write(" dfsr=0x");
+        console.write_hex(fault_status, 8);
+        console.write(" dfar=0x");
+        console.write_hex(fault_address, 8);
+        console.write_line("");
+    }
+
     armv7_exception_report(4, frame->pc + 8);
 }
 
