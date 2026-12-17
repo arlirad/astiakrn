@@ -5,6 +5,7 @@
 #include <astia/arch/platform.hpp>
 #include <astia/common.hpp>
 #include <astia/dbg/panic_report.hpp>
+#include <astia/log.hpp>
 
 namespace astia::arch {
     namespace {
@@ -75,6 +76,11 @@ namespace astia::arch {
     namespace platform {
         void debug_exit(u32 status) {
             (void) status;
+
+            // A panic before the process layer has a console stream only
+            // buffers its record; flush it so the message reaches the
+            // registered console backend.
+            astia::log::flush();
 
             // QEMU's sun4u has no debug-exit device; park forever.
             while (true) {

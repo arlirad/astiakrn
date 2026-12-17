@@ -4,6 +4,7 @@ if (ASTIA_SPARC64_GENERIC)
     add_library(boot_sparc64_sun4u STATIC
             console.cpp
             generic_main.cpp
+            init_steps.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
     )
 

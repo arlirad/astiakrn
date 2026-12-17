@@ -18,12 +18,13 @@
 #include "timer.hpp"
 
 namespace astia::arch {
-    // The port has no direct physical map yet: the firmware MMU is still in
-    // use and only the loaded image and locked pages are mapped.
-    const u64 kernel_base      = 0;
+    // Direct physical map: physical address `p` of RAM is reachable at
+    // kernel_base + p.  The window is chosen so its TSB index range
+    // (VA<28:13>) does not collide with the kernel image or the heap window.
+    const u64 kernel_base      = 0x100000000ull;
     const u64 image_base       = astia::plat::sparc64_sun4u::kernel_virtual_base;
     const u64 recursive_base   = 0;
-    const u64 direct_map_limit = 0;
+    const u64 direct_map_limit = astia::plat::sparc64_sun4u::ram_window;
 
     const char* machine_name() {
         return "sparc64-sun4u";

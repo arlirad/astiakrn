@@ -42,8 +42,14 @@ namespace astia::arch::sparc64 {
     extern "C" void astia_sparc64_trap_dispatch(trap_frame* frame) {
         serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP");
 
+        astia::u64 tag_access = 0x30;
+        astia::u64 fault_va   = 0;
+
+        __asm__ volatile("ldxa [%1] 0x58, %0" : "=r"(fault_va) : "r"(tag_access));
+
         field("tt", frame->tt);
         field("tpc", frame->tpc);
+        field("fva", fault_va);
         field("tnpc", frame->tnpc);
         field("tstate", frame->tstate);
         field("sp", frame->sp);

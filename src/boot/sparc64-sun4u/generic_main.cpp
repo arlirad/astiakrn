@@ -1,5 +1,8 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/layout.hpp>
+#include <astia/arch/platform.hpp>
 #include <astia/common.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "board.hpp"
 #include "mmu.hpp"
@@ -109,6 +112,22 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
     serial::write_line("ASTIA SPARC64 SUN4U GENERIC: mmu ready");
 
     astia_sparc64_initialize_page_map();
+
+    // The generic kernel reaches physical memory through the direct map:
+    // install the RAM window in the TSB and point the frame allocator at it.
+    for (astia::u64 physical = 0; physical < ram_window; physical += mmu::page_size_8k) {
+        if (!mmu::tsb_add_mapping(astia::arch::kernel_base + physical, physical,
+                                  mmu::page_kind::normal, kernel_load_delta))
+            fail("direct map failed");
+    }
+
+    astia::mm::kernel_frames().configure_access(
+        [](astia::u64 physical) -> void* {
+            return reinterpret_cast<void*>(astia::arch::kernel_base + physical);
+        },
+        [](const void* address) -> astia::u64 {
+            return reinterpret_cast<astia::u64>(address) - astia::arch::kernel_base;
+        });
 
     serial::write_line("ASTIA SPARC64 SUN4U GENERIC: page map ready");
 
