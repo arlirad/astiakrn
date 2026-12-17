@@ -12,6 +12,7 @@ add_library(arch_riscv32 STATIC
         sbi.cpp
         signal.cpp
         support.cpp
+        user_fault.cpp
         timer.cpp
 )
 

@@ -454,6 +454,20 @@ else ()
     add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
 endif ()
 astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
+# riscv32 user-fault dispatch: the plumbing lives in its own shipping TU so a
+# host test can drive it against the riscv32 arch headers.
+add_executable(astia_riscv32_user_fault_test
+        riscv32_user_fault_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/user_fault.cpp)
+target_link_libraries(astia_riscv32_user_fault_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv32_user_fault_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv32
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32)
+target_include_directories(astia_riscv32_user_fault_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv32_user_fault_test PRIVATE -fno-threadsafe-statics)
+astia_apply_host_sanitizers(astia_riscv32_user_fault_test)
+add_test(NAME astia_riscv32_user_fault_test COMMAND astia_riscv32_user_fault_test)
+astia_add_test_label(astia_riscv32_user_fault_test "riscv32;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
