@@ -56,6 +56,10 @@ namespace astia::arch {
         /// private user space.
         constexpr usz kernel_split_slot = 256;
 
+        /// Early-boot fallback only: the kernel map is built before the frame
+        /// allocator exists.  The build is single-threaded then, so the free
+        /// list is deliberately unlocked; exhausting the arena fails the
+        /// mapping (alloc_table returns 0).
         struct table_arena {
             alignas(4096) u64 entries[table_capacity][table_entries]{};
             usz free[table_capacity]{};
