@@ -72,6 +72,9 @@ __trap_vector:
     addi t0, sp, FRAME_SIZE
 3:
     sd t0, FRAME_SP(sp)
+    /* Clear the handoff while in S-mode: a nested trap then sees zero and
+       keeps using the current kernel stack instead of the user sp. */
+    csrw sscratch, zero
 
     csrr t0, sepc
     sd t0, FRAME_SEPC(sp)
@@ -81,6 +84,13 @@ __trap_vector:
     sd t0, 272(sp)
     csrr t0, stval
     sd t0, 280(sp)
+
+    /* The generic kernel copies to/from user memory from the trap handler
+       (copy_in/copy_out).  Sv39 requires SUM for S-mode access to U pages;
+       the saved sstatus is restored before sret, so this is scoped to the
+       handler. */
+    li t0, (1 << 18)
+    csrs sstatus, t0
 
     csrr a0, scause
     csrr a1, sepc
