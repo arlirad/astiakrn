@@ -138,7 +138,12 @@ if (ASTIA_PORT_MACHINE_FLAGS)
             NATIVE_COMMAND "${ASTIA_PORT_MACHINE_FLAGS}")
     list(APPEND _astia_port_target_flags ${_astia_port_machine_flags})
 endif ()
-list(APPEND _astia_port_target_flags "-m${ASTIA_PORT_ENDIAN}-endian")
+# Endian metadata is always published, but compiler flags are opt-in: GNU
+# SPARC drivers reject the generic -mbig-endian spelling while Clang accepts it.
+if (ASTIA_PORT_ENDIAN_FLAGS)
+    separate_arguments(_astia_port_endian_flags NATIVE_COMMAND "${ASTIA_PORT_ENDIAN_FLAGS}")
+    list(APPEND _astia_port_target_flags ${_astia_port_endian_flags})
+endif ()
 string(JOIN " " _astia_port_target ${_astia_port_target_flags})
 
 string(APPEND CMAKE_C_FLAGS_INIT
