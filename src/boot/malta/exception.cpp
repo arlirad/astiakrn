@@ -16,6 +16,9 @@ namespace astia::arch {
         // for a refill fault from the owning software page table.
         bool handle_tlb_refill(u64 fault_address);
     } // namespace mips
+
+    // Provided by src/arch/mips64/port.cpp.
+    bool offer_user_fault(u64 address, bool write);
 } // namespace astia::arch
 
 namespace {
@@ -86,18 +89,35 @@ extern "C" int astia_mips64_tlb_refill() {
     if (arch::mips::handle_tlb_refill(bad))
         return 1;
 
+    // A user page can be valid in the VMA but not yet backed (lazy stack,
+    // demand heap).  Offer the fault to the process layer, then retry.
+    {
+        u64 cause = 0;
+
+        __asm__ volatile("mfc0 %0, $13" : "=r"(cause));
+
+        const u32  code  = (static_cast<u32>(cause) >> 2) & 0x1fu;
+        const bool write = code == 3 || code == 1;
+
+        if (arch::offer_user_fault(bad & ~0xfffull, write) &&
+            arch::mips::handle_tlb_refill(bad))
+            return 1;
+    }
+
     hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
                           plat::malta::uart_access};
 
     console.write("refill: unmapped va=0x");
     console.write_hex(bad, 16);
     console.write(" epc=0x");
+
     {
         u64 epc = 0;
 
         __asm__ volatile("dmfc0 %0, $14" : "=r"(epc));
         console.write_hex(epc, 16);
     }
+
     console.write_line("");
 
     console.write_line("ASTIA MIPS64 MALTA BOOT: REFILL HALT");

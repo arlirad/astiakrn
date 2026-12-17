@@ -166,6 +166,12 @@ namespace astia::arch {
         return true;
     }
 
+    /// Refill helper: let the process layer materialize a lazy page before
+    /// the TLB entry is installed.  True when the handler resolved it.
+    bool offer_user_fault(u64 address, bool write) {
+        return fault_handler != nullptr && fault_handler(address, write);
+    }
+
     bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
         fault_signal_handler = handler;
 
