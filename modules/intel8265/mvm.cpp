@@ -505,6 +505,79 @@ namespace astia::intel8265 {
         put_le32(out + position, config.tfd_queue_msk);
     }
 
+    void build_add_sta_cmd_v10(const add_sta_cmd_v10& config,
+                               u8                     out[add_sta_v10_cmd_bytes]) {
+        usz position = 0;
+
+        out[position++] = config.add_modify;
+        out[position++] = config.awake_acs;
+
+        put_le16(out + position, config.tid_disable_tx);
+
+        position += 2;
+
+        put_le32(out + position, config.mac_id_n_color);
+
+        position += 4;
+
+        for (usz index = 0; index < 6; ++index) {
+            out[position + index] = config.addr[index];
+        }
+
+        position += 6;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        out[position++] = config.sta_id;
+        out[position++] = config.modify_mask;
+
+        put_le16(out + position, 0);
+
+        position += 2;
+
+        put_le32(out + position, config.station_flags);
+
+        position += 4;
+
+        put_le32(out + position, config.station_flags_msk);
+
+        position += 4;
+
+        out[position++] = config.add_immediate_ba_tid;
+        out[position++] = config.remove_immediate_ba_tid;
+
+        put_le16(out + position, config.add_immediate_ba_ssn);
+
+        position += 2;
+
+        put_le16(out + position, config.sleep_tx_count);
+
+        position += 2;
+
+        out[position++] = config.sleep_state_flags;
+        out[position++] = config.station_type;
+
+        put_le16(out + position, config.assoc_id);
+
+        position += 2;
+
+        put_le16(out + position, config.beamform_flags);
+
+        position += 2;
+
+        put_le32(out + position, config.tfd_queue_msk);
+
+        position += 4;
+
+        put_le16(out + position, config.rx_ba_window);
+
+        position += 2;
+        out[position++] = config.sp_length;
+        out[position++] = config.uapsd_acs;
+    }
+
     span<const mvm_command_desc> mvm_boot_sequence() {
         static constexpr mvm_command_desc sequence[] = {
             {hcmd_tx_ant, 0x1, "TX_ANT"},
