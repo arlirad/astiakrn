@@ -67,8 +67,9 @@ namespace astia::boot::armv7::fdt {
 
             out = 0;
 
-            for (u32 index = 0; index < length; ++index)
+            for (u32 index = 0; index < length; ++index) {
                 out = (out << 8) | bytes[index];
+            }
 
             return true;
         }
