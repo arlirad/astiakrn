@@ -18,14 +18,24 @@ def fail(message):
     raise SystemExit(message)
 
 
-def section_headers(data, header):
+def elf_prefix(data):
+    # Only the input ELF follows the target endianness; the emitted module
+    # symbol table stays little-endian because that is the loader format.
+    if data[5] == 1:
+        return "<"
+    if data[5] == 2:
+        return ">"
+    fail("unsupported ELF data encoding")
+
+
+def section_headers(data, header, prefix):
     _, _, _, _, _, _, shoff, _, _, _, _, shentsize, shnum, shstrndx = header
     if shentsize != 64 or shnum == 0 or shstrndx >= shnum:
         fail("invalid section header table")
     end = shoff + shentsize * shnum
     if end > len(data):
         fail("truncated section header table")
-    return [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize)
+    return [struct.unpack_from(prefix + "IIQQQQIIQQ", data, shoff + i * shentsize)
             for i in range(shnum)], shstrndx
 
 
@@ -60,7 +70,7 @@ def select_symbol(found, symbol, binding, value):
         fail("conflicting addresses for symbol " + repr(symbol))
 
 
-def symbols(data, sections):
+def symbols(data, sections, prefix):
     for index, section in enumerate(sections):
         if section[1] != SHT_SYMTAB:
             continue
@@ -77,7 +87,7 @@ def symbols(data, sections):
         found = {}
         for cursor in range(off, off + size, entsize):
             name, info, other, shndx, value, _ = struct.unpack_from(
-                "<IBBHQQ", data, cursor)
+                prefix + "IBBHQQ", data, cursor)
             binding = info >> 4
             visibility = other & 0x3
             if name >= len(raw):
@@ -102,10 +112,11 @@ def main():
     path = sys.argv[1]
     with open(path, "rb") as stream:
         data = bytearray(stream.read())
-    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-        fail("not an ELF64 little-endian image")
-    header = struct.unpack_from("<16sHHIQQQIHHHHHH", data, 0)
-    sections, shstrndx = section_headers(data, header)
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
+        fail("not an ELF64 image")
+    prefix = elf_prefix(data)
+    header = struct.unpack_from(prefix + "16sHHIQQQIHHHHHH", data, 0)
+    sections, shstrndx = section_headers(data, header, prefix)
     table_index = next((i for i in range(len(sections))
                         if section_name(data, sections, shstrndx, i) == ".kernel_symbols"),
                        None)
@@ -116,7 +127,7 @@ def main():
     if section_offset + section_size > len(data):
         fail("truncated .kernel_symbols section")
 
-    entries = symbols(data, sections)
+    entries = symbols(data, sections, prefix)
     names = bytearray()
     encoded_entries = bytearray()
     for name, address in entries:

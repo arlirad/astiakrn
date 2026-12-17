@@ -1,13 +1,11 @@
-// Freestanding C++ runtime hooks for the ppc64 bring-up stage.
+// Freestanding C++ runtime hooks for the ppc64 port.
 //
-// The shared libcore_freestanding implementation pulls in <type_traits>,
-// which the bare clang powerpc64 target has no C++ standard library for.
-// This stage only needs the pure-virtual trap and the usual delete entry
-// points; libcore still provides the mem* routines.
+// libcore_freestanding provides the strong pure-virtual trap in the generic
+// kernel; the bring-up image has no such library, hence the weak fallback.
+// The matching delete operators are kept here explicit.
 
-extern "C" void __cxa_pure_virtual() {
+extern "C" __attribute__((weak)) void __cxa_pure_virtual() {
     while (true) {
-        // A pure virtual call is a programming error: park the CPU.
         asm volatile("or 1,1,1");
     }
 }

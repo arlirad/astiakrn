@@ -16,6 +16,10 @@ namespace astia::arch::ppc64 {
     /// 64-bit timebase (SPR 268/269) read without tearing.
     u64 timebase_read();
 
+    /// Timebase frequency published from the device tree.
+    void set_timebase_frequency(u64 frequency_hz);
+    u64  timebase_frequency();
+
     /// Set/clear MSR[EE] with the mtmsrd L=1 form, which only updates EE/RI.
     void interrupts_enable();
     void interrupts_disable();
