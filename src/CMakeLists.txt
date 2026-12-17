@@ -218,10 +218,81 @@ if (ARCH STREQUAL "mips64")
 endif ()
 
 if (ARCH STREQUAL "ppc")
+    option(ASTIA_PPC_GENERIC
+            "Build the generic kernel graph for 32-bit PowerPC (link work in progress)"
+            OFF)
+
     add_subdirectory(lib)
     add_subdirectory(arch)
+    add_subdirectory(dbg)
     add_subdirectory(plat/ppc-e500)
     add_subdirectory(boot/ppc-virt)
+
+    if (NOT ASTIA_PPC_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph.  The sources compile for 32-bit big-endian
+    # PowerPC; the arch-contract surface (page_map over TLB1, decrementer
+    # timer, 16550 console, ppc context switch) lives in src/arch/ppc and
+    # src/boot/ppc-virt.
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_ppc_virt
+            acpi
+            plat_ppc_e500
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 

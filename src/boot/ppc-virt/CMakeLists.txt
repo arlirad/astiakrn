@@ -29,3 +29,26 @@ set_target_properties(astia_ppc_bringup PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
         LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )
+
+if (ASTIA_PPC_GENERIC)
+    # Production ppce500 boot handoff: FDT parse, TLB1 window setup, NS16550
+    # console, then the generic kernel entry.  The same early_main.cpp serves
+    # the bring-up image, gated on ASTIA_PPC_GENERIC.
+    add_library(boot_ppc_virt STATIC
+            early_main.cpp
+            fdt.cpp
+            init_steps.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+    )
+
+    target_include_directories(boot_ppc_virt PUBLIC
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/ppc-e500
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+    )
+
+    target_link_libraries(boot_ppc_virt PUBLIC arch_ppc plat_ppc_e500 libcore)
+    target_compile_definitions(boot_ppc_virt PRIVATE ASTIA_PPC_GENERIC=1)
+endif ()
