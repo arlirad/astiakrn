@@ -34,7 +34,7 @@ namespace astia::dl {
         /// churn cannot permanently walk the range.  `g_lock` serialises every
         /// reserve/release; the loader itself is serialised by `g_loading`.
         constinit detail::address_range_allocator<max_images> g_address_space{
-            proc::user_mmap_top, proc::user_tls_base, alignment};
+            proc::user_dynamic_image_first, proc::user_dynamic_image_last, alignment};
 
         bool           g_loading = false;
         core::spinlock g_lock;
@@ -227,7 +227,6 @@ namespace astia::dl {
                     return false;
 
                 auto* destination = static_cast<u8*>(context.region->page_direct(page));
-
                 if (destination == nullptr)
                     return false;
 
@@ -299,7 +298,6 @@ namespace astia::dl {
                     co_return error_t::enomem;
 
                 auto* destination = static_cast<u8*>(context.region->page_direct(page));
-
                 if (destination == nullptr)
                     co_return error_t::enomem;
 
