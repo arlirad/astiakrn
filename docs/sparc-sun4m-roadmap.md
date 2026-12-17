@@ -124,6 +124,26 @@ Consequences:
 - SMP on sun4m (multiple CPUs) is out of scope until init runs on the boot
   CPU.
 
+## M4 design: user entry and syscall path
+
+Frozen ABI (with the userspace lane): `%g7` thread pointer, variant I, offset
+16; syscall `%g1` number, `%o0`-`%o5` arguments, `ta 0x10` (trap type `0x90`),
+`%o0` result as Astia negative errno; static init image at `0x40000000`;
+first userspace marker `init: userspace entry pid=<n>` on stderr.
+
+Entry: `context_prepare_user_start` builds a user window image (PC/nPC,
+PSR with S=0, ET=1, PIL=0, CWP at a user window, EF for the FPU, `%g7`, user
+stack) and the switch trampoline executes the V8 return sequence
+(`jmp %l1; rett %l2`) after the PSR write delay. WIM must reserve the user
+windows before the first user save.
+
+Syscall trap: `ta 0x10` enters the trap window whose `%i` registers are the
+user's `%o` arguments and whose `%l` registers are the user's locals. The
+entry must save the whole user window into the syscall image, switch to a
+kernel window/stack, dispatch, write the result image, and return with the
+user window intact. This is the same user-window spill problem as the IRQ
+path; it is the next implementation.
+
 ## Coordination
 
 - 32-bit group: user VA layout policy, TLS variant/offset, syscall image
