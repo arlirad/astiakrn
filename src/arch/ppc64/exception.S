@@ -114,11 +114,11 @@ __ppc64_vector_data_storage:
     ld 10, 64(1)
     ld 11, 72(1)
     ld 12, 80(1)
-    ld 2, 136(1)
     ld 0, 128(1)
     cmpdi 0, 0
     ld 0, 0(1)
     beq 3f
+    ld 2, 136(1)
     ld 1, 104(1)
     rfid
 3:
