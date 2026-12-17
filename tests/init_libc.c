@@ -3322,6 +3322,7 @@ static int exec_argument_limits_check(void) {
         return 0;
 
     {
+        mark("astia: fork signal begin\n");
         const pid_t child = fork();
         if (child < 0)
             return 330;
@@ -4747,6 +4748,7 @@ int main(int argc, char** argv) {
             return 209;
 
         if (child == 0) {
+            mark("astia: fork signal child\n");
             struct sigaction action = {0};
 
             action.sa_handler = abort_handler;
@@ -4796,6 +4798,7 @@ int main(int argc, char** argv) {
             abort();
         }
 
+        mark("astia: fork signal parent wait\n");
         int status = 0;
 
         if (waitpid(child, &status, 0) != child || !WIFSIGNALED(status) ||
@@ -7952,6 +7955,8 @@ int main(int argc, char** argv) {
 
         if (waitpid(child, &status, 0) != child || (status & 0x7f) != SIGUSR2)
             return 101;
+
+        mark("astia: fork signal done\n");
     }
 
     /* 39-43: writable tmpfs plus MAP_SHARED.  The mapping names the
