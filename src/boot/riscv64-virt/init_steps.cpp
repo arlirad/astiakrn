@@ -1,6 +1,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/hw/uart16550.hpp>
 #include <astia/init.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../dev/console.hpp"
@@ -37,6 +38,26 @@ namespace astia::boot::riscv64::virt::early {
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
+
+        // Each address space owns its page tables: a bounded create/map/
+        // destroy cycle must return every frame to the allocator.  This is
+        // the regression check for the arena -> frame allocator switchover.
+        const astia::usz frames_before = astia::mm::kernel_frames().available_frames();
+
+        for (astia::u32 round = 0; round < 32; ++round) {
+            astia::arch::page_map map =
+                astia::arch::page_map::create(astia::arch::kernel_page_map());
+
+            if (!map.valid() ||
+                !map.map_4k(0xFFFFFFC080000000ULL + round * 0x2000ULL, 0x88000000ULL,
+                            astia::arch::page_flags::present |
+                                astia::arch::page_flags::writable |
+                                astia::arch::page_flags::user))
+                co_return astia::error_t::eio;
+        }
+
+        if (astia::mm::kernel_frames().available_frames() != frames_before)
+            co_return astia::error_t::eio;
 
         co_return astia::error_t::enone;
     }

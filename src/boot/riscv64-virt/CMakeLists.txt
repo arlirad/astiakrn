@@ -1,5 +1,9 @@
 # RISC-V 64-bit bring-up stage.  The image is deliberately self-contained: it
 # links the arch and platform libraries only, not the generic kernel graph.
+# In a generic configuration arch_riscv64 is compiled with the frame-allocator
+# path, which this image does not link, so the bring-up target is only part of
+# the non-generic configuration.
+if (NOT ASTIA_RISCV64_GENERIC)
 add_executable(astia_riscv64_bringup
         early_main.cpp
         exception.cpp
@@ -33,6 +37,7 @@ set_target_properties(astia_riscv64_bringup PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
         LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )
+endif ()
 
 # Generic handoff image entry used by astiakrn.
 if (ASTIA_RISCV64_GENERIC)
