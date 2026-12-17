@@ -393,6 +393,9 @@ namespace astia::boot::riscv64::fdt {
 
                 if (base_name_is(frame.name, "cpus") && frame.has_timebase)
                     info_.timebase_frequency = frame.timebase_frequency;
+
+                if (base_name_is(frame.name, "cpu"))
+                    ++info_.hart_count;
             }
 
             console_policy   console_;

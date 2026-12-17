@@ -24,6 +24,7 @@ namespace astia::boot::riscv64::virt {
         u64 initrd_start = 0;
         u64 initrd_end   = 0;
 
+        u32  hart_count         = 0;
         u32  timebase_frequency = 0;
         u32  dtb_size           = 0;
         char console_path[console_path_capacity]{};

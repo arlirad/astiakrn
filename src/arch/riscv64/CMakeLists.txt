@@ -9,6 +9,8 @@ add_library(arch_riscv64 STATIC
         port.cpp
         sbi.cpp
         signal.cpp
+        smp.cpp
+        smp_entry.S
         support.cpp
         timer.cpp
 )
