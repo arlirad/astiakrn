@@ -14,9 +14,11 @@ namespace astia::boot::sparc::sun4m::early {
     namespace {
         namespace platform = astia::plat::sparc_sun4m;
 
-        /// Heap window: 32 MiB starting at 32 MiB, inside the QEMU RAM banks
-        /// and outside the kernel image and the initrd window.
-        constexpr astia::u64 heap_base  = 0x02000000;
+        /// Heap window: 32 MiB just past the on-board I/O window.  It must
+        /// not overlap the identity-mapped RAM range: physical frames are
+        /// addressed by their identity address, and a heap mapping over RAM
+        /// would shadow it.
+        constexpr astia::u64 heap_base  = 0x72000000;
         constexpr astia::usz heap_bytes = 32 * 1024 * 1024;
 
         constexpr astia::u32 timer_interval_ms = 10;
