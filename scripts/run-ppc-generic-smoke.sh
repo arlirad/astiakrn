@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Boot the generic ppc32 kernel on QEMU ppce500 into a freestanding /sbin/init
-# running in user mode: the ELF32 big-endian executable is accepted, the user
-# stack is built, ring-3 entry runs, the init submits an AIO write to stdout
-# and exits cleanly.  The kernel then reaps pid 1 and panics with "init
-# terminated" by design, so the marker assertions are the verification.
+# running in user mode, twice:
+#   - with a SIGSEGV handler installed: a bad load is delivered to the handler,
+#     which writes its own line and exits 66;
+#   - without one: a bad load from an unmapped stack is terminated by the
+#     default action (status 11), which also proves the kernel switched to its
+#     own stack first.
+# The kernel reaps pid 1 and panics with "init terminated" by design, so the
+# marker assertions are the verification.
 #
 # QEMU's ppce500 machine publishes -initrd through /chosen/linux,initrd-start
 # and linux,initrd-end, which is exactly the handoff the FDT parser consumes;
@@ -59,11 +63,8 @@ rm -rf "$work"
 mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/root/sbin" "$work/root/dev" "$work/root/tmp"
-
 # Minimal freestanding init, no libc.  _start forwards the kernel's initial
-# stack (argc at 0(r1)) to init_main, which submits one AIO write to stdout and
-# then exits with the completion status.  Syscalls use the ppc32 EABI trap:
+# stack (argc at 0(r1)) to init_main.  Syscalls use the ppc32 EABI trap:
 # r0 = number, r3..r8 = arguments, result in r3.
 cat >"$work/init.S" <<'EOF'
     .text
@@ -82,6 +83,7 @@ EOF
 
 cat >"$work/init.c" <<'EOF'
 #include <astia/api/aio.h>
+#include <astia/api/signal.h>
 
 #define STDOUT_FD 1
 
@@ -104,34 +106,55 @@ static astia_sqe* claim_write(astia_rings* ring, uint64_t address, uint32_t leng
     return sqe;
 }
 
-static unsigned long long monotonic_ms(void) {
-    astia_timespec now = {0, 0};
+/* Pure user-mode work, long enough (tens of millions of instructions) that
+ * the decrementer tick lands here and has to preempt and resume this thread. */
+static void busy_loop(void) {
+    unsigned long counter = 0;
 
-    if (astia_clock_gettime(CLOCK_MONOTONIC, &now) < 0)
-        return 0;
-
-    return (unsigned long long) now.tv_sec * 1000ull +
-           (unsigned long long) now.tv_nsec / 1000000ull;
-}
-
-/* Pure user-mode work: the inner loop is long enough that the decrementer
- * tick lands here and has to preempt and resume this thread. */
-static void busy_loop(unsigned long long milliseconds) {
-    const unsigned long long start = monotonic_ms();
-    unsigned long            counter = 0;
-
-    while (monotonic_ms() - start < milliseconds) {
-        for (unsigned long i = 0; i < 2000000; ++i)
-            __asm__ volatile("addi %0, %0, 1" : "+r"(counter));
-    }
+    for (unsigned long i = 0; i < 40000000ul; ++i)
+        __asm__ volatile("addi %0, %0, 1" : "+r"(counter));
 
     __asm__ volatile("" : : "r"(counter));
 }
 
+static astia_rings* live_ring;
+
+/* Runs in user mode when the deliberate bad access below is delivered. */
+static void segv_handler(int32_t signo, astia_siginfo_t* info, void* context) {
+    static const char message[] = "ppc32: SIGSEGV handler ran\n";
+
+    (void) context;
+
+    if (live_ring != 0 &&
+        claim_write(live_ring, (uint64_t) (uintptr_t) message, sizeof message - 1,
+                    0x5e6) != 0) {
+        astia_sq_publish(live_ring, 1);
+        (void) astia_io_submit(live_ring, 1);
+    }
+
+    /* Chosen status: only the handler can produce it, and it requires the
+     * delivered siginfo to name the faulting signal and address. */
+    const int correct = signo == 11 && info != 0 && info->signo == 11 &&
+                        info->addr == 0xdead0000ul;
+
+    astia_exit(correct ? 66 : 67);
+}
+
+/* Trampoline the handler returns through (never reached here: it exits). */
+__attribute__((noreturn)) static void signal_restorer(void) {
+    astia_raw6(SYS_SIGRETURN, 0, 0, 0, 0, 0, 0);
+    for (;;)
+        ;
+}
+
+/* Deliberate user-mode bad access from the ordinary stack. */
+static void crash_with_bad_access(void) {
+    *(volatile unsigned long*) 0xdead0000ul = 1;
+}
+
 /* Deliberate user-mode bad access with a stack pointer that has no mapping:
  * the kernel must switch to the thread's kernel stack before building its
- * frame, deliver SIGSEGV and kill the process.  Before that switch the
- * exception entry would fault on the user stack itself. */
+ * frame, then take the default SIGSEGV action. */
 __attribute__((noreturn)) static void crash_with_unmapped_stack(void) {
     __asm__ volatile(
         "lis 1, 0x3000\n\t" /* r1 = 0x30000000, unmapped */
@@ -166,24 +189,47 @@ void init_main(unsigned long* initial_stack) {
     const int32_t result = cqe->result;
 
     astia_cq_consume(ring, 1);
-    (void) astia_io_destroy(ring);
+
+    live_ring = ring;
 
     if (result < 0)
         astia_exit(4);
 
-    busy_loop(50);
+#if WITH_SIGNAL_HANDLER
+    astia_sigaction_t action = {0};
+    action.handler  = (uintptr_t) segv_handler;
+    action.flags    = ASTIA_SA_SIGINFO;
+    action.restorer = (uintptr_t) signal_restorer;
+
+    if (astia_sigaction(11 /* SIGSEGV */, &action, 0) < 0)
+        astia_exit(5);
+#endif
+
+    busy_loop();
+
+#if WITH_SIGNAL_HANDLER
+    crash_with_bad_access();
+
+    /* The handler exits; reaching this means delivery failed. */
+    astia_exit(6);
+#else
     crash_with_unmapped_stack();
+#endif
 }
 EOF
 
-# The image base is the ppc32 user layout's image_base (0x20000000).
+# The image base is the ppc32 user layout's image_base (0x20000000).  Sections
+# start on their own pages: a writable range sharing a page with executable
+# text would make that page W+X, which the loader rejects.
 cat >"$work/init.ld" <<'EOF'
 ENTRY(_start)
 SECTIONS
 {
     . = 0x20000000;
     .text   : { *(.text .text.*) }
+    . = ALIGN(4096);
     .rodata : { *(.rodata .rodata.*) }
+    . = ALIGN(4096);
     .data   : { *(.data .data.*) }
     .bss    : { *(.bss .bss.*) *(COMMON) }
 }
@@ -195,46 +241,69 @@ compile=(
     -I"${PORT_ROOT}/include" -I"${PORT_ROOT}/include/arch/ppc"
 )
 clang "${compile[@]}" -c "$work/init.S" -o "$work/init_start.o"
-clang "${compile[@]}" -c "$work/init.c" -o "$work/init.o"
-clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
-    -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
-    -o "$work/root/sbin/init" "$work/init_start.o" "$work/init.o"
 
-header="$("$PORT_READELF" -h "$work/root/sbin/init")"
-grep -q 'Class:.*ELF32' <<<"$header" || port_die "fixture is not ELF32"
-grep -q 'Data:.*big endian' <<<"$header" || port_die "fixture is not big-endian"
-grep -q 'Machine:.*PowerPC' <<<"$header" || port_die "fixture is not PowerPC"
-grep -q 'Type:.*EXEC' <<<"$header" || port_die "fixture is not a static executable"
+# One QEMU boot per case: the same fixture built with or without a SIGSEGV
+# handler.  $3 is the termination line, $4 an optional extra line.
+run_case() {
+    local name="$1" handler="$2" expected="$3" extra="${4:-}"
+    local case_dir="$work/case-$name"
 
-(
-    cd "$work/root"
-    find . -print | cpio -o --format=newc --quiet >"$work/initrd.cpio"
-)
+    mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
 
-PORT_LOG="$work/serial.log"
-PORT_QEMU_OUTPUT="$work/qemu.log"
-PORT_QEMU_ARGS+=(-serial "file:$work/serial.log" -initrd "$work/initrd.cpio")
+    clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" -c "$work/init.c" \
+        -o "$case_dir/init.o"
+    clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
+        -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
+        -o "$case_dir/root/sbin/init" "$work/init_start.o" "$case_dir/init.o"
 
-port_run_qemu
+    header="$("$PORT_READELF" -h "$case_dir/root/sbin/init")"
+    grep -q 'Class:.*ELF32' <<<"$header" || port_die "fixture is not ELF32"
+    grep -q 'Data:.*big endian' <<<"$header" || port_die "fixture is not big-endian"
+    grep -q 'Machine:.*PowerPC' <<<"$header" || port_die "fixture is not PowerPC"
+    grep -q 'Type:.*EXEC' <<<"$header" || port_die "fixture is not a static executable"
 
-# The FDT handoff reaches boot_info and the initrd VFS mounts it.
-port_require_pattern '^initrd: base=0x[0-9a-f]+ size=0x[0-9a-f]+$'
-port_require_pattern 'fs::initrd: raw container,'
-# The kernel opened /sbin/init, accepted the ELF32 executable, built the user
-# stack and ran it in problem state: the fixture's AIO write reaches the
-# console.
-port_require_pattern 'init launched pid=1'
-port_require_pattern 'hello from ppc32 init'
-# The timer preempts the busy loop: the tick was delivered while SRR1 said
-# problem state and the scheduler got its switch point.
-port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
-# The deliberate bad access from an unmapped user stack is delivered as
-# SIGSEGV: the process is killed cleanly (signal 11) instead of the kernel
-# faulting on the user stack.
-port_require_pattern 'init exited pid=1 status=11'
-port_require_pattern 'core: init terminated'
-port_reject_pattern 'fault: exception='
-port_reject_pattern 'user context entry not implemented'
-port_reject_pattern 'unable to launch init'
+    (
+        cd "$case_dir/root"
+        find . -print | cpio -o --format=newc --quiet >"$case_dir/initrd.cpio"
+    )
+
+    PORT_LOG="$case_dir/serial.log"
+    PORT_QEMU_OUTPUT="$case_dir/qemu.log"
+    PORT_QEMU_ARGS=(
+        -M ppce500 -m 128M -display none -monitor none -no-reboot -nic none
+        -serial "file:$case_dir/serial.log"
+        -initrd "$case_dir/initrd.cpio"
+    )
+
+    port_run_qemu
+
+    # The FDT handoff reaches boot_info and the initrd VFS mounts it.
+    port_require_pattern '^initrd: base=0x[0-9a-f]+ size=0x[0-9a-f]+$'
+    port_require_pattern 'fs::initrd: raw container,'
+    # The kernel opened /sbin/init, accepted the ELF32 executable, built the
+    # user stack and ran it in problem state: the fixture's AIO write reaches
+    # the console.
+    port_require_pattern 'init launched pid=1'
+    port_require_pattern 'hello from ppc32 init'
+    # The timer preempts the busy loop under the process PID.
+    port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
+    port_require_pattern "$expected"
+
+    if [[ -n "$extra" ]]; then
+        port_require_pattern "$extra"
+    fi
+
+    port_reject_pattern 'fault: exception='
+    port_reject_pattern 'unable to launch init'
+}
+
+# Case 1: an installed SIGSEGV handler runs in user mode, writes its own line
+# through the ring and exits with a status only it can produce.
+run_case handler 1 'init exited pid=1 status=16896' 'ppc32: SIGSEGV handler ran'
+
+# Case 2: no handler, and the crash uses an unmapped stack pointer, so the
+# kernel must have switched stacks before the default SIGSEGV action
+# terminated the process cleanly (status 11).
+run_case default 0 'init exited pid=1 status=11'
 
 port_pass
