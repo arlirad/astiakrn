@@ -13,6 +13,21 @@ namespace astia::intel8265 {
             out[2] = static_cast<u8>(value >> 16);
             out[3] = static_cast<u8>(value >> 24);
         }
+
+        u16 get_le16(const u8* data) {
+            return static_cast<u16>(data[0]) | (static_cast<u16>(data[1]) << 8);
+        }
+
+        u32 get_le32(const u8* data) {
+            return static_cast<u32>(data[0]) | (static_cast<u32>(data[1]) << 8) |
+                   (static_cast<u32>(data[2]) << 16) | (static_cast<u32>(data[3]) << 24);
+        }
+
+        // "MVC1" in little endian, plus the stash layout sizes.
+        constexpr u32 calibration_magic          = 0x3143564d;
+        constexpr u16 calibration_version        = 1;
+        constexpr usz calibration_header_bytes   = 32;
+        constexpr usz calibration_section_header = 4;
     } // namespace
 
     void build_tx_ant_cmd(u32 valid, u8 out[tx_ant_cmd_bytes]) {
@@ -135,6 +150,140 @@ namespace astia::intel8265 {
 
     bool calibration_complete(const mvm_calibration& calibration) {
         return calibration.phy_cfg != 0 && calibration.section_count != 0;
+    }
+
+    bool calibration_stash(const mvm_calibration& calibration, u8* out, usz capacity,
+                           usz& length) {
+        if (out == nullptr || calibration.nvm_count > nvm_section_max ||
+            calibration.section_count > phy_db_section_max)
+            return false;
+
+        usz needed = calibration_header_bytes;
+
+        for (usz index = 0; index < calibration.nvm_count; ++index) {
+            needed += calibration_section_header + calibration.nvm[index].data.size();
+        }
+
+        for (usz index = 0; index < calibration.section_count; ++index) {
+            needed +=
+                calibration_section_header + calibration.sections[index].data.size();
+        }
+
+        length = needed;
+
+        if (capacity < needed)
+            return false;
+
+        put_le32(out, calibration_magic);
+        put_le16(out + 4, calibration_version);
+        put_le16(out + 6, static_cast<u16>(calibration.nvm_count));
+        put_le16(out + 8, static_cast<u16>(calibration.section_count));
+        put_le16(out + 10, 0);
+        put_le32(out + 12, calibration.phy_cfg);
+        put_le32(out + 16, calibration.calib_flow);
+        put_le32(out + 20, calibration.calib_event);
+        put_le32(out + 24, calibration.antenna_valid_tx);
+        put_le32(out + 28, calibration.antenna_valid_rx);
+
+        usz position = calibration_header_bytes;
+
+        for (usz index = 0; index < calibration.nvm_count; ++index) {
+            const nvm_section& section = calibration.nvm[index];
+
+            put_le16(out + position, section.type);
+            put_le16(out + position + 2, static_cast<u16>(section.data.size()));
+
+            position += calibration_section_header;
+
+            for (usz byte = 0; byte < section.data.size(); ++byte) {
+                out[position + byte] = section.data[byte];
+            }
+
+            position += section.data.size();
+        }
+
+        for (usz index = 0; index < calibration.section_count; ++index) {
+            const phy_db_section& section = calibration.sections[index];
+
+            put_le16(out + position, section.type);
+            put_le16(out + position + 2, static_cast<u16>(section.data.size()));
+
+            position += calibration_section_header;
+
+            for (usz byte = 0; byte < section.data.size(); ++byte) {
+                out[position + byte] = section.data[byte];
+            }
+
+            position += section.data.size();
+        }
+
+        return true;
+    }
+
+    bool calibration_restore(span<const u8> data, mvm_calibration& calibration) {
+        calibration = {};
+
+        if (data.size() < calibration_header_bytes)
+            return false;
+
+        if (get_le32(data.data()) != calibration_magic ||
+            get_le16(data.data() + 4) != calibration_version)
+            return false;
+
+        const u16 nvm_count     = get_le16(data.data() + 6);
+        const u16 section_count = get_le16(data.data() + 8);
+
+        if (nvm_count > nvm_section_max || section_count > phy_db_section_max)
+            return false;
+
+        calibration.phy_cfg          = get_le32(data.data() + 12);
+        calibration.calib_flow       = get_le32(data.data() + 16);
+        calibration.calib_event      = get_le32(data.data() + 20);
+        calibration.antenna_valid_tx = get_le32(data.data() + 24);
+        calibration.antenna_valid_rx = get_le32(data.data() + 28);
+
+        usz position = calibration_header_bytes;
+
+        for (usz index = 0; index < nvm_count; ++index) {
+            if (data.size() - position < calibration_section_header)
+                return false;
+
+            const u16 type = get_le16(data.data() + position);
+            const u16 size = get_le16(data.data() + position + 2);
+
+            position += calibration_section_header;
+
+            if (data.size() - position < size)
+                return false;
+
+            calibration.nvm[index] = {type, span<const u8>(data.data() + position, size)};
+
+            position += size;
+        }
+
+        calibration.nvm_count = nvm_count;
+
+        for (usz index = 0; index < section_count; ++index) {
+            if (data.size() - position < calibration_section_header)
+                return false;
+
+            const u16 type = get_le16(data.data() + position);
+            const u16 size = get_le16(data.data() + position + 2);
+
+            position += calibration_section_header;
+
+            if (data.size() - position < size)
+                return false;
+
+            calibration.sections[index] = {type,
+                                           span<const u8>(data.data() + position, size)};
+
+            position += size;
+        }
+
+        calibration.section_count = section_count;
+
+        return true;
     }
 
     void build_phy_config_from_calibration(const mvm_calibration& calibration,

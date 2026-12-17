@@ -155,6 +155,17 @@ namespace astia::intel8265 {
     /// True when the calibration carries what the runtime init needs.
     bool calibration_complete(const mvm_calibration& calibration);
 
+    /// Serialize the calibration into a flat buffer so it can survive the
+    /// second cold boot.  The OS keeps it either in kernel memory across a
+    /// device re-bind (the driver instance survives unbind) or on disk (for
+    /// example a file on the ESP) and restores it after the reboot.
+    bool calibration_stash(const mvm_calibration& calibration, u8* out, usz capacity,
+                           usz& length);
+
+    /// Parse a stashed calibration.  Section spans point into `data`, which
+    /// must outlive the calibration.
+    bool calibration_restore(span<const u8> data, mvm_calibration& calibration);
+
     /// Build a PHY_CONFIGURATION payload from the calibration data.
     void build_phy_config_from_calibration(const mvm_calibration& calibration,
                                            u8                     out[phy_cfg_cmd_bytes]);
