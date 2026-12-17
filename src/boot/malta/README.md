@@ -74,6 +74,6 @@ Two details matter:
   boot instruction.
 - Userspace needs `Config3.ULRI` for the UserLocal TLS register (`rdhwr $29`);
   use `-cpu Loongson-3A4000` (a 64-bit MIPS64r2 model with ULRI) for init
-  smokes. `MIPS64R2-generic` and `24Kf` lack ULRI, so
-  `context_prepare_user_start` refuses user entry on them, and `P5600`/`I7200`
-  are 32-bit models that cannot run this n64 kernel at all.
+  smokes. `MIPS64R2-generic` lacks ULRI, so `context_prepare_user_start`
+  refuses user entry on it, while `24Kf`, `P5600` and `I7200` are 32-bit QEMU
+  models that cannot run this n64 kernel at all (no serial output).
