@@ -56,6 +56,30 @@ namespace astia::arch::riscv64::csr {
         return value;
     }
 
+    inline u64 read_sepc() {
+        u64 value = 0;
+
+        __asm__ volatile("csrr %0, sepc" : "=r"(value));
+
+        return value;
+    }
+
+    inline u64 read_scause() {
+        u64 value = 0;
+
+        __asm__ volatile("csrr %0, scause" : "=r"(value));
+
+        return value;
+    }
+
+    inline u64 read_stval() {
+        u64 value = 0;
+
+        __asm__ volatile("csrr %0, stval" : "=r"(value));
+
+        return value;
+    }
+
     inline void write_satp(u64 value) {
         __asm__ volatile("csrw satp, %0" : : "r"(value) : "memory");
     }

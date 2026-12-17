@@ -24,8 +24,9 @@
 // export table as resolver, and against a host mmap arena in tests.
 //
 // Out of scope (rejected rather than silently mishandled): the executable
-// path is ELF64 little-endian only, ET_REL uses RELA only, and executables may
-// contain only R_X86_64_RELATIVE dynamic relocations — full dynamic linking
+// path accepts only the running machine's ELF class, byte order and machine
+// (never a foreign image), ET_REL uses RELA only, and executables may contain
+// only the native R_*_RELATIVE dynamic relocations — full dynamic linking
 // (GOT/PLT symbol binding against a runtime libc) is a separate, larger
 // concern. COMMON symbols are likewise rejected.
 

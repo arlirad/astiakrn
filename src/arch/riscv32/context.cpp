@@ -1,6 +1,7 @@
 #include "context.hpp"
 
 #include <astia/arch/context.hpp>
+#include <astia/arch/syscall_image.hpp>
 
 extern "C" void astia_riscv32_context_bootstrap();
 extern "C" void astia_riscv32_context_returned();
@@ -121,6 +122,65 @@ namespace astia::arch {
         (void) fs_base;
 
         return {};
+    }
+
+    /// Apply a syscall return image to the Sv32 trap frame: sepc at slot 32,
+    /// sstatus at 33, a0-a5 at 10..15, sp at 2, ra at 1, tp at 4, s0-s11 at
+    /// 8, 9 and 18..27.
+    void riscv32_syscall_return(syscall_return& image, u32* frame, i64 result) {
+        if (frame == nullptr)
+            return;
+
+        if (image.mode() == return_mode::ordinary) {
+            frame[10] = static_cast<u32>(result);
+            frame[32] = image.raw_.sepc;
+            // execve rewrites the whole resume point; for a normal syscall
+            // these are the values captured at entry, so this is a no-op.
+            frame[2]  = image.raw_.sp;
+            frame[33] = image.raw_.sstatus;
+
+            return;
+        }
+
+        constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+
+        frame[1] = image.raw_.ra;
+        frame[2] = image.raw_.sp;
+        frame[4] = image.raw_.tp;
+
+        for (usz index = 0; index < 6; ++index) {
+            frame[10 + index] = image.raw_.a[index];
+        }
+
+        for (usz index = 0; index < 12; ++index) {
+            frame[callee_slots[index]] = image.raw_.callee[index];
+        }
+
+        frame[32] = image.raw_.sepc;
+        frame[33] = image.raw_.sstatus;
+    }
+
+    void riscv32_syscall_capture(syscall_return& image, const u32* frame) {
+        if (frame == nullptr)
+            return;
+
+        constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+
+        image.raw_.mode = static_cast<u32>(return_mode::ordinary);
+
+        for (usz index = 0; index < 6; ++index) {
+            image.raw_.a[index] = frame[10 + index];
+        }
+
+        image.raw_.sepc    = frame[32] + 4;
+        image.raw_.sstatus = frame[33];
+        image.raw_.sp      = frame[2];
+        image.raw_.ra      = frame[1];
+        image.raw_.tp      = frame[4];
+
+        for (usz index = 0; index < 12; ++index) {
+            image.raw_.callee[index] = frame[callee_slots[index]];
+        }
     }
 } // namespace astia::arch
 

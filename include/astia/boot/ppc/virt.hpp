@@ -24,6 +24,8 @@ namespace astia::boot::ppc::virt {
         address_range uart{}; ///< Serial node translated to physical.
         u32           uart_clock_hz = 0;
         u32           timebase_hz   = 0;
+        u64           initrd_start = 0; ///< /chosen/linux,initrd-start (or initrd-start).
+        u64           initrd_end   = 0; ///< /chosen/linux,initrd-end (or initrd-end).
         char          model[model_capacity]{};
         char          stdout_path[path_capacity]{};
     };

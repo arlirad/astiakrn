@@ -1,6 +1,7 @@
 #include "generic_boot.hpp"
 
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
 #include <astia/memory.hpp>
@@ -175,10 +176,16 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     console.initialize(static_cast<astia::u32>(pl011_clock));
 
-    // Identity-map every device section below RAM and the RAM window above it.
-    if (!astia::arch::armv7::mmu::enable_identity(
+    // Identity-map the device windows below RAM (GIC, PL011, PCIe) and the
+    // RAM window above it.  The user address range below the first device
+    // section stays unmapped and belongs to process address spaces.
+    if (!astia::arch::armv7::mmu::map_device_range(
+            static_cast<astia::u32>(astia::arch::user_layout_policy::kernel_window_base),
+            static_cast<astia::u32>(ram_base)) ||
+        !astia::arch::armv7::mmu::map_normal_range(
             static_cast<astia::u32>(ram_base),
-            static_cast<astia::u32>(ram_base + ram_window))) {
+            static_cast<astia::u32>(ram_base + ram_window)) ||
+        !astia::arch::armv7::mmu::enable()) {
         while (true) {
             astia::arch::armv7::cpu::halt();
         }

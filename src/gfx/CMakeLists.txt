@@ -11,6 +11,9 @@ elseif (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "ppc")
     # No GPU probes on these ports yet: the stub returns no device.
     list(APPEND _gfx_sources
             aarch64_stub.cpp)
+elseif (ARCH STREQUAL "i686")
+    list(APPEND _gfx_sources
+            i686_stub.cpp)
 elseif (ARCH STREQUAL "mips")
     list(APPEND _gfx_sources
             mips_stub.cpp)

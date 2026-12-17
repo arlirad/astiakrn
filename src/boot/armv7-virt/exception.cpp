@@ -1,6 +1,7 @@
 #include <astia/arch/exception_frame.hpp>
 #include <astia/common.hpp>
 
+#include "../../arch/armv7/fault_dispatch.hpp"
 #include "board.hpp"
 #include "pl011.hpp"
 #include "syscall_entry.hpp"
@@ -75,6 +76,30 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
     while (true) {
         __asm__ volatile("wfi");
     }
+}
+
+// Runs on the supervisor stack with the interrupted context saved at
+// `frame`: r0-r12, the banked lr, then the retry pc and cpsr.  A user fault
+// the process layer can repair (lazy stack growth, copy-on-write) returns
+// through RFEIA and retries the faulting instruction; everything else is
+// fatal until the signal path gets the same entry.
+extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* frame) {
+    if (frame == nullptr)
+        return;
+
+    astia::u32 fault_status  = 0;
+    astia::u32 fault_address = 0;
+
+    __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(fault_status));
+    __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(fault_address));
+
+    const bool from_user = (frame->cpsr & 0x1fu) == 0x10u;
+    const bool write     = (fault_status & (1u << 11)) != 0;
+
+    if (from_user && astia::arch::repair_user_fault(fault_address, write))
+        return;
+
+    armv7_exception_report(4, frame->pc + 8);
 }
 
 // Runs on the supervisor stack with the interrupted context saved at `frame`:
