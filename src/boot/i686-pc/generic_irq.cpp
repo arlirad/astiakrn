@@ -101,6 +101,23 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
         console.write_hex(frame->cs, 4);
         console.write(" eflags=0x");
         console.write_hex(frame->eflags, 8);
+
+        if ((frame->cs & 3u) != 0) {
+            console.write(" esp_user=0x");
+            console.write_hex(frame->esp_user, 8);
+            console.write(" ss_user=0x");
+            console.write_hex(frame->ss_user, 4);
+        }
+
+        if (frame->vector == 14) {
+            astia::u32 cr2 = 0;
+
+            asm volatile("movl %%cr2, %0" : "=r"(cr2));
+
+            console.write(" cr2=0x");
+            console.write_hex(cr2, 8);
+        }
+
         console.write_line("");
         console.write_line("ASTIA I686 PC BOOT: EXCEPTION HALT");
         halt();
