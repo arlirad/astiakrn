@@ -264,7 +264,7 @@ int main() {
           "calibration stashes");
     check(stash_length > 16, "stash carries sections");
 
-    const usz       good_length = stash_length;
+    const usz good_length = stash_length;
 
     mvm_calibration restored;
 
@@ -291,6 +291,31 @@ int main() {
           "truncated stash is rejected");
 
     check(!calibration_stash(handoff, stash, 8, stash_length), "stash respects capacity");
+
+    const u8            phy_notification[] = {0x03, 0x00, 0x02, 0x00, 0xaa, 0xbb};
+
+    phy_db_notification parsed_notification;
+
+    check(parse_phy_db_notification(
+              span<const u8>(phy_notification, sizeof phy_notification),
+              parsed_notification),
+          "PHY DB notification parses");
+    check(parsed_notification.type == 0x3 && parsed_notification.data.size() == 2 &&
+              parsed_notification.data[1] == 0xbb,
+          "PHY DB notification fields");
+    check(!parse_phy_db_notification(span<const u8>(phy_notification, 5),
+                                     parsed_notification),
+          "short PHY DB notification is rejected");
+
+    mvm_calibration notification_calibration;
+
+    check(calibration_collect_phy_db(
+              notification_calibration,
+              span<const u8>(phy_notification, sizeof phy_notification)),
+          "PHY DB notification is collected");
+    check(notification_calibration.section_count == 1 &&
+              notification_calibration.sections[0].type == 0x3,
+          "collected PHY DB section");
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
