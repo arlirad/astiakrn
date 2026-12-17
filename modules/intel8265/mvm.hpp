@@ -254,6 +254,32 @@ namespace astia::intel8265 {
     /// Serialize struct iwl_mac_ctx_cmd (API v1) with the STA union variant.
     void build_mac_ctx_sta_cmd(const mac_ctx_sta& config, u8 out[mac_ctx_cmd_bytes]);
 
+    /// struct iwl_mvm_add_sta_cmd_v7 fields.
+    struct add_sta_cmd {
+        u8  add_modify     = 0;
+        u8  awake_acs      = 0;
+        u16 tid_disable_tx = 0;
+        u32 mac_id_n_color = 0;
+        u8  addr[6]{};
+        u8  sta_id                  = 0;
+        u8  modify_mask             = 0;
+        u32 station_flags           = 0;
+        u32 station_flags_msk       = 0;
+        u8  add_immediate_ba_tid    = 0;
+        u8  remove_immediate_ba_tid = 0;
+        u16 add_immediate_ba_ssn    = 0;
+        u16 sleep_tx_count          = 0;
+        u16 sleep_state_flags       = 0;
+        u16 assoc_id                = 0;
+        u16 beamform_flags          = 0;
+        u32 tfd_queue_msk           = 0;
+    };
+
+    inline constexpr usz add_sta_cmd_bytes = 44;
+
+    /// Serialize struct iwl_mvm_add_sta_cmd_v7.
+    void build_add_sta_cmd(const add_sta_cmd& config, u8 out[add_sta_cmd_bytes]);
+
     enum class mvm_engine_state : u8 { idle, running, complete, failed };
 
     enum class mvm_event_result : u8 { ignored, matched, error };
