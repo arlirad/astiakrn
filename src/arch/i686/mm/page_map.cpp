@@ -683,6 +683,12 @@ namespace astia::arch {
 
         page_table[index] = (old & address_mask) | entry_flags(flags);
 
+        // A user PTE under a supervisor PDE still faults (the CPU checks
+        // U/S at both levels): upgrade the top-level entry exactly like
+        // map_4k does when it adds a page to an existing table.
+        if (has_flag(flags, page_flags::user) && (root[slot] & entry_user) == 0)
+            root[slot] |= entry_user;
+
         invalidate(virt);
 
         return true;
