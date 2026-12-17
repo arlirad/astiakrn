@@ -34,6 +34,14 @@ enum {
     ASTIA_NL_WIFI_EAPOL_SEND = 70,
     /* Request: install a key, body astia_wifi_key. */
     ASTIA_NL_WIFI_SET_KEY = 71,
+    /* Request: start an access point, body astia_wifi_ap. */
+    ASTIA_NL_WIFI_START_AP = 72,
+    /* Request: stop the access point, body astia_wifi_interface. */
+    ASTIA_NL_WIFI_STOP_AP = 73,
+    /* Request: add a station to the AP, body astia_wifi_station. */
+    ASTIA_NL_WIFI_ADD_STATION = 74,
+    /* Request: remove a station, body astia_wifi_station. */
+    ASTIA_NL_WIFI_REMOVE_STATION = 75,
 };
 
 /* Cipher reported for a BSS. */
@@ -108,6 +116,26 @@ typedef struct astia_wifi_key {
     uint8_t  reserved[2];
     uint8_t  key[ASTIA_WIFI_KEY_MAX];
 } astia_wifi_key;
+
+/* Request body of ASTIA_NL_WIFI_START_AP.  An empty passphrase starts an
+ * open AP. */
+typedef struct astia_wifi_ap {
+    uint32_t index;
+    uint16_t channel;
+    uint8_t  ssid_length;
+    uint8_t  passphrase_length;
+    uint8_t  reserved[2];
+    char     ssid[ASTIA_WIFI_SSID_MAX];
+    char     passphrase[ASTIA_WIFI_PASSPHRASE_MAX];
+} astia_wifi_ap;
+
+/* Request body of ASTIA_NL_WIFI_ADD_STATION / _REMOVE_STATION. */
+typedef struct astia_wifi_station {
+    uint32_t index;
+    uint8_t  address[ASTIA_WIFI_BSSID_MAX];
+    uint8_t  aid;
+    uint8_t  reserved[3];
+} astia_wifi_station;
 
 #ifdef __cplusplus
 }
