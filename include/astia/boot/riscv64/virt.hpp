@@ -21,6 +21,9 @@ namespace astia::boot::riscv64::virt {
         address_range console{};
         address_range plic{};
 
+        u64 initrd_start = 0;
+        u64 initrd_end   = 0;
+
         u32  timebase_frequency = 0;
         u32  dtb_size           = 0;
         char console_path[console_path_capacity]{};

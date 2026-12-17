@@ -13,6 +13,8 @@
 .global _start
 .type _start, @function
 _start:
+    csrw sscratch, zero
+
     .option push
     .option norelax
     la gp, __global_pointer$
