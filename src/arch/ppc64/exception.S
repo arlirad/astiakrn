@@ -38,6 +38,7 @@
 .endm
 
 
+#ifdef ASTIA_PPC64_GENERIC
 /*
  * Data storage interrupt: repair a user fault (lazy stack page, CoW) and
  * return to the interrupted instruction, or report it fatally.  The frame
@@ -127,6 +128,9 @@ __ppc64_vector_data_storage:
     li 3, 0x300
     b fatal_exception
     .size __ppc64_vector_data_storage, . - __ppc64_vector_data_storage
+#else
+fatal_stub __ppc64_vector_data_storage, 0x300
+#endif
 fatal_stub __ppc64_vector_instruction_storage, 0x400
 /* External interrupts (XICS/IPIs) are not delivered to the guest kernel yet:
    during M1/M2 bring-up the stage's IVT owns them.  Tracked for the next
