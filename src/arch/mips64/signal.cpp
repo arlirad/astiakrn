@@ -20,8 +20,8 @@ namespace astia::arch {
         return sizeof(mips64_signal_context);
     }
 
-    user_context caller_image(const syscall_return& image, u64 a0, u64 a1, u64 a2,
-                              u64 a3, u64 a4, u64 a5, u64 fs_base) {
+    user_context caller_image(const syscall_return& image, u64 a0, u64 a1, u64 a2, u64 a3,
+                              u64 a4, u64 a5, u64 fs_base) {
         user_context result;
 
         auto* words = static_cast<u64*>(result.data());
@@ -102,7 +102,6 @@ namespace astia::arch {
         out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_epc = frame.epc;
     }
-
 
     // Syscall entry/exit mapping between the n64 register frame and the
     // return image.  The image layout is the one in syscall_image.hpp.

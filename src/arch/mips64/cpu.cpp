@@ -11,9 +11,9 @@ namespace astia::arch {
     extern "C" u64 astia_mips64_kernel_stack_top = 0;
 
     namespace {
-        volatile u32         interrupt_depth  = 0;
-        volatile bool        local_reschedule = false;
-        volatile bool        yielded          = false;
+        volatile u32  interrupt_depth  = 0;
+        volatile bool local_reschedule = false;
+        volatile bool yielded          = false;
     } // namespace
 
     void cpu::halt() {
