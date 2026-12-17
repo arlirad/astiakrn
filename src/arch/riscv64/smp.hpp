@@ -6,12 +6,13 @@
 // extension.  The secondaries install the boot hart's address space, take
 // their own stack and park until the scheduler knows about them.
 namespace astia::arch::riscv64::smp {
-    /// Publish the hart count parsed from the device tree (boot hart
-    /// included) before start_harts().
-    void configure(u32 hart_count);
+    /// Assign logical CPU indices from the device-tree hart ids: the hart
+    /// this CPU booted on becomes index 0, the others follow in DTB order.
+    /// `tp` holds the logical index while in S-mode.
+    void configure(const u32* hart_ids, u32 hart_count, u32 boot_hart_id);
 
-    /// Start harts 1..hart_count-1 and wait (bounded) until each reports
-    /// online.  True when every started hart came up.
+    /// Start every hart but the boot hart and wait (bounded) until each
+    /// reports online.  True when every started hart came up.
     bool start_harts();
 
     /// Harts currently online, boot hart included.
