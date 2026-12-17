@@ -351,6 +351,42 @@ int main() {
                                      parsed_nvm),
           "NVM reply longer than its payload is rejected");
 
+    mac_ctx_sta context;
+
+    context.id_and_color = 0x00010203;
+    context.action       = 1;
+    context.mac_type     = 2;
+    context.tsf_id       = 3;
+
+    for (usz index = 0; index < 6; ++index) {
+        context.node_addr[index]  = static_cast<u8>(0x10 + index);
+        context.bssid_addr[index] = static_cast<u8>(0x20 + index);
+    }
+
+    context.ac[0].cw_min     = 0x0010;
+    context.ac[0].cw_max     = 0x03ff;
+    context.ac[0].aifsn      = 3;
+    context.ac[0].fifos_mask = 0;
+    context.ac[0].edca_txop  = 0x0020;
+    context.bi               = 0x64;
+
+    build_mac_ctx_sta_cmd(context, command);
+
+    check(command[0] == 0x03 && command[1] == 0x02 && command[2] == 0x01 &&
+              command[3] == 0x00,
+          "MAC context id is little endian");
+    check(command[4] == 1 && command[8] == 2 && command[12] == 3,
+          "MAC context action and type");
+    check(command[16] == 0x10 && command[21] == 0x15, "MAC context node address");
+    check(command[24] == 0x20 && command[29] == 0x25, "MAC context bssid address");
+    check(command[60] == 0x10 && command[61] == 0x00, "AC cw_min");
+    check(command[62] == 0xff && command[63] == 0x03, "AC cw_max");
+    check(command[64] == 3, "AC aifsn");
+    check(command[66] == 0x20 && command[67] == 0x00, "AC txop");
+    check(command[100] == 0, "STA is_assoc");
+    check(command[116] == 0x64, "STA beacon interval");
+    check(command[mac_ctx_cmd_bytes - 1] == 0, "STA union is padded");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 

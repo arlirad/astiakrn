@@ -212,6 +212,48 @@ namespace astia::intel8265 {
     /// Commands sent when the interface is started, through ADD_STA.
     span<const mvm_command_desc> mvm_interface_sequence();
 
+    /// One EDCA access category as the firmware expects it.
+    struct ac_qos {
+        u16 cw_min     = 0;
+        u16 cw_max     = 0;
+        u8  aifsn      = 0;
+        u8  fifos_mask = 0;
+        u16 edca_txop  = 0;
+    };
+
+    /// struct iwl_mac_ctx_cmd fields for a station interface.
+    struct mac_ctx_sta {
+        u32    id_and_color = 0;
+        u32    action       = 0;
+        u32    mac_type     = 0;
+        u32    tsf_id       = 0;
+        u8     node_addr[6]{};
+        u8     bssid_addr[6]{};
+        u32    cck_rates          = 0;
+        u32    ofdm_rates         = 0;
+        u32    protection_flags   = 0;
+        u32    cck_short_preamble = 0;
+        u32    short_slot         = 0;
+        u32    filter_flags       = 0;
+        u32    qos_flags          = 0;
+        ac_qos ac[5];
+        u32    is_assoc                 = 0;
+        u32    dtim_time                = 0;
+        u64    dtim_tsf                 = 0;
+        u32    bi                       = 0;
+        u32    reserved1                = 0;
+        u32    dtim_interval            = 0;
+        u32    data_policy              = 0;
+        u32    listen_interval          = 0;
+        u32    assoc_id                 = 0;
+        u32    assoc_beacon_arrive_time = 0;
+    };
+
+    inline constexpr usz mac_ctx_cmd_bytes = 148;
+
+    /// Serialize struct iwl_mac_ctx_cmd (API v1) with the STA union variant.
+    void build_mac_ctx_sta_cmd(const mac_ctx_sta& config, u8 out[mac_ctx_cmd_bytes]);
+
     enum class mvm_engine_state : u8 { idle, running, complete, failed };
 
     enum class mvm_event_result : u8 { ignored, matched, error };
