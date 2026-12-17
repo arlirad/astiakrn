@@ -192,6 +192,10 @@ astia_mips_user_bootstrap:
        mode until eret clears EXL atomically.  Setting KSU with EXL=0 here
        would fetch the next KSEG0 instruction in user mode. */
     ori $t0, $t0, 0x13
+    /* CU1: user code may use the FPU (init is built against the FPU).  The
+       FP context is not switched yet - tracked for M2b follow-up. */
+    lui $t1, 0x2000
+    or $t0, $t0, $t1
     mtc0 $t0, $12, 0
     ehb
     mtc0 $s0, $14, 0

@@ -39,6 +39,7 @@ extern "C" volatile astia::u32 astia_mips_switch_target[3];
 #include "board.hpp"
 #include "console.hpp"
 #include "cpu.hpp"
+#include "generic_boot.hpp"
 #include "malta_console.hpp"
 #include "malta_uart.hpp"
 #include "timer.hpp"
@@ -218,6 +219,11 @@ namespace astia::boot::mips::malta {
             }
 
             (void) storage.memory.try_add(prom_block_base, prom_block_size,
+                                          mm::memory_type::reserved);
+
+            // The kernel heap lives in this contiguous KSEG0 arena; the frame
+            // allocator must never hand these frames out to anyone else.
+            (void) storage.memory.try_add(heap_physical, heap_bytes,
                                           mm::memory_type::reserved);
 
             if (handoff.initrd_size != 0)
