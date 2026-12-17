@@ -55,4 +55,4 @@ foreach (_dir IN LISTS _astia_host_cxx_arch_dirs)
     endif ()
 endforeach ()
 set(CMAKE_CXX_FLAGS_INIT
-        "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ ${_astia_host_cxx_includes}")
+        "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ ${_astia_host_cxx_includes} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
