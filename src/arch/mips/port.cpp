@@ -65,7 +65,9 @@ namespace astia::arch {
         per_cpu& self = local();
 
         self.interrupt_depth = 0;
+
         self.reschedule_pending.store(0, memory_order::release);
+
         self.should_yield           = false;
         self.kernel_stack_top       = 0;
         astia_mips_kernel_stack_top = 0;
@@ -574,12 +576,15 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(context, s1) == 4);
         static_assert(__builtin_offsetof(context, s4) == 16);
         static_assert(__builtin_offsetof(context, s5) == 20);
+
         astia_mips_prepare_snapshot[0] = static_cast<u32>(entry);
         astia_mips_prepare_snapshot[1] = static_cast<u32>(user_stack_top);
         astia_mips_prepare_snapshot[2] = static_cast<u32>(argument0);
         astia_mips_prepare_snapshot[3] = static_cast<u32>(argument1);
+
         astia::plat::mips_malta::malta_console uart =
             astia::plat::mips_malta::malta_console::probe();
+
         uart.initialize();
         uart.write("MIPS PREP USER entry=0x");
         uart.write_hex(entry, 8);
@@ -588,6 +593,7 @@ namespace astia::arch {
         uart.write(" kernel_sp=0x");
         uart.write_hex(kernel_stack_top, 8);
         uart.write_line("");
+
         return true;
     }
 
@@ -658,7 +664,8 @@ namespace astia::arch {
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
                                u64 hi, u64 lo) {
-        auto& out  = *reinterpret_cast<user_image*>(&image);
+        auto& out = *reinterpret_cast<user_image*>(&image);
+
         out        = user_image{};
         out.mode   = static_cast<u64>(return_mode::ordinary);
         out.epc    = epc;
@@ -670,12 +677,16 @@ namespace astia::arch {
         out.a3     = args[3];
         out.arg4   = args[4];
         out.arg5   = args[5];
-        for (u32 index = 0; index < 8; ++index)
+
+        for (u32 index = 0; index < 8; ++index) {
             out.callee[index] = callee[index];
+        }
+
         out.fp = fp;
         out.ra = ra;
         out.hi = hi;
         out.lo = lo;
+
         // gp has no exception-frame slot yet (astiakrn#349), so it stays zero
         // and is not restored on return.
     }
@@ -684,12 +695,16 @@ namespace astia::arch {
                               u64& sp, u64* callee, u64& fp, u64& ra, u64& hi, u64& lo,
                               i64 result) {
         auto& in = *reinterpret_cast<user_image*>(&image);
-        args[0]  = static_cast<u64>(result);
-        epc      = in.epc;
-        status   = in.status;
-        sp       = in.sp;
-        for (u32 index = 0; index < 8; ++index)
+
+        args[0] = static_cast<u64>(result);
+        epc     = in.epc;
+        status  = in.status;
+        sp      = in.sp;
+
+        for (u32 index = 0; index < 8; ++index) {
             callee[index] = in.callee[index];
+        }
+
         fp = in.fp;
         ra = in.ra;
         hi = in.hi;
@@ -712,14 +727,17 @@ extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
 
     astia::plat::mips_malta::malta_console uart =
         astia::plat::mips_malta::malta_console::probe();
+
     uart.initialize();
     uart.write("MIPS USER FRAME");
+
     for (astia::u32 index = 0; index < 8; ++index) {
         uart.write(" w");
         uart.write_hex(index, 1);
         uart.write("=0x");
         uart.write_hex(frame[index], 8);
     }
+
     uart.write(" user_sp=0x");
     uart.write_hex(user_stack_top, 8);
     uart.write(" kernel_sp=0x");

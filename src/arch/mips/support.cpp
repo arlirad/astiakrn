@@ -180,7 +180,8 @@ namespace {
 
 word64 __atomic_load_8(const volatile void* pointer, int) {
     const unsigned int status = irq_save();
-    const word64       value  = load64(pointer);
+
+    const word64 value = load64(pointer);
 
     irq_restore(status);
 
@@ -195,8 +196,9 @@ void __atomic_store_8(volatile void* pointer, word64 value, int) {
 }
 
 word64 __atomic_exchange_8(volatile void* pointer, word64 value, int) {
-    const unsigned int status   = irq_save();
-    const word64       previous = load64(pointer);
+    const unsigned int status = irq_save();
+
+    const word64 previous = load64(pointer);
 
     store64(pointer, value);
     irq_restore(status);
@@ -206,14 +208,16 @@ word64 __atomic_exchange_8(volatile void* pointer, word64 value, int) {
 
 bool __atomic_compare_exchange_8(volatile void* pointer, void* expected, word64 desired,
                                  bool, int, int) {
-    const unsigned int status  = irq_save();
-    auto*              slot    = static_cast<word64*>(expected);
-    const word64       current = load64(pointer);
+    const unsigned int status = irq_save();
+
+    auto*        slot    = static_cast<word64*>(expected);
+    const word64 current = load64(pointer);
 
     bool exchanged = false;
 
     if (current == *slot) {
         store64(pointer, desired);
+
         exchanged = true;
     }
     else {

@@ -187,8 +187,8 @@ namespace astia::elf::loader {
             case r_mips_lo16: {
                 const usz half = big ? 2 : 0;
 
-                return static_cast<i64>(static_cast<i16>(read_u16_bytes(field + half,
-                                                                       big)));
+                return static_cast<i64>(
+                    static_cast<i16>(read_u16_bytes(field + half, big)));
             }
             default:
                 return 0;
@@ -546,9 +546,11 @@ namespace astia::elf::loader {
                 u32 instruction;
             };
 
-            constexpr usz      max_pending_hi16 = 64;
-            mips_hi16_pending  pending[max_pending_hi16];
-            usz                pending_count = 0;
+            constexpr usz max_pending_hi16 = 64;
+
+            mips_hi16_pending pending[max_pending_hi16];
+
+            usz pending_count = 0;
 #endif
 
             for (usz k = 0; k < count; ++k) {
@@ -643,8 +645,7 @@ namespace astia::elf::loader {
 #if defined(__arm__)
                     a = implicit_addend(type, reinterpret_cast<const u8*>(p));
 #elif defined(__mips__)
-                    a = mips_implicit_addend(type, reinterpret_cast<const u8*>(p),
-                                             v.big);
+                    a = mips_implicit_addend(type, reinterpret_cast<const u8*>(p), v.big);
 #else
                     // REL is not part of the 64-bit module ABI.
                     return false;
@@ -959,9 +960,9 @@ namespace astia::elf::loader {
                     switch (type) {
                     case r_mips_32: {
                         const u32 addend =
-                            is_rela ? static_cast<u32>(a) : read_u32_bytes(
-                                                              reinterpret_cast<const u8*>(p),
-                                                              v.big);
+                            is_rela
+                                ? static_cast<u32>(a)
+                                : read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
                         const u64 value = s + addend;
 
                         if (value > 0xffffffffull)
@@ -973,7 +974,8 @@ namespace astia::elf::loader {
                     }
                     case r_mips_26: {
                         u8* const location = reinterpret_cast<u8*>(p);
-                        u32       instr    = read_u32_bytes(location, v.big);
+
+                        u32 instr = read_u32_bytes(location, v.big);
 
                         const u64 addend =
                             is_rela ? static_cast<u32>(a)
@@ -995,8 +997,8 @@ namespace astia::elf::loader {
                             const u32 instr = read_u32_bytes(location, v.big);
 
                             write_u32(location,
-                                      (instr & ~0xffffu) | (((value + 0x8000u) >> 16) &
-                                                            0xffffu),
+                                      (instr & ~0xffffu) |
+                                          (((value + 0x8000u) >> 16) & 0xffffu),
                                       v.big);
                             break;
                         }
@@ -1004,28 +1006,26 @@ namespace astia::elf::loader {
                         if (pending_count == max_pending_hi16)
                             return false;
 
-                        pending[pending_count++] = {
-                            location, s, read_u32_bytes(location, v.big)};
+                        pending[pending_count++] = {location, s,
+                                                    read_u32_bytes(location, v.big)};
 
                         break;
                     }
                     case r_mips_lo16: {
                         u8* const location = reinterpret_cast<u8*>(p);
-                        const u32 instr    = read_u32_bytes(location, v.big);
-                        const i32 lo       = static_cast<i16>(instr & 0xffffu);
+
+                        const u32 instr = read_u32_bytes(location, v.big);
+                        const i32 lo    = static_cast<i16>(instr & 0xffffu);
 
                         if (!is_rela) {
                             for (usz q = 0; q < pending_count; ++q) {
-                                const u32 hi_field =
-                                    pending[q].instruction & 0xffffu;
-                                const u32 ahl =
-                                    (hi_field << 16) | static_cast<u32>(lo);
+                                const u32 hi_field = pending[q].instruction & 0xffffu;
+                                const u32 ahl = (hi_field << 16) | static_cast<u32>(lo);
                                 const u32 value =
                                     ahl + static_cast<u32>(pending[q].symbol);
 
-                                const u32 patched =
-                                    (pending[q].instruction & ~0xffffu) |
-                                    (((value + 0x8000u) >> 16) & 0xffffu);
+                                const u32 patched = (pending[q].instruction & ~0xffffu) |
+                                                    (((value + 0x8000u) >> 16) & 0xffffu);
 
                                 write_u32(pending[q].address, patched, v.big);
                             }
@@ -1035,8 +1035,8 @@ namespace astia::elf::loader {
 
                         const u32 value = static_cast<u32>(s) + static_cast<u32>(lo);
 
-                        write_u32(location,
-                                  (instr & ~0xffffu) | (value & 0xffffu), v.big);
+                        write_u32(location, (instr & ~0xffffu) | (value & 0xffffu),
+                                  v.big);
                         break;
                     }
                     case r_mips_gprel16: {
@@ -1049,10 +1049,10 @@ namespace astia::elf::loader {
                             return false;
 
                         u8* const location = reinterpret_cast<u8*>(p);
-                        const u32 instr    = read_u32_bytes(location, v.big);
-                        const i32 addend   = is_rela
-                                                 ? static_cast<i32>(a)
-                                                 : static_cast<i16>(instr & 0xffffu);
+
+                        const u32 instr  = read_u32_bytes(location, v.big);
+                        const i32 addend = is_rela ? static_cast<i32>(a)
+                                                   : static_cast<i16>(instr & 0xffffu);
 
                         const i64 value =
                             static_cast<i64>(s) + addend - static_cast<i64>(gp);

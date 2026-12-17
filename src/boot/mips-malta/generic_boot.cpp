@@ -16,6 +16,8 @@
 #include <astia/common.hpp>
 #include <astia/log.hpp>
 
+#include "../../proc/proc.hpp"
+
 using logs = astia::log::context<"boot">::child<"mips">;
 
 namespace astia::arch {
@@ -120,11 +122,13 @@ namespace astia::boot::mips::malta {
 
             value = parse_number(text);
 
-            while (*text != '\0' && *text != ' ')
+            while (*text != '\0' && *text != ' ') {
                 ++text;
+            }
 
-            while (*text == ' ')
+            while (*text == ' ') {
                 ++text;
+            }
 
             return true;
         }
@@ -138,7 +142,8 @@ namespace astia::boot::mips::malta {
 
         prom_handoff parse_prom(char** table, u32 ram_hint) {
             prom_handoff handoff{};
-            u64          memsize = 0;
+
+            u64 memsize = 0;
 
             if (table != nullptr) {
                 u32 count = 0;
@@ -155,6 +160,7 @@ namespace astia::boot::mips::malta {
 
                         (void) take_key(cursor, "rd_start=", handoff.initrd_base);
                         (void) take_key(cursor, "rd_size=", handoff.initrd_size);
+
                         handoff.cmdline = cursor;
                     }
                     else {
@@ -164,7 +170,6 @@ namespace astia::boot::mips::malta {
 
                 for (u32 index = 0; index < count; ++index) {
                     const char* entry = table[index];
-
                     if (entry == nullptr)
                         continue;
 
@@ -173,9 +178,8 @@ namespace astia::boot::mips::malta {
                     (void) take_key(cursor, "rd_start=", handoff.initrd_base);
                     (void) take_key(cursor, "rd_size=", handoff.initrd_size);
 
-                    if (starts_with(entry, "memsize") && index + 1 < count) {
+                    if (starts_with(entry, "memsize") && index + 1 < count)
                         memsize = parse_number(table[index + 1]);
-                    }
                 }
             }
 
@@ -294,12 +298,39 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
 // The O32 exception vector (src/arch/mips/exception.S) calls this with the
 // saved frame.  Timer ticks and syscalls are handled; anything else is fatal
 // until the M2a TLB/fault work lands.
+extern "C" [[noreturn]] void astia_mips_exception_stack_overflow() {
+    astia::plat::mips_malta::malta_console uart =
+        astia::plat::mips_malta::malta_console::probe();
+
+    uart.initialize();
+    uart.write_line("PANIC: MIPS exception stack guard overwritten");
+    astia::arch::platform::debug_exit(1);
+
+    while (true) {
+        astia::arch::cpu::halt();
+    }
+}
+
+namespace {
+    /// Assert the current thread's kernel-stack guard on every exception
+    /// handler exit so a future stack overflow is caught immediately rather
+    /// than corrupting a neighbouring heap block.
+    struct kernel_stack_guard_scope {
+        ~kernel_stack_guard_scope() {
+            if (auto* current = astia::proc::current_thread(); current != nullptr)
+                current->check_kernel_stack_guard();
+        }
+    };
+} // namespace
+
 extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* frame) {
     using namespace astia;
     using namespace astia::arch::mips;
 
     if (frame == nullptr)
         return;
+
+    const kernel_stack_guard_scope stack_guard;
 
     const astia::u32 cause = frame->cause;
     const astia::u32 code  = exception_code(cause);
@@ -322,8 +353,10 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         static bool snapshot_reported = false;
         if (!snapshot_reported) {
             snapshot_reported = true;
+
             astia::plat::mips_malta::malta_console uart =
                 astia::plat::mips_malta::malta_console::probe();
+
             uart.initialize();
             uart.write("MIPS ERet SNAP prep_entry=0x");
             uart.write_hex(astia_mips_prepare_snapshot[0], 8);
@@ -363,11 +396,13 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
             uart.write_hex(astia_mips_switch_target[2], 8);
             uart.write_line("");
         }
+
         // A software refill installs the missing entry; eret then retries
         // the faulting instruction.
         if (handle_tlb_refill(frame->badvaddr)) {
             astia::plat::mips_malta::malta_console uart =
                 astia::plat::mips_malta::malta_console::probe();
+
             uart.initialize();
             uart.write("TLB refill epc=0x");
             uart.write_hex(frame->epc, 8);
@@ -380,23 +415,31 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
             uart.write(" lo1=0x");
             uart.write_hex(astia::arch::mips::cp0::read_entry_lo1(), 8);
             uart.write_line("");
+
             return;
         }
     }
 
     if (code == exception_code_syscall) {
         astia::arch::syscall_return image{};
-        u64         args[6]    = {frame->a0, frame->a1, frame->a2, frame->a3, 0, 0};
+
+        u64 args[6] = {frame->a0, frame->a1, frame->a2, frame->a3, 0, 0};
+
         const auto* stack_args = reinterpret_cast<const volatile u32*>(frame->sp + 16);
-        args[4]                = *stack_args;
-        args[5]                = stack_args[1];
-        const u64 callee[8]    = {frame->s0, frame->s1, frame->s2, frame->s3,
-                                  frame->s4, frame->s5, frame->s6, frame->s7};
+
+        args[4] = *stack_args;
+        args[5] = stack_args[1];
+
+        const u64 callee[8] = {frame->s0, frame->s1, frame->s2, frame->s3,
+                               frame->s4, frame->s5, frame->s6, frame->s7};
+
         astia::arch::syscall_entry_capture(image, args, frame->epc, frame->status,
                                            frame->sp, callee, frame->fp, frame->ra,
                                            frame->hi, frame->lo);
+
         astia::plat::mips_malta::malta_console uart =
             astia::plat::mips_malta::malta_console::probe();
+
         uart.initialize();
         uart.write("MIPS SYSCALL v0=0x");
         uart.write_hex(frame->v0, 8);
@@ -408,24 +451,31 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         uart.write_hex(frame->ra, 8);
         uart.write(" sp=0x");
         uart.write_hex(frame->sp, 8);
+
         for (astia::u32 index = 0; index < 6; ++index) {
             uart.write(" a");
             uart.write_hex(index, 1);
             uart.write("=0x");
             uart.write_hex(args[index], 8);
         }
+
         uart.write_line("");
         uart.write("D");
+
         const i64 result = astia_syscall_dispatch(frame->v0, args[0], args[1], args[2],
                                                   args[3], args[4], args[5], &image);
+
         uart.write("X");
+
         u64 out_callee[8]{};
         u64 out_args[6]{};
         u64 epc = frame->epc, status = frame->status, sp = frame->sp, fp = frame->fp,
             ra = frame->ra, hi = frame->hi, lo = frame->lo;
+
         astia::arch::syscall_entry_return(image, out_args, epc, status, sp, out_callee,
                                           fp, ra, hi, lo, result);
         uart.write("Y");
+
         frame->v0     = static_cast<u32>(out_args[0]);
         frame->v1     = 0;
         frame->epc    = static_cast<u32>(epc + (cause_has_branch_delay(cause) ? 8u : 4u));
@@ -470,11 +520,11 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     // (stack growth / COW) leaves it alone and the faulting instruction is
     // simply retried.  A repeated unresolved fault is bounded.
     const bool from_user = frame->epc < 0x80000000u && (frame->status & 0x18u) != 0;
-
     if (from_user) {
         const astia::u32 fault_epc = frame->epc;
         const astia::u32 fault_va  = frame->badvaddr;
-        const bool       tlb_fault =
+
+        const bool tlb_fault =
             code == exception_code_tlb_load || code == exception_code_tlb_store;
 
         static astia::u32 guard_va   = 0;

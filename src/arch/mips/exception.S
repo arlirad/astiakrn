@@ -128,6 +128,29 @@ __mips_exception_handler:
     jal astia_mips_exception_dispatch
     nop
 
+    /* The dedicated exception stack is only used during early boot, but an
+       overflow off its bottom would corrupt the .bss below it.  Its bottom
+       guard is painted in start.S; verify it on every handler exit. */
+    lui $k0, %hi(__exception_stack_guard)
+    addiu $k1, $k0, %lo(__exception_stack_guard)
+    lui $k0, %hi(__exception_stack)
+    addiu $t0, $k0, %lo(__exception_stack)
+    lui $t1, 0xdead
+    ori $t1, $t1, 0xbeef
+9:
+    beq $k1, $t0, 11f
+    nop
+    lw $t2, 0($k1)
+    bne $t2, $t1, 10f
+    nop
+    addiu $k1, $k1, 4
+    b 9b
+    nop
+10:
+    jal astia_mips_exception_stack_overflow
+    nop
+11:
+
     lw $k0, EXC_FRAME_EPC($sp)
     mtc0 $k0, $14, 0
     lw $k0, EXC_FRAME_STATUS($sp)
@@ -174,10 +197,14 @@ __mips_exception_handler:
 
 .section .bss, "aw", @nobits
 .align 4
+.global __exception_stack_guard
+.type __exception_stack_guard, @object
+__exception_stack_guard:
+    .space 0x100
 .global __exception_stack
 .type __exception_stack, @object
 __exception_stack:
-    .space 0x4000
+    .space 0x3f00
 .global __exception_stack_top
 __exception_stack_top:
 
