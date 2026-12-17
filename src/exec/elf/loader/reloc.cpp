@@ -529,13 +529,33 @@ namespace astia::elf::loader {
                 if (type == r_native_none)
                     continue;
 
+#if defined(__riscv)
+                // RELAX carries no symbol: it only allows the linker to
+                // shrink a sequence, which a non-relaxing loader ignores.
+                if (type == r_riscv_relax)
+                    continue;
+#endif
+
                 // The widest store below is 8 bytes; make sure the slot lies
                 // inside the section it patches.
                 u64 wsize = 4;
 
-                if (type == r_x86_64_64 || type == r_aarch64_abs64 ||
-                    type == r_aarch64_prel64)
+                // Relocation type numbers are architecture-specific, so each
+                // width test must be guarded by the architecture that defines
+                // the constant (R_RISCV_32 and R_X86_64_64 are both 1).
+#if defined(__x86_64__)
+                if (type == r_x86_64_64)
                     wsize = 8;
+#elif defined(__aarch64__)
+                if (type == r_aarch64_abs64 || type == r_aarch64_prel64)
+                    wsize = 8;
+#elif defined(__riscv)
+                if (type == r_riscv_64 || type == r_riscv_call ||
+                    type == r_riscv_call_plt)
+                    wsize = 8;
+                else if (type == r_riscv_rvc_branch || type == r_riscv_rvc_jump)
+                    wsize = 2;
+#endif
 
                 if (r_offset > target_size || wsize > target_size - r_offset)
                     return false;
