@@ -1,11 +1,12 @@
 #include <astia/arch/interrupts.hpp>
-#include <astia/boot.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/boot.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "gdt.hpp"
+#include "paging.hpp"
 
 // Arch init steps for the generic i686 kernel.  M1 installs the kernel page
 // map (identity, 4 KiB pages) and arms the PIC/PIT interrupt path; the TSS
@@ -68,20 +69,25 @@ namespace astia::arch::i686 {
             // The frame allocator parks its bitmaps right after the image.  An
             // identity-mapped heap window must not overlap them, so start
             // above the metadata span and reserve the window in the frame pool.
-            const u64 metadata_end =
-                mm::kernel_frames().metadata_physical() + mm::kernel_frames().metadata_size();
+            const u64 metadata_end = mm::kernel_frames().metadata_physical() +
+                                     mm::kernel_frames().metadata_size();
 
             if (heap_base < metadata_end)
                 heap_base = align_up_2m(metadata_end);
 
             mm::kernel_frames().reserve(heap_base, mm::heap::region_bytes);
 
-            mm::heap::configure(reinterpret_cast<void*>(heap_base), mm::heap::region_bytes,
-                                map_heap_page);
+            mm::heap::configure(reinterpret_cast<void*>(heap_base),
+                                mm::heap::region_bytes, map_heap_page);
 
             kernel_map = static_cast<page_map&&>(map);
 
             kernel_map.activate();
+
+            // The generic Multiboot entry starts with paging off (the early
+            // bring-up stage owns the PSE identity map only in its own
+            // image); installing the kernel page map is what turns it on.
+            paging::enable();
 
             co_return error_t::enone;
         }
