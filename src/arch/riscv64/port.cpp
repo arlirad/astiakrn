@@ -15,6 +15,7 @@
 
 #include "csr.hpp"
 #include "sbi.hpp"
+#include "virt_layout.hpp"
 
 // Architecture port glue for the generic RISC-V kernel.  The QEMU virt
 // machine has no legacy port I/O, PCI config space or HPET; those entry
@@ -124,13 +125,49 @@ namespace astia::arch {
 
     void pio::write32(u16, u32) {}
 
-    u32 pci_config_read32(pci_bdf, u16) {
-        return 0xffffffffu;
+    namespace {
+        /// ECAM dword for one configuration access, or nullptr when the
+        /// bus/device/function/offset falls outside the mapped window.
+        [[nodiscard]] volatile u32* pci_ecam_word(pci_bdf address, u16 offset) {
+            if (!address.valid() || offset > 0xffcu)
+                return nullptr;
+
+            const u64 ecam_offset = (static_cast<u64>(address.bus) << 20) |
+                                    (static_cast<u64>(address.device) << 15) |
+                                    (static_cast<u64>(address.function) << 12) |
+                                    (offset & 0xffcu);
+
+            if (ecam_offset > riscv64::virt_layout::pci_ecam_size - 4)
+                return nullptr;
+
+            return reinterpret_cast<volatile u32*>(riscv64::virt_layout::pci_ecam_base +
+                                                   ecam_offset);
+        }
+    } // namespace
+
+    u32 pci_config_read32(pci_bdf address, u16 offset) {
+        volatile u32* word = pci_ecam_word(address, offset);
+
+        return word == nullptr ? 0xffffffffu : *word;
     }
 
-    void pci_config_write32(pci_bdf, u16, u32) {}
+    void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
+        volatile u32* word = pci_ecam_word(address, offset);
+        if (word != nullptr)
+            *word = value;
+    }
 
-    void pci_config_write8(pci_bdf, u16, u8) {}
+    void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
+        volatile u32* word = pci_ecam_word(address, static_cast<u16>(offset & ~3u));
+        if (word == nullptr)
+            return;
+
+        const u32 shift   = (offset & 3u) * 8;
+        u32       current = *word;
+
+        current = (current & ~(0xffu << shift)) | (static_cast<u32>(value) << shift);
+        *word   = current;
+    }
 
     namespace platform {
         void debug_exit(u32 status) {
