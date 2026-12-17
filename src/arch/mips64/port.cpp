@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
@@ -26,6 +27,18 @@ namespace astia::arch {
     namespace platform {
         u32 online_cpu_count() {
             return 1;
+        }
+
+        void debug_exit(u32 status) {
+            (void) status;
+
+            // Malta FPGA SOFTRES: writing 0x42 requests a system reset.  The
+            // smoke runs with -no-reboot, so QEMU exits instead of rebooting.
+            *reinterpret_cast<volatile u32*>(0xffffffffbf000500ull) = 0x42;
+
+            while (true) {
+                __asm__ volatile("wait");
+            }
         }
     } // namespace platform
 
@@ -74,6 +87,60 @@ namespace astia::arch {
     u64 panic_address_space_root() {
         // MIPS has no root-table register: address spaces are TLB ASIDs.
         return 0;
+    }
+
+    namespace {
+        void emit_hex(dbg::sink_fn sink, void* context, const char* name, u64 value) {
+            char buffer[40];
+            usz  used = 0;
+
+            while (name[used] != '\0' && used < 24) {
+                buffer[used] = name[used];
+
+                ++used;
+            }
+
+            buffer[used++] = '=';
+            buffer[used++] = '0';
+            buffer[used++] = 'x';
+
+            for (u32 index = 0; index < 16; ++index) {
+                const u32 shift = (15 - index) * 4;
+                const u32 digit = static_cast<u32>((value >> shift) & 0xfu);
+
+                buffer[used++] =
+                    static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10));
+            }
+
+            sink(context, buffer, static_cast<u32>(used));
+        }
+    } // namespace
+
+    void panic_report_registers(dbg::sink_fn sink, void* context, const void* frame) {
+        if (sink == nullptr)
+            return;
+
+        if (frame == nullptr) {
+            u64 epc = 0;
+
+            __asm__ volatile("dmfc0 %0, $14" : "=r"(epc));
+
+            emit_hex(sink, context, "epc", epc);
+
+            return;
+        }
+
+        const auto& registers = *static_cast<const interrupt_frame*>(frame);
+
+        emit_hex(sink, context, "epc", registers.epc);
+        emit_hex(sink, context, "status", registers.status);
+        emit_hex(sink, context, "badvaddr", registers.badvaddr);
+        emit_hex(sink, context, "sp", registers.sp);
+        emit_hex(sink, context, "ra", registers.ra);
+        emit_hex(sink, context, "a0", registers.a0);
+        emit_hex(sink, context, "a1", registers.a1);
+        emit_hex(sink, context, "a2", registers.a2);
+        emit_hex(sink, context, "a3", registers.a3);
     }
 
     bool write_combining_supported() {

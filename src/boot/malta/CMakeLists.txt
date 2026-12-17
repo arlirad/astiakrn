@@ -20,6 +20,9 @@ target_link_libraries(boot_malta_common PUBLIC arch_mips64 plat_malta)
 add_library(boot_malta STATIC
         boot.cpp
 )
+target_include_directories(boot_malta PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src
+)
 target_link_libraries(boot_malta PUBLIC boot_malta_common)
 
 # Malta MIPS64 bring-up stage.  The image is deliberately self-contained: it

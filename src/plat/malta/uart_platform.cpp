@@ -1,3 +1,5 @@
+#include <astia/arch/interrupts.hpp>
+#include <astia/arch/mips/cp0.hpp>
 #include <astia/dev/uart_platform.hpp>
 
 #include "board.hpp"
@@ -41,11 +43,29 @@ namespace {
     void write32(void*, u16 port, u32 value) {
         *register_of(port) = value;
     }
+
+    // QEMU wires the Malta FPGA UART to CPU interrupt pin IP4.
+    constexpr u8 console_irq = 4;
+
+    bool claim_console_irq(void*, astia::arch::irq_handler handler) {
+        return astia::arch::register_irq_handler(console_irq, handler);
+    }
+
+    bool unmask_console_irq(void*) {
+        if (!astia::arch::unmask_irq_handler(console_irq))
+            return false;
+
+        astia::arch::mips::cp0::write_status(
+            astia::arch::mips::cp0::read_status() |
+            astia::arch::mips::cp0::status_im(console_irq));
+
+        return true;
+    }
 } // namespace
 
 namespace astia::dev {
     pio_bus uart16550_platform_pio{nullptr, read8,   read16, read32,
                                    write8,  write16, write32};
 
-    irq_line uart16550_platform_irq{};
+    irq_line uart16550_platform_irq{nullptr, claim_console_irq, unmask_console_irq};
 } // namespace astia::dev

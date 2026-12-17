@@ -1,7 +1,9 @@
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
+#include <astia/log.hpp>
 
 #include "board.hpp"
+#include "dev/console.hpp"
 
 extern "C" void kmain_entry(void* start_info);
 
@@ -96,6 +98,36 @@ namespace {
             __asm__ volatile("wait");
         }
     }
+
+    /// Early diagnostic console over the Malta FPGA UART, registered before
+    /// the generic device init so boot logs reach the serial line even when an
+    /// init step fails.
+    class malta_console final : public dev::console_backend {
+        public:
+        bool write_byte(u8 byte) override {
+            auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
+
+            // Registers are 8 bytes apart: index 5 (LSR) is u32 slot 10.
+            constexpr u32 line_status_slot = 5 * 2;
+            constexpr u32 transmit_empty   = 1u << 5;
+            constexpr u32 spin_limit       = 1u << 20;
+
+            u32 spins = 0;
+
+            while ((uart[line_status_slot] & transmit_empty) == 0 && spins < spin_limit) {
+                ++spins;
+            }
+
+            if (spins == spin_limit)
+                return false;
+
+            uart[0] = byte;
+
+            return true;
+        }
+    };
+
+    malta_console early_console;
 } // namespace
 
 // The Malta bootloader enters with a0 argc, a1 prom pointer table, a2 a1+8 and
@@ -109,6 +141,9 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
     (void) argc;
     (void) envp;
 
+    // Boot logs must be visible even if a later init step fails.
+    (void) dev::register_console("/dev/console", &early_console);
+
     boot::boot_info info{};
 
     (void) info.memory.try_add(0, memsize, mm::memory_type::usable);
@@ -121,13 +156,22 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
 
     info.memory.add(kernel_physical, kernel_size, mm::memory_type::reserved);
 
-    const auto* table = reinterpret_cast<const u64*>(argv);
+    // The prom table is an array of 32-bit char* values (QEMU writes
+    // uint32_t slots), not 64-bit pointers.  Sign-extend each KSEG0 address
+    // into the 64-bit register form - reading it as u64 would pair two slots
+    // into one bogus address.
+    const auto* table = reinterpret_cast<const u32*>(argv);
 
     initrd_range initrd{};
     const char*  command_line = nullptr;
 
-    for (u32 index = 0; index < max_prom_entries && table[index] != 0; ++index) {
-        const auto* text = reinterpret_cast<const char*>(table[index]);
+    for (u32 index = 0; index < max_prom_entries; ++index) {
+        const u32 slot = table[index];
+        if (slot == 0)
+            break;
+
+        const auto* text = reinterpret_cast<const char*>(
+            static_cast<u64>(static_cast<i64>(static_cast<i32>(slot))));
 
         if (index == 1)
             command_line = text;
