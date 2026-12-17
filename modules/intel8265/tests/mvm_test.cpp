@@ -257,6 +257,41 @@ int main() {
     check(interface_engine.completed() == mvm_interface_sequence().size(),
           "every interface command completes");
 
+    u8  stash[512];
+    usz stash_length = 0;
+
+    check(calibration_stash(handoff, stash, sizeof stash, stash_length),
+          "calibration stashes");
+    check(stash_length > 16, "stash carries sections");
+
+    const usz       good_length = stash_length;
+
+    mvm_calibration restored;
+
+    check(calibration_restore(span<const u8>(stash, good_length), restored),
+          "calibration restores");
+    check(restored.phy_cfg == handoff.phy_cfg &&
+              restored.calib_flow == handoff.calib_flow &&
+              restored.calib_event == handoff.calib_event,
+          "restored values match");
+    check(restored.section_count == handoff.section_count &&
+              restored.sections[0].type == handoff.sections[0].type &&
+              equals(restored.sections[0].data.data(), handoff.sections[0].data.data(),
+                     handoff.sections[0].data.size()),
+          "restored PHY DB section matches");
+
+    stash[0] ^= 1;
+
+    check(!calibration_restore(span<const u8>(stash, good_length), restored),
+          "corrupt stash is rejected");
+
+    stash[0] ^= 1;
+
+    check(!calibration_restore(span<const u8>(stash, good_length - 1), restored),
+          "truncated stash is rejected");
+
+    check(!calibration_stash(handoff, stash, 8, stash_length), "stash respects capacity");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
