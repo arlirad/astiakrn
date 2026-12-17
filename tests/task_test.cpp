@@ -187,6 +187,59 @@ ASTIA_TEST(task_reports_frame_allocation_failure) {
                 astia::error_t::enomem);
 }
 
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+namespace {
+    bool  pool_hook_armed = false;
+    bool  pool_hook_ran   = false;
+    void* pool_hook_held  = nullptr;
+}
+
+namespace astia::core::detail {
+    void frame_pool_test_hook(astia::u32, astia::u32) {
+        if (!pool_hook_armed || pool_hook_ran)
+            return;
+
+        pool_hook_ran = true;
+
+        // Interleave a pop/push pair between the interrupted pop's head load
+        // and its compare-exchange: the recycled slot returns to the head
+        // while the next slot stays held, which is the ABA window.
+        void* recycled = astia::core::task<>::test_allocate_frame();
+
+        pool_hook_held = astia::core::task<>::test_allocate_frame();
+
+        astia::core::task<>::test_release_frame(recycled);
+    }
+}
+
+ASTIA_TEST(task_frame_pool_pop_survives_recycled_head) {
+    pool_hook_held  = nullptr;
+    pool_hook_ran   = false;
+    pool_hook_armed = true;
+
+    int steps = 0;
+
+    auto outer = three_steps(steps);
+
+    pool_hook_armed = false;
+
+    ASTIA_CHECK(pool_hook_ran);
+
+    // The interrupted pop must not hand out the slot the hook kept live.
+    void* next = astia::core::task<>::test_allocate_frame();
+
+    ASTIA_CHECK(next != nullptr);
+    ASTIA_CHECK(next != pool_hook_held);
+
+    if (next == pool_hook_held)
+        pool_hook_held = nullptr; // one slot, one release
+
+    astia::core::task<>::test_release_frame(next);
+    astia::core::task<>::test_release_frame(pool_hook_held);
+    outer.reset();
+}
+#endif
+
 ASTIA_TEST(typed_task_reports_allocation_failure) {
     auto task =
         astia::core::task<int>::promise_type::get_return_object_on_allocation_failure();

@@ -5,25 +5,102 @@
 
 #include "board.hpp"
 #include "cpu.hpp"
+#include "early_boot.hpp"
 #include "exception.hpp"
+#include "platform.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
+
+#if defined(ASTIA_PPC_GENERIC)
+#include "console.hpp"
+#endif
 
 namespace astia::boot::ppc::fdt {
     virt::error parse(const u8* blob, u32 window_size, virt::boot_info& info);
 }
 
+extern "C" void kmain_entry(void* start_info);
+
 namespace {
     using namespace astia::plat::ppc_e500;
 
     constexpr astia::u32 dtb_window_size = 0x00200000;
-    constexpr astia::u32 proof_ticks     = 5;
 
     astia::hw::uart16550* console = nullptr;
 
+    volatile astia::u32 fault_dump[8]{};
+
+#if !defined(ASTIA_PPC_GENERIC)
+    constexpr astia::u32 proof_ticks = 5;
+
     astia::u32          timer_reload = 0;
     volatile astia::u32 timer_ticks  = 0;
-    volatile astia::u32 fault_dump[8]{};
+
+    /// TLB0/PID isolation proof.  The same effective address is mapped to two
+    /// different physical pages under two PIDs; each PID must read back only
+    /// its own page.  A PID-blind TLB would always return the first matching
+    /// way and the two reads would agree (and be wrong for one of them).
+    void tlb0_isolation_check(astia::hw::uart16550& uart) {
+        namespace ppc_tlb = astia::arch::ppc::tlb;
+
+        constexpr astia::u64 probe_ea = 0x30000000;
+        constexpr astia::u64 page_a   = 0x07000000;
+        constexpr astia::u64 page_b   = 0x07100000;
+        constexpr astia::u32 pid_a    = 0x11;
+        constexpr astia::u32 pid_b    = 0x22;
+        constexpr astia::u32 marker_a = 0xaaaaaaaa;
+        constexpr astia::u32 marker_b = 0xbbbbbbbb;
+
+        auto* const probe = reinterpret_cast<volatile astia::u32*>(probe_ea);
+
+        const auto install = [] {
+            return ppc_tlb::map_page(probe_ea, page_a, pid_a, false, true, true, false) &&
+                   ppc_tlb::map_page(probe_ea, page_b, pid_b, false, true, true, false);
+        };
+        const auto enter = [&](astia::u32 pid) {
+            // A PID change invalidates translations (QEMU flushes; hardware
+            // tags entries), so reinstall the pair before touching the page.
+            ppc_tlb::set_pid(pid);
+
+            return install();
+        };
+
+        uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION");
+
+        enter(pid_a);
+
+        *probe = marker_a;
+
+        enter(pid_b);
+
+        *probe = marker_b;
+
+        const bool ok_a = enter(pid_a);
+
+        const astia::u32 read_a = ok_a ? *probe : 0;
+
+        const bool ok_b = enter(pid_b);
+
+        const astia::u32 read_b = ok_b ? *probe : 0;
+
+        ppc_tlb::set_pid(0);
+        ppc_tlb::flush_tlb0();
+
+        uart.write("tlb0: pid-a=0x");
+        uart.write_hex(read_a, 8);
+        uart.write(" pid-b=0x");
+        uart.write_hex(read_b, 8);
+        uart.write_line("");
+
+        if (!ok_a || !ok_b || read_a != marker_a || read_b != marker_b) {
+            uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION FAILED");
+
+            astia::arch::ppc::halt();
+        }
+
+        uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION OK");
+    }
+#endif
 
     /// Pre-console fault record: the UART is not reachable until the TLB is
     /// programmed, so an early fault leaves its cause in RAM for the monitor.
@@ -50,6 +127,7 @@ namespace {
         return astia::core::be<astia::u32>::load(bytes) == 0xd00dfeed;
     }
 
+#if !defined(ASTIA_PPC_GENERIC)
     void timer_handler(astia::arch::ppc::exception_frame&) {
         timer_ticks = timer_ticks + 1;
 
@@ -64,6 +142,7 @@ namespace {
         else
             astia::arch::ppc::timer::acknowledge(timer_reload);
     }
+#endif
 
     void fault_reporter(const astia::arch::ppc::exception_frame& frame) {
         if (console == nullptr)
@@ -91,7 +170,82 @@ namespace {
         uart.write_hex(value.size, 9);
         uart.write_line("");
     }
+
+#if defined(ASTIA_PPC_GENERIC)
+    /// Diagnostic console from the first generic-kernel instruction: the
+    /// NS16550 is already mapped, so kernel log output does not wait for the
+    /// dev subsystem's tty driver.
+    class early_console_backend final : public astia::dev::console_backend {
+        public:
+        explicit early_console_backend(astia::hw::uart16550& uart) : uart_(uart) {}
+
+        bool write_byte(astia::u8 byte) override {
+            const char text[2] = {static_cast<char>(byte), '\0'};
+
+            uart_.write(text);
+
+            return true;
+        }
+
+        private:
+        astia::hw::uart16550& uart_;
+    };
+
+    astia::boot::boot_info generic_info;
+    bool                   generic_heap_available = false;
+
+    /// Translate the ppce500 FDT handoff into the bootloader-agnostic boot
+    /// info.  The heap window is carved out of the usable RAM region so the
+    /// frame allocator and the heap never own the same frames; the DTB is
+    /// loader-owned boot data the allocator must keep.
+    void publish_generic_info(const astia::boot::ppc::virt::boot_info& info,
+                              astia::u32                               dtb_address) {
+        namespace early = astia::boot::ppc::virt::early;
+
+        generic_info = {};
+
+        const astia::u64 ram_base = info.memory[0].base;
+        const astia::u64 ram_size = info.memory[0].size;
+        const astia::u64 heap_end = early::heap_base + early::heap_bytes;
+
+        if (ram_base <= early::heap_base && heap_end <= ram_base + ram_size) {
+            generic_info.memory.try_add(ram_base, early::heap_base - ram_base,
+                                        astia::mm::memory_type::usable);
+            generic_info.memory.try_add(early::heap_base, early::heap_bytes,
+                                        astia::mm::memory_type::reserved);
+            generic_info.memory.try_add(heap_end, ram_base + ram_size - heap_end,
+                                        astia::mm::memory_type::usable);
+
+            generic_heap_available = true;
+        }
+        else {
+            generic_info.memory.try_add(ram_base, ram_size,
+                                        astia::mm::memory_type::usable);
+
+            generic_heap_available = false;
+        }
+
+        if (info.dtb_size != 0)
+            generic_info.boot_data = {dtb_address, info.dtb_size};
+
+        if (info.initrd_end > info.initrd_start)
+            generic_info.initrd = {info.initrd_start,
+                                   info.initrd_end - info.initrd_start};
+    }
+#endif
 } // namespace
+
+#if defined(ASTIA_PPC_GENERIC)
+namespace astia::boot::ppc::virt::early {
+    const astia::boot::boot_info& info() {
+        return generic_info;
+    }
+
+    bool heap_available() {
+        return generic_heap_available;
+    }
+} // namespace astia::boot::ppc::virt::early
+#endif
 
 extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     using namespace astia::boot::ppc::virt;
@@ -145,14 +299,39 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     // The DTB lives in RAM and the console is behind the 36-bit CCSR, so the
     // first translation map covers both before anything is printed.  TS=0
     // windows go in first: they serve real-mode accesses during setup and
-    // exception handlers, which Book E enters with MSR[IS] cleared.  TS=1
-    // windows then serve normal execution once both MSR bits are on.
-    if (!ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
-                             info.memory[0].size, false, false) ||
+    // exception handlers, which Book E enters with MSR[IS] (and possibly
+    // MSR[DS]) cleared.  TS=1 windows then serve normal execution once both
+    // MSR bits are on.
+    //
+    // The generic kernel reserves the heap window for itself, so the kernel's
+    // own (TS=1) direct map leaves it out: the heap step installs it with TLB1
+    // large pages instead of asking for one 4 KiB translation per heap page.
+    // The TS=0 map stays complete so an exception handler can always reach
+    // kernel data.
+    const auto map_ram = [&info](bool address_space_one) {
+        astia::u64 base = info.memory[0].base;
+        astia::u64 size = info.memory[0].size;
+
+#if defined(ASTIA_PPC_GENERIC)
+        namespace early = astia::boot::ppc::virt::early;
+
+        const astia::u64 heap_start = early::heap_base;
+        const astia::u64 heap_end   = early::heap_base + early::heap_bytes;
+
+        if (address_space_one && base <= heap_start && heap_end <= base + size)
+            return ppc_tlb::map_region(base, base, heap_start - base, false,
+                                       address_space_one) &&
+                   ppc_tlb::map_region(heap_end, heap_end, base + size - heap_end, false,
+                                       address_space_one);
+#endif
+
+        return ppc_tlb::map_region(base, base, size, false, address_space_one);
+    };
+
+    if (!map_ram(false) ||
         !ppc_tlb::map_region(ccsr_effective_base, info.ccsr.base, info.ccsr.size, true,
                              false) ||
-        !ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
-                             info.memory[0].size, false, true) ||
+        !map_ram(true) ||
         !ppc_tlb::map_region(ccsr_effective_base, info.ccsr.base, info.ccsr.size, true,
                              true))
         astia::arch::ppc::halt();
@@ -185,6 +364,10 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     print_range(uart, "memory: ", info.memory[0]);
     print_range(uart, "ccsr: ", info.ccsr);
     print_range(uart, "uart: ", info.uart);
+    print_range(uart, "initrd: ",
+                {info.initrd_start, info.initrd_end > info.initrd_start
+                                        ? info.initrd_end - info.initrd_start
+                                        : 0});
 
     uart.write("uart: ea=0x");
     uart.write_hex(uart_base, 8);
@@ -200,12 +383,32 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     uart.write_hex(ppc_tlb::used_entries(), 2);
     uart.write_line("");
 
+    ppc_timer::set_frequency(info.timebase_hz);
+
     astia::arch::ppc::install_vectors();
     astia::arch::ppc::set_fault_reporter(fault_reporter);
+    uart.write_line("ASTIA PPC BOOT: EXCEPTION VECTORS");
+
+#if defined(ASTIA_PPC_GENERIC)
+    // Hand the NS16550 window to the platform pio bus before the generic
+    // 16550 tty driver initializes, then enter the generic kernel.
+    astia::plat::ppc_e500::set_console_base(uart_base);
+
+    publish_generic_info(info, dtb_hint);
+
+    early_console_backend early_console{uart};
+
+    astia::dev::register_console("/dev/console", &early_console);
+
+    uart.write_line("ASTIA PPC BOOT: GENERIC KERNEL");
+
+    kmain_entry(nullptr);
+
+    astia::arch::ppc::halt();
+#else
     astia::arch::ppc::set_handler(
         static_cast<astia::u32>(astia::arch::ppc::exception_number::decrementer),
         timer_handler);
-    uart.write_line("ASTIA PPC BOOT: EXCEPTION VECTORS");
 
     // Roughly 15 ms at the ppce500 timebase.  A shift avoids the 32-bit
     // divide helper in the purely diagnostic interval computation.
@@ -228,5 +431,9 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     uart.write_line("ASTIA PPC BOOT: TIMER PROOF OK");
 
     ppc_timer::disable_external_interrupt();
+
+    tlb0_isolation_check(uart);
+
     astia::arch::ppc::halt();
+#endif
 }

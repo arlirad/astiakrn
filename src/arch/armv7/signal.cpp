@@ -1,0 +1,190 @@
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/interrupts.hpp>
+#include <astia/arch/signal.hpp>
+#include <astia/arch/signal_context.h>
+#include <astia/arch/syscall_image.hpp>
+#include <astia/common.hpp>
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 signal_context_alt_stack = 1u << 0;
+        constexpr u32 signal_context_fault     = 1u << 1;
+
+        constexpr u32 usr_mode = 0x10;
+
+        user_fault_handler        user_fault_hook        = nullptr;
+        user_fault_signal_handler user_fault_signal_hook = nullptr;
+
+        /// The USR stack and link registers are banked.  SYS is their
+        /// privileged alias, so switching there from SVC reads or writes the
+        /// user values without touching the supervisor stack.
+        [[nodiscard]] u32 read_user_stack() {
+            u32 value = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tcps #0x13"
+                             : "=r"(value)
+                             :
+                             : "memory");
+
+            return value;
+        }
+
+        [[nodiscard]] u32 read_user_link() {
+            u32 value = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, lr\n\tcps #0x13"
+                             : "=r"(value)
+                             :
+                             : "memory");
+
+            return value;
+        }
+
+        void write_user_state(u32 stack, u32 link) {
+            __asm__ volatile("cps #0x1f\n\tmov sp, %0\n\tmov lr, %1\n\tcps #0x13"
+                             :
+                             : "r"(stack), "r"(link)
+                             : "memory");
+        }
+
+        [[nodiscard]] bool from_user(u32 cpsr) {
+            return (cpsr & 0x1fu) == usr_mode;
+        }
+    } // namespace
+
+    static_assert(sizeof(astia_armv7_signal_context_t) <= max_signal_context_bytes);
+    static_assert(sizeof(astia_armv7_syscall_image_t) == syscall_return::bytes);
+
+    usz signal_context_bytes() {
+        return sizeof(astia_armv7_signal_context_t);
+    }
+
+    void capture_signal_context(void* storage, const syscall_return& image, i64 result,
+                                u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
+
+        auto& out = *static_cast<astia_armv7_signal_context_t*>(storage);
+
+        out            = astia_armv7_signal_context_t{};
+        out.image.mode = 0; // ordinary
+
+        for (u32 index = 0; index < 7; ++index) {
+            out.image.r[index] = image.raw_.r[index];
+        }
+
+        out.image.r[0] = static_cast<u32>(result);
+        out.image.pc   = image.raw_.pc;
+        out.image.cpsr = image.raw_.cpsr;
+        out.image.sp   = image.raw_.sp;
+
+        for (u32 index = 0; index < 7; ++index) {
+            out.image.callee[index] = image.raw_.callee[index];
+        }
+
+        out.image.fp = image.raw_.fp;
+        out.image.lr = image.raw_.lr;
+        out.blocked  = blocked;
+        out.flags    = alt_stack ? signal_context_alt_stack : 0;
+        out.fault_pc = 0;
+    }
+
+    void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
+                                      u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
+
+        auto& out = *static_cast<astia_armv7_signal_context_t*>(storage);
+
+        out            = astia_armv7_signal_context_t{};
+        out.image.mode = 0; // ordinary
+
+        for (u32 index = 0; index < 7; ++index) {
+            out.image.r[index] = frame.r[index];
+        }
+
+        out.image.pc   = frame.pc;
+        out.image.cpsr = frame.cpsr;
+        out.image.sp   = from_user(frame.cpsr) ? read_user_stack() : 0;
+
+        for (u32 index = 0; index < 7; ++index) {
+            out.image.callee[index] = frame.r[4 + index];
+        }
+
+        out.image.fp = frame.r[11];
+        out.image.lr = from_user(frame.cpsr) ? read_user_link() : frame.lr;
+
+        out.blocked  = blocked;
+        out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
+        out.fault_pc = frame.pc;
+    }
+
+    signal_restore_state validate_signal_context(const void* storage) {
+        signal_restore_state state{};
+
+        if (storage == nullptr)
+            return state;
+
+        const auto& image = *static_cast<const astia_armv7_signal_context_t*>(storage);
+
+        if (image.image.mode > 2 || image.image.pc == 0 || !from_user(image.image.cpsr))
+            return state;
+
+        state.valid     = true;
+        state.faults    = (image.flags & signal_context_fault) != 0;
+        state.blocked   = image.blocked;
+        state.alt_stack = (image.flags & signal_context_alt_stack) != 0;
+
+        return state;
+    }
+
+    u64 interrupt_stack_pointer(const interrupt_frame* frame) {
+        if (frame == nullptr || !from_user(frame->cpsr))
+            return 0;
+
+        return read_user_stack();
+    }
+
+    void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
+                                u64 info, u64 context, u64 restorer) {
+        if (frame == nullptr)
+            return;
+
+        frame->r[0] = static_cast<u32>(signo);
+        frame->r[1] = static_cast<u32>(info);
+        frame->r[2] = static_cast<u32>(context);
+
+        for (u32 index = 3; index < 7; ++index) {
+            frame->r[index] = 0;
+        }
+
+        frame->pc = static_cast<u32>(handler);
+
+        if (from_user(frame->cpsr)) {
+            // The handler runs on the signal stack and returns through LR.
+            write_user_state(static_cast<u32>(stack), static_cast<u32>(restorer));
+        }
+    }
+
+    bool register_user_fault_handler(user_fault_handler handler) {
+        if (user_fault_hook != nullptr && user_fault_hook != handler)
+            return false;
+
+        user_fault_hook = handler;
+
+        return true;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
+        if (user_fault_signal_hook != nullptr && user_fault_signal_hook != handler)
+            return false;
+
+        user_fault_signal_hook = handler;
+
+        return true;
+    }
+
+    bool repair_user_fault(u32 far, bool write) {
+        return user_fault_hook != nullptr && user_fault_hook(far, write);
+    }
+} // namespace astia::arch

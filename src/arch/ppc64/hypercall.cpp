@@ -17,4 +17,37 @@ namespace astia::arch::ppc64 {
 
         return r3;
     }
+
+    u64 hypercall_read4(u64 hpte_group, u64 output[8]) {
+        constexpr u64 h_read   = 0x0c;
+        constexpr u64 h_read_4 = 1ULL << 37;
+
+        register u64 r3 asm("r3") = h_read;
+        register u64 r4 asm("r4") = h_read_4;
+        register u64 r5 asm("r5") = hpte_group;
+
+        register u64 r6 asm("r6");
+        register u64 r7 asm("r7");
+        register u64 r8 asm("r8");
+        register u64 r9 asm("r9");
+        register u64 r10 asm("r10");
+        register u64 r11 asm("r11");
+
+        asm volatile("sc 1"
+                     : "+r"(r3), "+r"(r4), "+r"(r5), "=r"(r6), "=r"(r7), "=r"(r8),
+                       "=r"(r9), "=r"(r10), "=r"(r11)
+                     :
+                     : "memory", "cr0", "ctr", "xer", "r0", "r12");
+
+        output[0] = r4;
+        output[1] = r5;
+        output[2] = r6;
+        output[3] = r7;
+        output[4] = r8;
+        output[5] = r9;
+        output[6] = r10;
+        output[7] = r11;
+
+        return r3;
+    }
 } // namespace astia::arch::ppc64

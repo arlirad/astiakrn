@@ -35,7 +35,7 @@ namespace astia::boot::armv7::virt::irq {
             console.write_hex(timer_ticks, 8);
             console.write_line("");
 
-            astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
+            (void) astia::arch::armv7::timer::arm(timer_interval_ticks);
         }
     } // namespace
 

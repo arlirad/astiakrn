@@ -135,7 +135,7 @@ namespace {
 
         check(queue.next(packet), "a frame is available");
         check(packet.cmd == 0x11 && packet.group == 0x22, "header decoded");
-        check(packet.length == length && packet.payload_length == length - 8,
+        check(packet.length == length && packet.payload_length == length - 4,
               "lengths decoded");
         check(packet.payload[0] == 0xaa && packet.payload[3] == 0xbb,
               "payload points at the frame body");
@@ -159,7 +159,8 @@ namespace {
 
         status[0] = 2;
 
-        const u32 length = rx_buffer_bytes + 8;
+        // The length field excludes itself, so this frame still spans two RBs.
+        const u32 length = rx_buffer_bytes + 4;
 
         u8* first  = dma.storage + 2 * fake_rx_dma::slot_bytes;
         u8* second = first + rx_buffer_bytes;
@@ -175,7 +176,7 @@ namespace {
         check(queue.next_frame(span<u8>(buffer, sizeof buffer), packet),
               "a frame spanning two RBs is reassembled");
         check(packet.cmd == 0x42, "header comes from the first RB");
-        check(packet.payload_length == length - 8, "total length is used");
+        check(packet.payload_length == length - 4, "total length is used");
         check(packet.payload[rx_buffer_bytes - 8] == 0x99,
               "continuation bytes follow the first RB");
     }

@@ -64,6 +64,12 @@ namespace astia::arch {
             return _root;
         }
 
+        /// Arch address-space identifier (ppc32 PID).  Zero is the kernel's
+        /// own map; user address spaces get a nonzero id.
+        u32 address_space_id() const {
+            return _pid;
+        }
+
         /// The parent this map was created with, or nullptr.
         const page_map* parent() const {
             return _parent;
@@ -112,11 +118,20 @@ namespace astia::arch {
         /// together.
         core::spinlock& table_lock(usz slot);
 
-        paddr_t         _root         = 0;
-        const page_map* _parent       = nullptr;
-        page_map*       _first_child  = nullptr;
-        page_map*       _next_sibling = nullptr;
-        core::spinlock  _lock;
+        paddr_t         _root   = 0;
+        const page_map* _parent = nullptr;
+        /// Best-effort publication view: children used to copy kernel entries
+        /// into and to keep the parent chain valid.  The arch ownership
+        /// registry is the only safe source for lifetime decisions about
+        /// shared tables - never free a table based on this list alone.
+        page_map*      _first_child  = nullptr;
+        page_map*      _next_sibling = nullptr;
+        core::spinlock _lock;
+        /// Arch address-space id (ppc32 PID) and software page-table root
+        /// (ppc32: physical address of the two-level table).  The table root is
+        /// ppc-only state in this shared contract, hence maybe_unused.
+        u32                      _pid   = 0;
+        [[maybe_unused]] paddr_t _table = 0;
     };
 
     /// The kernel's own address space, installed by the arch paging init
