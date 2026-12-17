@@ -76,6 +76,12 @@ namespace astia::arch {
         return 0;
     }
 
+    bool write_combining_supported() {
+        // The Malta bring-up maps memory through KSEG0/1 and has no
+        // write-combining path yet.
+        return false;
+    }
+
     u64 tls_thread_pointer_offset() {
         // Variant I with a 16-byte TCB header: the static TLS image starts at
         // TP + 16 (CP0 UserLocal is the thread pointer).
