@@ -468,6 +468,54 @@ target_compile_options(astia_riscv32_user_fault_test PRIVATE -fno-threadsafe-sta
 astia_apply_host_sanitizers(astia_riscv32_user_fault_test)
 add_test(NAME astia_riscv32_user_fault_test COMMAND astia_riscv32_user_fault_test)
 astia_add_test_label(astia_riscv32_user_fault_test "riscv32;host;deterministic")
+
+# riscv64 exec TLS handoff: compile the shipping riscv64 context source
+# against the riscv64 arch headers.  The host build selects include/arch/x86_64
+# first, so this target puts the riscv64 overlay in front of it.
+add_executable(astia_riscv64_context_tls_test
+        riscv64_context_tls_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_riscv64_context_tls_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_riscv64_context_tls_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv64_context_tls_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64)
+target_include_directories(astia_riscv64_context_tls_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv64_context_tls_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_riscv64_context_tls_test PRIVATE -Wl,--gc-sections)
+# context.cpp's weak retirement fallback is guarded for the host assembler.
+set_source_files_properties(
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
+astia_apply_host_sanitizers(astia_riscv64_context_tls_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_riscv64_context_tls_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_riscv64_context_tls_test>)
+else ()
+    add_test(NAME astia_riscv64_context_tls_test COMMAND astia_riscv64_context_tls_test)
+endif ()
+astia_add_test_label(astia_riscv64_context_tls_test "riscv64;tls;exec;host;deterministic")
+
+# ppc32 syscall image: header-only thread-pointer round-trip against the ppc
+# overlay (the host build otherwise selects x86_64).
+add_executable(astia_ppc_syscall_image_test ppc_syscall_image_test.cpp)
+set_target_properties(astia_ppc_syscall_image_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_ppc_syscall_image_test PRIVATE c astia_test_support)
+target_include_directories(astia_ppc_syscall_image_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc)
+target_include_directories(astia_ppc_syscall_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc)
+target_include_directories(astia_ppc_syscall_image_test PRIVATE ${_astia_test_includes})
+astia_apply_host_sanitizers(astia_ppc_syscall_image_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_ppc_syscall_image_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_ppc_syscall_image_test>)
+else ()
+    add_test(NAME astia_ppc_syscall_image_test COMMAND astia_ppc_syscall_image_test)
+endif ()
+astia_add_test_label(astia_ppc_syscall_image_test "ppc;tls;exec;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)

@@ -675,8 +675,16 @@ namespace astia::arch {
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->tpidr = fs_base;
+    }
 
-        __asm__ volatile("msr tpidr_el0, %0" : : "r"(fs_base) : "memory");
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // TPIDR_EL0 holds the user thread pointer.  Only a thread resuming
+        // its own saved frame (execve) may write it; another thread's TLS is
+        // installed when its context is switched in.
+        __asm__ volatile("msr tpidr_el0, %0" : : "r"(value->tpidr) : "memory");
     }
 
     /// A lower-EL fault the syscall path did not take.  Give the process

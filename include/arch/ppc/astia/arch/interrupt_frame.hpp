@@ -16,6 +16,8 @@ namespace astia::arch {
         u32 gpr[8];
         u32 lr;
         u32 cr;
+        /// r13, the interrupted thread pointer.
+        u32 tp;
     };
 
     static_assert(alignof(interrupt_frame) == 4);

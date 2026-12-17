@@ -120,6 +120,23 @@ namespace astia::arch {
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->tp = user_thread_pointer(fs_base);
+
+        // In S-mode tp is this hart's per-CPU index while the kernel runs;
+        // the saved user thread pointer lives in the trap frame (x4) and in
+        // user images.  context_switch() therefore does not switch tp: the
+        // field stored here is only consumed by the first-entry bootstrap
+        // (astia_riscv64_user_start loads s4 into tp).  execve resumes its
+        // own frame without switching, which is why
+        // context_activate_fs_base() updates the return image instead.
+    }
+
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // trap.S restores x4 from the frame, so the new thread pointer must
+        // travel through the image the syscall return path applies.
+        image.set_thread_pointer(value->tp);
     }
 
     u64 user_resume_flags() {
@@ -169,6 +186,12 @@ namespace astia::arch {
         if (image.mode() == return_mode::ordinary) {
             frame[10] = static_cast<u64>(result);
             frame[32] = image.raw_.sepc;
+            // execve rewrites the whole resume point and thread pointer; for
+            // a normal syscall these are the values captured at entry, so
+            // this is a no-op.
+            frame[2]  = image.raw_.sp;
+            frame[4]  = image.raw_.tp;
+            frame[33] = image.raw_.sstatus;
 
             return;
         }
@@ -234,6 +257,10 @@ namespace astia::arch {
 // Weak fallback: the generic boot layer may provide its own retirement path.
 extern "C" __attribute__((weak)) void astia_riscv64_context_returned() {
     while (true) {
+        // The host build compiles this file for testing but cannot assemble
+        // wfi.
+#ifndef ASTIA_HOST_TEST
         __asm__ volatile("wfi");
+#endif
     }
 }

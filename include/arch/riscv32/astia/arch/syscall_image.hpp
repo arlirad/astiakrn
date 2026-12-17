@@ -41,6 +41,18 @@ namespace astia::arch {
             return raw_.sp;
         }
 
+        /// The user thread pointer this image carries.  RISC-V restores x4
+        /// (tp) from the trap frame on return, so a thread resuming its own
+        /// frame (execve) publishes new TLS through the image, not a live
+        /// register write.
+        u64 thread_pointer() const noexcept {
+            return raw_.tp;
+        }
+
+        void set_thread_pointer(u64 tp) noexcept {
+            raw_.tp = static_cast<u32>(tp);
+        }
+
         void set_resume_point(u64 sepc, u64 sp, u64 sstatus) noexcept {
             raw_.sepc    = static_cast<u32>(sepc);
             raw_.sp      = static_cast<u32>(sp);

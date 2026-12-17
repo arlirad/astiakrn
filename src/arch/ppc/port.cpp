@@ -222,6 +222,15 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // The syscall return restores r13 from the trap frame, not from the
+        // live register, so hand the new thread pointer to the return image.
+        image.set_thread_pointer(value->tls);
+    }
+
     namespace {
         /// The ppc32 SysV TLS ABI reserves r2 as the compiler's thread pointer
         /// and fixes it 0x7000 bytes past the first byte of the static TLS
@@ -383,6 +392,7 @@ namespace astia::arch {
 
     namespace {
         static_assert(sizeof(ppc::user_image) <= max_user_context_bytes);
+        static_assert(sizeof(ppc::user_image) == syscall_return::bytes);
     } // namespace
 
     usz user_context_bytes() {
@@ -423,6 +433,7 @@ namespace astia::arch {
 
         out.lr = image.raw_.lr;
         out.cr = image.raw_.cr;
+        out.tp = image.raw_.tp;
 
         return result;
     }

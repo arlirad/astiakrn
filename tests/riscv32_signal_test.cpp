@@ -6,6 +6,7 @@
 // syscall image through capture -> validate -> restore -> trap-frame return,
 // then covers the fault-capture and rejection paths.
 
+#include <astia/arch/context.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
@@ -40,6 +41,15 @@ namespace {
         }
     }
 } // namespace
+
+namespace astia::arch {
+    // Host stub for the port's variant-I TCB lead (defined in
+    // src/arch/riscv32/port.cpp, which drags in the whole port).  The handoff
+    // under test is the image plumbing, not the offset arithmetic.
+    u64 tls_thread_pointer_offset() {
+        return 16;
+    }
+} // namespace astia::arch
 
 ASTIA_TEST(riscv32_signal_syscall_round_trip) {
     ASTIA_CHECK(signal_context_bytes() == sizeof(astia_riscv32_signal_context_t));
@@ -225,4 +235,50 @@ ASTIA_TEST(riscv32_signal_validate_rejects_bad_contexts) {
     candidate.sepc    = static_cast<u32>(riscv32::user_layout_policy::address_limit);
 
     ASTIA_CHECK(!validate_signal_context(&candidate).valid);
+}
+
+// execve resumes the caller's trap frame without a context switch.  RISC-V
+// restores x4 (tp) from that frame, so the new TLS pointer has to travel
+// through the syscall return image: storing it in the context alone must not
+// silently do nothing.
+ASTIA_TEST(riscv32_exec_thread_pointer_reaches_the_resumed_frame) {
+    constexpr u32 old_tp       = 0x11110000u;
+    constexpr u32 new_tls_base = 0x22220000u;
+    constexpr u32 new_tp       = new_tls_base + 16; // variant-I TCB lead
+
+    u32 source[trap_frame_slots]{};
+
+    fill_frame(source);
+
+    source[4] = old_tp;
+
+    syscall_return image;
+
+    riscv32_syscall_capture(image, source);
+
+    context* value = context_create();
+
+    ASTIA_CHECK(value != nullptr);
+
+    context_set_fs_base(value, new_tls_base);
+
+    // The store is context-only: the image the return path applies still
+    // carries the interrupted thread pointer.
+    ASTIA_CHECK(image.thread_pointer() == old_tp);
+
+    context_activate_fs_base(value, image);
+
+    ASTIA_CHECK(image.thread_pointer() == new_tp);
+
+    u32 resumed[trap_frame_slots]{};
+
+    riscv32_syscall_return(image, resumed, 0x42);
+
+    ASTIA_CHECK(resumed[4] == new_tp);
+    ASTIA_CHECK(resumed[10] == 0x42u);
+    ASTIA_CHECK(resumed[sepc_slot] == source[sepc_slot] + 4);
+    ASTIA_CHECK(resumed[2] == source[2]);
+    ASTIA_CHECK(resumed[sstatus_slot] == source[sstatus_slot]);
+
+    context_destroy(value);
 }

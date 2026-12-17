@@ -29,9 +29,12 @@ namespace astia::arch {
         u32 gp;
         u32 hi;
         u32 lo;
+        /// CP0 UserLocal (the TLS thread pointer).  Not part of the switched
+        /// set yet; it is the value execve installs before resuming.
+        u32 userlocal;
     };
 
-    static_assert(sizeof(context) == 56);
+    static_assert(sizeof(context) == 60);
     static_assert(__builtin_offsetof(context, s0) == 0x00);
     static_assert(__builtin_offsetof(context, s1) == 0x04);
     static_assert(__builtin_offsetof(context, s2) == 0x08);
@@ -46,6 +49,7 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, gp) == 0x2c);
     static_assert(__builtin_offsetof(context, hi) == 0x30);
     static_assert(__builtin_offsetof(context, lo) == 0x34);
+    static_assert(__builtin_offsetof(context, userlocal) == 0x38);
 
     /// Switch from `old_context` to `next_context`.  Declared here instead of
     /// pulling in <astia/arch/context.hpp>: the generic header adds the
