@@ -32,6 +32,12 @@ endif ()
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
+# Bare-metal targets have no C library headers of their own, but the host
+# libstdc++ headers still pull in glibc's <features.h> through the target
+# config.  The freestanding shim satisfies it (see the shim's comment).
+set(CMAKE_CXX_FLAGS_INIT
+        "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+
 # C library headers (assert.h and friends) live in the bare-metal sysroot.
 # -isystem keeps them behind the kernel's own include directories.
 if (_astia_armv7_sysroot)

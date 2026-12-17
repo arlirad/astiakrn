@@ -48,4 +48,13 @@ if (_astia_riscv_gcc_dirs)
     # line, where it follows every other flag (including -Werror).
     set(CMAKE_EXE_LINKER_FLAGS_INIT
             "${CMAKE_EXE_LINKER_FLAGS_INIT} -Wno-unused-command-line-argument")
+else ()
+    # No cross GCC: clang falls back to the host libstdc++ headers, whose
+    # target config includes glibc's <features.h>.  The shim stands in for it
+    # (there is no target C library at all here).
+    set(CMAKE_CXX_FLAGS_INIT
+            "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+
+    set(ASTIA_PORT_MODULE_FLAGS
+            "${ASTIA_CPU_FLAGS} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 endif ()
