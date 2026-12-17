@@ -27,11 +27,16 @@ astia_sparc64_trap_table:
     sllx  %g6, 12, %g6
     or    %g6, 0x3f8, %g6
     wr    %g0, 0x15, %asi
-1\@:
+    mov   0x10000, %g4          ! bounded poll: a wedged UART must not wedge
+1\@:                             ! the park path (clobbers %g4)
     lduba [%g6 + 5] %asi, %g7
     andcc %g7, 0x20, %g0
-    bz    1\@b
+    bnz   2\@f
     nop
+    subcc %g4, 1, %g4
+    bnz   1\@b
+    nop
+2\@:
     stba  \reg, [%g6] %asi
     .endm
 
