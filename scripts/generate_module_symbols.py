@@ -11,6 +11,7 @@ STB_LOCAL = 0
 STB_GLOBAL = 1
 STB_WEAK = 2
 STV_DEFAULT = 0
+STV_HIDDEN = 2
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 
@@ -104,7 +105,14 @@ def symbols(data, sections, elf_class):
             symbol = raw[name:end]
             if shndx == 0 or end == name:
                 continue
-            if binding not in (STB_GLOBAL, STB_WEAK) or visibility != STV_DEFAULT:
+            if binding == STB_LOCAL:
+                # libgcc marks the ARM EABI runtime helpers hidden, which the
+                # linker turns into local hidden symbols; modules still call
+                # them by name (32-bit ARM synthesises __aeabi_* calls).
+                if visibility not in (STV_DEFAULT, STV_HIDDEN) or \
+                        not symbol.startswith(b"__aeabi_"):
+                    continue
+            elif binding not in (STB_GLOBAL, STB_WEAK) or visibility != STV_DEFAULT:
                 if symbol not in RUNTIME_HELPERS:
                     continue
             select_symbol(found, symbol, binding, value)
