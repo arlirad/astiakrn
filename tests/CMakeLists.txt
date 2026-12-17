@@ -1818,6 +1818,8 @@ astia_add_arena_test(astia_i686_page_map_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
+# The fork-based death tests must fail, not hang, if a child deadlocks.
+set_tests_properties(astia_i686_page_map_test PROPERTIES TIMEOUT 120)
 # Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_page_map_bench
         page_map_bench.cpp

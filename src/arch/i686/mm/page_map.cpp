@@ -443,7 +443,9 @@ namespace astia::arch {
 
     page_map& page_map::operator=(page_map&& other) noexcept {
         if (this != &other) {
-            unlink_from_parent();
+            // The destructor reparents children against this map's real
+            // parent, so do not unlink first (that would null the parent
+            // before the reparenting pass).
             this->~page_map();
 
             _root = other._root;
