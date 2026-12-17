@@ -242,18 +242,34 @@ namespace astia::arch::mips::cp0 {
     }
 
     inline void tlb_write_indexed() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbwi" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_write_random() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbwr" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_read() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbr" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_probe() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbp" ::: "memory");
+        __asm__ volatile("ehb");
     }
 } // namespace astia::arch::mips::cp0

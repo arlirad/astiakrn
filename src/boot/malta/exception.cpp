@@ -439,9 +439,9 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         static u32 waitpid_traces = 0;
 
         if (number == 14) {
-            console.write("spawnve path=");
-            console.write(reinterpret_cast<const char*>(args[0]));
-            console.write(" result=0x");
+            // The argument is a user pointer: never dereference it from the
+            // EXL handler, only report the result.
+            console.write("spawnve result=0x");
             console.write_hex(static_cast<u64>(result), 16);
             console.write_line("");
         }
