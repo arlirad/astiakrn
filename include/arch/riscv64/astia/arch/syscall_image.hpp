@@ -91,10 +91,16 @@ namespace astia::arch {
                                          u64, u64, u64);
         friend void capture_signal_context(void* storage, const syscall_return& image,
                                            i64 result, u32 blocked, bool alt_stack);
+        friend void riscv64_syscall_capture(syscall_return& image, const u64* frame);
         friend void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);
+
+    /// Capture the U-mode trap frame into a syscall return image.  sepc is
+    /// stored as the post-ecall resume point, so a handler may replace it
+    /// with set_resume_point().
+    void riscv64_syscall_capture(syscall_return& image, const u64* frame);
 
     /// Apply a return image to the trap frame (sepc/sstatus/sp/a0-a5/callee).
     void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
