@@ -176,6 +176,22 @@ Measured: 150 consecutive boots (5 x 30, raw and zstd initrd) reach
 (`USER SYSCALL nr=0xa`) with zero failures; the stage smoke test stays green.
 Before the fix the same loop failed about 1 boot in 3 (21/30).
 
+The next edge case was a spill slot that does not exist yet.  Inside a
+ring-3 fault the kernel runs a deep C chain, and that chain wraps past the
+invalid window and spills live user windows at their `%sp` - normally the
+user stack.  A lazily grown stack can have no page under the current `%sp`
+at that moment: the very first touch of that page is the fault being
+dispatched.  The overflow handler runs with traps disabled, so the store
+became a data access error in Error state (`pc` in `wof_entry`, `%sp` on the
+user stack, `psr.PS = 1`).  `process::build_user_stack` now backs the whole
+stack VMA before the thread runs: on this port the stack is the window spill
+area, so it must be resident rather than demand-paged.  The VMA is the
+RLIMIT_STACK reservation (256 KiB by default), so the cost is bounded.
+Verified: 20/20 boots with the V8-clean initrd reach
+`init: userspace entry pid=1` and then exit cleanly (the initrd has no
+daemons, so init exits 1 into the deliberate `init terminated` panic),
+20/20 with the marker initrd, stage smoke green.
+
 Open issues, in order:
 
 1. The trap entry stores its frame in the shared kernel half today only by
@@ -216,6 +232,13 @@ Open issues, in order:
    slice and two threads suspended in traps share slices; signal/sigreturn
    write-back of the user window and a reschedule boundary for blocking
    syscalls are still open.
+5. The spill handler still trusts `%sp`.  Backing the stack VMA closes the
+   lazy-growth case, but a live window whose `%sp` is below the VMA (a user
+   stack overflow) can still point the spill at unmapped memory and take
+   the same fatal data access error before SIGSEGV is delivered.  A
+   kernel-owned spill area for user windows (pcb-style) is the real fix;
+   it needs incarnation tracking, because a naive per-window slot loses
+   contents when a window is spilled twice between fills.
 
 ## Coordination
 
