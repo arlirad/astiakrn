@@ -13,6 +13,45 @@ extern "C" [[noreturn]] void astia_mips64_context_returned() {
 }
 
 namespace astia::arch {
+    namespace {
+        constexpr usz context_pool_size = 16;
+
+        context context_pool[context_pool_size];
+        bool    context_used[context_pool_size]{};
+    } // namespace
+
+    context* context_create() {
+        for (usz index = 0; index < context_pool_size; ++index) {
+            if (!context_used[index]) {
+                context_used[index] = true;
+                context_pool[index] = context{};
+
+                return &context_pool[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    void context_destroy(context* value) {
+        if (value == nullptr)
+            return;
+
+        const auto base = reinterpret_cast<u64>(&context_pool[0]);
+        const auto slot = reinterpret_cast<u64>(value);
+
+        if (slot < base || slot >= base + sizeof context_pool ||
+            (slot - base) % sizeof(context) != 0)
+            return;
+
+        context_used[(slot - base) / sizeof(context)] = false;
+    }
+
+    u64 user_resume_flags() {
+        // User mode (KSU=10), interrupts open, EXL clear.
+        return 0x11;
+    }
+
     bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
                                       u64 argument) {
         *value = context{};
