@@ -39,8 +39,16 @@ namespace astia::arch {
         constexpr u64 block_1g_mask    = ~((u64{1} << level2_shift) - 1);
         constexpr u64 block_2m_mask    = ~((u64{1} << level1_shift) - 1);
 
-        constexpr u64 max_virtual_address = (u64{1} << 39) - 1;
-        constexpr u64 satp_mode_sv39      = 8;
+        /// Sv39 canonical address: bits 63:39 replicate bit 38, so both the
+        /// low identity half and the high kernel half are valid.
+        [[nodiscard]] constexpr bool canonical(vaddr_t virt) {
+            const u64 sign_mask = ~((u64{1} << 39) - 1);
+            const u64 sign_bits = ((virt >> 38) & 1) != 0 ? sign_mask : 0;
+
+            return (virt & sign_mask) == sign_bits;
+        }
+
+        constexpr u64 satp_mode_sv39 = 8;
 
         /// Top-level slots below 2 GiB are the private user half; the kernel
         /// image and RAM live above them.
@@ -268,7 +276,7 @@ namespace astia::arch {
             root_absent = false;
             level       = leaf_level::none;
 
-            if (!map.valid() || virt > max_virtual_address)
+            if (!map.valid() || !canonical(virt))
                 return false;
 
             const u64* level2 = table_pointer(map.root());
@@ -503,7 +511,7 @@ namespace astia::arch {
     }
 
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
-        if (!valid() || virt > max_virtual_address || phys > pte_address_mask)
+        if (!valid() || !canonical(virt) || phys > pte_address_mask)
             return false;
 
         u64* level2 = table_pointer(_root);
@@ -534,7 +542,7 @@ namespace astia::arch {
     }
 
     bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
-        if (!valid() || virt > max_virtual_address || phys > pte_address_mask ||
+        if (!valid() || !canonical(virt) || phys > pte_address_mask ||
             (virt & (block_2m_mask ^ ~u64{0})) != 0 ||
             (phys & (block_2m_mask ^ ~u64{0})) != 0)
             return false;
@@ -563,7 +571,7 @@ namespace astia::arch {
     }
 
     bool page_map::unmap(vaddr_t virt) {
-        if (!valid() || virt > max_virtual_address)
+        if (!valid() || !canonical(virt))
             return false;
 
         u64 leaf = 0;
@@ -641,7 +649,7 @@ namespace astia::arch {
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        if (!valid() || virt > max_virtual_address || (virt & (mm::page_size - 1)) != 0)
+        if (!valid() || !canonical(virt) || (virt & (mm::page_size - 1)) != 0)
             return false;
 
         u64 leaf = 0;
