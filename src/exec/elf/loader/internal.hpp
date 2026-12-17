@@ -20,11 +20,16 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 et_dyn     = 3;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
+    inline constexpr u16 em_sparcv9 = 43;
 
 #if defined(__aarch64__)
     inline constexpr u16 em_native         = em_aarch64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
+#elif defined(__sparc64__)
+    inline constexpr u16 em_native         = em_sparcv9;
+    inline constexpr u32 r_native_none     = 0;  // R_SPARC_NONE
+    inline constexpr u32 r_native_relative = 22; // R_SPARC_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u32 r_native_none     = 0;
@@ -66,6 +71,14 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_x86_64_32s      = 11;
 
     // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).
+    // SPARC V9 ELF relocation types (ELF for SPARC).
+    inline constexpr u32 r_sparc_none    = 0;
+    inline constexpr u32 r_sparc_wdisp30 = 7;
+    inline constexpr u32 r_sparc_64      = 32;
+    inline constexpr u32 r_sparc_h44     = 38;
+    inline constexpr u32 r_sparc_m44     = 39;
+    inline constexpr u32 r_sparc_l44     = 40;
+
     inline constexpr u32 r_aarch64_none               = 256;
     inline constexpr u32 r_aarch64_abs64              = 257;
     inline constexpr u32 r_aarch64_abs32              = 258;

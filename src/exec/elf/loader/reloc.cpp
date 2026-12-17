@@ -378,7 +378,8 @@ namespace astia::elf::loader {
 
                 u32 type = r_type(r.r_info);
 
-                if (type == r_x86_64_none || type == r_aarch64_none)
+                if (type == r_x86_64_none || type == r_aarch64_none ||
+                    type == r_sparc_none)
                     continue;
 
                 // The widest store below is 8 bytes; make sure the slot lies
@@ -386,7 +387,7 @@ namespace astia::elf::loader {
                 u64 wsize = 4;
 
                 if (type == r_x86_64_64 || type == r_aarch64_abs64 ||
-                    type == r_aarch64_prel64)
+                    type == r_aarch64_prel64 || type == r_sparc_64)
                     wsize = 8;
 
                 if (r.r_offset > target_size || wsize > target_size - r.r_offset)
@@ -401,6 +402,41 @@ namespace astia::elf::loader {
                 i64 a = r.r_addend;
 
                 switch (type) {
+                case r_sparc_64:
+                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                    break;
+                case r_sparc_wdisp30: {
+                    const i64 rel   = static_cast<i64>(s) + a - static_cast<i64>(p);
+                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr |= (static_cast<u32>(rel) >> 2) & 0x3fffffffu;
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_sparc_h44: {
+                    const u64 value = s + static_cast<u64>(a);
+                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr |= static_cast<u32>(value >> 22) & 0x3fffffu;
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_sparc_m44: {
+                    const u64 value = s + static_cast<u64>(a);
+                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr |= static_cast<u32>(value >> 12) & 0x3ffu;
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_sparc_l44: {
+                    const u64 value = s + static_cast<u64>(a);
+                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr |= static_cast<u32>(value) & 0xfffu;
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
                 case r_x86_64_64: {
                     write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
                     break;
