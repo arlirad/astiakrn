@@ -26,6 +26,10 @@ namespace astia::fs {
         return -EBADF;
     }
 
+    long open_file::accessed() const {
+        return 0;
+    }
+
     mm::phys_region* open_file::mapping() const {
         return nullptr;
     }
