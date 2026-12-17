@@ -120,14 +120,38 @@ endif ()
 if (ARCH STREQUAL "armv7")
     option(ASTIA_ARMV7_GENERIC
             "Build the generic kernel graph for ARMv7 (link work in progress)" OFF)
+    option(ASTIA_SUN4I_GENERIC
+            "Build the generic kernel graph for the Allwinner A10 (link work in progress)"
+            OFF)
+
+    # The shared arch contract (real page map from the allocator instead of
+    # the boot arena) is keyed off ASTIA_ARMV7_GENERIC; the sun4i graph opts
+    # into the same contract without declaring the virt platform generic.
+    if (PLATFORM STREQUAL "sun4i" AND ASTIA_SUN4I_GENERIC)
+        set(ASTIA_ARMV7_GENERIC ON)
+    endif ()
 
     add_subdirectory(lib)
     add_subdirectory(arch)
     add_subdirectory(dbg)
-    add_subdirectory(plat/armv7-virt)
-    add_subdirectory(boot/armv7-virt)
 
-    if (NOT ASTIA_ARMV7_GENERIC)
+    if (PLATFORM STREQUAL "sun4i")
+        add_subdirectory(plat/sun4i)
+        add_subdirectory(boot/sun4i)
+        set(_armv7_platform plat_sun4i)
+        set(_armv7_boot boot_sun4i)
+        set(_armv7_boot_init boot_sun4i_init)
+        set(_armv7_generic ${ASTIA_SUN4I_GENERIC})
+    else ()
+        add_subdirectory(plat/armv7-virt)
+        add_subdirectory(boot/armv7-virt)
+        set(_armv7_platform plat_armv7_virt)
+        set(_armv7_boot boot_armv7_virt)
+        set(_armv7_boot_init boot_armv7_init)
+        set(_armv7_generic ${ASTIA_ARMV7_GENERIC})
+    endif ()
+
+    if (NOT _armv7_generic)
         return()
     endif ()
 
@@ -176,10 +200,10 @@ if (ARCH STREQUAL "armv7")
             elf
             initrd
             mod
-            boot_armv7_virt
-            boot_armv7_init
+            ${_armv7_boot}
+            ${_armv7_boot_init}
             acpi
-            plat_armv7_virt
+            ${_armv7_platform}
             util
             libcore
             libcore_freestanding
