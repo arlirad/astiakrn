@@ -15,7 +15,6 @@ add_library(arch_mips64 STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/page_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/asid.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/kernel_tlb.cpp
 )
 
 # The TLB-backed page_map belongs to the generic kernel only: the
