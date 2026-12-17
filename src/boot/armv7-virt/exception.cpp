@@ -1,3 +1,4 @@
+#include <astia/arch/exception_frame.hpp>
 #include <astia/common.hpp>
 
 #include "board.hpp"
@@ -76,16 +77,15 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
 }
 
 // Runs on the supervisor stack with the interrupted context saved at `frame`:
-// r0-r12, lr, the captured user sp/lr, then the SRSDB pair (the interrupted pc
-// and cpsr).  The vector stub returns through RFEIA after this function
-// returns.
-extern "C" void armv7_svc_dispatch(astia::u32* frame) {
+// r0-r12, the banked lr, then the SRSDB pair (the interrupted pc and cpsr).
+// The vector stub returns through RFEIA after this function returns.
+extern "C" void armv7_svc_dispatch(astia::arch::armv7::exception_frame* frame) {
     // The console is already initialized by the boot entry; re-initializing
     // here disables the UART mid-stream and drops pending output.
     astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
 
-    const astia::u32 return_address = frame[14];
-    const astia::u32 saved_spsr     = frame[15];
+    const astia::u32 return_address = frame->pc;
+    const astia::u32 saved_spsr     = frame->cpsr;
 
     // The SVC immediate lives in the low 24 bits of the calling instruction.
     const auto* instruction    = reinterpret_cast<const astia::u32*>(return_address - 4);
