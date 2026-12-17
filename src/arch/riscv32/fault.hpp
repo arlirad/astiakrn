@@ -1,6 +1,14 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/signal.hpp>
+
+namespace astia::arch {
+    /// Port hook: the signal a non-memory U-mode exception is reported as
+    /// (SIGILL for an illegal instruction, SIGTRAP for a breakpoint), or an
+    /// invalid signal to keep the generic SIGSEGV/SIGBUS mapping.
+    signal_number user_exception_signal(u64 error);
+} // namespace astia::arch
 
 namespace astia::arch::riscv32 {
     /// The U-mode page-fault causes Sv32 can raise: instruction (12), load
@@ -16,6 +24,37 @@ namespace astia::arch::riscv32 {
     constexpr bool fault_carries_address(u32 cause) {
         return cause == 4 || cause == 5 || cause == 6 || cause == 7 ||
                is_user_fault_cause(cause);
+    }
+
+    /// What the trap door does with one exception.
+    struct user_trap_plan {
+        /// Hand it to the process/signal path.
+        bool deliver = false;
+        /// Report stval (faulting address) rather than sepc.
+        bool address_is_stval = false;
+        /// Run the kill-pending boundary after delivery.
+        bool terminate_after = false;
+    };
+
+    /// Classify a trap: interrupts, the U-mode ecall door and S-mode traps
+    /// are not user exceptions; everything else from U-mode is delivered.
+    constexpr user_trap_plan plan_user_trap(u32 cause, u32 sstatus) {
+        user_trap_plan plan{};
+
+        if ((cause & (u32{1} << 31)) != 0) // interrupt
+            return plan;
+
+        if (cause == 8) // ecall from U-mode: the syscall door
+            return plan;
+
+        if ((sstatus & 0x100) != 0) // sstatus.SPP: came from S-mode
+            return plan;
+
+        plan.deliver          = true;
+        plan.address_is_stval = fault_carries_address(cause);
+        plan.terminate_after  = true;
+
+        return plan;
     }
 
     /// Try to repair a U-mode page fault (lazy stack growth, copy-on-write)
