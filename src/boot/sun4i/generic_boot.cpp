@@ -93,11 +93,10 @@ namespace astia::boot::armv7::sun4i {
         st.parsed  = parsed;
         st.generic = {};
 
-        if (parsed.memory_count == 0) {
+        if (parsed.memory_count == 0)
             (void) st.generic.memory.try_add(astia::plat::sun4i::ram_base,
                                              astia::plat::sun4i::qemu_default_ram,
                                              astia::mm::memory_type::usable);
-        }
 
         for (u32 index = 0; index < parsed.memory_count; ++index) {
             (void) st.generic.memory.try_add(parsed.memory[index].base,

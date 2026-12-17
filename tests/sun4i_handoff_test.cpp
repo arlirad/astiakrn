@@ -56,8 +56,9 @@ namespace {
         void cmdline(const char* text) {
             u32 length = 0;
 
-            while (text[length] != '\0')
+            while (text[length] != '\0') {
                 ++length;
+            }
 
             const u32 payload = length + 1;
             const u32 size    = 8 + ((payload + 3) & ~3u);
@@ -130,8 +131,9 @@ namespace {
         void property_text(const char* name, const char* text) {
             u32 length = 0;
 
-            while (text[length] != '\0')
+            while (text[length] != '\0') {
                 ++length;
+            }
 
             property(name, reinterpret_cast<const u8*>(text), length + 1);
         }
@@ -234,6 +236,7 @@ namespace {
 
     ASTIA_TEST(sun4i_handoff_atags) {
         atags_builder builder;
+
         builder.core();
         builder.mem(0x20000000, 0x40000000);
         builder.cmdline("console=ttyS0 root=/dev/ram0");
@@ -256,6 +259,7 @@ namespace {
 
     ASTIA_TEST(sun4i_handoff_atags_ignores_memory_outside_dram) {
         atags_builder builder;
+
         builder.core();
         builder.mem(0x10000000, 0x10000000); // below the A10 DRAM window
         builder.none();

@@ -93,11 +93,13 @@ namespace astia::boot::armv7::sun4i {
                 switch (tag) {
                 case atags_core:
                     info.kind = handoff_kind::atags;
+
                     break;
                 case atags_mem:
                     if (size >= 16)
                         add_memory(info, read_le32(blob + offset + 12),
                                    read_le32(blob + offset + 8));
+
                     break;
                 case atags_initrd2:
                     if (size >= 16) {
@@ -107,6 +109,7 @@ namespace astia::boot::armv7::sun4i {
                         if (in_ram(initrd_base, initrd_size))
                             info.initrd = {initrd_base, initrd_size};
                     }
+
                     break;
                 case atags_cmdline:
                     copy_text(reinterpret_cast<const char*>(blob + offset + 8), size - 8,
@@ -117,6 +120,7 @@ namespace astia::boot::armv7::sun4i {
                 }
 
                 offset += size;
+
                 ++tags;
             }
         }
@@ -169,7 +173,8 @@ namespace astia::boot::armv7::sun4i {
 
             void read_reg(const astia::boot::fdt::property& value) {
                 astia::boot::fdt::address_range ranges[max_memory_regions]{};
-                u32                             count = 0;
+
+                u32 count = 0;
 
                 if (!astia::boot::fdt::decode_reg(node_, value, ranges,
                                                   max_memory_regions, count))
@@ -201,9 +206,8 @@ namespace astia::boot::armv7::sun4i {
                 }
 
                 if (initrd_seen_ == 0x3u && initrd_end_ > initrd_start_ &&
-                    in_ram(initrd_start_, initrd_end_ - initrd_start_)) {
+                    in_ram(initrd_start_, initrd_end_ - initrd_start_))
                     info_.initrd = {initrd_start_, initrd_end_ - initrd_start_};
-                }
             }
 
             static u64 be_value(const astia::boot::fdt::property& value) {
@@ -230,16 +234,14 @@ namespace astia::boot::armv7::sun4i {
 
         void parse_fdt(const u8* blob, u32 window, boot_info& info) {
             const u32 totalsize = read_be32(blob + 4);
-
             if (totalsize > window)
                 return;
 
             handoff_visitor visitor{info, uart0_base};
 
             if (astia::boot::fdt::walk(blob, window, visitor) !=
-                astia::boot::fdt::error::none) {
+                astia::boot::fdt::error::none)
                 return;
-            }
 
             info.kind     = handoff_kind::fdt;
             info.dtb_size = totalsize;
@@ -251,7 +253,6 @@ namespace astia::boot::armv7::sun4i {
 
             for (u32 index = 0; index < info.memory_count; ++index) {
                 const u64 end = info.memory[index].base + info.memory[index].size;
-
                 if (end > limit)
                     limit = end;
             }
@@ -287,6 +288,7 @@ namespace astia::boot::armv7::sun4i {
         }
 
         info = {};
+
         finalize(info);
     }
 } // namespace astia::boot::armv7::sun4i

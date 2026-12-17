@@ -46,12 +46,10 @@ namespace astia::boot::armv7::sun4i::irq {
         if (interrupt == intc::spurious)
             return;
 
-        if (interrupt == timer0_irq) {
+        if (interrupt == timer0_irq)
             handle_timer();
-        }
-        else {
+        else
             handle_unexpected(interrupt);
-        }
 
         intc::end(interrupt);
     }

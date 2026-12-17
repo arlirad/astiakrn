@@ -40,9 +40,11 @@ namespace astia::plat::sun4i::intc {
         const u32 bit  = bit_of(irq);
 
         auto* enable = register_at(enable_base + bank * 4u);
+
         *enable |= bit;
 
         auto* mask = register_at(mask_base + bank * 4u);
+
         *mask &= ~bit;
     }
 
