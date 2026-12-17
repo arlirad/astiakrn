@@ -89,6 +89,8 @@ int main() {
     check(sim.connect("astia-ap", "secret123"), "a station associates with the AP");
     check(sim.connected(), "associated after connect");
     check(sim.disconnect(), "the station disassociates");
+    check(sim.connect("astia-ap", "secret123"), "a second station associates");
+    check(sim.disconnect(), "the second station disassociates");
     check(sim.stop_ap(), "the AP stops after association");
     check(!sim.add_station(station_address, 1), "no stations without an AP");
 
