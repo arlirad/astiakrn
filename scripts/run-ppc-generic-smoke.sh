@@ -104,6 +104,44 @@ static astia_sqe* claim_write(astia_rings* ring, uint64_t address, uint32_t leng
     return sqe;
 }
 
+static unsigned long long monotonic_ms(void) {
+    astia_timespec now = {0, 0};
+
+    if (astia_clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return 0;
+
+    return (unsigned long long) now.tv_sec * 1000ull +
+           (unsigned long long) now.tv_nsec / 1000000ull;
+}
+
+/* Pure user-mode work: the inner loop is long enough that the decrementer
+ * tick lands here and has to preempt and resume this thread. */
+static void busy_loop(unsigned long long milliseconds) {
+    const unsigned long long start = monotonic_ms();
+    unsigned long            counter = 0;
+
+    while (monotonic_ms() - start < milliseconds) {
+        for (unsigned long i = 0; i < 2000000; ++i)
+            __asm__ volatile("addi %0, %0, 1" : "+r"(counter));
+    }
+
+    __asm__ volatile("" : : "r"(counter));
+}
+
+/* Deliberate user-mode bad access with a stack pointer that has no mapping:
+ * the kernel must switch to the thread's kernel stack before building its
+ * frame, deliver SIGSEGV and kill the process.  Before that switch the
+ * exception entry would fault on the user stack itself. */
+__attribute__((noreturn)) static void crash_with_unmapped_stack(void) {
+    __asm__ volatile(
+        "lis 1, 0x3000\n\t" /* r1 = 0x30000000, unmapped */
+        "lis 3, 0xdead\n\t"
+        "lwz 3, 0(3)\n\t"   /* deliberate bad load */
+        "1: b 1b\n\t"
+        : : : "r3", "memory");
+    __builtin_unreachable();
+}
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
@@ -126,9 +164,15 @@ void init_main(unsigned long* initial_stack) {
         astia_yield();
 
     const int32_t result = cqe->result;
+
     astia_cq_consume(ring, 1);
     (void) astia_io_destroy(ring);
-    astia_exit(result < 0 ? 4 : 0);
+
+    if (result < 0)
+        astia_exit(4);
+
+    busy_loop(50);
+    crash_with_unmapped_stack();
 }
 EOF
 
@@ -177,12 +221,19 @@ port_run_qemu
 port_require_pattern '^initrd: base=0x[0-9a-f]+ size=0x[0-9a-f]+$'
 port_require_pattern 'fs::initrd: raw container,'
 # The kernel opened /sbin/init, accepted the ELF32 executable, built the user
-# stack and ran it in problem state: the fixture's AIO write reaches the console
-# and its exit is reaped with status 0.
+# stack and ran it in problem state: the fixture's AIO write reaches the
+# console.
 port_require_pattern 'init launched pid=1'
 port_require_pattern 'hello from ppc32 init'
-port_require_pattern 'user thread exit pid=1 tid=[0-9]+ status=0'
-port_require_pattern 'init exited pid=1 status=0'
+# The timer preempts the busy loop: the tick was delivered while SRR1 said
+# problem state and the scheduler got its switch point.
+port_require_pattern 'sched: preempted user context'
+# The deliberate bad access from an unmapped user stack is delivered as
+# SIGSEGV: the process is killed cleanly (signal 11) instead of the kernel
+# faulting on the user stack.
+port_require_pattern 'init exited pid=1 status=11'
+port_require_pattern 'core: init terminated'
+port_reject_pattern 'fault: exception='
 port_reject_pattern 'user context entry not implemented'
 port_reject_pattern 'unable to launch init'
 
