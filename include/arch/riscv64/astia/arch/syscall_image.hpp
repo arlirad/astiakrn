@@ -19,7 +19,7 @@ namespace astia::arch {
     /// owns the byte layout.
     class syscall_return {
         public:
-        static constexpr usz bytes = 24 * sizeof(u64);
+        static constexpr usz bytes = 25 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -68,6 +68,12 @@ namespace astia::arch {
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
 
+            // The context is user-supplied: a resumed user image never
+            // returns to S-mode and never carries S-mode-only overrides.
+            raw_.sstatus &= ~(u64{1} << 8);  // SPP
+            raw_.sstatus &= ~(u64{1} << 17); // MPRV
+            raw_.sstatus &= ~(u64{1} << 18); // SUM
+
             return static_cast<i64>(raw_.a[0]);
         }
 
@@ -81,6 +87,7 @@ namespace astia::arch {
             u64 callee[12]; ///< s0..s11.
             u64 ra;
             u64 tp;
+            u64 gp;
         };
 
         static_assert(sizeof(layout) == bytes);
