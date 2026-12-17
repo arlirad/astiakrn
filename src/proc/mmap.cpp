@@ -443,7 +443,9 @@ namespace astia::proc {
                 base = fixed_base;
 
                 if ((base % page_bytes) != 0 || base + want < base ||
-                    base + want > user_address_limit)
+                    base + want > user_address_limit ||
+                    !is_user_address_canonical(base) ||
+                    !is_user_address_canonical(base + want - 1))
                     base = 0;
 
                 for (mmap_region* it = _mmap_regions; base != 0 && it != nullptr;
