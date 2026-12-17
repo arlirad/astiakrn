@@ -5,6 +5,7 @@ add_library(arch_mips64 STATIC
         context.cpp
         cpu.cpp
         interrupts.cpp
+        pci_config.cpp
         port.cpp
         signal.cpp
         timer.cpp
