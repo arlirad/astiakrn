@@ -122,6 +122,53 @@ namespace astia::elf::loader {
             u16       priority;
         };
 
+#if defined(__arm__)
+        /// ARM REL relocations keep their addend in the patched field; read
+        /// it back with the encoding the relocation type defines.
+        i64 implicit_addend(u32 type, const u8* field) {
+            switch (type) {
+            case r_arm_abs32:
+            case r_arm_rel32:
+            case r_arm_target1:
+                return static_cast<i64>(read_u32_bytes(field));
+            case r_arm_prel31: {
+                u32 value = read_u32_bytes(field) & 0x7fffffffu;
+
+                if ((value & 0x40000000u) != 0)
+                    value |= 0x80000000u;
+
+                return static_cast<i64>(value);
+            }
+            case r_arm_call:
+            case r_arm_jump24:
+            case r_arm_pc24: {
+                const u32 instr = read_u32_bytes(field);
+                i64       imm   = static_cast<i64>(instr & 0x00ffffffu) << 2;
+
+                if ((imm & 0x02000000) != 0)
+                    imm -= 0x04000000;
+
+                return imm;
+            }
+            case r_arm_movw_abs_nc:
+            case r_arm_movw_prel_nc: {
+                const u32 instr = read_u32_bytes(field);
+
+                return static_cast<i64>(((instr >> 4) & 0xf000u) | (instr & 0xfffu));
+            }
+            case r_arm_movt_abs:
+            case r_arm_movt_prel: {
+                const u32 instr = read_u32_bytes(field);
+                const u32 imm   = ((instr >> 4) & 0xf000u) | (instr & 0xfffu);
+
+                return static_cast<i64>(imm << 16);
+            }
+            default:
+                return 0;
+            }
+        }
+#endif
+
         void sort_array_sections(array_section* sections, usz count) {
             for (usz i = 1; i < count; ++i) {
                 const array_section current = sections[i];
@@ -139,6 +186,83 @@ namespace astia::elf::loader {
                 sections[j] = current;
             }
         }
+
+#if defined(__riscv)
+        // RISC-V immediate field patchers.  Each keeps the instruction's
+        // opcode, registers and function bits and rewrites only the immediate.
+        u32 riscv_patch_u(u32 instr, i64 value) {
+            return (instr & 0xfffu) | (static_cast<u32>(value + 0x800) & 0xfffff000u);
+        }
+
+        u32 riscv_patch_i(u32 instr, i64 value) {
+            return (instr & 0x000fffffu) | ((static_cast<u32>(value) & 0xfffu) << 20);
+        }
+
+        u32 riscv_patch_s(u32 instr, i64 value) {
+            const u32 imm = static_cast<u32>(value) & 0xfffu;
+
+            instr &= ~((0x7fu << 25) | (0x1fu << 7));
+            instr |= ((imm >> 5) & 0x7fu) << 25;
+            instr |= (imm & 0x1fu) << 7;
+
+            return instr;
+        }
+
+        u32 riscv_patch_b(u32 instr, i64 value) {
+            const u32 imm = static_cast<u32>(value) & 0x1fffu;
+
+            instr &= ~((1u << 31) | (0x3fu << 25) | (0xfu << 8) | (1u << 7));
+            instr |= ((imm >> 12) & 1u) << 31;
+            instr |= ((imm >> 5) & 0x3fu) << 25;
+            instr |= ((imm >> 1) & 0xfu) << 8;
+            instr |= ((imm >> 11) & 1u) << 7;
+
+            return instr;
+        }
+
+        u32 riscv_patch_j(u32 instr, i64 value) {
+            const u32 imm = static_cast<u32>(value) & 0x1fffffu;
+
+            instr &= ~((1u << 31) | (0x3ffu << 21) | (1u << 20) | (0xffu << 12));
+            instr |= ((imm >> 20) & 1u) << 31;
+            instr |= ((imm >> 1) & 0x3ffu) << 21;
+            instr |= ((imm >> 11) & 1u) << 20;
+            instr |= ((imm >> 12) & 0xffu) << 12;
+
+            return instr;
+        }
+
+        u16 riscv_patch_cb(u16 instr, i64 value) {
+            const u32 imm = static_cast<u32>(value) & 0x1ffu;
+
+            instr &= static_cast<u16>(
+                ~((1u << 12) | (3u << 10) | (3u << 5) | (3u << 3) | (1u << 2)));
+            instr |= static_cast<u16>(((imm >> 8) & 1u) << 12);
+            instr |= static_cast<u16>(((imm >> 3) & 3u) << 10);
+            instr |= static_cast<u16>(((imm >> 6) & 3u) << 5);
+            instr |= static_cast<u16>(((imm >> 1) & 3u) << 3);
+            instr |= static_cast<u16>(((imm >> 5) & 1u) << 2);
+
+            return instr;
+        }
+
+        u16 riscv_patch_cj(u16 instr, i64 value) {
+            const u32 imm = static_cast<u32>(value) & 0xfffu;
+
+            instr &= static_cast<u16>(~((1u << 12) | (1u << 11) | (3u << 9) | (1u << 8) |
+                                        (1u << 7) | (1u << 6) | (7u << 3) | (1u << 2)));
+            instr |= static_cast<u16>(((imm >> 11) & 1u) << 12);
+            instr |= static_cast<u16>(((imm >> 4) & 1u) << 11);
+            instr |= static_cast<u16>(((imm >> 8) & 3u) << 9);
+            instr |= static_cast<u16>(((imm >> 10) & 1u) << 8);
+            instr |= static_cast<u16>(((imm >> 6) & 1u) << 7);
+            instr |= static_cast<u16>(((imm >> 7) & 1u) << 6);
+            instr |= static_cast<u16>(((imm >> 1) & 7u) << 3);
+            instr |= static_cast<u16>(((imm >> 5) & 1u) << 2);
+
+            return instr;
+        }
+#endif
     } // namespace
 
     // ========================================================================
@@ -218,7 +342,7 @@ namespace astia::elf::loader {
                 return false;
 
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf64_shdr& sh = v.sh[i];
+                const elf_shdr& sh = v.sh[i];
 
                 if ((sh.sh_flags & shf_alloc) == 0)
                     continue;
@@ -297,7 +421,7 @@ namespace astia::elf::loader {
             const bool executable = group == 0;
 
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf64_shdr& sh = v.sh[i];
+                const elf_shdr& sh = v.sh[i];
 
                 if ((sh.sh_flags & shf_alloc) == 0) {
                     if (group == 0)
@@ -344,20 +468,25 @@ namespace astia::elf::loader {
 
         const void* const* sec_base = sec_base_storage;
 
-        // --- Apply relocations. Each SHT_RELA section names the section it
-        // patches (sh_info) and the symbol table it uses (sh_link).
+        // --- Apply relocations. Each SHT_RELA/SHT_REL section names the
+        // section it patches (sh_info) and the symbol table it uses
+        // (sh_link).  RELA carries the addend explicitly; REL - the only form
+        // 32-bit ARM emits - stores it in the field being patched.
         for (u16 i = 0; i < v.shnum; ++i) {
-            const elf64_shdr& sh = v.sh[i];
+            const elf_shdr& sh = v.sh[i];
 
-            if (sh.sh_type != sht_rela)
+            const bool is_rela = sh.sh_type == sht_rela;
+
+            if (!is_rela && sh.sh_type != sht_rel)
                 continue;
 
             if (sh.sh_info >= v.shnum)
                 return false;
 
-            if (sh.sh_link != v.sym_index || sh.sh_entsize != sizeof(elf64_rela) ||
-                sh.sh_size % sizeof(elf64_rela) != 0 ||
-                !in_bounds(sh.sh_offset, sh.sh_size, len))
+            const usz entry_size = is_rela ? sizeof(elf_rela) : sizeof(elf_rel);
+
+            if (sh.sh_link != v.sym_index || sh.sh_entsize != entry_size ||
+                sh.sh_size % entry_size != 0 || !in_bounds(sh.sh_offset, sh.sh_size, len))
                 return false;
 
             // A relocation against a section we did not load (.comment,
@@ -368,25 +497,42 @@ namespace astia::elf::loader {
             u8* target = static_cast<u8*>(sec_base_storage[sh.sh_info]);
 
             u64 target_size = v.sh[sh.sh_info].sh_size;
-            usz count       = sh.sh_size / sizeof(elf64_rela);
+            usz count       = sh.sh_size / entry_size;
 
-            const elf64_rela* rela =
-                reinterpret_cast<const elf64_rela*>(v.base + sh.sh_offset);
+            const u8* entries = v.base + sh.sh_offset;
 
             for (usz k = 0; k < count; ++k) {
-                const elf64_rela& r = rela[k];
+                u64 r_offset = 0;
+                u64 info     = 0;
+                i64 a        = 0;
 
-                u32 type = r_type(r.r_info);
+                if (is_rela) {
+#if defined(__arm__)
+                    // The 32-bit ARM ABI has no RELA form.
+                    return false;
+#else
+                    const elf_rela& r = reinterpret_cast<const elf_rela*>(entries)[k];
 
-                if (type == r_x86_64_none || type == r_aarch64_none ||
-                    type == r_riscv_none)
+                    r_offset = r.r_offset;
+                    info     = r.r_info;
+                    a        = r.r_addend;
+#endif
+                }
+                else {
+                    const elf_rel& r = reinterpret_cast<const elf_rel*>(entries)[k];
+
+                    r_offset = r.r_offset;
+                    info     = r.r_info;
+                }
+
+                const u32 type = r_type(info);
+                if (type == r_native_none)
                     continue;
 
 #if defined(__riscv)
-                // RELAX/ALIGN carry no symbol: RELAX only allows the linker
-                // to shrink a sequence and ALIGN only pads it, so a
-                // non-relaxing loader ignores both.
-                if (type == r_riscv_relax || type == r_riscv_align)
+                // RELAX carries no symbol: it only allows the linker to
+                // shrink a sequence, which a non-relaxing loader ignores.
+                if (type == r_riscv_relax)
                     continue;
 #endif
 
@@ -394,11 +540,16 @@ namespace astia::elf::loader {
                 // inside the section it patches.
                 u64 wsize = 4;
 
-                if (type == r_x86_64_64 || type == r_aarch64_abs64 ||
-                    type == r_aarch64_prel64)
+                // Relocation type numbers are architecture-specific, so each
+                // width test must be guarded by the architecture that defines
+                // the constant (R_RISCV_32 and R_X86_64_64 are both 1).
+#if defined(__x86_64__)
+                if (type == r_x86_64_64)
                     wsize = 8;
-
-#if defined(__riscv)
+#elif defined(__aarch64__)
+                if (type == r_aarch64_abs64 || type == r_aarch64_prel64)
+                    wsize = 8;
+#elif defined(__riscv)
                 if (type == r_riscv_64 || type == r_riscv_call ||
                     type == r_riscv_call_plt)
                     wsize = 8;
@@ -406,46 +557,24 @@ namespace astia::elf::loader {
                     wsize = 2;
 #endif
 
-                if (r.r_offset > target_size || wsize > target_size - r.r_offset)
+                if (r_offset > target_size || wsize > target_size - r_offset)
                     return false;
 
                 u64 s = 0;
 
-                if (!sym_addr(v, e, sec_base, r_sym(r.r_info), s))
+                if (!sym_addr(v, e, sec_base, r_sym(info), s))
                     return false;
 
-                u64 p = reinterpret_cast<u64>(target) + r.r_offset;
-                i64 a = r.r_addend;
+                u64 p = reinterpret_cast<u64>(target) + r_offset;
 
-#if defined(__riscv)
-                // PCREL_LO12 relocations name the matching HI20 site through
-                // their symbol; recover the already-computed page delta.
-                const auto pcrel_pair_value = [&](u64 hi_site, u64& value) -> bool {
-                    for (usz index = 0; index < count; ++index) {
-                        const elf64_rela& candidate = rela[index];
-
-                        if (r_type(candidate.r_info) != r_riscv_pcrel_hi20 ||
-                            reinterpret_cast<u64>(target) + candidate.r_offset != hi_site)
-                            continue;
-
-                        u64 symbol_value = 0;
-
-                        if (!sym_addr(v, e, sec_base, r_sym(candidate.r_info),
-                                      symbol_value))
-                            return false;
-
-                        const u64 place =
-                            reinterpret_cast<u64>(target) + candidate.r_offset;
-
-                        value =
-                            symbol_value + static_cast<u64>(candidate.r_addend) - place;
-
-                        return true;
-                    }
-
+                if (!is_rela) {
+#if defined(__arm__)
+                    a = implicit_addend(type, reinterpret_cast<const u8*>(p));
+#else
+                    // REL is not part of the 64-bit module ABI.
                     return false;
-                };
 #endif
+                }
 
                 switch (type) {
 #if defined(__x86_64__)
@@ -577,26 +706,111 @@ namespace astia::elf::loader {
                     break;
                 }
 #endif
+#if defined(__arm__)
+                case r_arm_v4bx:
+                    break;
+                case r_arm_abs32:
+                case r_arm_target1:
+                    write_u32(reinterpret_cast<u8*>(p),
+                              static_cast<u32>(s + static_cast<u64>(a)));
+                    break;
+                case r_arm_rel32:
+                    write_u32(reinterpret_cast<u8*>(p),
+                              static_cast<u32>(s + static_cast<u64>(a) - p));
+                    break;
+                case r_arm_call:
+                case r_arm_jump24:
+                case r_arm_pc24: {
+                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                    if ((delta & 3) != 0)
+                        return false;
+
+                    const i64 words = delta >> 2;
+
+                    if (words < -(1LL << 23) || words >= (1LL << 23))
+                        return false;
+
+                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= 0xff000000u;
+                    instr |= static_cast<u32>(words) & 0x00ffffffu;
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_arm_prel31:
+                    write_u32(
+                        reinterpret_cast<u8*>(p),
+                        static_cast<u32>(static_cast<i64>(s) + a - static_cast<i64>(p)) &
+                            0x7fffffffu);
+                    break;
+                case r_arm_movw_abs_nc:
+                case r_arm_movw_prel_nc: {
+                    const u64 value = type == r_arm_movw_prel_nc
+                                          ? s + static_cast<u64>(a) - p
+                                          : s + static_cast<u64>(a);
+
+                    const u32 imm   = static_cast<u32>(value) & 0xffffu;
+                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= ~((0xfu << 16) | 0xfffu);
+                    instr |= ((imm >> 12) & 0xfu) << 16;
+                    instr |= imm & 0xfffu;
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_arm_movt_abs:
+                case r_arm_movt_prel: {
+                    const u64 value = type == r_arm_movt_prel
+                                          ? s + static_cast<u64>(a) - p
+                                          : s + static_cast<u64>(a);
+
+                    const u32 imm   = static_cast<u32>(value >> 16) & 0xffffu;
+                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= ~((0xfu << 16) | 0xfffu);
+                    instr |= ((imm >> 12) & 0xfu) << 16;
+                    instr |= imm & 0xfffu;
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+#endif
 #if defined(__riscv)
+                case r_riscv_relax:
+                case r_riscv_align:
+                    break;
                 case r_riscv_64:
                     write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
                     break;
+                case r_riscv_32: {
+                    const u64 value = s + static_cast<u64>(a);
+                    if (value > 0xffffffffull)
+                        return false;
+
+                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
+                    break;
+                }
+                case r_riscv_32_pcrel: {
+                    const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                    if (rel < -2147483648LL || rel > 2147483647LL)
+                        return false;
+
+                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
+                    break;
+                }
                 case r_riscv_branch: {
                     const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
 
-                    if ((delta & 1) != 0 || delta < -(1LL << 12) || delta >= (1LL << 12))
+                    if ((delta & 1) != 0 || delta < -4096 || delta > 4094)
                         return false;
 
-                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-                    const u32 imm   = static_cast<u32>(delta) & 0x1fff;
-
-                    instr &= 0x01fff07fu;
-                    instr |= ((imm >> 12) & 1u) << 31;
-                    instr |= ((imm >> 5) & 0x3fu) << 25;
-                    instr |= ((imm >> 1) & 0x0fu) << 8;
-                    instr |= ((imm >> 11) & 1u) << 7;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    write_u32(reinterpret_cast<u8*>(p),
+                              riscv_patch_b(
+                                  read_u32_bytes(reinterpret_cast<const u8*>(p)), delta));
                     break;
                 }
                 case r_riscv_jal: {
@@ -605,87 +819,114 @@ namespace astia::elf::loader {
                     if ((delta & 1) != 0 || delta < -(1LL << 20) || delta >= (1LL << 20))
                         return false;
 
-                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-                    const u32 imm   = static_cast<u32>(delta) & 0x1fffff;
-
-                    instr &= 0x00000fffu;
-                    instr |= ((imm >> 20) & 1u) << 31;
-                    instr |= ((imm >> 1) & 0x3ffu) << 21;
-                    instr |= ((imm >> 11) & 1u) << 20;
-                    instr |= ((imm >> 12) & 0xffu) << 12;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    write_u32(reinterpret_cast<u8*>(p),
+                              riscv_patch_j(
+                                  read_u32_bytes(reinterpret_cast<const u8*>(p)), delta));
                     break;
                 }
                 case r_riscv_call:
                 case r_riscv_call_plt: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if (r.r_offset + 8 > target_size)
+                    if (r_offset > target_size || 8 > target_size - r_offset)
                         return false;
 
-                    const u32 hi20 =
-                        static_cast<u32>(static_cast<u64>(delta + 0x800) >> 12);
-                    const u32 lo12 = static_cast<u32>(delta) & 0xfff;
+                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                    const i64 hi20  = (delta + 0x800) >> 12;
+                    const i64 lo12  = delta - (hi20 << 12);
 
-                    u32 auipc = read_u32_bytes(reinterpret_cast<const u8*>(p));
+                    u8* const location = reinterpret_cast<u8*>(p);
 
-                    auipc = (auipc & 0x00000fffu) | (hi20 << 12);
+                    const u32 auipc = read_u32_bytes(location);
+                    const u32 jalr  = read_u32_bytes(location + 4);
 
-                    write_u32(reinterpret_cast<u8*>(p), auipc);
-
-                    u32 jalr = read_u32_bytes(reinterpret_cast<const u8*>(p + 4));
-
-                    jalr = (jalr & 0x000fffffu) | (lo12 << 20);
-
-                    write_u32(reinterpret_cast<u8*>(p + 4), jalr);
+                    write_u32(location, (auipc & 0xfffu) |
+                                            ((static_cast<u32>(hi20) & 0xfffffu) << 12));
+                    write_u32(location + 4, riscv_patch_i(jalr, lo12));
                     break;
                 }
                 case r_riscv_pcrel_hi20: {
                     const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-                    const u32 imm20 =
-                        static_cast<u32>(static_cast<u64>(delta + 0x800) >> 12);
 
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr = (instr & 0x00000fffu) | ((imm20 & 0xfffffu) << 12);
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    write_u32(reinterpret_cast<u8*>(p),
+                              riscv_patch_u(
+                                  read_u32_bytes(reinterpret_cast<const u8*>(p)), delta));
                     break;
                 }
-                case r_riscv_pcrel_lo12_i: {
-                    u64 value = 0;
+                case r_riscv_pcrel_lo12_i:
+                case r_riscv_pcrel_lo12_s: {
+                    // The LO12 symbol names the matching HI20 site; recover
+                    // the value that HI20 encoded.
+                    const u64 target_address = reinterpret_cast<u64>(target);
+                    i64       hi_delta       = 0;
+                    bool      found_hi       = false;
 
-                    if (!pcrel_pair_value(s, value))
+                    if (s >= target_address) {
+                        const u64 label_offset = s - target_address;
+
+                        for (usz j = 0; j < count; ++j) {
+                            const u8* entry = entries + j * entry_size;
+
+                            const u32 e_offset = read_u32_bytes(entry);
+                            const u32 e_info   = read_u32_bytes(entry + 4);
+
+                            if (r_type(e_info) != r_riscv_pcrel_hi20 ||
+                                e_offset != label_offset)
+                                continue;
+
+                            const i32 e_addend =
+                                is_rela ? static_cast<i32>(read_u32_bytes(entry + 8)) : 0;
+
+                            u64 hi_s = 0;
+
+                            if (!sym_addr(v, e, sec_base, r_sym(e_info), hi_s))
+                                return false;
+
+                            hi_delta = static_cast<i64>(hi_s) + e_addend -
+                                       static_cast<i64>(target_address + e_offset);
+                            found_hi = true;
+
+                            break;
+                        }
+                    }
+
+                    if (!found_hi)
                         return false;
 
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+                    const u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
 
-                    instr = (instr & 0x000fffffu) |
-                            ((static_cast<u32>(value) & 0xfffu) << 20);
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    write_u32(reinterpret_cast<u8*>(p),
+                              type == r_riscv_pcrel_lo12_i
+                                  ? riscv_patch_i(instr, hi_delta)
+                                  : riscv_patch_s(instr, hi_delta));
                     break;
                 }
+                case r_riscv_hi20:
+                    write_u32(
+                        reinterpret_cast<u8*>(p),
+                        riscv_patch_u(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                      static_cast<i64>(s) + a));
+                    break;
+                case r_riscv_lo12_i:
+                    write_u32(
+                        reinterpret_cast<u8*>(p),
+                        riscv_patch_i(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                      static_cast<i64>(s) + a));
+                    break;
+                case r_riscv_lo12_s:
+                    write_u32(
+                        reinterpret_cast<u8*>(p),
+                        riscv_patch_s(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                      static_cast<i64>(s) + a));
+                    break;
                 case r_riscv_rvc_branch: {
                     const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
 
                     if ((delta & 1) != 0 || delta < -256 || delta > 254)
                         return false;
 
-                    const u32 imm     = static_cast<u32>(delta) & 0x1ff;
-                    u32       encoded = 0;
+                    u16* const location = reinterpret_cast<u16*>(p);
 
-                    encoded |= ((imm >> 8) & 1u) << 12;
-                    encoded |= ((imm >> 3) & 0x3u) << 10;
-                    encoded |= ((imm >> 6) & 0x3u) << 5;
-                    encoded |= ((imm >> 1) & 0x3u) << 3;
-                    encoded |= ((imm >> 5) & 1u) << 2;
+                    *location = riscv_patch_cb(*location, delta);
 
-                    const u16 instr = read_u16_bytes(reinterpret_cast<const u8*>(p));
-
-                    write_u16(reinterpret_cast<u8*>(p),
-                              static_cast<u16>((instr & 0xe383) | encoded));
                     break;
                 }
                 case r_riscv_rvc_jump: {
@@ -694,26 +935,12 @@ namespace astia::elf::loader {
                     if ((delta & 1) != 0 || delta < -2048 || delta > 2046)
                         return false;
 
-                    const u32 imm     = static_cast<u32>(delta) & 0xfff;
-                    u32       encoded = 0;
+                    u16* const location = reinterpret_cast<u16*>(p);
 
-                    encoded |= ((imm >> 11) & 1u) << 12;
-                    encoded |= ((imm >> 4) & 1u) << 11;
-                    encoded |= ((imm >> 8) & 0x3u) << 9;
-                    encoded |= ((imm >> 10) & 1u) << 8;
-                    encoded |= ((imm >> 6) & 1u) << 7;
-                    encoded |= ((imm >> 7) & 1u) << 6;
-                    encoded |= ((imm >> 1) & 0x7u) << 3;
-                    encoded |= ((imm >> 5) & 1u) << 2;
+                    *location = riscv_patch_cj(*location, delta);
 
-                    const u16 instr = read_u16_bytes(reinterpret_cast<const u8*>(p));
-
-                    write_u16(reinterpret_cast<u8*>(p),
-                              static_cast<u16>((instr & 0xe003) | encoded));
                     break;
                 }
-                case r_riscv_relax:
-                    break;
 #endif
                 default:
                     return false;
@@ -726,7 +953,7 @@ namespace astia::elf::loader {
         u32 entry_index = ~u32{0};
 
         for (usz i = 0; i < v.symcount; ++i) {
-            const elf64_sym& sym = v.sym[i];
+            const elf_sym& sym = v.sym[i];
 
             const char* name = nullptr;
 
@@ -754,7 +981,7 @@ namespace astia::elf::loader {
         bool coroutine_entry = false;
 
         for (usz i = 0; i < v.symcount; ++i) {
-            const elf64_sym& sym = v.sym[i];
+            const elf_sym& sym = v.sym[i];
 
             if (sym.st_shndx == shn_undef || sym.st_shndx >= v.shnum)
                 continue;
@@ -780,7 +1007,7 @@ namespace astia::elf::loader {
 
         auto executable_address = [&](u64 address) {
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf64_shdr& section = v.sh[i];
+                const elf_shdr& section = v.sh[i];
 
                 if ((section.sh_flags & (shf_alloc | shf_execinstr)) !=
                         (shf_alloc | shf_execinstr) ||
@@ -805,7 +1032,7 @@ namespace astia::elf::loader {
         usz fini_entry_count   = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
-            const elf64_shdr& section = v.sh[i];
+            const elf_shdr& section = v.sh[i];
 
             const char* name = nullptr;
 
@@ -822,11 +1049,11 @@ namespace astia::elf::loader {
                 continue;
 
             if ((section.sh_flags & (shf_alloc | shf_write)) != (shf_alloc | shf_write) ||
-                (section.sh_entsize != 0 && section.sh_entsize != sizeof(u64)) ||
-                section.sh_size % sizeof(u64) != 0)
+                (section.sh_entsize != 0 && section.sh_entsize != sizeof(void*)) ||
+                section.sh_size % sizeof(void*) != 0)
                 return false;
 
-            const usz count    = section.sh_size / sizeof(u64);
+            const usz count    = section.sh_size / sizeof(void*);
             u16       priority = 0;
 
             const char* base =
@@ -873,7 +1100,7 @@ namespace astia::elf::loader {
                 const array_section& section = sections[i];
 
                 for (usz j = 0; j < section.count; ++j) {
-                    const u64 address = read_u64_bytes(section.data + j * sizeof(u64));
+                    const u64 address = elf_pointer(section.data + j * sizeof(void*));
 
                     if (address != 0 && !executable_address(address))
                         return false;

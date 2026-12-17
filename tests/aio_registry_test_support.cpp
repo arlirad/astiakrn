@@ -286,7 +286,7 @@ namespace astia::io::aio::test_support {
 
         u64 timer_hz_value        = 1000;
         u64 timer_ticks_value     = 0;
-        u64 generation_value      = 0;
+        u32 generation_value      = 0;
         u64 directory_entry_inode = 0;
 
         bool inside_range(span<u8> range) {
@@ -883,7 +883,7 @@ namespace astia::io::aio::ring {
         return tail - head <= cq->entries - count;
     }
 
-    u64 ready_generation() {
+    u32 ready_generation() {
         return ++::astia::io::aio::test_support::detail::generation_value;
     }
 
