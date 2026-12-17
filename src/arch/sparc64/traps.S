@@ -444,6 +444,7 @@ fast_instruction_miss:
     ba    c_trap
     nop
 2:
+    or    %g5, 1, %g5          ! G: handler entries must match every context
     stxa  %g5, [%g0] 0x54       ! I-TLB Data In
     membar #Sync
     retry
@@ -498,6 +499,7 @@ fast_data_miss:
     ba    c_trap
     nop
 2:
+    or    %g5, 1, %g5          ! G: handler entries must match every context
     stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
     membar #Sync
     retry
@@ -559,6 +561,7 @@ nested_miss:
 .Lnest_data_hit:
     add   %g2, 8, %g2
     ldxa  [%g2] 0x15, %g5
+    or    %g5, 1, %g5          ! G: handler entries must match every context
     stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
     membar #Sync
     ba    .Lnest_restore
@@ -590,6 +593,7 @@ nested_miss:
 .Lnest_instruction_hit:
     add   %g2, 8, %g2
     ldxa  [%g2] 0x15, %g5
+    or    %g5, 1, %g5          ! G: handler entries must match every context
     stxa  %g5, [%g0] 0x54       ! I-TLB Data In
     membar #Sync
 
