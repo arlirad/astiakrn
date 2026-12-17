@@ -126,7 +126,10 @@ namespace astia::arch {
             if (index >= 64)
                 return;
 
-            const u64 vsid_data = (value.vsid << 12) | 0x400; // Kp, 256 MiB, 4 KiB
+            // Kernel segments are supervisor-only (Kp is the key the kernel
+            // runs with); user segments must also be reachable while the
+            // kernel copies to/from user memory, so they carry Ks and Kp.
+            const u64 vsid_data = (value.vsid << 12) | (root.kernel ? 0x400 : 0xC00);
             const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
 
             asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
@@ -451,7 +454,8 @@ namespace astia::arch {
         if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
             return false;
 
-        const u64 status = ppc64::hypercall(h_remove, hpte_index, 0, 0, 0);
+        // PAPR H_REMOVE: R4 = flags (0), R5 = HPTE index.
+        const u64 status = ppc64::hypercall(h_remove, 0, hpte_index, 0, 0);
 
         if (status != h_success)
             last_hash_status = status;
@@ -479,7 +483,8 @@ namespace astia::arch {
                           (hpte_r_for(0, flags) &
                            (hpte_r_wimg | hpte_r_n | hpte_r_pp));
 
-        const u64 status = ppc64::hypercall(h_protect, hpte_index, new_r, 0, 0);
+        // PAPR H_PROTECT: R4 = flags (0), R5 = HPTE index, R6 = new value.
+        const u64 status = ppc64::hypercall(h_protect, 0, hpte_index, new_r, 0);
 
         if (status != h_success)
             last_hash_status = status;
@@ -491,14 +496,22 @@ namespace astia::arch {
         if (_root == 0)
             return invalid;
 
-        interrupt_spinlock_guard guard(global_lock);
+        bool found = false;
 
         u64 hpte_v = 0;
         u64 hpte_r = 0;
 
-        if (find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+        {
+            interrupt_spinlock_guard guard(global_lock);
+
+            found = find_hpte(*root_of(*this), virt, hpte_v, hpte_r);
+        }
+
+        if (found)
             return (hpte_r & hpte_r_rpn_mask) | (virt & (astia::mm::page_size - 1));
 
+        // The parent lock must be taken without holding ours: global_lock is
+        // shared and not recursive.
         if (_parent != nullptr)
             return _parent->translate(virt);
 
