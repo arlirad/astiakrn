@@ -22,7 +22,8 @@ __attribute__((weak)) void* memset(void* destination, int value, astia::usz coun
     return destination;
 }
 
-__attribute__((weak)) void* memcpy(void* destination, const void* source, astia::usz count) {
+__attribute__((weak)) void* memcpy(void* destination, const void* source,
+                                   astia::usz count) {
     auto*       to   = static_cast<unsigned char*>(destination);
     const auto* from = static_cast<const unsigned char*>(source);
 
@@ -33,7 +34,8 @@ __attribute__((weak)) void* memcpy(void* destination, const void* source, astia:
     return destination;
 }
 
-__attribute__((weak)) void* memmove(void* destination, const void* source, astia::usz count) {
+__attribute__((weak)) void* memmove(void* destination, const void* source,
+                                    astia::usz count) {
     auto*       to   = static_cast<unsigned char*>(destination);
     const auto* from = static_cast<const unsigned char*>(source);
 
@@ -51,7 +53,8 @@ __attribute__((weak)) void* memmove(void* destination, const void* source, astia
     return destination;
 }
 
-__attribute__((weak)) int memcmp(const void* first, const void* second, astia::usz count) {
+__attribute__((weak)) int memcmp(const void* first, const void* second,
+                                 astia::usz count) {
     const auto* left  = static_cast<const unsigned char*>(first);
     const auto* right = static_cast<const unsigned char*>(second);
 
@@ -124,9 +127,9 @@ namespace {
 #endif
 
     astia::u64 load_64(const volatile astia::u64* pointer) {
-        const auto* words = reinterpret_cast<const volatile astia::u32*>(pointer);
-        const astia::u64 low  = words[0];
-        const astia::u64 high = words[1];
+        const auto*      words = reinterpret_cast<const volatile astia::u32*>(pointer);
+        const astia::u64 low   = words[0];
+        const astia::u64 high  = words[1];
 
         return (high << 32) | low;
     }
@@ -144,10 +147,10 @@ namespace {
 // __atomic_* names as builtins and rejects a plain redeclaration.
 void astia_atomic_load(astia::usz, const void*, void*, int) __asm__("__atomic_load");
 void astia_atomic_store(astia::usz, void*, void*, int) __asm__("__atomic_store");
-void astia_atomic_exchange(astia::usz, void*, void*, void*, int)
-    __asm__("__atomic_exchange");
-bool astia_atomic_compare_exchange(astia::usz, void*, void*, void*, int, int)
-    __asm__("__atomic_compare_exchange");
+void astia_atomic_exchange(astia::usz, void*, void*, void*,
+                           int) __asm__("__atomic_exchange");
+bool astia_atomic_compare_exchange(astia::usz, void*, void*, void*, int,
+                                   int) __asm__("__atomic_compare_exchange");
 
 void astia_atomic_load(astia::usz size, const void* pointer, void* result,
                        int memory_order) {
@@ -157,14 +160,17 @@ void astia_atomic_load(astia::usz size, const void* pointer, void* result,
     case 1:
         *static_cast<astia::u8*>(result) =
             __atomic_load_n(static_cast<const astia::u8*>(pointer), __ATOMIC_SEQ_CST);
+
         return;
     case 2:
         *static_cast<astia::u16*>(result) =
             __atomic_load_n(static_cast<const astia::u16*>(pointer), __ATOMIC_SEQ_CST);
+
         return;
     case 4:
         *static_cast<astia::u32*>(result) =
             __atomic_load_n(static_cast<const astia::u32*>(pointer), __ATOMIC_SEQ_CST);
+
         return;
     case 8: {
         const astia::u32 flags = interrupt_save();
@@ -173,6 +179,7 @@ void astia_atomic_load(astia::usz size, const void* pointer, void* result,
             load_64(static_cast<const volatile astia::u64*>(pointer));
 
         interrupt_restore(flags);
+
         return;
     }
     default:
@@ -187,14 +194,17 @@ void astia_atomic_store(astia::usz size, void* pointer, void* value, int memory_
     case 1:
         __atomic_store_n(static_cast<astia::u8*>(pointer),
                          *static_cast<astia::u8*>(value), __ATOMIC_SEQ_CST);
+
         return;
     case 2:
         __atomic_store_n(static_cast<astia::u16*>(pointer),
                          *static_cast<astia::u16*>(value), __ATOMIC_SEQ_CST);
+
         return;
     case 4:
         __atomic_store_n(static_cast<astia::u32*>(pointer),
                          *static_cast<astia::u32*>(value), __ATOMIC_SEQ_CST);
+
         return;
     case 8: {
         const astia::u32 flags = interrupt_save();
@@ -203,6 +213,7 @@ void astia_atomic_store(astia::usz size, void* pointer, void* value, int memory_
                  *static_cast<astia::u64*>(value));
 
         interrupt_restore(flags);
+
         return;
     }
     default:
@@ -219,20 +230,23 @@ void astia_atomic_exchange(astia::usz size, void* pointer, void* value, void* re
         *static_cast<astia::u8*>(result) =
             __atomic_exchange_n(static_cast<astia::u8*>(pointer),
                                 *static_cast<astia::u8*>(value), __ATOMIC_SEQ_CST);
+
         return;
     case 2:
         *static_cast<astia::u16*>(result) =
             __atomic_exchange_n(static_cast<astia::u16*>(pointer),
                                 *static_cast<astia::u16*>(value), __ATOMIC_SEQ_CST);
+
         return;
     case 4:
         *static_cast<astia::u32*>(result) =
             __atomic_exchange_n(static_cast<astia::u32*>(pointer),
                                 *static_cast<astia::u32*>(value), __ATOMIC_SEQ_CST);
+
         return;
     case 8: {
-        auto* slot = static_cast<volatile astia::u64*>(pointer);
-        const astia::u32 flags = interrupt_save();
+        auto*            slot     = static_cast<volatile astia::u64*>(pointer);
+        const astia::u32 flags    = interrupt_save();
         const astia::u64 previous = load_64(slot);
 
         store_64(slot, *static_cast<astia::u64*>(value));
@@ -240,6 +254,7 @@ void astia_atomic_exchange(astia::usz size, void* pointer, void* value, void* re
         interrupt_restore(flags);
 
         *static_cast<astia::u64*>(result) = previous;
+
         return;
     }
     default:
@@ -255,10 +270,9 @@ bool astia_atomic_compare_exchange(astia::usz size, void* pointer, void* expecte
 
     switch (size) {
     case 1:
-        return __atomic_compare_exchange_n(static_cast<astia::u8*>(pointer),
-                                           static_cast<astia::u8*>(expected),
-                                           *static_cast<astia::u8*>(desired), false,
-                                           __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+        return __atomic_compare_exchange_n(
+            static_cast<astia::u8*>(pointer), static_cast<astia::u8*>(expected),
+            *static_cast<astia::u8*>(desired), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     case 2:
         return __atomic_compare_exchange_n(static_cast<astia::u16*>(pointer),
                                            static_cast<astia::u16*>(expected),
@@ -270,15 +284,16 @@ bool astia_atomic_compare_exchange(astia::usz size, void* pointer, void* expecte
                                            *static_cast<astia::u32*>(desired), false,
                                            __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     case 8: {
-        auto*            slot = static_cast<volatile astia::u64*>(pointer);
+        auto*            slot           = static_cast<volatile astia::u64*>(pointer);
         auto*            expected_value = static_cast<astia::u64*>(expected);
-        const astia::u32 flags = interrupt_save();
-        const astia::u64 current = load_64(slot);
+        const astia::u32 flags          = interrupt_save();
+        const astia::u64 current        = load_64(slot);
 
         bool exchanged = false;
 
         if (current == *expected_value) {
             store_64(slot, *static_cast<astia::u64*>(desired));
+
             exchanged = true;
         }
         else {

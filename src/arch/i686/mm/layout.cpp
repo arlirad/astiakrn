@@ -8,8 +8,8 @@ namespace astia::arch {
     // phys.  M2 moves to the classic 3 GiB/1 GiB split from
     // <astia/arch/i686/user_layout.hpp>: kernel_base = 0xC0000000 and the
     // image at 0xC0100000 with LMA 1 MiB.
-    const u64 kernel_base      = 0;
-    const u64 image_base       = 0;
+    const u64 kernel_base = 0;
+    const u64 image_base  = 0;
     // No recursive slot: PAE's 4-entry PDPT has no safe self-mapping, so page
     // tables are reached through the direct map.
     const u64 recursive_base   = 0;

@@ -26,8 +26,7 @@ namespace astia::arch {
         if (!address.valid())
             return 0xFFFFFFFFu;
 
-        i686::outl(i686::config_address,
-                   i686::address_register(address, offset));
+        i686::outl(i686::config_address, i686::address_register(address, offset));
 
         return i686::inl(i686::config_data);
     }
@@ -36,8 +35,7 @@ namespace astia::arch {
         if (!address.valid())
             return;
 
-        i686::outl(i686::config_address,
-                   i686::address_register(address, offset));
+        i686::outl(i686::config_address, i686::address_register(address, offset));
         i686::outl(i686::config_data, value);
     }
 

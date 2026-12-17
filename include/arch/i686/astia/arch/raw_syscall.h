@@ -14,8 +14,8 @@ static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long 
                      "int $0x80\n\t"
                      "addl $8, %%esp"
                      : "=a"(ret)
-                     : "a"(nr), "b"(a0), "c"(a1), "d"(a2), "S"(a3), "D"(a4),
-                       [arg5] "r"(a5)
+                     : "a"(nr), "b"(a0), "c"(a1), "d"(a2), "S"(a3),
+                       "D"(a4), [arg5] "r"(a5)
                      : "memory");
 
     return ret;
