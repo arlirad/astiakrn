@@ -11,7 +11,7 @@ namespace astia::arch::sparc {
 
         // Above the kernel heap window (32 MiB..64 MiB) so a static userspace
         // image cannot land on kernel pages.
-        inline static constexpr u64 image_base         = 0x20000000ull;
+        inline static constexpr u64 image_base         = 0x40000000ull;
         inline static constexpr u64 address_limit      = 0x70000000ull;
         inline static constexpr u64 mmap_top           = 0x68000000ull;
         inline static constexpr u64 stack_top          = 0x6fff0000ull;
