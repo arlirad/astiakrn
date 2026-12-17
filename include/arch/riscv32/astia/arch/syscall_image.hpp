@@ -7,6 +7,14 @@
 namespace astia::arch {
     class user_context;
 
+    /// 32-bit registers carry signed and unsigned syscall arguments alike:
+    /// sign extension is the correct 64-bit image for negative ints and
+    /// offsets (lseek, exit status, -1 pids) and leaves user pointers
+    /// (< 0x80000000) unchanged.
+    constexpr i64 sign_extend_argument(u32 value) {
+        return static_cast<i64>(static_cast<i32>(value));
+    }
+
     /// Selects what the exit path does with the return image.
     enum class return_mode : u64 {
         ordinary  = 0,
