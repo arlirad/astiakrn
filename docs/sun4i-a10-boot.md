@@ -1,0 +1,88 @@
+# Sun4i / Allwinner A10 boot notes
+
+Machine facts for the Allwinner A10 (sun4i) port, exercised in QEMU's
+`cubieboard` machine and checked by `scripts/run-sun4i-smoke.sh`.
+
+## SoC and boot
+
+- Allwinner A10, single ARMv7-A Cortex-A8, little-endian, no SMP.
+- The Cortex-A8 has **no ARM generic timer** and the A10 has **no GIC**: the
+  timer is the platform PIT, and interrupts go through the A10 INTC.
+- SDRAM starts at `0x40000000` (QEMU `cubieboard` requires 512 MiB or 1 GiB).
+- sunxi u-boot loads the kernel at `0x40008000` (RAM + 32 KiB), leaving the
+  ATAGS area (`0x40000100`) and a u-boot DTB (RAM base) below the image.
+- Handoff registers: `r0 = 0`, `r1 = machine id` (`0x1008` for Cubieboard),
+  `r2 = ATAGS or DTB pointer`. `boot/sun4i` validates the magic at `r2`
+  (`0x54410001` ATAGS, `0xd00dfeed` FDT) within the 1 GiB DRAM window and
+  classifies the handoff as `atags`, `fdt` or `none`.
+- UART0 is the console: 115200 8N1, 16550-compatible with 32-bit registers
+  (`THR 0x00`, `IER 0x04`, `FCR 0x08`, `LCR 0x0c`, `MCR 0x10`, `LSR 0x14`,
+  `LSR.THRE` bit 5). Divisor 13 at 24 MHz.
+
+## MMIO
+
+| Block             | Base          | Notes                                   |
+|-------------------|---------------|-----------------------------------------|
+| SDRAM             | `0x40000000`  | kernel at `+0x8000`                      |
+| Clock control     | `0x01c20000`  | module gates (needed on hardware)       |
+| DRAM controller   | `0x01c01000`  | DRAM size/geometry                     |
+| Interrupt ctrl    | `0x01c20400`  | A10 INTC                                |
+| Timer (PIT)       | `0x01c20c00`  | Timer0/Timer1, watchdog                 |
+| UART0             | `0x01c28000`  | console                                 |
+
+A10 IRQ lines used here: UART0 = 1, Timer0 = 22, Timer1 = 23.
+
+## INTC semantics
+
+- Three 32-bit banks. Pending `0x10 + 4n` (read-only, level-derived),
+  enable `0x40 + 4n`, mask `0x50 + 4n`.
+- Vector register `0x00`: highest pending IRQ number **times four**; zero
+  when nothing is pending.
+- There is **no EOI**: clear the device's status bit and the pending line
+  deasserts.
+
+## PIT semantics (Timer0)
+
+- `IRQ_EN 0x00`, `IRQ_STAT 0x04` (write one to clear), `T0_CTRL 0x10`,
+  `T0_INTV 0x14`, `T0_CUR 0x18`.
+- Control bits: `EN` bit 0, `RELOAD` bit 1, clock source `[3:2]`,
+  prescaler `[6:4]`, one-shot bit 7. Continuous mode is
+  `EN | RELOAD | source`, with bit 7 **clear** (set means one-shot).
+- QEMU's cubieboard model wires source 0 to the 32.768 kHz oscillator and
+  source 1 to 24 MHz; the bring-up selects source 1 and a 240000-tick
+  interval (10 ms).
+
+## QEMU
+
+```
+qemu-system-arm -M cubieboard -m 512M -nographic \
+    -kernel build/sun4i-a10/src/astia_sun4i_bringup
+```
+
+- `-kernel` accepts the ELF image and jumps to its entry point, but hands
+  `r0=r1=r2=0` (no DTB) because the image is not a Linux kernel. The DTB
+  handoff path therefore needs `-device loader` tricks or a Linux-format
+  image; the ATAGS/DTB classifier is exercised for `none` in QEMU and is
+  written for the u-boot handoff on hardware.
+- A raw payload can be loaded with
+  `-device loader,file=payload.bin,addr=0x40008000,force-raw=on,cpu-num=0`.
+
+## Build
+
+```
+cmake -S kernel -B build/sun4i-a10 \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/kernel/cmake/toolchain-armv7-sun4i.cmake \
+    -DARCH=armv7 -DPLATFORM=sun4i -DBOOT=sun4i -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/sun4i-a10 --target astia_sun4i_bringup
+```
+
+Toolchain: clang targeting `armv7a-none-eabi` (clang 23, `-march=armv7-a -marm
+-mfloat-abi=soft`) plus the `arm-none-eabi` libgcc helpers.
+
+## Hardware notes
+
+- Flashing/loading path (SD card vs. fastboot), serial pin access and the
+  plugged-in tablet's feasibility matrix are pending from the hardware
+  investigation. On real hardware the CCU gates for UART0 and the timer must
+  be enabled before their registers respond; that step is not needed in
+  QEMU and lands with the first hardware milestone.
