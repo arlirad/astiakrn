@@ -127,6 +127,102 @@ ASTIA_TEST(frames_step_boots_with_usable_memory) {
     ASTIA_CHECK(!capture_contains("dropped"));
 }
 
+ASTIA_TEST(boot_reservations_collects_reserved_memory_regions) {
+    astia::boot::boot_info info{};
+
+    info.memory.add(0x40000000, 0x20000000, memory_type::usable);
+    info.memory.add(0x5f800000, 0x800000, memory_type::reserved);
+
+    // Stale contents from an earlier call are replaced, not appended to.
+    memory_map reserved;
+
+    reserved.add(0x1000, 0x1000, memory_type::reserved);
+
+    ASTIA_CHECK(astia::mm::boot_reservations(info, reserved));
+    ASTIA_CHECK(reserved.count() == 1);
+    ASTIA_CHECK(reserved[0].base == 0x5f800000);
+    ASTIA_CHECK(reserved[0].size == 0x800000);
+    ASTIA_CHECK(reserved[0].type == memory_type::reserved);
+}
+
+ASTIA_TEST(boot_reservations_skips_framebuffer_already_reserved) {
+    astia::boot::boot_info info{};
+
+    // The scanout is reserved in the memory map and published as the
+    // framebuffer with only its visible extent: one reservation, not two.
+    info.memory.add(0x5f800000, 0x800000, memory_type::reserved);
+
+    info.framebuffer.physical_address = 0x5f800000;
+    info.framebuffer.width            = 1024;
+    info.framebuffer.height           = 600;
+    info.framebuffer.pitch            = 4096;
+
+    memory_map reserved;
+
+    ASTIA_CHECK(astia::mm::boot_reservations(info, reserved));
+    ASTIA_CHECK(reserved.count() == 1);
+    ASTIA_CHECK(reserved[0].base == 0x5f800000);
+    ASTIA_CHECK(reserved[0].size == 0x800000);
+}
+
+ASTIA_TEST(boot_reservations_keeps_framebuffer_without_memory_entry) {
+    astia::boot::boot_info info{};
+
+    info.memory.add(0x40000000, 0x20000000, memory_type::usable);
+
+    info.framebuffer.physical_address = 0x50000000;
+    info.framebuffer.width            = 1024;
+    info.framebuffer.height           = 600;
+    info.framebuffer.pitch            = 4096;
+
+    memory_map reserved;
+
+    ASTIA_CHECK(astia::mm::boot_reservations(info, reserved));
+    ASTIA_CHECK(reserved.count() == 1);
+    ASTIA_CHECK(reserved[0].base == 0x50000000);
+    ASTIA_CHECK(reserved[0].size == 4096ull * 600);
+}
+
+ASTIA_TEST(boot_reservations_fails_when_map_is_full) {
+    astia::boot::boot_info info{};
+
+    for (astia::usz i = 0; i < memory_map::max_regions; ++i) {
+        info.memory.add(0x10000000 + i * 0x1000, 0x1000, memory_type::reserved);
+    }
+
+    info.boot_data.paddr = 0x70000000;
+    info.boot_data.size  = 0x1000;
+
+    memory_map reserved;
+
+    ASTIA_CHECK(!astia::mm::boot_reservations(info, reserved));
+}
+
+ASTIA_TEST(frames_step_excludes_memory_reserved_regions) {
+    astia_test::map_arena();
+
+    astia::boot::boot_info info{};
+
+    info.memory.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
+
+    auto ctx = context_for(info);
+
+    ASTIA_CHECK(run_step(astia::mm::step_frames(ctx)));
+
+    const astia::usz baseline = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(baseline > 0);
+
+    constexpr astia::u64 reserved_size = 0x10000;
+
+    info.memory.add(astia_test::arena_end - reserved_size, reserved_size,
+                    memory_type::reserved);
+
+    ASTIA_CHECK(run_step(astia::mm::step_frames(ctx)));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() ==
+                baseline - reserved_size / allocator::frame_size);
+}
+
 ASTIA_TEST(frames_step_reports_dropped_regions_and_boots) {
     astia_test::map_arena();
 
