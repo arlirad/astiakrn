@@ -128,6 +128,14 @@ namespace astia::arch::mips::cp0 {
         __asm__ volatile("mtc0 %0, $0" : : "r"(value) : "memory");
     }
 
+    inline u32 read_wired() {
+        u32 value = 0;
+
+        __asm__ volatile("mfc0 %0, $6" : "=r"(value));
+
+        return value;
+    }
+
     inline void write_wired(u32 value) {
         __asm__ volatile("mtc0 %0, $6" : : "r"(value) : "memory");
     }
@@ -218,6 +226,10 @@ namespace astia::arch::mips::cp0 {
         return value;
     }
 #endif
+
+    inline void ehb() {
+        __asm__ volatile("ehb");
+    }
 
     inline void tlb_write_indexed() {
         __asm__ volatile("tlbwi" ::: "memory");

@@ -10,6 +10,12 @@
 namespace astia::arch {
     // Provided by src/arch/mips64/interrupts.cpp: run one legacy IRQ line.
     void dispatch_irq(u8 irq);
+
+    namespace mips {
+        // Provided by src/arch/mips64/page_map.cpp: install the TLB entry
+        // for a refill fault from the owning software page table.
+        bool handle_tlb_refill(u64 fault_address);
+    } // namespace mips
 } // namespace astia::arch
 
 namespace {
