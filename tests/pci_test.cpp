@@ -1303,6 +1303,190 @@ ASTIA_TEST(pci_window_too_small_leaves_device_clean) {
     reset_host_bridge();
 }
 
+ASTIA_TEST(pci_multi_bar_failure_rolls_back_programmed_bars) {
+    reset_host_bridge();
+
+    fake_function& first  = host_bridge.add(1, 0);
+    fake_function& second = host_bridge.add(2, 0);
+
+    add_memory_bar(first, 0, 0x1000);
+    add_memory_bar(first, 2, 0x2000);
+    add_memory_bar(second, 0, 0x1000);
+
+    // Room for one 4 KiB BAR only: the first BAR of the first device fits,
+    // its 8 KiB BAR does not, so the whole device must roll back.
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10002000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(2));
+
+    ASTIA_CHECK(first.bars[0].value == 0);
+    ASTIA_CHECK(first.bars[2].value == 0);
+    ASTIA_CHECK((first.command & 0x2u) == 0);
+
+    const astia::hw::pci_device* failed = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(failed != nullptr);
+
+    if (failed != nullptr) {
+        ASTIA_CHECK(!failed->bars[0].present);
+        ASTIA_CHECK(failed->bars[0].probe_failed);
+        ASTIA_CHECK(!failed->bars[2].present);
+        ASTIA_CHECK(failed->bars[2].probe_failed);
+        ASTIA_CHECK(!failed->memory_enabled);
+    }
+
+    // The rolled-back reservation is free for the next device.
+    ASTIA_CHECK(second.bars[0].value == 0x10000000);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_firmware_bar_is_preserved_and_reserved_idempotently) {
+    reset_host_bridge();
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x1000);
+
+    function.bars[0].value = 0x80000000;
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    ASTIA_CHECK(function.bars[0].value == 0x80000000);
+    ASTIA_CHECK((function.command & 0x2u) != 0);
+
+    astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(device->bars[0].address == 0x80000000);
+
+        // Mapping an already assigned BAR must not conflict with the
+        // reservation made during enumeration.
+        ASTIA_CHECK(astia::hw::pci_set_mmio_mapper(map_mmio, unmap_mmio));
+        ASTIA_CHECK(astia::hw::pci_map_bar(*device, 0));
+        ASTIA_CHECK(astia::hw::pci_unmap_bar(*device, 0));
+    }
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_firmware_bar_conflict_fails_device_cleanly) {
+    reset_host_bridge();
+
+    fake_function& first  = host_bridge.add(1, 0);
+    fake_function& second = host_bridge.add(2, 0);
+
+    add_memory_bar(first, 0, 0x1000);
+    add_memory_bar(second, 0, 0x1000);
+
+    first.bars[0].value  = 0x80000000;
+    second.bars[0].value = 0x80000000;
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
+    // The second device cannot reserve the range the first already owns and
+    // is not registered at all.
+    ASTIA_CHECK(enumerate_host_bridge(1));
+    ASTIA_CHECK(astia::hw::pci_devices().count() == 1);
+
+    // The first device owns the firmware range.
+    ASTIA_CHECK(first.bars[0].value == 0x80000000);
+    ASTIA_CHECK((first.command & 0x2u) != 0);
+
+    // The second is left untouched: no partial reservation, no decode.
+    ASTIA_CHECK(second.bars[0].value == 0x80000000);
+    ASTIA_CHECK((second.command & 0x2u) == 0);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_32bit_bar_needs_a_32bit_window) {
+    reset_host_bridge();
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x1000);
+
+    // A 32-bit BAR cannot live in a >4 GiB window.
+    ASTIA_CHECK(!astia::hw::pci_add_bar_window({0x100000000ull, 0x100010000ull, false}));
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x200000000ull, 0x200010000ull, true}));
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    ASTIA_CHECK(function.bars[0].value == 0);
+    ASTIA_CHECK((function.command & 0x2u) == 0);
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(!device->bars[0].present);
+        ASTIA_CHECK(device->bars[0].probe_failed);
+        ASTIA_CHECK(!device->memory_enabled);
+    }
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_64bit_bar_falls_back_to_32bit_window) {
+    reset_host_bridge();
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x1000, true);
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(device->bars[0].address == 0x10000000);
+        ASTIA_CHECK(device->bars[0].is_64bit);
+        ASTIA_CHECK(!device->bars[1].present);
+        ASTIA_CHECK(device->memory_enabled);
+    }
+
+    ASTIA_CHECK(function.bars[0].value == 0x10000004u);
+    ASTIA_CHECK(function.bars[1].value == 0);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_unaligned_window_aligns_and_exhausts) {
+    reset_host_bridge();
+
+    fake_function& first  = host_bridge.add(1, 0);
+    fake_function& second = host_bridge.add(2, 0);
+
+    add_memory_bar(first, 0, 0x1000);
+    add_memory_bar(second, 0, 0x1000);
+
+    // The first aligned 4 KiB slot is 0x10001000; the window then ends
+    // exactly there, so the second device finds no room.
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000123, 0x10002000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(2));
+
+    ASTIA_CHECK(first.bars[0].value == 0x10001000);
+    ASTIA_CHECK(second.bars[0].value == 0);
+    ASTIA_CHECK((second.command & 0x2u) == 0);
+
+    const astia::hw::pci_device* exhausted = astia::hw::pci_devices().at(1);
+
+    ASTIA_CHECK(exhausted != nullptr);
+
+    if (exhausted != nullptr) {
+        ASTIA_CHECK(!exhausted->bars[0].present);
+        ASTIA_CHECK(exhausted->bars[0].probe_failed);
+        ASTIA_CHECK(!exhausted->memory_enabled);
+    }
+
+    reset_host_bridge();
+}
+
 ASTIA_TEST(pci_ecam_reads_and_writes_checked_widths) {
     reset_ecam_fixture();
 
