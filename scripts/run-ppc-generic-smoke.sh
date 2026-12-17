@@ -438,10 +438,19 @@ static void segv_handler(int32_t signo, astia_siginfo_t* info, void* context) {
         (void) astia_io_submit(live_ring, 1);
     }
 
+    /* The saved signal context carries the interrupted thread pointer in its
+     * last syscall-image word (the C context mirrors the kernel's 31-word
+     * layout).  It must equal the live r13, not the blocked mask. */
+    unsigned long live_tp;
+    __asm__ volatile("mr %0, 13" : "=r"(live_tp));
+    const unsigned long saved_tp = ((const unsigned long*) context)[30];
+
     /* Chosen status: only the handler can produce it, and it requires the
-     * delivered siginfo to name the faulting signal and address. */
+     * delivered siginfo to name the faulting signal and address and the
+     * context to carry the live thread pointer. */
     const int correct = signo == 11 && info != 0 && info->signo == 11 &&
-                        info->addr == 0xdead0000ul;
+                        info->addr == 0xdead0000ul && context != 0 &&
+                        saved_tp == live_tp;
 
     astia_exit(correct ? 66 : 67);
 }
