@@ -200,14 +200,16 @@ Open issues, in order:
    `page_map::create(parent)` clones), so any user trap entry can store its
    frame.  Shared with MIPS and AArch64 address-space work - no SPARC
    workaround.
-2. Syscall return to user: wired for the ordinary path.  A ring-3 TA saves
-   the user `%o0-%o5`, `%o6`, PC/PSR and the callee-saved window (CWP+1) into
-   the trap frame, calls `astia_syscall_dispatch` when the generic graph is
-   linked, writes the result into the user `%o0`, and RETTs to ring 3 (the
-   bring-up image without the machinery keeps the proof behaviour).  `/init`'s
-   getpid TA returns 1 and the user resumes after the `ta`.  Remaining:
-   signal/sigreturn write-back of the user window, and a reschedule boundary
-   for blocking syscalls.
+2. Syscall return to user: wired for the ordinary, signal and sigreturn
+   paths.  A ring-3 TA saves the user `%o0-%o7`, `%o6`, PC/PSR and the
+   callee-saved window (CWP+1) into the trap frame, calls
+   `astia_syscall_dispatch` when the generic graph is linked, writes the
+   result into the user `%o0`, and RETTs to ring 3 (the bring-up image
+   without the machinery keeps the proof behaviour).  `/init`'s getpid TA
+   returns 1 and the user resumes after the `ta`.  The return path installs
+   the image's callee-saved window and resumes at the dispatcher's final
+   position (execve's `set_resume_point` is no longer advanced twice).
+   Remaining: a reschedule boundary for blocking syscalls.
 3. The ELF loader needs the full SPARC relocation set once init is linked
    with REL relocations; the shared relocation-test design from the RISC-V
    port should include the WDISP30 opcode-preservation regression and the
@@ -229,16 +231,49 @@ Open issues, in order:
    with status 11 into the deliberate `init terminated` panic, 30/30 boots,
    no `EXCEPTION` report.  Remaining: the trap-stack depth counter is not
    part of the thread context, so a thread abandoned in a trap keeps its
-   slice and two threads suspended in traps share slices; signal/sigreturn
-   write-back of the user window and a reschedule boundary for blocking
-   syscalls are still open.
+   slice and two threads suspended in traps share slices (deferred, see the
+   review-fix notes below).
 5. The spill handler still trusts `%sp`.  Backing the stack VMA closes the
-   lazy-growth case, but a live window whose `%sp` is below the VMA (a user
-   stack overflow) can still point the spill at unmapped memory and take
-   the same fatal data access error before SIGSEGV is delivered.  A
+   lazy-growth case, and the fill paths now range-check the address against
+   the user policy before reading supervisor memory into the user window.
+   The spill side cannot be classified the same way (a trap from ring 3 may
+   legitimately spill a window whose `%sp` is a kernel stack), and an
+   in-range but unmapped `%sp` still faults with traps disabled.  A
    kernel-owned spill area for user windows (pcb-style) is the real fix;
    it needs incarnation tracking, because a naive per-window slot loses
    contents when a window is spilled twice between fills.
+
+### Review fixes (branch sparc-review-fixes)
+
+Fixed: window register images are stored before WIM is rotated; the trap
+table is exactly 256 entries; trap nesting is bounded with a defined
+report; faults are classified by trap type before SFSR/SFAR is read; the
+timer converts ticks at the programmed interval; page_map destruction
+releases its root and SRMMU context; signal entry/restore carries the full
+user window through a valid pre-RETT PSR (S=1, PS=0, ET=0, PIL=0), the
+fault context covers `%o0-%o7`, `%o6` and the callee-saved window,
+validation accepts exactly that shape, and non-ordinary returns resume
+instead of powering down with no double TA advance; the fresh-context path
+orders its PSR/%o6 writes and derives CWP from the live WIM.
+
+Deferred, in order of need:
+
+- Kernel-owned spill area with incarnation tracking.  The handler needs a
+  per-thread stack of saved window images (`depth[8]` plus images), because
+  a window can be spilled again before its fill when trap levels nest; the
+  area must travel with the thread context, and `context_switch` would
+  have to migrate the boot thread's working state into the first switched
+  context.  This is also the clean fix for the spill-side `%sp` trust and
+  for refilling an unmapped user stack.
+- Per-thread trap state.  `trap_nest_depth`, the frame array and the trap C
+  stacks are globals; a thread switched out inside a trap keeps a slice and
+  a resumed thread can recover the wrong frame.  The fix is a per-thread
+  trap stack (or slice ownership recorded in `context` and restored by
+  `context_switch`) plus a depth field in `context`; it is a precondition
+  for blocking syscalls and belongs with the context layout work above.
+- Fault-safe refill of an in-range but unmapped user `%sp`.  Needs either
+  the kernel-owned spill area or an exception-table style recovery around
+  the refill loads; the range check cannot prove the page is mapped.
 
 ## Coordination
 
