@@ -411,6 +411,39 @@ int main() {
           "SF config header");
     check(sf_cfg[12] == 0x40 && sf_cfg[15] == 0x00, "SF config watermark");
 
+    u8  step_payload[160];
+    usz step_length = 0;
+
+    for (usz index = 0; index < mvm_interface_sequence().size(); ++index) {
+        const mvm_command_desc& step = mvm_interface_sequence()[index];
+
+        if (step.cmd == hcmd_phy_db || step.cmd == hcmd_mac_context ||
+            step.cmd == hcmd_add_sta || step.cmd == hcmd_paging_block)
+            continue;
+
+        check(mvm_step_payload(step, step_payload, sizeof step_payload, step_length),
+              step.name);
+    }
+
+    check(mvm_step_payload(mvm_interface_sequence()[0], step_payload, sizeof step_payload,
+                           step_length) &&
+              step_length == 4 && step_payload[0] == 3,
+          "TX_ANT step payload");
+
+    check(mvm_step_payload(mvm_interface_sequence()[3], step_payload, sizeof step_payload,
+                           step_length) &&
+              step_length == 0,
+          "shared memory step has no payload");
+
+    check(mvm_step_payload(mvm_interface_sequence()[25], step_payload,
+                           sizeof step_payload, step_length) &&
+              step_length == 4 && step_payload[0] == 0,
+          "DQA step payload");
+
+    check(!mvm_step_payload(mvm_interface_sequence()[6], step_payload,
+                            sizeof step_payload, step_length),
+          "PHY DB step needs dynamic data");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 

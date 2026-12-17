@@ -552,6 +552,100 @@ namespace astia::intel8265 {
                                             sizeof sequence / sizeof sequence[0]);
     }
 
+    bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
+                          usz& length) {
+        length = 0;
+
+        if (out == nullptr)
+            return false;
+
+        if (step.cmd == hcmd_shared_mem && step.group == group_shared_mem)
+            return true;
+
+        if (step.cmd == hcmd_tx_ant && step.group == 0x1) {
+            if (capacity < tx_ant_cmd_bytes)
+                return false;
+
+            build_tx_ant_cmd(3, out);
+
+            length = tx_ant_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_phy_cfg && step.group == 0x1) {
+            if (capacity < phy_cfg_cmd_bytes)
+                return false;
+
+            build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, out);
+
+            length = phy_cfg_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_mcc_update && step.group == 0x1) {
+            if (capacity < mcc_update_cmd_bytes)
+                return false;
+
+            build_mcc_update_cmd(0x5a5a, 0x10, 0, out);
+
+            length = mcc_update_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_sf_cfg && step.group == 0x1) {
+            const span<const u8> payload = default_sf_cfg();
+
+            if (capacity < payload.size())
+                return false;
+
+            for (usz index = 0; index < payload.size(); ++index) {
+                out[index] = payload[index];
+            }
+
+            length = payload.size();
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_bt_config && step.group == 0x1) {
+            if (capacity < bt_config_cmd_bytes)
+                return false;
+
+            build_bt_config_cmd(1, 0x15, out);
+
+            length = bt_config_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_dqa_enable && step.group == group_dqa) {
+            if (capacity < dqa_enable_cmd_bytes)
+                return false;
+
+            build_dqa_enable_cmd(0, out);
+
+            length = dqa_enable_cmd_bytes;
+
+            return true;
+        }
+
+        if (step.cmd == hcmd_scd_queue_cfg && step.group == 0x1) {
+            if (capacity < scd_queue_cfg_cmd_bytes)
+                return false;
+
+            build_scd_queue_cfg_cmd(0, 1, 8, 1, 1, 0, 5, 0x40, 0, out);
+
+            length = scd_queue_cfg_cmd_bytes;
+
+            return true;
+        }
+
+        return false;
+    }
+
     void mvm_init_engine::start() {
         _index     = 0;
         _sent      = 0;
