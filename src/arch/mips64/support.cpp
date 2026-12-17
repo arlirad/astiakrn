@@ -58,3 +58,11 @@ int memcmp(const void* first, const void* second, astia::usz count) {
     return 0;
 }
 }
+
+namespace astia::arch::mips {
+    // The self-contained bring-up image links no TLB-backed page_map; its
+    // refill path is never taken, but the boot exception glue references it.
+    __attribute__((weak)) bool handle_tlb_refill(u64) {
+        return false;
+    }
+} // namespace astia::arch::mips

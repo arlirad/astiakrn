@@ -61,14 +61,15 @@ if (ARCH STREQUAL "mips")
 endif ()
 
 if (ARCH STREQUAL "mips64")
+    option(ASTIA_MIPS64_GENERIC
+            "Build the generic kernel graph for MIPS64 (link work in progress)" OFF)
+
     add_subdirectory(lib)
     add_subdirectory(dbg)
     add_subdirectory(arch)
     add_subdirectory(plat/malta)
     add_subdirectory(boot/malta)
 
-    option(ASTIA_MIPS64_GENERIC
-            "Build the generic kernel graph for MIPS64 (link work in progress)" OFF)
     if (NOT ASTIA_MIPS64_GENERIC)
         return()
     endif ()
