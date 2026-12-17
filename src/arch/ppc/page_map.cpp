@@ -219,6 +219,7 @@ namespace astia::arch {
             // copy-on-write) entry.
             if (pte != entry) {
                 ppc::tlb::flush_tlb0();
+
                 pte = entry;
             }
 

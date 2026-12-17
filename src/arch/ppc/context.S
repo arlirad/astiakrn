@@ -122,6 +122,22 @@ astia_ppc_user_bootstrap:
     mtcrf 255, %r0
     mr %r2, %r0
     mr %r1, %r15
+    cmpwi %r19, 0
+    beq 1f
+    /*
+     * A thread entry is a called function, so the 8-byte linkage area above
+     * its first frame must be writable and terminated.  context_prepare_user_start
+     * validated [top-16, top) as mapped, entered at top-16 and set r19; zero
+     * the back chain and LR slot through translation space 1 (the thread's
+     * address space is already active).
+     */
+    mfmsr %r19
+    ori %r19, %r19, 0x20
+    mtmsr %r19
+    isync
+    stw %r0, 0(%r1)
+    stw %r0, 4(%r1)
+1:
     rfi
 .size astia_ppc_user_bootstrap, . - astia_ppc_user_bootstrap
 
