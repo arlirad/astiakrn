@@ -484,6 +484,9 @@ astia_add_host_test(astia_task_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
 )
+# Exercises the frame-pool ABA hook in task.hpp; the definition is private to
+# this target so production builds never see the hook.
+target_compile_definitions(astia_task_test PRIVATE ASTIA_TASK_POOL_TEST_HOOK)
 astia_add_host_test(astia_thread_park_test
         thread_park_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
