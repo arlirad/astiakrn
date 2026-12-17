@@ -683,9 +683,10 @@ namespace astia::elf::loader {
                 case em_i386:
                     break;
                 case em_mips:
+#if defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 64
                     if (type == r_mips_64)
                         wsize = 8;
-
+#endif
                     // Every other MIPS relocation implemented here patches
                     // one 32-bit instruction word or data word.
                     break;
@@ -1397,6 +1398,9 @@ namespace astia::elf::loader {
                     switch (type) {
 #if defined(ASTIA_ELF_MIPS)
                     case r_mips_64: {
+                        if (ASTIA_ELF_MIPS_XLEN != 64)
+                            return false;
+
                         // N64 data pointer: the widest MIPS relocation.
                         const u64 addend =
                             is_rela
@@ -1516,10 +1520,11 @@ namespace astia::elf::loader {
                         const u32 instruction =
                             read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
 
-                        const u64 addend =
-                            is_rela ? static_cast<u64>(a)
-                                    : static_cast<u64>(static_cast<i64>(
-                                          static_cast<i16>(instruction & 0xffffu)));
+                        // binutils reads the REL addend as the unsigned
+                        // 16-bit field, not a sign-extended value.
+                        const u64 addend = is_rela
+                                               ? static_cast<u64>(a)
+                                               : static_cast<u64>(instruction & 0xffffu);
 
                         // binutils propagates the carry out of the lower
                         // fields before extracting bits 32..47.
@@ -1535,10 +1540,11 @@ namespace astia::elf::loader {
                         const u32 instruction =
                             read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
 
-                        const u64 addend =
-                            is_rela ? static_cast<u64>(a)
-                                    : static_cast<u64>(static_cast<i64>(
-                                          static_cast<i16>(instruction & 0xffffu)));
+                        // binutils reads the REL addend as the unsigned
+                        // 16-bit field, not a sign-extended value.
+                        const u64 addend = is_rela
+                                               ? static_cast<u64>(a)
+                                               : static_cast<u64>(instruction & 0xffffu);
 
                         // Bits 48..63 with the carries from every lower field.
                         const u64 value = s + addend + 0x800080008000ull;
