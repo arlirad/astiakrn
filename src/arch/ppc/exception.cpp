@@ -29,8 +29,6 @@ namespace {
     constexpr astia::u32 esr_store = 0x00800000;
     constexpr astia::u32 spr_esr   = 62;
     constexpr astia::u32 spr_dear  = 61;
-    constexpr astia::u32 spr_srr0  = 26;
-    constexpr astia::u32 spr_srr1  = 27;
 } // namespace
 
 namespace astia::arch::ppc {
@@ -52,9 +50,10 @@ namespace astia::arch::ppc {
             write_spr<ivor_base + Number>(ppc_vector_table[Number] & 0xffff);
         }
 
-        /// The generic interrupt image for the interrupted context.  SRR0/1
-        /// travel in the frame (a preempted thread must resume with its own),
-        /// and r3..r10 live in the frame slots the vector stub saved.
+        /// The generic interrupt image for the interrupted context.  The
+        /// vector's return pair travels in the frame as srr0/srr1 (a
+        /// preempted thread must resume with its own), and r3..r10 live in
+        /// the frame slots the vector stub saved.
         astia::arch::interrupt_frame capture_frame(const exception_frame& frame) {
             astia::arch::interrupt_frame out{};
 
@@ -76,8 +75,8 @@ namespace astia::arch::ppc {
         }
 
         /// Publish a signal redirect back into the register image the vector
-        /// stub restores.  SRR0/SRR1 live in the frame, so the rfi takes them
-        /// from there after any thread switch.
+        /// stub restores.  The return pair lives in the frame, so the final
+        /// rfi/rfci takes it from there after any thread switch.
         void apply_frame(const astia::arch::interrupt_frame& image,
                          exception_frame&                    frame) {
             frame.srr0 = image.srr0;
@@ -99,7 +98,10 @@ namespace astia::arch::ppc {
         /// Offer a user-mode fault to the process layer.  Returns true when
         /// the fault was repaired or a signal frame was installed.
         bool dispatch_user_fault(exception_frame& frame, u32 number) {
-            if ((read_spr<spr_srr1>() & msr_problem_state) == 0)
+            // The frame carries the return MSR from the vector's own pair
+            // (SRR1, CSRR1 or MCSRR1), so this works for the debug vector as
+            // well as the storage/program vectors.
+            if ((frame.srr1 & msr_problem_state) == 0)
                 return false;
 
             u64 address = 0;
@@ -119,7 +121,7 @@ namespace astia::arch::ppc {
             case static_cast<u32>(exception_number::instruction_storage):
             case static_cast<u32>(exception_number::instruction_tlb):
             case static_cast<u32>(exception_number::program):
-                address = read_spr<spr_srr0>();
+                address = frame.srr0;
 
                 break;
             default:
@@ -190,7 +192,7 @@ namespace astia::arch::ppc {
             number == static_cast<u32>(exception_number::instruction_tlb)) {
             const bool instruction =
                 number == static_cast<u32>(exception_number::instruction_tlb);
-            const u64 address = instruction ? read_spr<spr_srr0>() : read_spr<spr_dear>();
+            const u64 address = instruction ? frame->srr0 : read_spr<spr_dear>();
             // ESR[ST] describes the last storage access; an instruction miss
             // is never a write, so a stale store bit must not mark it so.
             const bool write = !instruction && (read_spr<spr_esr>() & esr_store) != 0;

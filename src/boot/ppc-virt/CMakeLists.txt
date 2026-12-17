@@ -10,6 +10,10 @@ add_executable(astia_ppc_bringup
 )
 
 if (NOT ASTIA_PPC_GENERIC)
+    # Synthetic vector-entry probes for the return-pair tests; the generic
+    # kernel never calls a vector stub directly.
+    target_sources(astia_ppc_bringup PRIVATE vector_probe.S)
+
     # The standalone bring-up links the arch page_map so the kernel-half proof
     # runs against the same code the generic kernel uses (#530): kernel
     # mappings are global TLB1 windows, so a child address space needs no
