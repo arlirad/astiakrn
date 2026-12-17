@@ -70,7 +70,8 @@ namespace astia::wifi {
             }
         }
 
-        void emit_eapol(const u8* frame, usz length) {
+        void emit_eapol(const u8* frame, usz length,
+                        astia::u32 type = ASTIA_NL_WIFI_EAPOL) {
             astia_wifi_eapol message{};
 
             message.index  = 0;
@@ -80,7 +81,7 @@ namespace astia::wifi {
                 message.frame[index] = frame[index];
             }
 
-            (void) astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_EAPOL, &message);
+            (void) astia::net::broadcast_netlink_event(type, &message);
         }
 
         class simulated final : public device {
@@ -167,10 +168,32 @@ namespace astia::wifi {
                     // station table can hold more than one.
                     sta[5] = static_cast<u8>(0x10 + _station_count);
 
-                    if (!add_station(sta, static_cast<u8>(_station_count + 1)))
+                    const u8 aid = static_cast<u8>(_station_count + 1);
+
+                    if (!add_station(sta, aid))
                         return false;
 
                     connected_ = true;
+
+                    if (_relay) {
+                        // Userspace owns the authenticator: announce the
+                        // station and let wpad run the handshake.
+                        astia_wifi_station_event event{};
+
+                        event.index = 0;
+                        event.aid   = aid;
+                        event.flags = 1;
+
+                        for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                            event.address[byte] = sta[byte];
+                            event.bssid[byte]   = bssid[byte];
+                        }
+
+                        (void) astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_STATION,
+                                                                   &event);
+
+                        return true;
+                    }
 
                     if (keyed && !start_handshake(_ap_ssid, _ap_passphrase))
                         return false;
@@ -229,6 +252,12 @@ namespace astia::wifi {
             }
 
             bool eapol(const u8* frame, usz length) override {
+                if (_relay && frame != nullptr) {
+                    emit_eapol(frame, length, ASTIA_NL_WIFI_AP_EAPOL);
+
+                    return true;
+                }
+
                 if (frame == nullptr || _stage == 0)
                     return false;
 
@@ -302,6 +331,7 @@ namespace astia::wifi {
                 _ap_passphrase[secret] = '\0';
                 _ap_channel            = channel;
                 _ap_active             = true;
+                _relay                 = true;
                 _station_count         = 0;
 
                 return true;
@@ -330,6 +360,15 @@ namespace astia::wifi {
                 }
 
                 ++_station_count;
+
+                return true;
+            }
+
+            bool ap_eapol(const u8* frame, usz length) override {
+                if (!_relay || frame == nullptr)
+                    return false;
+
+                emit_eapol(frame, length);
 
                 return true;
             }
@@ -481,6 +520,7 @@ namespace astia::wifi {
             char _ap_passphrase[65]{};
             u16  _ap_channel = 0;
             bool _ap_active  = false;
+            bool _relay      = false;
             u8   _stations[station_max][bssid_bytes]{};
             usz  _station_count = 0;
         };
