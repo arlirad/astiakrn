@@ -105,7 +105,8 @@ if(ASTIA_BUILD_TESTS)
             ppp_unit_target
             ppp_link_unit_target
             ppp_control_unit_target
-            ppp_device_unit_target)
+            ppp_device_unit_target
+            ppp_tty_unit_target)
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")
