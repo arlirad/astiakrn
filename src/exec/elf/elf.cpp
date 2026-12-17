@@ -591,16 +591,16 @@ namespace astia::elf::loader {
         u16 type = 0;
 
         // Module images may be ELF32 or ELF64, either byte order; linked
-        // executables still go through the ELF64 little-endian check.
-        if (!ident_relocatable(bytes, type))
-            return kind::none;
-
-        if (type != et_rel && !ident_type(bytes, type))
-            return kind::none;
-
-        switch (type) {
-        case et_rel:
+        // executables must match the running machine's class and byte order.
+        if (ident_relocatable(bytes, type) && type == et_rel)
             return kind::relocatable;
+
+        view v{};
+
+        if (!ident_executable(bytes, v))
+            return kind::none;
+
+        switch (eh_type(v)) {
         case et_exec:
             return kind::executable;
         case et_dyn:

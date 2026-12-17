@@ -99,3 +99,28 @@ astia_ppc_context_bootstrap:
     bl astia_ppc_context_start
     b astia_ppc_context_returned
 .size astia_ppc_context_bootstrap, . - astia_ppc_context_bootstrap
+
+/*
+ * First entry of a fresh user context.  context_prepare_user_start packs:
+ *   r14 = user entry      r15 = user stack top
+ *   r16 = argument0       r17 = argument1
+ *   r18 = user MSR image
+ * The scheduler has already restored r13 (thread pointer) and is running on
+ * this thread's kernel stack, masked.  rfi loads SRR0/SRR1 and drops to
+ * problem state (MSR[PR]=1).
+ */
+.p2align 2
+.global astia_ppc_user_bootstrap
+.type astia_ppc_user_bootstrap, @function
+astia_ppc_user_bootstrap:
+    mtsrr0 %r14
+    mtsrr1 %r18
+    mr %r3, %r16
+    mr %r4, %r17
+    li %r0, 0
+    mtlr %r0
+    mtcrf 255, %r0
+    mr %r2, %r0
+    mr %r1, %r15
+    rfi
+.size astia_ppc_user_bootstrap, . - astia_ppc_user_bootstrap
