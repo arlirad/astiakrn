@@ -71,10 +71,17 @@ armv7_vector_prefetch:
     b armv7_exception_report
 
 armv7_vector_data:
-    mov r0, #4
-    mov r1, lr
+    /* Data abort: LR is the faulting instruction plus eight.  Save the
+       retry address so the dispatcher can repair the fault (lazy stack,
+       CoW) and resume the instruction through RFEIA. */
+    sub lr, lr, #8
+    srsdb sp!, #0x13
     cps #0x13
-    b armv7_exception_report
+    push {r0-r12, lr}
+    mov r0, sp
+    bl armv7_data_abort_dispatch
+    pop {r0-r12, lr}
+    rfeia sp!
 
 armv7_vector_reserved:
     mov r0, #5
