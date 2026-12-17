@@ -15,8 +15,17 @@
  * a deep call chain fits in eight windows.  Traps are disabled again before
  * the return state is restored and RETT executes.
  *
- * Ring protocol: exactly one WIM bit is invalid.  The frame base lives in
- * %l5 of the trap window and the saved state is addressed from it.
+ * The frame and the C stack live in a dedicated trap area, one slice per
+ * nesting level, never on the interrupted stack and never at an address a
+ * register-window spill can reach: a trap can be taken while its trap window
+ * is the invalid window, and the ring then rotates through the trap window
+ * during the C dispatch.  The frame is addressed from .bss at return, not
+ * through a window register, because the ring may have reloaded that window
+ * in the meantime.
+ *
+ * Ring protocol: exactly one WIM bit is invalid.  Window overflow spills the
+ * window below the trap window and rotates WIM right; window underflow
+ * rotates WIM left and refills the window above the restore window.
  */
 
         .section .trap_table, "ax"
@@ -49,24 +58,58 @@ __trap_table:
         .section .text, "ax"
         .align 4
 
-/* Store the current window to [%g1] and advance. */
+/* One nesting level of the trap area: a 128-byte frame and 64 KiB of C stack. */
+        .equ TRAP_NEST_SLICE, 0x10000
+        .equ TRAP_MAX_NEST,   3
+
         .global trap_common
 trap_common:
         rd      %psr, %l0
         rd      %tbr, %l3
-        /* A trap from user mode must not run on the user stack: PSR.PS is
-           the interrupted privilege, so user traps take the kernel stack. */
-        andcc   %l0, 0x40, %g0
-        bnz     1f
+
+        /*
+         * A trap can be taken while its trap window is the invalid
+         * window (the interrupted code was one SAVE away from a window
+         * overflow).  Hardware enters that window unconditionally, so
+         * normalize first: spill the window below, rotate WIM right, and
+         * the trap window becomes valid with the ring invariant intact.
+         */
+        rd      %wim, %l4
+        and     %l0, 0x1f, %l6
+        mov     1, %l7
+        sll     %l7, %l6, %l7
+        andcc   %l4, %l7, %g0
+        bz      1f
         nop
-        sethi   %hi(astia_sparc_kernel_stack_top), %l5
-        or      %l5, %lo(astia_sparc_kernel_stack_top), %l5
-        ba      2f
+        save
+        rd      %wim, %l4
+        sll     %l4, 7, %l7
+        srl     %l4, 1, %l4
+        wr      %l7, %l4, %wim
         nop
+        std     %l0, [%sp + 0x00]
+        std     %l2, [%sp + 0x08]
+        std     %l4, [%sp + 0x10]
+        std     %l6, [%sp + 0x18]
+        std     %i0, [%sp + 0x20]
+        std     %i2, [%sp + 0x28]
+        std     %i4, [%sp + 0x30]
+        std     %i6, [%sp + 0x38]
+        restore
 1:
-        mov     %i6, %l5
-2:
-        sub     %l5, 128, %l5
+
+        /* Reserve this nesting level: depth = trap_nest_depth++. */
+        sethi   %hi(trap_nest_depth), %l4
+        or      %l4, %lo(trap_nest_depth), %l4
+        ld      [%l4], %l6
+        add     %l6, 1, %l7
+        st      %l7, [%l4]
+
+        /* frame = trap_frames + depth * 128 */
+        sll     %l6, 7, %l5
+        sethi   %hi(trap_frames), %l4
+        or      %l4, %lo(trap_frames), %l4
+        add     %l4, %l5, %l5
 
         st      %g1, [%l5 + 0x00]
         st      %g2, [%l5 + 0x04]
@@ -86,6 +129,17 @@ trap_common:
         st      %l4, [%l5 + 0x34]
 
         /*
+         * C stack for this level: the slice top minus a 64-byte gap.  The
+         * dispatcher's frames grow down from there; a spill of the trap
+         * window lands in the gap, never in the frame.
+         */
+        sll     %l6, 16, %l4
+        sethi   %hi(trap_stack_top), %l7
+        or      %l7, %lo(trap_stack_top), %l7
+        sub     %l7, %l4, %l7
+        sub     %l7, 64, %sp
+
+        /*
          * Run the C dispatcher with synchronous traps enabled: window
          * spill/fill are handled normally, which is the only way a deep
          * call chain fits in eight windows.  External interrupts stay
@@ -98,7 +152,6 @@ trap_common:
         nop
         nop
 
-        mov     %l5, %sp
         ld      [%l5 + 0x24], %o0
         ld      [%l5 + 0x28], %o1
         ld      [%l5 + 0x1c], %o2
@@ -115,7 +168,17 @@ trap_common:
         nop
         nop
 
-        /* %l5 still holds the frame base in the trap window. */
+        /* Recover this level's frame from .bss: depth is back to entry + 1. */
+        sethi   %hi(trap_nest_depth), %l4
+        or      %l4, %lo(trap_nest_depth), %l4
+        ld      [%l4], %l6
+        sub     %l6, 1, %l6
+        st      %l6, [%l4]
+        sll     %l6, 7, %l5
+        sethi   %hi(trap_frames), %l4
+        or      %l4, %lo(trap_frames), %l4
+        add     %l4, %l5, %l5
+
         ld      [%l5 + 0x04], %g2
         ld      [%l5 + 0x08], %g3
         ld      [%l5 + 0x0c], %g4
@@ -124,11 +187,6 @@ trap_common:
         ld      [%l5 + 0x18], %g7
         ld      [%l5 + 0x2c], %l4
         wr      %l4, %y
-        ld      [%l5 + 0x34], %l4
-        wr      %l4, %wim
-        nop
-        nop
-        nop
         ld      [%l5 + 0x24], %l1
         ld      [%l5 + 0x28], %l2
         /*
@@ -145,6 +203,39 @@ trap_common:
         add     %l2, 4, %l2
 3:
         /*
+         * RETT checks the window it will enter (CWP+1) against WIM.  If
+         * that window is invalid it must be refilled here: rotate WIM
+         * left, enter it, reload it from its stack, and return to the
+         * trap window.  Traps are off, so this runs to completion.
+         */
+        rd      %psr, %l6
+        and     %l6, 0x1f, %l6
+        add     %l6, 1, %l6
+        and     %l6, 7, %l6
+        mov     1, %l7
+        sll     %l7, %l6, %l7
+        rd      %wim, %l4
+        andcc   %l4, %l7, %g0
+        bz      4f
+        nop
+        sll     %l4, 1, %l7
+        srl     %l4, 7, %l4
+        wr      %l7, %l4, %wim
+        nop
+        nop
+        nop
+        restore
+        ldd     [%sp + 0x00], %l0
+        ldd     [%sp + 0x08], %l2
+        ldd     [%sp + 0x10], %l4
+        ldd     [%sp + 0x18], %l6
+        ldd     [%sp + 0x20], %i0
+        ldd     [%sp + 0x28], %i2
+        ldd     [%sp + 0x30], %i4
+        ldd     [%sp + 0x38], %i6
+        save
+4:
+        /*
          * Restore the interrupted PSR (condition codes, PIL, CWP) with traps
          * still disabled, then return: RETT advances CWP, restores the
          * supervisor bit from PS and re-enables traps.
@@ -160,13 +251,16 @@ trap_common:
 
         .section .bss
         .align 64
-trap_spill_area:
-        .skip 7 * 64
+trap_nest_depth:
+        .skip 4
 
-        .align 16
-astia_sparc_kernel_stack:
-        .skip 0x10000
-        .global astia_sparc_kernel_stack_top
-astia_sparc_kernel_stack_top:
+        .align 64
+trap_frames:
+        .skip 128 * TRAP_MAX_NEST
+
+        .align 64
+trap_stack:
+        .skip TRAP_NEST_SLICE * TRAP_MAX_NEST
+trap_stack_top:
 
         .section .note.GNU-stack,"",@progbits
