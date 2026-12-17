@@ -9,7 +9,7 @@ namespace astia::arch::riscv64 {
     struct user_layout_policy {
         inline static constexpr u32 virtual_address_bits = 39;
 
-        inline static constexpr u64 image_base         = 0x0000000010000000ull;
+        inline static constexpr u64 image_base         = 0x0000000040000000ull;
         inline static constexpr u64 address_limit      = 0x0000000080000000ull;
         inline static constexpr u64 mmap_top           = 0x0000000060000000ull;
         inline static constexpr u64 stack_top          = 0x000000007ff00000ull;

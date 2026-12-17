@@ -130,8 +130,14 @@ namespace astia::arch {
             return is_valid(entry) && (entry & (pte_read | pte_execute)) != 0;
         }
 
-        [[nodiscard]] constexpr vaddr_t entry_address(u64 entry) {
-            return entry & pte_address_mask;
+        /// Physical address encoded in a PTE's PPN field.
+        [[nodiscard]] constexpr u64 entry_physical(u64 entry) {
+            return (entry & pte_address_mask) << 2;
+        }
+
+        /// PTE address field for a physical address (PPN << 10).
+        [[nodiscard]] constexpr u64 pte_address(u64 physical) {
+            return (physical >> 12) << 10;
         }
 
         [[nodiscard]] bool table_empty(const u64* table) {
@@ -151,7 +157,7 @@ namespace astia::arch {
                     const u64 entry = table[index];
 
                     if (is_table(entry))
-                        release_table_tree(entry_address(entry), level + 1);
+                        release_table_tree(entry_physical(entry), level + 1);
                 }
             }
 
@@ -169,14 +175,14 @@ namespace astia::arch {
                 if (!is_table(entry))
                     return nullptr;
 
-                return table_pointer(entry_address(entry));
+                return table_pointer(entry_physical(entry));
             }
 
             const paddr_t frame = alloc_table();
             if (frame == 0)
                 return nullptr;
 
-            entry = (frame & pte_address_mask) | pte_valid;
+            entry = pte_address(frame) | pte_valid;
 
             return table_pointer(frame);
         }
@@ -184,10 +190,9 @@ namespace astia::arch {
         /// Replace a 1 GiB leaf with a level-1 table of 2 MiB leaves that
         /// inherit the block's permission bits.
         [[nodiscard]] bool split_1g(u64& block) {
-            const vaddr_t base = block & block_1g_mask;
+            const vaddr_t base = entry_physical(block);
 
-            const u64 inherited =
-                block & ~(block_1g_mask | pte_valid | pte_accessed | pte_dirty);
+            const u64 inherited = block & ~pte_address_mask;
 
             const paddr_t frame = alloc_table();
 
@@ -197,11 +202,11 @@ namespace astia::arch {
             u64* table = table_pointer(frame);
 
             for (usz index = 0; index < table_entries; ++index) {
-                table[index] = (base + (index << level1_shift)) | inherited | pte_valid |
-                               pte_accessed | pte_dirty;
+                table[index] = pte_address(base + (index << level1_shift)) | inherited |
+                               pte_valid | pte_accessed | pte_dirty;
             }
 
-            block = (frame & pte_address_mask) | pte_valid;
+            block = pte_address(frame) | pte_valid;
 
             return true;
         }
@@ -209,10 +214,9 @@ namespace astia::arch {
         /// Replace a 2 MiB leaf with a level-0 table of 4 KiB leaves that
         /// inherit the block's permission bits.
         [[nodiscard]] bool split_2m(u64& block) {
-            const vaddr_t base = block & block_2m_mask;
+            const vaddr_t base = entry_physical(block);
 
-            const u64 inherited =
-                block & ~(block_2m_mask | pte_valid | pte_accessed | pte_dirty);
+            const u64 inherited = block & ~pte_address_mask;
 
             const paddr_t frame = alloc_table();
 
@@ -222,11 +226,11 @@ namespace astia::arch {
             u64* table = table_pointer(frame);
 
             for (usz index = 0; index < table_entries; ++index) {
-                table[index] = (base + (index << level0_shift)) | inherited | pte_valid |
-                               pte_accessed | pte_dirty;
+                table[index] = pte_address(base + (index << level0_shift)) | inherited |
+                               pte_valid | pte_accessed | pte_dirty;
             }
 
-            block = (frame & pte_address_mask) | pte_valid;
+            block = pte_address(frame) | pte_valid;
 
             return true;
         }
@@ -284,7 +288,7 @@ namespace astia::arch {
                 return true;
             }
 
-            const u64* level1 = table_pointer(entry_address(entry2));
+            const u64* level1 = table_pointer(entry_physical(entry2));
 
             const u64 entry1 = level1[level1_index(virt)];
 
@@ -298,7 +302,7 @@ namespace astia::arch {
                 return true;
             }
 
-            const u64* level0 = table_pointer(entry_address(entry1));
+            const u64* level0 = table_pointer(entry_physical(entry1));
 
             const u64 entry0 = level0[level0_index(virt)];
 
@@ -326,19 +330,8 @@ namespace astia::arch {
             return 0;
         }
 
-        [[nodiscard]] constexpr vaddr_t block_base(u64 leaf, leaf_level level) {
-            switch (level) {
-            case leaf_level::level2_block:
-                return leaf & block_1g_mask;
-            case leaf_level::level1_block:
-                return leaf & block_2m_mask;
-            case leaf_level::level0_page:
-                return entry_address(leaf);
-            case leaf_level::none:
-                break;
-            }
-
-            return 0;
+        [[nodiscard]] constexpr vaddr_t block_base(u64 leaf, leaf_level) {
+            return entry_physical(leaf);
         }
 
         bool mmu_active = false;
@@ -407,9 +400,9 @@ namespace astia::arch {
                     return page_map{};
                 }
 
-                destination[slot] = (child & pte_address_mask) | pte_valid;
+                destination[slot] = pte_address(child) | pte_valid;
 
-                const u64* from = table_pointer(entry_address(source[slot]));
+                const u64* from = table_pointer(entry_physical(source[slot]));
                 u64*       to   = table_pointer(child);
 
                 for (usz index = 0; index < table_entries; ++index) {
@@ -533,7 +526,7 @@ namespace astia::arch {
         if (level0 == nullptr)
             return false;
 
-        level0[level0_index(virt)] = (phys & pte_address_mask) | leaf_attributes(flags);
+        level0[level0_index(virt)] = pte_address(phys) | leaf_attributes(flags);
 
         invalidate(virt);
 
@@ -562,7 +555,7 @@ namespace astia::arch {
         if (is_table(entry))
             return false;
 
-        entry = (phys & block_2m_mask) | leaf_attributes(flags);
+        entry = pte_address(phys) | leaf_attributes(flags);
 
         invalidate(virt);
 
@@ -597,7 +590,7 @@ namespace astia::arch {
             return true;
         }
 
-        u64* level1 = table_pointer(entry_address(level2[index2]));
+        u64* level1 = table_pointer(entry_physical(level2[index2]));
 
         const usz index1 = level1_index(virt);
 
@@ -623,7 +616,7 @@ namespace astia::arch {
             }
         }
 
-        u64* level0 = table_pointer(entry_address(level1[index1]));
+        u64* level0 = table_pointer(entry_physical(level1[index1]));
 
         level0[level0_index(virt)] = 0;
 
@@ -665,13 +658,14 @@ namespace astia::arch {
 
         const u64 entry2 = level2[level2_index(virt)];
 
-        u64* level1 = table_pointer(entry_address(entry2));
+        u64* level1 = table_pointer(entry_physical(entry2));
 
         const u64 entry1 = level1[level1_index(virt)];
 
-        u64* level0 = table_pointer(entry_address(entry1));
+        u64* level0 = table_pointer(entry_physical(entry1));
 
-        level0[level0_index(virt)] = (leaf & pte_address_mask) | leaf_attributes(flags);
+        level0[level0_index(virt)] =
+            pte_address(entry_physical(leaf)) | leaf_attributes(flags);
 
         invalidate(virt);
 
