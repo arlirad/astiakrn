@@ -415,7 +415,7 @@ int main() {
     usz step_length = 0;
 
     for (usz index = 0; index < mvm_interface_sequence().size(); ++index) {
-        const mvm_command_desc& step = mvm_interface_sequence()[index];
+        const mvm_command_desc step = mvm_interface_sequence()[index];
 
         if (step.cmd == hcmd_phy_db || step.cmd == hcmd_mac_context ||
             step.cmd == hcmd_add_sta || step.cmd == hcmd_paging_block)
