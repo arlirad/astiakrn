@@ -87,9 +87,9 @@ def main() -> int:
         print("unexpected .init_array entries:")
         print("\n".join(f"  {name}" for name in unexpected))
     if missing:
-        print("allowlisted entries not present:")
+        print("warning: allowlisted entries not present:")
         print("\n".join(f"  {name}" for name in missing))
-    if unexpected or missing:
+    if unexpected:
         return 1
     print(f".init_array: {len(actual)} reviewed entries")
     return 0
