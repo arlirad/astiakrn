@@ -38,6 +38,9 @@ set_target_properties(astia_riscv64_bringup PROPERTIES
 if (ASTIA_RISCV64_GENERIC)
     add_library(boot_riscv64_virt STATIC
             generic_boot.cpp
+            fdt.cpp
+            init_steps.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp
     )
 
