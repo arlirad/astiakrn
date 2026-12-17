@@ -40,7 +40,7 @@ namespace {
                 co_return -ENODEV;
             }
 
-            auto block = astia::mm::share<ahci_block>(*controller, controller->sectors(),
+            auto block = astia::mm::share<ahci_block>(controller->sectors(),
                                                       controller->sector_size());
             if (!block) {
                 delete controller;

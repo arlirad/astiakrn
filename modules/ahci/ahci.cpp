@@ -3,8 +3,8 @@
 #include <astia/error.hpp>
 #include <astia/hw/pci.hpp>
 
-ahci_block::ahci_block(ahci_controller& owner, astia::u64 sectors, astia::u32 sector_size)
-    : blkdev("ahci", sectors * sector_size, sector_size), _owner(owner) {}
+ahci_block::ahci_block(astia::u64 sectors, astia::u32 sector_size)
+    : blkdev("ahci", sectors * sector_size, sector_size) {}
 
 long ahci_block::read_blocks(void*, astia::u32, astia::u64) {
     return -ENOSYS;
