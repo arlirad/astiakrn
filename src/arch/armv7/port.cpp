@@ -78,9 +78,18 @@ namespace astia::arch {
         /// Reload value of the periodic tick, in counter ticks.
         astia::atomic<u32> timer_interval_ticks{0};
 
+        /// One-shot latch for the rearm diagnostic: a failed arm leaves the
+        /// tick dead, so say it once instead of on every (absent) tick.
+        astia::atomic<u32> timer_rearm_failure_logged{0};
+
         void timer_interrupt() {
-            (void) astia::arch::armv7::timer::arm(
-                timer_interval_ticks.load(memory_order::acquire));
+            const u32 interval = timer_interval_ticks.load(memory_order::acquire);
+
+            if (!astia::arch::armv7::timer::arm(interval) &&
+                timer_rearm_failure_logged.exchange(1, memory_order::acq_rel) == 0)
+                astia::log::error(
+                    "timer: failed to rearm the periodic tick (interval=%u)", interval);
+
             astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
         }
 
@@ -414,6 +423,27 @@ namespace astia::arch {
             return false;
         }
 
+        const u64 interval = source.frequency_hz / tick_hz;
+        const u64 longest  = timer_max_interval(source);
+
+        // arm() is the only way the tick reloads itself: a source that cannot
+        // represent one tick period would either die on the first interrupt or
+        // silently run at a shorter clamped interval.
+        if (longest == 0) {
+            astia::log::error(
+                "timer: source has no one-shot range (max_interval_ticks=0)");
+
+            return false;
+        }
+
+        if (interval > longest) {
+            astia::log::error(
+                "timer: tick interval %llu exceeds the source's %llu-tick range",
+                interval, longest);
+
+            return false;
+        }
+
         const u32 ppi = astia::arch::armv7::gicv2::timer_irq;
 
         if (!register_irq_handler(static_cast<u8>(ppi), timer_interrupt))
@@ -424,14 +454,20 @@ namespace astia::arch {
                 reschedule_interrupt))
             return false;
 
-        timer_interval_ticks.store(source.frequency_hz / tick_hz, memory_order::release);
+        timer_interval_ticks.store(static_cast<u32>(interval), memory_order::release);
 
         // The boot CPU configures its own banked lines and starts the tick;
         // every secondary repeats this for itself in its entry path.
         if (!armv7::smp::configure_local_interrupts(0, current_affinity()))
             return false;
 
-        return armv7::smp::arm_local_timer();
+        if (!armv7::smp::arm_local_timer()) {
+            astia::log::error("timer: failed to arm the periodic tick");
+
+            return false;
+        }
+
+        return true;
     }
 
     u64 timer_ticks() {
@@ -469,6 +505,12 @@ namespace astia::arch {
 
         if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
             return;
+
+        // arm() (and a source's ack()) requires masked or exception context.
+        // The scheduler and AIO callers run with interrupts open, so close
+        // the gate for the counter read and the arm; the guard restores the
+        // caller's state on every return path.
+        astia::arch::interrupt_guard gate;
 
         const u64 now = source.counter(source.context);
 
