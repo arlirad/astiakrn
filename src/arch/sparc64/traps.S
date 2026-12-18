@@ -76,9 +76,7 @@ astia_sparc64_trap_table:
     add   %g3, 1, %g3
     stxa  %g3, [%g1] 0x15
     and   %g3, 0x1f, %g3
-    sllx  %g3, 2, %g4           ! index * 5 words
-    add   %g3, %g4, %g3         ! index * 5 words
-    sllx  %g3, 3, %g3           ! index * 40 bytes
+    sllx  %g3, 6, %g3           ! index * 64 bytes (8 words per entry)
     sethi %hi(window_log), %g1
     or    %g1, %lo(window_log), %g1
     sub   %g1, %g2, %g1
@@ -94,6 +92,15 @@ astia_sparc64_trap_table:
     stxa  %i7, [%g1] 0x15
     add   %g1, 8, %g1
     stxa  %o7, [%g1] 0x15
+    add   %g1, 8, %g1
+    rdpr  %cansave, %g4
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    rdpr  %canrestore, %g4
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    rdpr  %cleanwin, %g4
+    stxa  %g4, [%g1] 0x15
     .endm
 
     /* %g7 := physical base of the nested-trap scratch area.  At TL=1 the
@@ -1184,7 +1191,7 @@ seed_stack_top:
 window_log_count:
     .space 8
 window_log:
-    .space 0x500
+    .space 0x800
 
     .globl miss_debug
 miss_debug:
