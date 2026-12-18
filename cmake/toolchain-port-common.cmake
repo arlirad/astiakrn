@@ -142,6 +142,8 @@ if (ASTIA_PORT_MACHINE_FLAGS)
             NATIVE_COMMAND "${ASTIA_PORT_MACHINE_FLAGS}")
     list(APPEND _astia_port_target_flags ${_astia_port_machine_flags})
 endif ()
+# Endian metadata is always published, but compiler flags are opt-in: GNU
+# SPARC drivers reject the generic -mbig-endian spelling while Clang accepts it.
 if (ASTIA_PORT_ENDIAN_FLAGS)
     separate_arguments(_astia_port_endian_flags
             NATIVE_COMMAND "${ASTIA_PORT_ENDIAN_FLAGS}")

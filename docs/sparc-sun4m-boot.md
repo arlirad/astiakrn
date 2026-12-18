@@ -79,6 +79,15 @@ download binutils once.  Because the toolchain file overrides the global
 C/C++ link rule, host tests must be built in a separate build tree (the
 usual `build-tests` configuration).
 
+GNU cross-GCC A/B requires two explicit integration choices: its target
+configuration must select big-endian through the compiler's supported target
+flags (the generic shared endian flag spelling is not accepted by every GNU
+SPARC driver), and the freestanding link must add the matching `libgcc`
+runtime explicitly for compiler helpers. The Clang wrapper currently links
+with GNU `sparc-elf-ld` directly and does not need the GCC runtime for this
+stage; a GCC-based wrapper should set `CMAKE_CXX_STANDARD_LIBRARIES` or an
+equivalent target link option to its `-lgcc` path.
+
 Clang finds no C++ standard library for `sparc-unknown-elf`. The stage only
 uses freestanding headers (`<new>`, `<type_traits>`, `<concepts>`,
 `<cstdint>`, `<cstddef>`), so the toolchain file borrows the host libstdc++
@@ -148,10 +157,14 @@ always service, so `start.S` takes over the register file:
    (`1 << ((CWP - 1) mod 8)`).
 
 `window.S` implements the spill/fill pair: on overflow the handler enters
-the next window, stores it at its seeded stack address, and rotates `WIM`
-right; on underflow it rotates `WIM` left, reloads the window and returns to
-re-execute the `RESTORE`. On SPARC V8 a trap always advances CWP, so the
-trap window itself may be the invalid one - the handlers account for that.
+the next window, pushes its image onto the kernel-owned spill LIFO, and
+rotates `WIM` right; on underflow it rotates `WIM` left, pops the image,
+reloads the window and returns to re-execute the `RESTORE`. On SPARC V8 a
+trap always advances CWP, so the trap window itself may be the invalid one -
+the handlers account for that.  The LIFO lives in the thread context (one
+per-window stack with an incarnation depth), so a spill never stores through
+`%sp` and a fill never reads it - the ring-3-controlled stack is no longer a
+window spill area.
 
 ## SRMMU identity map
 
@@ -204,11 +217,15 @@ relies on nested window-overflow traps, and QEMU refuses any trap while
 "Error state". Handlers therefore stay shallow: the free-window budget is
 one more than the depth of the interrupted call chain, and the interrupt and
 fatal paths only call leaf code (the fatal reporter is forced-inline direct
-ESCC output). A full window flush/restore around the dispatcher, which would
-lift the depth limit, is the next step.
+ESCC output). The generic kernel's `context_switch` carries the whole ring
+(all eight windows plus `WIM`) across a thread switch, so a switch from
+inside a trap no longer leaves the resumed thread with the trap path's
+window registers (docs/sparc-v8-window-protocol.md section 5). The trap
+stack depth counter is still global, not per thread.
 
 The ragged edge of the ring is also why `start.S` seeds every window's `%o6`
-inside the stage stack: the spill handler writes each window at that address.
+inside the stage stack - those values are the real stack pointers a returning
+window needs - and seeds the boot spill LIFO with the flushed window images.
 
 ## Verification
 
