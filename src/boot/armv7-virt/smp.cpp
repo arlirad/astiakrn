@@ -29,6 +29,13 @@ namespace astia::boot::armv7::virt::smp {
         /// MPIDR bits the PSCI target and the FDT `reg` share (Aff2:Aff0).
         constexpr u32 affinity_mask = 0x00ffffff;
 
+        /// PSCI return codes that mean the target CPU does not exist on this
+        /// machine: NOT_SUPPORTED and INVALID_PARAMETERS.  The device tree can
+        /// describe more CPUs than QEMU's `-smp` actually provides, and that is
+        /// a tree/machine mismatch, not a bring-up bug.
+        constexpr i32 psci_not_supported      = -1;
+        constexpr i32 psci_invalid_parameters = -2;
+
         const char* describe_bringup(astia::arch::armv7::smp::bringup_state state) {
             using state_type = astia::arch::armv7::smp::bringup_state;
 
@@ -342,7 +349,10 @@ namespace astia::boot::armv7::virt::smp {
         const u32 dacr  = read_dacr();
         const u32 sctlr = read_sctlr();
 
-        u32 started = 0;
+        u32 started  = 0;
+        u32 absent   = 0;
+        u32 failed   = 0;
+        u32 launched = 0; // bitmap of logical CPUs PSCI accepted
 
         for (u32 logical = 1; logical < cpu_total; ++logical) {
             const u32 slot  = cpu_order[logical];
@@ -375,24 +385,48 @@ namespace astia::boot::armv7::virt::smp {
                 mpidr, reinterpret_cast<u32>(&astia_armv7_secondary_entry),
                 reinterpret_cast<u32>(&context));
             if (status != 0) {
+                if (status == psci_not_supported || status == psci_invalid_parameters) {
+                    astia::log::warning(
+                        "smp: cpu=%u mpidr=0x%x not present (cpu_on status=%d)", logical,
+                        mpidr, status);
+                    ++absent;
+
+                    continue;
+                }
+
                 astia::log::error("smp: cpu=%u mpidr=0x%x cpu_on status=%d", logical,
                                   mpidr, status);
+                ++failed;
 
                 continue;
             }
 
+            launched |= 1u << logical;
+
             ++started;
         }
 
-        // Every CPU the tree asks for must start: a partial bring-up leaves
-        // the scheduler with CPUs it can never run on.
-        const u32 requested = cpu_total - 1;
-
-        if (started != requested) {
-            astia::log::error("smp: started %u/%u secondary CPUs", started, requested);
+        // Only NOT_SUPPORTED and INVALID_PARAMETERS mean "this CPU does not
+        // exist"; any other code is a real failure to bring up a CPU the
+        // machine claims to have.
+        if (failed != 0) {
+            astia::log::error("smp: started %u/%u secondary CPUs", started,
+                              started + failed);
 
             return false;
         }
+
+        if (started == 0) {
+            astia::log::warning("smp: degraded to UP, only the boot CPU is present");
+
+            online = astia::arch::platform::online_cpu_count();
+
+            return true;
+        }
+
+        if (absent != 0)
+            astia::log::warning("smp: %u CPUs in the device tree are not present",
+                                absent);
 
         const u64  start_ns  = astia::arch::timer_ns();
         const bool timed     = start_ns != 0;
@@ -423,6 +457,11 @@ namespace astia::boot::armv7::virt::smp {
             bool all_online = true;
 
             for (u32 logical = 1; logical < cpu_total; ++logical) {
+                // A CPU PSCI reported as absent was never started; there is
+                // no handshake to wait for.
+                if ((launched & (1u << logical)) == 0)
+                    continue;
+
                 const astia::arch::armv7::smp::bringup_state state =
                     astia::arch::armv7::smp::bringup_of(logical);
 
