@@ -55,6 +55,45 @@ namespace astia::proc {
 
     inline constexpr u64 user_mmap_floor = mmap_floor_of<user_layout_policy>();
 
+    /// Optional kernel-only PCI windows (ECAM config space and MMIO).  A port
+    /// that declares none reports zero sizes, so nothing is reserved.
+    template <typename Policy>
+    constexpr u64 pci_ecam_base_of() {
+        if constexpr (requires { Policy::pci_ecam_base; })
+            return static_cast<u64>(Policy::pci_ecam_base);
+        else
+            return 0;
+    }
+
+    template <typename Policy>
+    constexpr u64 pci_ecam_bytes_of() {
+        if constexpr (requires { Policy::pci_ecam_bytes; })
+            return static_cast<u64>(Policy::pci_ecam_bytes);
+        else
+            return 0;
+    }
+
+    template <typename Policy>
+    constexpr u64 pci_mmio_base_of() {
+        if constexpr (requires { Policy::pci_mmio_base; })
+            return static_cast<u64>(Policy::pci_mmio_base);
+        else
+            return 0;
+    }
+
+    template <typename Policy>
+    constexpr u64 pci_mmio_bytes_of() {
+        if constexpr (requires { Policy::pci_mmio_bytes; })
+            return static_cast<u64>(Policy::pci_mmio_bytes);
+        else
+            return 0;
+    }
+
+    inline constexpr u64 user_pci_ecam_base  = pci_ecam_base_of<user_layout_policy>();
+    inline constexpr u64 user_pci_ecam_bytes = pci_ecam_bytes_of<user_layout_policy>();
+    inline constexpr u64 user_pci_mmio_base  = pci_mmio_base_of<user_layout_policy>();
+    inline constexpr u64 user_pci_mmio_bytes = pci_mmio_bytes_of<user_layout_policy>();
+
     inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
     inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
     inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;

@@ -14,6 +14,7 @@
 #include <astia/dbg/panic_report.hpp>
 
 #include "csr.hpp"
+#include "pci_ecam.hpp"
 #include "sbi.hpp"
 
 // Architecture port glue for the generic RISC-V 32-bit kernel.  The QEMU
@@ -130,13 +131,56 @@ namespace astia::arch {
 
     void pio::write32(u16, u32) {}
 
-    u32 pci_config_read32(pci_bdf, u16) {
-        return 0xffffffffu;
+    namespace {
+        // BAR windows mapped into the identity-mapped kernel space.
+        u64 pci_mmio_base = 0;
+        u64 pci_mmio_size = 0;
+
+        [[nodiscard]] bool pci_extents_overlap(u64 first, u64 first_size, u64 second,
+                                               u64 second_size) {
+            if (first_size == 0 || second_size == 0)
+                return false;
+
+            if (first > ~u64{0} - first_size || second > ~u64{0} - second_size)
+                return true;
+
+            return first < second ? second - first < first_size
+                                  : first - second < second_size;
+        }
+    } // namespace
+
+    namespace riscv32 {
+        // The ECAM window published by the boot stage.
+        ecam_window pci_ecam{};
+    } // namespace riscv32
+
+    u32 pci_config_read32(pci_bdf address, u16 offset) {
+        const u64 position = riscv32::ecam_offset(riscv32::pci_ecam, address, offset, 4);
+
+        if (position == riscv32::invalid_offset)
+            return ~u32{0};
+
+        return *reinterpret_cast<volatile const u32*>(riscv32::pci_ecam.base + position);
     }
 
-    void pci_config_write32(pci_bdf, u16, u32) {}
+    void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
+        const u64 position = riscv32::ecam_offset(riscv32::pci_ecam, address, offset, 4);
 
-    void pci_config_write8(pci_bdf, u16, u8) {}
+        if (position == riscv32::invalid_offset)
+            return;
+
+        *reinterpret_cast<volatile u32*>(riscv32::pci_ecam.base + position) = value;
+    }
+
+    void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
+        const u64 position = riscv32::ecam_offset(riscv32::pci_ecam, address, offset, 1);
+
+        if (position == riscv32::invalid_offset)
+            return;
+
+        reinterpret_cast<volatile u8*>(riscv32::pci_ecam.base + position)[offset & 3u] =
+            value;
+    }
 
     namespace platform {
         void debug_exit(u32 status) {
@@ -388,8 +432,33 @@ namespace astia::arch {
         return false;
     }
 
+    namespace riscv32 {
+        /// Publish the ECAM window the boot stage mapped.  `size` is the
+        /// mapped window (bus 0 only), not the whole architectural ECAM.
+        void set_pci_ecam(u64 base, u64 size, u8 bus_first, u8 bus_last) {
+            pci_ecam = ecam_window{base, size, bus_first, bus_last};
+        }
+
+        void set_pci_mmio_window(u64 base, u64 size) {
+            pci_mmio_base = base;
+            pci_mmio_size = size;
+        }
+
+        /// A BAR may only live inside the MMIO window and must not alias the
+        /// ECAM: both are identity-mapped device memory.
+        bool pci_bar_window_valid(u64 base, u64 size) {
+            if (size == 0 || pci_mmio_base == 0 || pci_mmio_size == 0 ||
+                base < pci_mmio_base || base - pci_mmio_base > pci_mmio_size ||
+                size > pci_mmio_size - (base - pci_mmio_base))
+                return false;
+
+            return !pci_extents_overlap(base, size, pci_ecam.base, pci_ecam.size);
+        }
+    } // namespace riscv32
+
     mmio_window_bounds mmio_window() {
-        return {0, 0};
+        // PCIe 32-bit MMIO window on QEMU virt (the DTB's ranges entry).
+        return {0x40000000ull, 0x80000000ull};
     }
 
     mmio_window_bounds pci_high_window() {
@@ -466,18 +535,47 @@ namespace astia::arch {
 
     bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
                       pci_mmio_mapping& mapping) {
-        (void) physical;
-        (void) size;
         (void) prefetchable;
 
-        mapping = pci_mmio_mapping{};
+        page_map* map = kernel_page_map();
 
-        return false;
+        if (map == nullptr || size == 0 || !riscv32::pci_bar_window_valid(physical, size))
+            return false;
+
+        constexpr u64 page_bytes = 0x1000;
+
+        constexpr page_flags device_flags = page_flags::present | page_flags::writable |
+                                            page_flags::device | page_flags::no_execute;
+
+        const u64 first = physical & ~(page_bytes - 1);
+        const u64 last  = (physical + size + page_bytes - 1) & ~(page_bytes - 1);
+
+        if (last < first || physical + size < physical)
+            return false;
+
+        // Identity mapped: the BAR is reachable at its physical address.
+        for (u64 address = first; address < last; address += page_bytes) {
+            if (map->translate(address) != page_map::invalid)
+                continue;
+
+            if (!map->map_4k(address, address, device_flags))
+                return false;
+        }
+
+        mapping.physical        = physical;
+        mapping.virtual_address = physical;
+        mapping.mapped_base     = first;
+        mapping.size            = last - first;
+
+        return true;
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
         (void) virtual_address;
         (void) size;
+
+        // Kernel device mappings are permanent shared windows: they are
+        // cloned into every address space and must not be torn down here.
     }
 
     // RISC-V uses TLS variant I: tp points at the thread control block and
