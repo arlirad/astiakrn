@@ -8,6 +8,7 @@
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/timer_source.hpp>
@@ -39,6 +40,56 @@ namespace astia::arch {
 
     namespace {
         constexpr u32 max_cpus = platform::max_cpu_count;
+
+        // Kernel virtual window reserved for MMIO mappings: TSB index
+        // 0x3000-0x37ff, clear of the kernel image, heap, direct map, module
+        // payload, ring and process TLS windows.
+        constexpr u64 mmio_window_base = 0x60000000ull;
+        constexpr u64 mmio_window_size = 0x01000000ull;
+        // SPARC V9 physical addresses are limited to 43 bits on this target.
+        constexpr u64 mmio_physical_limit = 1ull << 43;
+
+        struct mmio_reservation {
+            u64  physical        = 0;
+            u64  virtual_address = 0;
+            u64  size            = 0;
+            bool used            = false;
+        };
+
+        constexpr usz    max_mmio_reservations = 32;
+        mmio_reservation mmio_reservations[max_mmio_reservations]{};
+
+        u64 page_align_up(u64 value) {
+            return (value + mm::page_mask) & ~static_cast<u64>(mm::page_mask);
+        }
+
+        bool overlaps(u64 base, u64 bytes, u64 other_base, u64 other_bytes) {
+            return base < other_base + other_bytes && other_base < base + bytes;
+        }
+
+        /// First free virtual extent of `bytes` in the MMIO window, or 0.
+        u64 mmio_find_free(u64 bytes) {
+            const u64 limit  = mmio_window_base + mmio_window_size;
+            u64       cursor = mmio_window_base;
+
+            while (cursor + bytes <= limit) {
+                u64 next = cursor;
+
+                for (const mmio_reservation& entry : mmio_reservations) {
+                    if (entry.used &&
+                        overlaps(cursor, bytes, entry.virtual_address, entry.size)) {
+                        next = page_align_up(entry.virtual_address + entry.size);
+                    }
+                }
+
+                if (next == cursor)
+                    return cursor;
+
+                cursor = next;
+            }
+
+            return 0;
+        }
 
         struct per_cpu {
             volatile u32       interrupt_depth = 0;
@@ -209,36 +260,144 @@ namespace astia::arch {
     }
 
     mmio_window_bounds mmio_window() {
-        return {0, 0};
+        // Kernel virtual window reserved for MMIO (TSB index 0x3000-0x37ff):
+        // clear of the kernel image, heap, direct map, module payload, ring
+        // and process TLS windows.
+        return {mmio_window_base, mmio_window_base + mmio_window_size};
     }
 
     mmio_window_bounds pci_high_window() {
-        return {0, 0};
+        // Every PCI BAR physical address (0x1ff...) is above the 128 MiB
+        // direct map, so BARs use the same virtual window.
+        return mmio_window();
     }
 
     bool write_combining_supported() {
         return false;
     }
 
-    // No PCI or generic MMIO ownership on SPARC64 yet: fail closed rather
-    // than hand out extents nothing maps.
-    mmio_conflict_status mmio_conflict_status_of(u64, u64) {
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        if (mapped_bytes == 0)
+            return mmio_conflict_status::absent;
+
+        if (base >= mmio_physical_limit || mapped_bytes > mmio_physical_limit - base)
+            return mmio_conflict_status::out_of_range;
+
+        for (const mmio_reservation& entry : mmio_reservations) {
+            if (entry.used && overlaps(base, mapped_bytes, entry.physical, entry.size))
+                return mmio_conflict_status::generic_owned;
+        }
+
+        if (base + mapped_bytes <= direct_map_limit)
+            return mmio_conflict_status::direct_mapped;
+
         return mmio_conflict_status::absent;
     }
 
-    mmio_reserve_result mmio_reserve_generic(u64, u64, u64) {
-        return mmio_reserve_result::invalid;
+    mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
+                                             u64 virtual_address) {
+        if (mapped_bytes == 0 || (base & mm::page_mask) != 0 ||
+            (mapped_bytes & mm::page_mask) != 0 || virtual_address < mmio_window_base ||
+            mapped_bytes > mmio_window_size ||
+            virtual_address - mmio_window_base > mmio_window_size - mapped_bytes)
+            return mmio_reserve_result::invalid;
+
+        for (const mmio_reservation& entry : mmio_reservations) {
+            if (entry.used && overlaps(virtual_address, mapped_bytes,
+                                       entry.virtual_address, entry.size))
+                return mmio_reserve_result::busy;
+        }
+
+        for (mmio_reservation& entry : mmio_reservations) {
+            if (!entry.used) {
+                entry = {base, virtual_address, mapped_bytes, true};
+
+                return mmio_reserve_result::ok;
+            }
+        }
+
+        return mmio_reserve_result::full;
     }
 
-    bool mmio_release_generic(u64, u64) {
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
+        for (mmio_reservation& entry : mmio_reservations) {
+            if (entry.used && entry.virtual_address == virtual_address &&
+                entry.size == mapped_bytes) {
+                entry.used = false;
+
+                return true;
+            }
+        }
+
         return false;
     }
 
-    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
-        return false;
+    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
+                      pci_mmio_mapping& mapping) {
+        (void) prefetchable;
+
+        if (size == 0 || physical >= mmio_physical_limit ||
+            size > mmio_physical_limit - physical)
+            return false;
+
+        page_map* map = kernel_page_map();
+        if (map == nullptr)
+            return false;
+
+        // The MMU collapses 4 KiB requests onto its 8 KiB page and requires
+        // matching offsets, so the virtual allocation keeps the physical
+        // page offset.
+        const u64 offset       = physical & mm::page_mask;
+        const u64 base         = physical - offset;
+        const u64 span         = offset + size;
+        const u64 mapped_bytes = page_align_up(span);
+
+        u64 virtual_base = mmio_find_free(mapped_bytes);
+        if (virtual_base == 0)
+            return false;
+
+        if (mmio_reserve_generic(base, mapped_bytes, virtual_base) !=
+            mmio_reserve_result::ok)
+            return false;
+
+        for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
+            if (!map->map_4k(virtual_base + page, base + page,
+                             mmio_device_page_flags())) {
+                for (u64 done = 0; done < page; done += mm::page_size)
+                    (void) map->unmap(virtual_base + done);
+
+                (void) mmio_release_generic(virtual_base, mapped_bytes);
+
+                return false;
+            }
+        }
+
+        mapping = {physical, virtual_base + offset, virtual_base, mapped_bytes};
+
+        return true;
     }
 
-    void pci_mmio_unmap(u64, u64) {}
+    void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        page_map* map  = kernel_page_map();
+        const u64 base = virtual_address & ~static_cast<u64>(mm::page_mask);
+
+        // The caller may pass the BAR length while the reservation is the
+        // page-aligned span: release what was actually reserved.
+        for (const mmio_reservation& entry : mmio_reservations) {
+            if (entry.used && entry.virtual_address == base) {
+                size = entry.size;
+
+                break;
+            }
+        }
+
+        if (map != nullptr) {
+            for (u64 page = 0; page < size; page += mm::page_size)
+                (void) map->unmap(base + page);
+        }
+
+        (void) mmio_release_generic(base, size);
+    }
 
     u64 cycle_counter() {
         return timer_ticks();
