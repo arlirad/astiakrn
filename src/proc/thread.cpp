@@ -59,8 +59,13 @@ namespace astia::proc {
         // state protected by locks.
         arch::interrupt_guard gate;
 
-        release_kernel_stack();
+        // Context first: it carries the saved trap depth, and the stack may
+        // only be released once no trap frame can still point into it.
         arch::context_destroy(_context);
+
+        _context = nullptr;
+
+        release_kernel_stack();
     }
 
     void thread::check_kernel_stack_guard() const {
