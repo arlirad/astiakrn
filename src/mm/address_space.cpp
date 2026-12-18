@@ -118,6 +118,21 @@ namespace astia::mm {
         return arch::user_layout_policy::is_canonical(last);
     }
 
+    namespace astia::arch {
+        /// Optional port hook behind address_space::absent_slot_bytes: given the
+        /// native page map and a virtual address, the bytes to the end of its
+        /// top-level slot when that slot holds no translation.  Weak so ports
+        /// without a slot view link unchanged.
+        u64 absent_slot_bytes(const void* native, u64 virt) __attribute__((weak));
+    } // namespace astia::arch
+
+    u64 address_space::absent_slot_bytes(vaddr_t virt) const {
+        if (!valid() || astia::arch::absent_slot_bytes == nullptr)
+            return 0;
+
+        return astia::arch::absent_slot_bytes(_native, virt);
+    }
+
     bool address_space::validate(u64 address, usz length, access required) const {
         if (length == 0)
             return true;

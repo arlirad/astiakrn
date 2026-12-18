@@ -112,4 +112,54 @@ namespace astia::proc {
 
         return true;
     }
+
+    /// Slot-aware overload: `slot_absent(page)` returns the bytes from
+    /// `page` to the end of its top-level slot when that whole slot is
+    /// untranslated (0 otherwise).  Deciding an absent slot costs one call
+    /// and does not spend the page budget, so a large span is bounded by the
+    /// present pages it actually has to inspect rather than by its length.
+    template <typename Mapped, typename SlotAbsent>
+    bool pages_absent(u64 at, u64 want, u64 page_bytes, Mapped&& mapped, u64 probe_limit,
+                      SlotAbsent&& slot_absent) {
+        if (want == 0)
+            return true;
+
+        if (page_bytes == 0 || at > ~u64{0} - want)
+            return false;
+
+        const u64 pages = (want - 1) / page_bytes + 1;
+
+        // The budget counts pages handed to `mapped()`, not address pages:
+        // skipping an absent slot advances the cursor without spending it, so
+        // the scan still reaches a present slot beyond the cap.
+        u64 index  = 0;
+        u64 probed = 0;
+
+        while (index < pages && probed < probe_limit) {
+            const u64 page = at + index * page_bytes;
+            const u64 skip = slot_absent(page);
+
+            if (skip >= page_bytes) {
+                const u64 skipped = skip / page_bytes;
+                const u64 left    = pages - index;
+
+                index += skipped < left ? skipped : left;
+
+                continue;
+            }
+
+            if (mapped(page))
+                return false;
+
+            ++probed;
+            ++index;
+        }
+
+        // The final page of a span the budget stopped early is still checked
+        // exactly.
+        if (index < pages && mapped(at + (pages - 1) * page_bytes))
+            return false;
+
+        return true;
+    }
 } // namespace astia::proc
