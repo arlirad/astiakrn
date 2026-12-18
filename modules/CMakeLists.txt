@@ -71,6 +71,7 @@ if(ASTIA_BUILD_TESTS)
             astia_arch_context_module
             nvme_teardown_target
             ahci_unit_target
+            ahci_submit_target
             ahci_module
             nvme_start_target
             nvme_async_target
