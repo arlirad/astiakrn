@@ -561,6 +561,8 @@ else ()
     add_test(NAME astia_ppc_signal_image_test COMMAND astia_ppc_signal_image_test)
 endif ()
 astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
+astia_add_host_test(astia_user_layout_policy_test user_layout_policy_test.cpp)
+astia_add_test_label(astia_user_layout_policy_test "arch;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
