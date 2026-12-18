@@ -12,7 +12,9 @@ namespace astia::arch::i686 {
     /// The i686 frame is the generic 32-bit interrupt image.
     using interrupt_frame = astia::arch::interrupt_frame;
 
+#ifndef ASTIA_HOST_TEST
     static_assert(sizeof(interrupt_frame) == 15 * 4);
+#endif
 
     namespace interrupts {
         /// The PIC's remapped vector base; IRQ n arrives as
