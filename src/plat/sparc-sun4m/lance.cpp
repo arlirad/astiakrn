@@ -1180,12 +1180,17 @@ namespace astia::plat::sparc_sun4m::lance {
 
         net::unregister_driver_now(probe_driver());
 
-        // The exchange above has acknowledged every Lance condition, so the
-        // Slavio line is low and unmasking cannot trap from this deep
-        // coroutine chain.  Later traffic is handled by the shallow
-        // acknowledge-and-defer handler.
-        intc::enable(interrupt_master_base, 1u << lance_irq_source);
-        logs::info("interrupt source %u enabled", lance_irq_source);
+        // The exchange above acknowledged the conditions present at that
+        // moment, but the rings are owned by the deferred service path: new
+        // traffic re-asserts the level-triggered source as soon as a packet
+        // arrives, and the shallow acknowledge-only handler cannot quench it.
+        // Every pre-RETT window at PIL 0 would then re-enter the trap
+        // dispatcher and the nest grows without bound (measured: still
+        // overflowing at four levels).  Keep the source masked until the
+        // ring service path exists; enabling it here is a one-line change
+        // once service() runs from task context.
+        logs::info("interrupt source %u left masked (no ring service path)",
+                   lance_irq_source);
 
         co_return error_t::enone;
     }
