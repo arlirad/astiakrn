@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/user_layout.hpp>
+#include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
 #include <astia/proc/user_layout_constants.hpp>
 
