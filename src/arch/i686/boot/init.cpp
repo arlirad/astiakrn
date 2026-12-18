@@ -1,4 +1,5 @@
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/boot.hpp>
 #include <astia/init.hpp>
@@ -47,6 +48,13 @@ namespace astia::arch::i686 {
 
             if (!mm::usable_top(ctx.info->memory, top) || top == 0)
                 co_return error_t::eio;
+
+            // PAE spans the whole 32-bit virtual space, but the i686 direct
+            // map is exactly [0, 4 GiB): the boot memory map is clipped there
+            // already, and clamping again keeps this loop from wrapping a
+            // >= 4 GiB identity address onto slot 0.
+            if (top > direct_map_limit)
+                top = direct_map_limit;
 
             top = align_up_2m(top);
 

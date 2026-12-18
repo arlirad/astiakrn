@@ -45,6 +45,9 @@ namespace astia::arch {
     /// reparented.
     int astia_host_reparented_children = 0;
     int astia_host_registrations       = 0;
+    /// Host-test override for CPUID NX detection: -1 uses the real CPUID
+    /// answer, 0/1 force a CPU without/with NX.
+    int astia_host_nx_override = -1;
 #endif
 
     namespace {
@@ -61,6 +64,7 @@ namespace astia::arch {
 
         constexpr u64 address_mask    = x86::paging::address_mask_4k;
         constexpr u64 address_mask_2m = x86::paging::address_mask_2m;
+        constexpr u64 block_2m_mask   = (2ull << 20) - 1;
 
         // The entry field spans bits 51:12, and MAXPHYADDR is at most 52
         // bits, so no physical address may set a bit at or above 52. A wider
@@ -77,6 +81,15 @@ namespace astia::arch {
         /// First top-level (PDPT) slot of the kernel half: 0 for the M1 flat
         /// identity layout, 3 for the 3G/1G high half.  create() shares
         /// entries [kernel_slot(), 4) with parent and children.
+        ///
+        /// Under M1 kernel_base is 0, so the boundary is 0 and *every* slot
+        /// is shared: the kernel itself runs at low physical addresses and a
+        /// process address space must see that identity map.  The
+        /// user/kernel split is then enforced by the U/S bit on the entries,
+        /// not by the slot, and table_lock() takes the global kernel lock for
+        /// every slot (coarse, but correct).  Once M2 moves the kernel to
+        /// 0xC0000000 the boundary becomes slot 3 and only the high half is
+        /// shared.
         ///
         /// A function, not a namespace-scope const: kernel_base is an extern
         /// const, so a const here would need dynamic initialization and this
@@ -107,6 +120,11 @@ namespace astia::arch {
         /// no global constructors, and a lost race just recomputes the same
         /// answer.
         bool nx_supported() {
+#ifdef ASTIA_HOST_TEST
+            if (astia_host_nx_override >= 0)
+                return astia_host_nx_override != 0;
+#endif
+
             static int cached = -1;
             if (cached < 0) {
                 constexpr u32 extended_max_leaf = 0x80000000u;
@@ -136,12 +154,15 @@ namespace astia::arch {
         }
 
         /// Entry bits for a 2 MiB leaf: PS occupies bit 7, so the PAT bit
-        /// moves to bit 12.
+        /// moves to bit 12.  NX is reserved without CPU support here too.
         u64 leaf_bits_2m(page_flags flags) {
             u64 bits = x86::paging::leaf_bits(flags);
 
             if (has_flag(flags, page_flags::write_combining))
                 bits = (bits & ~static_cast<u64>(entry_pat)) | entry_pat_2m;
+
+            if (!nx_supported())
+                bits &= ~static_cast<u64>(entry_no_execute);
 
             return bits;
         }
@@ -211,6 +232,43 @@ namespace astia::arch {
         void write_cr4(u32 value) {
             asm volatile("movl %0, %%cr4" : : "r"(value) : "memory");
         }
+
+        u32 read_cr0() {
+            u32 value = 0;
+
+            asm volatile("movl %%cr0, %0" : "=r"(value));
+
+            return value;
+        }
+
+        void write_cr0(u32 value) {
+            asm volatile("movl %0, %%cr0" : : "r"(value) : "memory");
+        }
+
+        void load_cr3(u32 value) {
+            asm volatile("movl %0, %%cr3" : : "r"(value) : "memory");
+        }
+
+        /// Set EFER.NXE when the CPU has NX.  Bit 11 only: EFER.LME must
+        /// never be set in 32-bit mode, and the bit is reserved without NX.
+        void enable_nx() {
+            // Once set, nothing clears it; skip the MSR round trip on every
+            // later address-space switch.  Constant-initialized static: no
+            // global constructor, and a lost race recomputes the same value.
+            static bool enabled = false;
+
+            if (enabled || !nx_supported())
+                return;
+
+            constexpr u32 efer_msr = 0xC0000080u;
+            constexpr u64 efer_nxe = 1ull << 11;
+            const u64     efer     = x86::rdmsr(efer_msr);
+
+            if ((efer & efer_nxe) == 0)
+                x86::wrmsr(efer_msr, efer | efer_nxe);
+
+            enabled = true;
+        }
 #endif
 
         /// This CPU's CR3, as a physical root.
@@ -231,7 +289,11 @@ namespace astia::arch {
         }
 
         u64 alloc_table_frame() {
-            return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+            // Tables are reached through the 4 GiB PAE direct map: a frame
+            // above it is unreachable (and would truncate in a 32-bit CR3),
+            // so never take one even if the memory map offers it.
+            return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed,
+                                             direct_map_limit);
         }
 
         // ---- table ownership ------------------------------------------
@@ -253,9 +315,9 @@ namespace astia::arch {
         // the records live here, keyed by the root frame (stable across
         // page_map moves).
 
-        constexpr usz pd_ownership_bits     = pdpt_entries * table_entries; // 2048
-        constexpr usz pd_ownership_words    = pd_ownership_bits / 32;       // 64
-        constexpr usz max_ownership_records = 64;
+        constexpr usz pd_ownership_bits      = pdpt_entries * table_entries; // 2048
+        constexpr usz pd_ownership_words     = pd_ownership_bits / 32;       // 64
+        constexpr usz ownership_header_bytes = sizeof(u32); // next chunk frame
 
         struct ownership_record {
             u32 root        = 0; // 0 = free record
@@ -264,15 +326,31 @@ namespace astia::arch {
             u32 pd[pd_ownership_words]{};
         };
 
-        ownership_record ownership_records[max_ownership_records];
-        core::spinlock   ownership_lock;
+        /// Records live in frame-backed chunks instead of a fixed array: a
+        /// cap here would cap the number of live address spaces (RLIMIT_NPROC
+        /// is far above any small fixed table).  A chunk is one zeroed frame,
+        /// its records never move, and chunks are kept once allocated -
+        /// records are reused, so the footprint is the high-water mark of
+        /// live maps (about one frame per 15 maps).  Chunk links are stored
+        /// as physical frames and resolved through the current table window,
+        /// so a chunk allocated before paging stays reachable after it.
+        struct ownership_chunk {
+            u32              next_frame = 0;
+            ownership_record records[(mm::page_size - ownership_header_bytes) /
+                                     sizeof(ownership_record)];
+        };
 
-        /// An ownership record cannot be claimed or found.  Continuing
+        static_assert(sizeof(ownership_chunk) <= mm::page_size);
+
+        u32            ownership_head_frame = 0;
+        core::spinlock ownership_lock;
+
+        /// An ownership record that must exist is missing.  Continuing
         /// without one would make the map invisible to the reference scans
         /// and reparenting, so a table still walked by another map could be
-        /// handed back to the frame allocator: this is unrecoverable.  Trap
-        /// like the other i686 bring-up failures (support.cpp); the host test
-        /// additionally prints the reason.
+        /// handed back to the frame allocator: this is a kernel invariant
+        /// violation.  Trap like the other i686 bring-up failures
+        /// (support.cpp); the host test additionally prints the reason.
         [[noreturn]] void ownership_failure(const char* message) {
 #ifdef ASTIA_HOST_TEST
             std::fprintf(stderr, "i686 page_map: %s\n", message);
@@ -282,35 +360,95 @@ namespace astia::arch {
             __builtin_trap();
         }
 
+        ownership_chunk* chunk_at(u32 frame) {
+            return reinterpret_cast<ownership_chunk*>(phys_table(frame));
+        }
+
         ownership_record* find_record_locked(u32 root) {
-            for (auto& record : ownership_records) {
-                if (record.root == root && root != 0)
-                    return &record;
+            for (u32 frame = ownership_head_frame; frame != 0;) {
+                auto* chunk = chunk_at(frame);
+
+                for (auto& record : chunk->records) {
+                    if (record.root == root && root != 0)
+                        return &record;
+                }
+
+                frame = chunk->next_frame;
             }
 
             return nullptr;
         }
 
+        ownership_record* free_record_locked() {
+            for (u32 frame = ownership_head_frame; frame != 0;) {
+                auto* chunk = chunk_at(frame);
+
+                for (auto& record : chunk->records) {
+                    if (record.root == 0)
+                        return &record;
+                }
+
+                frame = chunk->next_frame;
+            }
+
+            return nullptr;
+        }
+
+        /// Add one frame-backed chunk of free records.
+        bool grow_records_locked() {
+            const u64 frame = alloc_table_frame();
+
+            if (frame == mm::allocator::invalid_frame)
+                return false;
+
+            auto* chunk = chunk_at(static_cast<u32>(frame));
+
+            chunk->next_frame    = ownership_head_frame;
+            ownership_head_frame = static_cast<u32>(frame);
+
+            return true;
+        }
+
         /// Claim (or reset) the record for `root`.  Called once per map.
-        void claim_record(u32 root, u32 parent_root) {
-            core::spinlock_guard guard(ownership_lock);
-            ownership_record*    record = find_record_locked(root);
+        /// False when no record can be allocated: create() then fails with an
+        /// invalid map instead of trapping.
+        bool claim_record(u32 root, u32 parent_root) {
+            interrupt_spinlock_guard guard(ownership_lock);
+            ownership_record*        record = find_record_locked(root);
 
             if (record == nullptr) {
-                for (auto& candidate : ownership_records) {
-                    if (candidate.root == 0) {
-                        candidate.root = root;
-                        record         = &candidate;
+                record = free_record_locked();
+                if (record == nullptr) {
+                    if (!grow_records_locked())
+                        return false;
 
-                        break;
-                    }
+                    record = free_record_locked();
                 }
             }
 
             if (record == nullptr)
-                ownership_failure("ownership record table exhausted");
+                return false;
 
+            record->root        = root;
             record->parent_root = parent_root;
+            record->top         = 0;
+
+            for (auto& word : record->pd) {
+                word = 0;
+            }
+
+            return true;
+        }
+
+        void drop_record(u32 root) {
+            interrupt_spinlock_guard guard(ownership_lock);
+            ownership_record*        record = find_record_locked(root);
+
+            if (record == nullptr)
+                return;
+
+            record->root        = 0;
+            record->parent_root = 0;
             record->top         = 0;
 
             for (auto& word : record->pd) {
@@ -318,34 +456,16 @@ namespace astia::arch {
             }
         }
 
-        void drop_record(u32 root) {
-            core::spinlock_guard guard(ownership_lock);
-
-            for (auto& record : ownership_records) {
-                if (record.root == root) {
-                    record.root        = 0;
-                    record.parent_root = 0;
-                    record.top         = 0;
-
-                    for (auto& word : record.pd) {
-                        word = 0;
-                    }
-
-                    return;
-                }
-            }
-        }
-
         bool top_owned(u32 root, usz slot) {
-            core::spinlock_guard    guard(ownership_lock);
-            const ownership_record* record = find_record_locked(root);
+            interrupt_spinlock_guard guard(ownership_lock);
+            const ownership_record*  record = find_record_locked(root);
 
             return record != nullptr && (record->top & (1u << slot)) != 0;
         }
 
         bool pd_owned(u32 root, usz slot, usz index) {
-            core::spinlock_guard    guard(ownership_lock);
-            const ownership_record* record = find_record_locked(root);
+            interrupt_spinlock_guard guard(ownership_lock);
+            const ownership_record*  record = find_record_locked(root);
 
             if (record == nullptr)
                 return false;
@@ -356,8 +476,8 @@ namespace astia::arch {
         }
 
         void mark_top_owned(u32 root, usz slot) {
-            core::spinlock_guard guard(ownership_lock);
-            ownership_record*    record = find_record_locked(root);
+            interrupt_spinlock_guard guard(ownership_lock);
+            ownership_record*        record = find_record_locked(root);
 
             if (record == nullptr)
                 ownership_failure("missing ownership record");
@@ -366,8 +486,8 @@ namespace astia::arch {
         }
 
         void mark_pd_owned(u32 root, usz slot, usz index) {
-            core::spinlock_guard guard(ownership_lock);
-            ownership_record*    record = find_record_locked(root);
+            interrupt_spinlock_guard guard(ownership_lock);
+            ownership_record*        record = find_record_locked(root);
 
             if (record == nullptr)
                 ownership_failure("missing ownership record");
@@ -378,16 +498,16 @@ namespace astia::arch {
         }
 
         void clear_top_owned(u32 root, usz slot) {
-            core::spinlock_guard guard(ownership_lock);
-            ownership_record*    record = find_record_locked(root);
+            interrupt_spinlock_guard guard(ownership_lock);
+            ownership_record*        record = find_record_locked(root);
 
             if (record != nullptr)
                 record->top &= ~(1u << slot);
         }
 
         void clear_pd_owned(u32 root, usz slot, usz index) {
-            core::spinlock_guard guard(ownership_lock);
-            ownership_record*    record = find_record_locked(root);
+            interrupt_spinlock_guard guard(ownership_lock);
+            ownership_record*        record = find_record_locked(root);
 
             if (record == nullptr)
                 return;
@@ -401,16 +521,22 @@ namespace astia::arch {
         /// Scanned over every record, not just the direct children: a
         /// reparented map can reference a table of a former sibling.
         bool top_referenced_elsewhere(u32 self_root, usz slot, paddr_t frame) {
-            core::spinlock_guard guard(ownership_lock);
+            interrupt_spinlock_guard guard(ownership_lock);
 
-            for (const auto& record : ownership_records) {
-                if (record.root == 0 || record.root == self_root)
-                    continue;
+            for (u32 chunk_frame = ownership_head_frame; chunk_frame != 0;) {
+                auto* chunk = chunk_at(chunk_frame);
 
-                const u64 entry = phys_table(record.root)[slot];
+                for (const auto& record : chunk->records) {
+                    if (record.root == 0 || record.root == self_root)
+                        continue;
 
-                if ((entry & entry_present) != 0 && (entry & address_mask) == frame)
-                    return true;
+                    const u64 entry = phys_table(record.root)[slot];
+
+                    if ((entry & entry_present) != 0 && (entry & address_mask) == frame)
+                        return true;
+                }
+
+                chunk_frame = chunk->next_frame;
             }
 
             return false;
@@ -418,22 +544,28 @@ namespace astia::arch {
 
         /// True when some other live map's PD entry still points at `frame`.
         bool pt_referenced_elsewhere(u32 self_root, usz slot, usz index, paddr_t frame) {
-            core::spinlock_guard guard(ownership_lock);
+            interrupt_spinlock_guard guard(ownership_lock);
 
-            for (const auto& record : ownership_records) {
-                if (record.root == 0 || record.root == self_root)
-                    continue;
+            for (u32 chunk_frame = ownership_head_frame; chunk_frame != 0;) {
+                auto* chunk = chunk_at(chunk_frame);
 
-                const u64 pdpte = phys_table(record.root)[slot];
+                for (const auto& record : chunk->records) {
+                    if (record.root == 0 || record.root == self_root)
+                        continue;
 
-                if ((pdpte & entry_present) == 0)
-                    continue;
+                    const u64 pdpte = phys_table(record.root)[slot];
 
-                const u64 pde = phys_table(pdpte & address_mask)[index];
+                    if ((pdpte & entry_present) == 0)
+                        continue;
 
-                if ((pde & (entry_present | entry_huge)) == entry_present &&
-                    (pde & address_mask) == frame)
-                    return true;
+                    const u64 pde = phys_table(pdpte & address_mask)[index];
+
+                    if ((pde & (entry_present | entry_huge)) == entry_present &&
+                        (pde & address_mask) == frame)
+                        return true;
+                }
+
+                chunk_frame = chunk->next_frame;
             }
 
             return false;
@@ -442,17 +574,23 @@ namespace astia::arch {
         /// Reparent every map created from `root` to `new_parent` (0 makes
         /// them root maps) and report how many there were.
         int reparent_children(u32 root, u32 new_parent) {
-            core::spinlock_guard guard(ownership_lock);
+            interrupt_spinlock_guard guard(ownership_lock);
 
             int count = 0;
 
-            for (auto& record : ownership_records) {
-                if (record.root == 0 || record.parent_root != root)
-                    continue;
+            for (u32 chunk_frame = ownership_head_frame; chunk_frame != 0;) {
+                auto* chunk = chunk_at(chunk_frame);
 
-                record.parent_root = new_parent;
+                for (auto& record : chunk->records) {
+                    if (record.root == 0 || record.parent_root != root)
+                        continue;
 
-                ++count;
+                    record.parent_root = new_parent;
+
+                    ++count;
+                }
+
+                chunk_frame = chunk->next_frame;
             }
 
             return count;
@@ -628,14 +766,17 @@ namespace astia::arch {
 
         if (root_frame == static_cast<u32>(installed_root())) {
             // Destroying the installed map is a caller bug: its tables are in
-            // use by the CPU right now and cannot be returned.  The kernel
-            // keeps the documented safe behavior (drop the ownership record
-            // and leak the tree); the host test traps so the bug is not
-            // hidden there.
+            // use by the CPU right now and cannot be returned.  The host test
+            // traps so the bug is not hidden there.  In the kernel the tree
+            // and its ownership record are deliberately leaked: dropping the
+            // record would let other maps' reference scans free tables this
+            // root still walks.  The publication pointer is cleared rather
+            // than left aimed at this dead object.
 #ifdef ASTIA_HOST_TEST
             ownership_failure("destroying the installed root");
 #else
-            drop_record(root_frame);
+            if (installed_kernel_map == this)
+                installed_kernel_map = nullptr;
 
             _root = 0;
 
@@ -688,6 +829,9 @@ namespace astia::arch {
         drop_record(root_frame);
 
         mm::kernel_frames().release(root_frame);
+
+        if (installed_kernel_map == this)
+            installed_kernel_map = nullptr;
 
         _root = 0;
     }
@@ -831,36 +975,46 @@ namespace astia::arch {
     }
 
     page_map page_map::create(const page_map* parent) {
+        // An invalid parent is no parent: registering a child under a dead
+        // placeholder would leave it linked into a registry whose root never
+        // frees its tables.
+        const page_map* real_parent =
+            parent != nullptr && parent->valid() ? parent : nullptr;
+
         const u64 frame = alloc_table_frame();
 
         if (frame == mm::allocator::invalid_frame)
             return page_map{};
 
-        page_map result{frame, parent};
-
         // Nothing is owned yet: every slot is inherited from the parent
-        // until a write clones it.
-        claim_record(static_cast<u32>(frame),
-                     parent != nullptr ? static_cast<u32>(parent->root()) : 0);
+        // until a write clones it.  A failed claim fails the create instead
+        // of capping the system at a fixed map count.
+        if (!claim_record(static_cast<u32>(frame),
+                          real_parent != nullptr ? static_cast<u32>(real_parent->root())
+                                                 : 0)) {
+            mm::kernel_frames().release(frame);
+
+            return page_map{};
+        }
+
+        page_map result{frame, real_parent};
 
         // Register in the parent's child list under the same lock create()
         // uses to copy its kernel half, so a concurrently published slot is
         // either copied here or published to this map after it is linked,
         // never missed.  With copy elision the returned object IS `result`,
         // and without it the move constructor re-points the entry.
-        if (parent != nullptr) {
-            auto* parent_map = const_cast<page_map*>(parent);
+        if (real_parent != nullptr) {
+            auto* parent_map = const_cast<page_map*>(real_parent);
 
             {
                 interrupt_spinlock_guard guard(kernel_slot_lock);
 
-                if (parent->_root != 0) {
-                    u64*       child_root  = phys_table(frame);
-                    const u64* parent_root = root_table(*parent);
+                u64*       child_root  = phys_table(frame);
+                const u64* parent_root = root_table(*parent_map);
 
-                    for (usz slot = kernel_slot(); slot < pdpt_entries; ++slot) {
-                        child_root[slot] = parent_root[slot];
-                    }
+                for (usz slot = kernel_slot(); slot < pdpt_entries; ++slot) {
+                    child_root[slot] = parent_root[slot];
                 }
 
                 result._next_sibling     = parent_map->_first_child;
@@ -1063,8 +1217,24 @@ namespace astia::arch {
 
             u64& pde = pd[index];
 
-            if ((pde & (entry_present | entry_huge)) != entry_present)
+            if ((pde & entry_present) == 0)
                 return false;
+
+            if ((pde & entry_huge) != 0) {
+                // A 2 MiB leaf: an aligned request removes the whole block
+                // (there is no page table to release), anything else splits
+                // it so only the requested 4 KiB page goes away.
+                if ((virt & block_2m_mask) == 0) {
+                    pde = 0;
+
+                    invalidate(virt);
+
+                    return true;
+                }
+
+                if (!split_2m(*this, virt, pde))
+                    return false;
+            }
 
             u64* pt = private_pt(static_cast<u32>(_root), pd, slot, index);
             if (pt == nullptr)
@@ -1135,7 +1305,12 @@ namespace astia::arch {
 
             u64& pde = pd[index];
 
-            if ((pde & (entry_present | entry_huge)) != entry_present)
+            if ((pde & entry_present) == 0)
+                return false;
+
+            // A 2 MiB leaf has to become a table before one 4 KiB page in it
+            // can take new flags.
+            if ((pde & entry_huge) != 0 && !split_2m(*this, virt, pde))
                 return false;
 
             u64* pt = private_pt(static_cast<u32>(_root), pd, slot, index);
@@ -1269,40 +1444,50 @@ namespace astia::arch {
 #ifdef ASTIA_HOST_TEST
         host_active_root = static_cast<u32>(_root);
 #else
-        // A CR3 write flushes the non-global TLB entries, so a switch between
-        // threads of one address space must not do it.
-        if (installed_root() == _root) {
-            installed_kernel_map = const_cast<page_map*>(this);
-
-            return;
-        }
-
         interrupt_guard gate;
 
-        // PAE must be on before CR3 is interpreted as a PDPT pointer.
-        constexpr u32 cr4_pae = 1u << 5;
-        const u32     cr4     = read_cr4();
+        constexpr u32 cr4_pae           = 1u << 5;
+        constexpr u32 cr0_paging        = 1u << 31;
+        constexpr u32 cr0_write_protect = 1u << 16;
 
-        if ((cr4 & cr4_pae) == 0)
+        const u32 cr4 = read_cr4();
+
+        if ((cr4 & cr4_pae) == 0) {
+            // Paging is already on from the early bring-up map, and a
+            // non-PAE CR3 cannot survive CR4.PAE being set: the very next
+            // page walk would read the old page directory as a PDPT.  The
+            // kernel runs from identity-mapped memory under the M1 layout,
+            // so drop paging, switch the mode, load the new root and
+            // restore paging.  M2 must do this through a trampoline in the
+            // identity window instead.
+            const u32 cr0 = read_cr0();
+
+            write_cr0(cr0 & ~cr0_paging);
             write_cr4(cr4 | cr4_pae);
+            enable_nx();
+            load_cr3(static_cast<u32>(_root) & 0xFFFFFFE0u);
+            write_cr0(cr0 | cr0_paging | cr0_write_protect);
+        }
+        else {
+            enable_nx();
 
-        // NX only: read-modify-write EFER bit 11.  LME must never be touched
-        // in 32-bit mode, and the bit is reserved on a CPU without NX.
-        if (nx_supported()) {
-            constexpr u32 efer_msr = 0xC0000080u;
-            constexpr u64 efer_nxe = 1ull << 11;
-            const u64     efer     = x86::rdmsr(efer_msr);
+            // A CR3 write flushes the non-global TLB entries, so a switch
+            // between threads of one address space must not do it.
+            if (installed_root() != _root)
+                load_cr3(static_cast<u32>(_root) & 0xFFFFFFE0u);
 
-            if ((efer & efer_nxe) == 0)
-                x86::wrmsr(efer_msr, efer | efer_nxe);
+            // The map is in CR3; if paging is somehow still off, turn it on
+            // (the generic paging step's enable() is then a no-op).
+            const u32 cr0 = read_cr0();
+
+            if ((cr0 & cr0_paging) == 0)
+                write_cr0(cr0 | cr0_paging | cr0_write_protect);
         }
 
-        paging_ready.store(true, astia::memory_order::relaxed);
-
-        asm volatile("movl %0, %%cr3"
-                     :
-                     : "r"(static_cast<u32>(_root) & 0xFFFFFFE0u)
-                     : "memory");
+        // phys_table() may switch to the direct map only once the CPU really
+        // walks the PAE tables.
+        if ((read_cr0() & cr0_paging) != 0)
+            paging_ready.store(true, astia::memory_order::relaxed);
 #endif
 
         installed_kernel_map = const_cast<page_map*>(this);
@@ -1310,9 +1495,28 @@ namespace astia::arch {
 
     void page_map::invalidate(vaddr_t virt) {
 #ifndef ASTIA_HOST_TEST
+        // Local only.  M1 is single-CPU; once SMP runs, a change to a shared
+        // kernel table must also be shot down on every CPU that may have
+        // cached the translation (IPI + targeted invlpg or CR3 reload).
         asm volatile("invlpg (%0)" : : "r"(static_cast<usz>(virt)) : "memory");
 #else
         (void) virt;
 #endif
     }
 } // namespace astia::arch
+
+#ifdef ASTIA_HOST_TEST
+namespace astia::arch {
+    void host_page_map_run_on_cpu(u32) {
+        // The i686 host model has a single CPU: nothing to select.
+    }
+
+    paddr_t host_page_map_installed_root() {
+        return host_active_root;
+    }
+
+    void host_page_map_reset() {
+        host_active_root = 0;
+    }
+} // namespace astia::arch
+#endif
