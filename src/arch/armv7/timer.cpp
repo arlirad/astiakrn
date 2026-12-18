@@ -36,6 +36,16 @@ namespace astia::arch::armv7::timer {
     }
 
     const astia::arch::timers::timer_source& source() {
+        // Never expose the raw slot before install_source() published it: a
+        // reader racing the install (or running before boot code installed a
+        // source) would otherwise see a half-copied descriptor.  Hand out a
+        // zeroed one instead, which every caller already treats as "no
+        // source" (nullptr callbacks, zero frequency).
+        static const astia::arch::timers::timer_source uninstalled{};
+
+        if (!available())
+            return uninstalled;
+
         return installed_source;
     }
 

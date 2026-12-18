@@ -361,6 +361,10 @@ target_include_directories(astia_pl011_test PRIVATE
 astia_add_test_label(astia_pl011_test "hw;serial;pl011;host;deterministic")
 astia_add_host_test(astia_timer_source_test timer_source_test.cpp)
 astia_add_test_label(astia_timer_source_test "arch;timer;host;deterministic")
+astia_add_host_test(astia_armv7_timer_source_test
+        armv7_timer_source_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7/timer.cpp)
+astia_add_test_label(astia_armv7_timer_source_test "arch;timer;armv7;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)

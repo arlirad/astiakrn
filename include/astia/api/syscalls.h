@@ -482,8 +482,9 @@ enum {
 #endif
 
 /* madvise() advice.  The kernel validates the range and treats every
- * accepted advice as a hint: with no swap, pages are never reclaimed and
- * keeping their contents is always permitted. */
+ * accepted advice as a hint.  MADV_DONTNEED cannot discard pages: eager
+ * mappings have no read-fault repopulation path, so contents are kept,
+ * which advisory semantics permit. */
 #ifndef MADV_NORMAL
 #define MADV_NORMAL 0
 #define MADV_RANDOM 1
@@ -554,9 +555,11 @@ static inline long astia_msync(void* addr, uint64_t len, uint32_t flags) {
 
 /* Memory residency.  mlock/mlockall validate the named range (or flags) and
  * succeed: the kernel has no swap, so a present page cannot be evicted
- * anyway.  A range with an unmapped hole fails with -ENOMEM, as POSIX
- * specifies, and a finite RLIMIT_MEMLOCK bounds mlock.  madvise accepts the
- * hint advices (MADV_*) and rejects unknown ones with -EINVAL. */
+ * anyway.  Ranges are rounded to pages like Linux; a page-aligned zero length
+ * is a successful no-op.  A range with an unmapped hole fails with -ENOMEM,
+ * as POSIX specifies, and a finite RLIMIT_MEMLOCK bounds mlock.  munlock only
+ * validates the range - it does not require it to be locked.  madvise accepts
+ * the hint advices (MADV_*) and rejects unknown ones with -EINVAL. */
 static inline long astia_mlock(const void* addr, uint64_t len) {
     return astia_raw6(SYS_MLOCK, (long) addr, (long) len, 0, 0, 0, 0);
 }

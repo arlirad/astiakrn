@@ -33,9 +33,11 @@ namespace astia::arch::armv7::timer {
     /// any secondary CPU runs.
     bool install_source(const astia::arch::timers::timer_source& descriptor);
 
-    /// The installed source, zeroed when none is registered.  Only read it
-    /// after available() returned true (a concurrent install publishes the
-    /// descriptor behind that acquire).
+    /// The installed source, zeroed when none is registered or the install
+    /// has not been published yet.  It never exposes a descriptor mid-install
+    /// (source() re-checks the install state with acquire semantics); callers
+    /// that need callbacks should still gate on available() and re-read the
+    /// source after it, since install_source() may complete concurrently.
     const astia::arch::timers::timer_source& source();
 
     /// True when a source with a frequency and counter is installed.
