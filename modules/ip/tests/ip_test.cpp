@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/core/task.hpp>
 #include <astia/net/checksum.hpp>
 #include <astia/net/link.hpp>
@@ -7,6 +8,7 @@
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
 
+#include "../../tcp/proto/tcp.hpp"
 #include "../discoverers/arp.hpp"
 #include "../headers/icmp.hpp"
 #include "../headers/ipv4.hpp"
@@ -28,6 +30,21 @@ namespace astia::core {
 
     void cancel_resume(std::coroutine_handle<>, astia::u64) {}
 } // namespace astia::core
+
+namespace astia::arch {
+    u64 cycle_counter() {
+        static u64 value = 0;
+
+        return (++value) * 0x9e3779b97f4a7c15ull;
+    }
+} // namespace astia::arch
+
+namespace astia::crypto {
+    // No CSPRNG in the host build: TCP falls back to clock-derived ISNs.
+    bool random_bytes(void*, astia::usz) {
+        return false;
+    }
+} // namespace astia::crypto
 
 namespace {
     using astia::span;
@@ -1210,6 +1227,158 @@ namespace {
         }
     };
 
+    /// Re-injection stress: records every delivered datagram and, for a
+    /// "root" datagram, queues a configurable burst of replies from inside
+    /// the drain (draining is already true, armed is already false).
+    struct burst_sink final : astia::net::protocol {
+        static constexpr astia::u32 capacity = 8192;
+
+        astia::net::link* lo     = nullptr;
+        astia::u32        fanout = 0;
+        astia::u32        received[capacity]{};
+        astia::u32        count     = 0;
+        astia::u32        rejected  = 0;
+        astia::u32*       log       = nullptr;
+        astia::u32        log_count = 0;
+
+        astia::net::protocol_id id() const override {
+            return astia::net::protocol_id::ipv4;
+        }
+
+        static astia::u32 decode(astia::span<const astia::u8> payload) {
+            return (static_cast<astia::u32>(payload[0]) << 24) |
+                   (static_cast<astia::u32>(payload[1]) << 16) |
+                   (static_cast<astia::u32>(payload[2]) << 8) |
+                   static_cast<astia::u32>(payload[3]);
+        }
+
+        void send_value(astia::u32 value) {
+            astia::u8 bytes[4] = {
+                static_cast<astia::u8>(value >> 24),
+                static_cast<astia::u8>(value >> 16),
+                static_cast<astia::u8>(value >> 8),
+                static_cast<astia::u8>(value),
+            };
+
+            auto sent = lo->send(astia::net::address{}, astia::net::protocol_id::ipv4,
+                                 astia::span<const astia::u8>(bytes, sizeof bytes));
+
+            while (!sent.done()) {
+                sent.resume();
+            }
+
+            if (sent.error() != astia::error_t::enone) {
+                ++rejected;
+
+                return;
+            }
+
+            assert(log_count < capacity);
+
+            log[log_count++] = value;
+        }
+
+        void receive(const astia::net::protocol_packet& packet) override {
+            if (packet.payload.length != 4)
+                return;
+
+            const astia::u32 value = decode(packet.payload.first);
+
+            assert(count < capacity);
+
+            received[count++] = value;
+
+            // Roots are below the reply range; replies never fan out.
+            if (value >= 1000)
+                return;
+
+            for (astia::u32 index = 0; index < fanout; ++index)
+                send_value(value * 100 + 1000 + index);
+        }
+    };
+
+    void test_loopback_deferred_bursts() {
+        assert(astia::ip::ensure_loopback());
+
+        astia::net::link* lo = astia::ip::loopback_link();
+
+        assert(lo != nullptr);
+
+        burst_sink sink;
+
+        sink.lo = lo;
+
+        static astia::u32 expected[burst_sink::capacity];
+
+        sink.log = expected;
+
+        astia::net::unregister_protocol(ipv4_handler);
+        assert(astia::net::register_protocol(sink));
+
+        const astia::u32 depth = astia::ip::loopback_queue_capacity();
+
+        assert(depth >= 4 && depth % 4 == 0);
+
+        astia::u32 roots    = 0;
+        astia::u32 rejected = 0;
+
+        // Every cycle queues a few roots from a locked context (so delivery
+        // is deferred), then drains.  Replies are queued from inside the
+        // drain, filling the queue up to its depth.  The queue is FIFO, so
+        // the received stream must equal the accept-order log exactly.
+        for (astia::u32 cycle = 0; cycle < 32; ++cycle) {
+            const astia::u32 batch = (cycle % 4) + 1;
+
+            sink.fanout = (cycle % (depth / 4)) + 1;
+
+            for (astia::u32 index = 0; index < batch; ++index) {
+                const astia::u32 value = ++roots;
+
+                {
+                    astia::arch::interrupt_guard guard;
+                    astia::u8                    bytes[4] = {
+                        static_cast<astia::u8>(value >> 24),
+                        static_cast<astia::u8>(value >> 16),
+                        static_cast<astia::u8>(value >> 8),
+                        static_cast<astia::u8>(value),
+                    };
+
+                    auto sent =
+                        lo->send(astia::net::address{}, astia::net::protocol_id::ipv4,
+                                 astia::span<const astia::u8>(bytes, sizeof bytes));
+
+                    while (!sent.done()) {
+                        sent.resume();
+                    }
+
+                    assert(sent.error() == astia::error_t::enone);
+
+                    expected[sink.log_count++] = value;
+                }
+            }
+
+            astia::test::timer_advance(1);
+
+            assert(sink.count == sink.log_count);
+
+            for (astia::u32 index = 0; index < sink.count; ++index) {
+                assert(sink.received[index] == expected[index]);
+            }
+
+            rejected += sink.rejected;
+            sink.rejected  = 0;
+            sink.count     = 0;
+            sink.log_count = 0;
+        }
+
+        astia::net::unregister_protocol(sink);
+        assert(astia::net::register_protocol(ipv4_handler));
+
+        // No accepted datagram may be dropped, duplicated or reordered;
+        // with a queue deep enough for the burst nothing is refused either.
+        assert(rejected == 0);
+    }
+
     void test_loopback() {
         astia::ip::inet_address_helper helper;
 
@@ -1309,6 +1478,207 @@ namespace {
         astia::net::unregister_address_helper(helper);
         astia::ip::remove_loopback();
     }
+
+    astia::core::task<void> send_all(astia::tcp::connection& value, const u8* data,
+                                     usz length) {
+        usz offset = 0;
+
+        while (offset < length) {
+            const auto sent =
+                co_await value.send(span<const u8>(data + offset, length - offset));
+
+            assert(sent.has_value);
+            assert(sent.value > 0);
+
+            offset += static_cast<usz>(sent.value);
+        }
+
+        co_return astia::error_t::enone;
+    }
+
+    astia::core::task<void> receive_all(astia::tcp::connection& value, u8* data,
+                                        usz length) {
+        usz offset = 0;
+
+        while (offset < length) {
+            const auto received =
+                co_await value.receive(span<u8>(data + offset, length - offset));
+
+            assert(received.has_value);
+            assert(received.value > 0);
+
+            offset += static_cast<usz>(received.value);
+        }
+
+        co_return astia::error_t::enone;
+    }
+
+    /// Mirrors an ssh userauth exchange: several application-level
+    /// request/response round trips over one connection, with each wakeup
+    /// running inside the loopback drain.
+    astia::core::task<void> session_client(astia::tcp::connection& value, u32 rounds,
+                                           u32 length) {
+        u8 buffer[1500]{};
+
+        for (u32 round = 0; round < rounds; ++round) {
+            // Pipeline several messages before reading, like a KEX or
+            // userauth burst; each message is more than one MSS.
+            for (u32 message = 0; message < 3; ++message) {
+                const u32 base = (round * 3 + message) * length;
+
+                for (u32 index = 0; index < length; ++index) {
+                    buffer[index] = static_cast<u8>(base + index + 1);
+                }
+
+                co_await send_all(value, buffer, length);
+            }
+
+            for (u32 message = 0; message < 3; ++message) {
+                const u32 base = (round * 3 + message) * length;
+
+                co_await receive_all(value, buffer, length);
+
+                for (u32 index = 0; index < length; ++index) {
+                    assert(buffer[index] == static_cast<u8>((base + index + 1) ^ 0xa5));
+                }
+            }
+        }
+
+        co_return astia::error_t::enone;
+    }
+
+    astia::core::task<void> session_server(astia::tcp::connection& value, u32 rounds,
+                                           u32 length) {
+        u8 buffer[1500]{};
+
+        for (u32 round = 0; round < rounds; ++round) {
+            for (u32 message = 0; message < 3; ++message) {
+                co_await receive_all(value, buffer, length);
+
+                for (u32 index = 0; index < length; ++index) {
+                    buffer[index] = static_cast<u8>(buffer[index] ^ 0xa5);
+                }
+
+                co_await send_all(value, buffer, length);
+            }
+        }
+
+        co_return astia::error_t::enone;
+    }
+
+    void test_tcp_over_loopback() {
+        astia::ip::inet_address_helper helper;
+
+        assert(astia::net::register_address_helper(helper));
+        assert(astia::ip::ensure_loopback());
+
+        astia::tcp::tcp_protocol tcp;
+
+        assert(astia::net::register_protocol(tcp));
+
+        const u8 loopback_ip[4] = {127, 0, 0, 1};
+        const u8 wildcard_ip[4] = {0, 0, 0, 0};
+
+        const auto loopback_address = astia::net::address::from_address(
+            astia::net::address_family::inet, loopback_ip, sizeof loopback_ip);
+
+        astia::tcp::endpoint listener_endpoint{};
+
+        listener_endpoint.host = astia::net::address::from_address(
+            astia::net::address_family::inet, wildcard_ip, sizeof wildcard_ip);
+        listener_endpoint.port = 22;
+
+        auto* listener = tcp.listen(listener_endpoint, 8);
+
+        assert(listener != nullptr);
+
+        const auto decision = astia::net::select_route(loopback_address);
+
+        assert(decision.has_value);
+        assert(astia::net::resolve_link(decision.value.egress).get() ==
+               astia::ip::loopback_link());
+
+        astia::net::link* lo = astia::ip::loopback_link();
+
+        auto resolved =
+            astia::net::discover(*lo, astia::net::protocol_id::ipv4,
+                                 astia::span<const u8>(loopback_ip, sizeof loopback_ip));
+
+        while (!resolved.done()) {
+            assert(resolved.resume());
+        }
+
+        assert(resolved.value() != nullptr);
+
+        astia::tcp::route path{};
+
+        path.egress           = decision.value.egress;
+        path.link_destination = *resolved.value();
+        path.source           = decision.value.source;
+        path.destination      = decision.value.next_hop;
+
+        astia::tcp::endpoint client_endpoint{};
+        astia::tcp::endpoint server_endpoint{};
+
+        client_endpoint.host = loopback_address;
+        client_endpoint.port = 40000;
+
+        server_endpoint.host = loopback_address;
+        server_endpoint.port = 22;
+
+        auto* client = tcp.connect(client_endpoint, server_endpoint, path, true);
+
+        assert(client != nullptr);
+        assert(client->state == astia::tcp::connection_state::syn_sent);
+        assert(tcp.accept(*listener) == nullptr);
+
+        // The SYN went through the loopback link, which defers delivery out
+        // of the sender's locked context.  One timer tick drains the queue.
+        astia::test::timer_advance(1);
+
+        assert(client->state == astia::tcp::connection_state::established);
+
+        auto* child = tcp.accept(*listener);
+
+        assert(child != nullptr);
+        assert(child->state == astia::tcp::connection_state::established);
+
+        // Data crosses the same path in both directions.
+        const u8 payload[3] = {'h', 'i', '!'};
+
+        assert(tcp.try_send(*client, span<const u8>(payload, sizeof payload)) ==
+               static_cast<astia::i64>(sizeof payload));
+
+        astia::test::timer_advance(1);
+
+        u8 received[sizeof payload]{};
+
+        assert(tcp.try_receive(*child, span<u8>(received, sizeof received)) ==
+               static_cast<astia::i64>(sizeof payload));
+
+        for (usz index = 0; index < sizeof payload; ++index) {
+            assert(received[index] == payload[index]);
+        }
+
+        // Several request/response round trips with application tasks that
+        // are woken from inside the drain, like sshd and the ssh client.
+        auto server_app = session_server(*child, 128, 1500);
+        auto client_app = session_client(*client, 128, 1500);
+
+        server_app.resume();
+        client_app.resume();
+
+        for (u32 spin = 0; spin < 10000 && (!server_app.done() || !client_app.done());
+             ++spin) {
+            astia::test::timer_advance(1);
+        }
+
+        assert(server_app.done());
+        assert(client_app.done());
+
+        astia::net::unregister_protocol(tcp);
+        astia::net::unregister_address_helper(helper);
+    }
 } // namespace
 
 int main() {
@@ -1345,7 +1715,9 @@ int main() {
     test_arp_reply_learns();
     test_arp_discover_request();
     test_arp_pending_detach_fails();
+    test_loopback_deferred_bursts();
     test_loopback();
+    test_tcp_over_loopback();
 
     return 0;
 }
