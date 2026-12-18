@@ -59,25 +59,34 @@ namespace astia::arch::ppc {
 
         /// The generic interrupt image for the interrupted context.  The
         /// vector's return pair travels in the frame as srr0/srr1 (a
-        /// preempted thread must resume with its own), and r3..r10 live in
-        /// the frame slots the vector stub saved.
+        /// preempted thread must resume with its own), and every register
+        /// the vector saved lives in the frame slots.
         astia::arch::interrupt_frame capture_frame(const exception_frame& frame) {
             astia::arch::interrupt_frame out{};
 
             out.interrupted_stack = frame.interrupted_stack;
             out.srr0              = frame.srr0;
             out.srr1              = frame.srr1;
-            out.gpr[0]            = frame.gpr3;
-            out.gpr[1]            = frame.gpr4;
-            out.gpr[2]            = frame.gpr5;
-            out.gpr[3]            = frame.gpr6;
-            out.gpr[4]            = frame.gpr7;
-            out.gpr[5]            = frame.gpr8;
-            out.gpr[6]            = frame.gpr9;
-            out.gpr[7]            = frame.gpr10;
-            out.lr                = frame.lr;
-            out.cr                = frame.cr;
-            out.tp                = frame.gpr13;
+
+            out.gpr[0]  = frame.gpr0;
+            out.gpr[1]  = frame.interrupted_stack;
+            out.gpr[2]  = frame.gpr2;
+            out.gpr[3]  = frame.gpr3;
+            out.gpr[4]  = frame.gpr4;
+            out.gpr[5]  = frame.gpr5;
+            out.gpr[6]  = frame.gpr6;
+            out.gpr[7]  = frame.gpr7;
+            out.gpr[8]  = frame.gpr8;
+            out.gpr[9]  = frame.gpr9;
+            out.gpr[10] = frame.gpr10;
+            out.gpr[11] = frame.gpr11;
+            out.gpr[12] = frame.gpr12;
+
+            out.lr  = frame.lr;
+            out.cr  = frame.cr;
+            out.xer = frame.xer;
+            out.ctr = frame.ctr;
+            out.tp  = frame.gpr13;
 
             return out;
         }
@@ -91,17 +100,24 @@ namespace astia::arch::ppc {
             frame.srr1 = image.srr1;
 
             frame.interrupted_stack = image.interrupted_stack;
-            frame.gpr3              = image.gpr[0];
-            frame.gpr4              = image.gpr[1];
-            frame.gpr5              = image.gpr[2];
-            frame.gpr6              = image.gpr[3];
-            frame.gpr7              = image.gpr[4];
-            frame.gpr8              = image.gpr[5];
-            frame.gpr9              = image.gpr[6];
-            frame.gpr10             = image.gpr[7];
-            frame.lr                = image.lr;
-            frame.cr                = image.cr;
-            frame.gpr13             = image.tp;
+            frame.gpr0              = image.gpr[0];
+            frame.gpr2              = image.gpr[2];
+            frame.gpr3              = image.gpr[3];
+            frame.gpr4              = image.gpr[4];
+            frame.gpr5              = image.gpr[5];
+            frame.gpr6              = image.gpr[6];
+            frame.gpr7              = image.gpr[7];
+            frame.gpr8              = image.gpr[8];
+            frame.gpr9              = image.gpr[9];
+            frame.gpr10             = image.gpr[10];
+            frame.gpr11             = image.gpr[11];
+            frame.gpr12             = image.gpr[12];
+
+            frame.lr    = image.lr;
+            frame.cr    = image.cr;
+            frame.xer   = image.xer;
+            frame.ctr   = image.ctr;
+            frame.gpr13 = image.tp;
         }
 
         /// Offer a user-mode fault to the process layer.  Returns true when

@@ -481,18 +481,22 @@ static void segv_handler(int32_t signo, astia_siginfo_t* info, void* context) {
     }
 
     /* The saved signal context carries the interrupted thread pointer in its
-     * last syscall-image word (the C context mirrors the kernel's 31-word
-     * layout).  It must equal the live r13, not the blocked mask. */
+     * r13 word (word 30 of the image; the C context mirrors the kernel's
+     * 39-word layout) and the compiler TLS base in its r2 word (word 32,
+     * after r0).  Both must equal the live registers, not the blocked mask
+     * that follows the image. */
     unsigned long live_tp;
     __asm__ volatile("mr %0, 13" : "=r"(live_tp));
+    const unsigned long live_r2 = compiler_thread_pointer();
     const unsigned long saved_tp = ((const unsigned long*) context)[30];
+    const unsigned long saved_r2 = ((const unsigned long*) context)[32];
 
     /* Chosen status: only the handler can produce it, and it requires the
      * delivered siginfo to name the faulting signal and address and the
-     * context to carry the live thread pointer. */
+     * context to carry the live thread pointer and TLS base. */
     const int correct = signo == 11 && info != 0 && info->signo == 11 &&
                         info->addr == 0xdead0000ul && context != 0 &&
-                        saved_tp == live_tp;
+                        saved_tp == live_tp && saved_r2 == live_r2;
 
     astia_exit(correct ? 66 : 67);
 }
@@ -941,6 +945,10 @@ static void fork_check(void) {
 static volatile int          usr1_delivered;
 static volatile unsigned long usr1_context;
 
+/* Snapshot taken the moment the interrupted kill() resumes after sigreturn:
+ * r0, r2, r9, r10, r11, r12, CTR, XER. */
+static volatile unsigned long resumed[8];
+
 static void usr1_handler(int32_t signo, astia_siginfo_t* info, void* context) {
     if (signo != 10 || info == 0 || context == 0)
         astia_exit(0x80);
@@ -963,10 +971,84 @@ static void usr1_handler(int32_t signo, astia_siginfo_t* info, void* context) {
     usr1_delivered = 1;
 }
 
+/* Overwrite the caller-saved registers the kernel saved at the kill trap and
+ * then sigreturn.  A kernel that restores its full image puts the interrupted
+ * values back; one that only restores the old subset leaves these sentinels
+ * (or whatever the sigreturn path clobbered) visible after resume. */
 __attribute__((noreturn)) static void usr1_restorer(void) {
-    astia_raw6(SYS_SIGRETURN, usr1_context, 0, 0, 0, 0, 0);
+    __asm__ volatile(
+        "mr 3, %[context]\n\t"
+        "lis 10, 0xd7d7\n\t"
+        "ori 10, 10, 0xd7d7\n\t"
+        "mtctr 10\n\t"
+        "lis 10, 0x6000\n\t"
+        "mtxer 10\n\t"
+        "lis 2, 0xdead\n\t"
+        "ori 2, 2, 0x2222\n\t"
+        "lis 9, 0xdead\n\t"
+        "ori 9, 9, 0x9999\n\t"
+        "lis 10, 0xdead\n\t"
+        "ori 10, 10, 0xaaaa\n\t"
+        "lis 11, 0xdead\n\t"
+        "ori 11, 11, 0xbbbb\n\t"
+        "lis 12, 0xdead\n\t"
+        "ori 12, 12, 0xcccc\n\t"
+        "li 0, %c[nr]\n\t"
+        "sc\n\t"
+        :
+        : [context] "r"(usr1_context), [nr] "i"(SYS_SIGRETURN)
+        : "r0", "r2", "r3", "r9", "r10", "r11", "r12", "ctr", "xer", "memory");
+
     for (;;)
         ;
+}
+
+/* Expected r2 (the compiler TLS base) at the trap: captured before the sc,
+ * because after a failed restore the live r2 is the wrong value itself. */
+static volatile unsigned long expected_r2;
+
+/* Issue kill() from inline asm with known values live in the registers the
+ * syscall image must carry, and snapshot them as soon as sigreturn resumes
+ * the syscall.  r3/r4 are set here, so they are declared clobbered. */
+static void kill_with_live_registers(int32_t pid, int32_t sig) {
+    unsigned long r2_at_entry;
+
+    __asm__ volatile("mr %0, 2" : "=r"(r2_at_entry));
+    expected_r2 = r2_at_entry;
+
+    __asm__ volatile(
+        "lis 10, 0xc7c7\n\t"
+        "ori 10, 10, 0xc7c7\n\t"
+        "mtctr 10\n\t"
+        "lis 10, 0xe000\n\t"
+        "mtxer 10\n\t"
+        "lis 9, 0x1919\n\t"
+        "ori 9, 9, 0x1919\n\t"
+        "lis 10, 0x1a1a\n\t"
+        "ori 10, 10, 0x1a1a\n\t"
+        "lis 11, 0x1b1b\n\t"
+        "ori 11, 11, 0x1b1b\n\t"
+        "lis 12, 0x1c1c\n\t"
+        "ori 12, 12, 0x1c1c\n\t"
+        "li 0, %c[kill_nr]\n\t"
+        "mr 3, %[pid]\n\t"
+        "mr 4, %[sig]\n\t"
+        "sc\n\t"
+        "stw 0, 0(%[base])\n\t"
+        "stw 2, 4(%[base])\n\t"
+        "stw 9, 8(%[base])\n\t"
+        "stw 10, 12(%[base])\n\t"
+        "stw 11, 16(%[base])\n\t"
+        "stw 12, 20(%[base])\n\t"
+        "mfctr 9\n\t"
+        "stw 9, 24(%[base])\n\t"
+        "mfxer 9\n\t"
+        "stw 9, 28(%[base])\n\t"
+        :
+        : [base] "r"(resumed), [pid] "r"((unsigned long) pid),
+          [sig] "r"((unsigned long) sig), [kill_nr] "i"(SYS_KILL)
+        : "r0", "r3", "r4", "r9", "r10", "r11", "r12", "ctr", "xer", "memory",
+          "cr0");
 }
 
 static void syscall_signal_check(void) {
@@ -978,11 +1060,39 @@ static void syscall_signal_check(void) {
     if (astia_sigaction(10 /* SIGUSR1 */, &action, 0) < 0)
         astia_exit(0x83);
 
-    if (astia_kill(astia_getpid(), 10) < 0)
-        astia_exit(0x84);
+    kill_with_live_registers((int32_t) init_pid, 10);
 
     if (!usr1_delivered)
         astia_exit(0x85);
+
+    /* The image is the interrupted context, so sigreturn must put back every
+     * register the handler overwrote.  r2 is the TLS base and is asserted
+     * against the value captured before the trap; r0 is the syscall number at
+     * the sc (ABI-volatile, but part of this kernel's documented full image);
+     * r9-r12, CTR and XER are the sentinels set before the sc. */
+    if (resumed[0] != SYS_KILL)
+        astia_exit(0xa0);
+
+    if (resumed[1] != expected_r2)
+        astia_exit(0xa1);
+
+    if (resumed[2] != 0x19191919ul)
+        astia_exit(0xa2);
+
+    if (resumed[3] != 0x1a1a1a1aul)
+        astia_exit(0xa3);
+
+    if (resumed[4] != 0x1b1b1b1bul)
+        astia_exit(0xa4);
+
+    if (resumed[5] != 0x1c1c1c1cul)
+        astia_exit(0xa5);
+
+    if (resumed[6] != 0xc7c7c7c7ul)
+        astia_exit(0xa6);
+
+    if (resumed[7] != 0xe0000000ul)
+        astia_exit(0xa7);
 
     static const char line[] = "ppc32: syscall-exit signal returned\n";
 
@@ -1185,7 +1295,8 @@ run_case() {
 # through the ring and exits with a status only it can produce.  Before that,
 # a SIGUSR1 delivered at syscall exit runs its handler in user mode (the
 # handler makes syscalls) and returns through sigreturn into the interrupted
-# flow.
+# flow, with the registers the handler overwrote restored from the saved
+# context (asserted in the fixture: r0/r2/r9-r12/CTR/XER).
 run_case handler handler 'init exited pid=1 status=16896' 0 \
     'ppc32: SIGSEGV handler ran' \
     'ppc32: syscall-exit signal handler syscall ok' \
