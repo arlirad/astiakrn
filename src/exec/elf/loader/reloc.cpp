@@ -999,9 +999,13 @@ namespace astia::elf::loader {
                             !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."));
 
                         u64 branch_target = s;
+                        u64 branch_addend = static_cast<u64>(a);
 
                         if (cross_toc) {
-                            if (s > 0xffffffffull)
+                            // The stub carries the full target (symbol plus
+                            // addend); the branch to it gets no addend.
+                            const u64 stub_value = s + static_cast<u64>(a);
+                            if (stub_value > 0xffffffffull)
                                 return false;
 
                             u8* stub =
@@ -1010,32 +1014,34 @@ namespace astia::elf::loader {
                             ++next_stub;
 
                             write_u32(stub + 0,
-                                      0x3d800000u | (static_cast<u32>(s >> 16) & 0xffffu),
+                                      0x3d800000u |
+                                          (static_cast<u32>(stub_value >> 16) & 0xffffu),
                                       v.big);
                             write_u32(stub + 4,
-                                      0x618c0000u | (static_cast<u32>(s) & 0xffffu),
+                                      0x618c0000u |
+                                          (static_cast<u32>(stub_value) & 0xffffu),
                                       v.big);
                             write_u32(stub + 8, 0x7d8903a6u, v.big);  // mtctr r12
                             write_u32(stub + 12, 0x4e800420u, v.big); // bctr
 
                             branch_target = reinterpret_cast<u64>(stub);
+                            branch_addend = 0;
                         }
 
                         const i64 delta =
-                            static_cast<i64>(branch_target) + a - static_cast<i64>(p);
+                            static_cast<i64>(branch_target + branch_addend) -
+                            static_cast<i64>(p);
 
-                        if ((delta & 3) != 0)
-                            return false;
-
-                        const i64 words = delta >> 2;
-
-                        if (words < -(1LL << 25) || words >= (1LL << 25))
+                        // The LI field holds a 24-bit signed BYTE displacement
+                        // (bits 2..25): +-2^25 bytes, like ppc32.
+                        if (delta < -0x02000000LL || delta > 0x01fffffcLL ||
+                            (delta & 3) != 0)
                             return false;
 
                         u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
 
                         instr &= 0xfc000003u;
-                        instr |= static_cast<u32>(words) & 0x03fffffcu;
+                        instr |= static_cast<u32>(delta) & 0x03fffffcu;
 
                         write_u32(reinterpret_cast<u8*>(p), instr, v.big);
                         break;
