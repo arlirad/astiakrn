@@ -26,6 +26,7 @@
 #include <astia/core/timer.hpp>
 
 #include "../../proc/scheduler.hpp"
+#include "../../sys/aio.hpp"
 #endif
 
 namespace astia::arch {
@@ -64,6 +65,11 @@ namespace astia::arch {
             /// but every CPU arms its own comparator, so the phase is local.
             u64  next_tick  = 0;
             bool tick_valid = false;
+            /// Absolute counter target of the earliest parked deadline, or 0
+            /// when none is pending.  Keeping it absolute (instead of only
+            /// writing the comparator) lets a later arm avoid pushing out an
+            /// earlier one.
+            u64 event_target = 0;
             /// Bring-up outcome this CPU reports before entering the
             /// scheduler (see smp::bringup_state); the boot CPU polls it.
             astia::atomic<u32> bringup{0};
@@ -122,6 +128,35 @@ namespace astia::arch {
             return true;
         }
 
+        /// Program this CPU's comparator for the earliest of the next
+        /// periodic tick and the pending parked deadline.  A target already
+        /// reached fires immediately (1) rather than wrapping to a huge
+        /// relative value.  Returns false only when the arm itself fails.
+        bool arm_earliest(u64 now, u64 counter_mask, u32 fallback_interval) {
+            per_cpu& self = local();
+
+            u64 target = self.event_target;
+
+            if (self.tick_valid &&
+                (target == 0 || timer_delta(self.next_tick, target, counter_mask) < 0))
+                target = self.next_tick;
+
+            if (target == 0) {
+                if (fallback_interval == 0)
+                    return true;
+
+                return astia::arch::armv7::timer::arm(fallback_interval);
+            }
+
+            // timer_relative_ticks() requires the deadline to be unreached:
+            // a pending tick must not be pushed out by the wrap of a past one.
+            const u64 relative = timer_deadline_reached(now, target, counter_mask)
+                                     ? 1
+                                     : timer_relative_ticks(now, target, counter_mask);
+
+            return astia::arch::armv7::timer::arm(relative);
+        }
+
         void timer_interrupt() {
             const u32 interval = timer_interval_ticks.load(memory_order::acquire);
 
@@ -138,48 +173,31 @@ namespace astia::arch {
                 astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
             }
             else {
-                // The comparator fired early for a parked-operation
-                // deadline: run the deadline services without advancing the
-                // scheduler tick (and without charging a full tick of CPU
-                // time).  The other tick services (I/O polling, alarms,
-                // futex timeouts) stay on the periodic tick and are bounded
-                // by one period.
+                // The comparator fired early for a parked deadline: run both
+                // deadline services without advancing the scheduler tick (and
+                // without charging a full tick of CPU time).  io_poll_tick is
+                // what wakes a short AIO sleep, so it cannot wait for the
+                // periodic tick.
                 astia::core::run_timers(astia::arch::timer_ns());
+                astia::sys::io_poll_tick();
             }
+
+            // The services above consumed or added deadlines, and
+            // io_poll_tick folded the AIO ones in through arm_next_event:
+            // re-arm for the earliest remaining core timer.
+            const u64 next = astia::core::detail::earliest_timer_deadline();
+            if (next != 0)
+                arm_next_event(next);
 #else
             (void) tick;
             astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
 #endif
 
-            // Rearm for the nearest of the next periodic tick and the
-            // earliest parked deadline.  The phase is absolute, so the
-            // handler's own latency does not push the tick period out.
-            u64 relative = interval != 0 ? interval : 1;
+            // Final arm for the next periodic tick.  Read the counter again:
+            // the services above may have taken a while.
+            const u64 arm_now = astia::arch::armv7::timer::count();
 
-            if (interval != 0 && local().tick_valid) {
-                const u64 tick_relative =
-                    timer_relative_ticks(now, local().next_tick, counter_mask);
-                if (tick_relative < relative)
-                    relative = tick_relative;
-            }
-
-#if defined(ASTIA_ARMV7_GENERIC)
-            const u64 deadline = astia::core::detail::earliest_timer_deadline();
-            if (deadline != 0) {
-                u64 deadline_ticks = 0;
-
-                if (timer_ns_to_ticks(deadline, source.frequency_hz, deadline_ticks)) {
-                    const u64 deadline_relative =
-                        timer_deadline_reached(now, deadline_ticks, counter_mask)
-                            ? 1
-                            : timer_relative_ticks(now, deadline_ticks, counter_mask);
-                    if (deadline_relative < relative)
-                        relative = deadline_relative;
-                }
-            }
-#endif
-
-            if (!astia::arch::armv7::timer::arm(relative) &&
+            if (!arm_earliest(arm_now, counter_mask, interval) &&
                 timer_rearm_failure_logged.exchange(1, memory_order::acq_rel) == 0)
                 astia::log::error(
                     "timer: failed to rearm the periodic tick (interval=%u)", interval);
@@ -637,13 +655,7 @@ namespace astia::arch {
         const astia::arch::timers::timer_source& source =
             astia::arch::armv7::timer::source();
 
-        if (!astia::arch::armv7::timer::available() || source.arm == nullptr ||
-            deadline_ns == 0)
-            return;
-
-        u64 deadline_ticks = 0;
-
-        if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
+        if (!astia::arch::armv7::timer::available() || source.arm == nullptr)
             return;
 
         // arm() (and a source's ack()) requires masked or exception context.
@@ -652,33 +664,33 @@ namespace astia::arch {
         // caller's state on every return path.
         astia::arch::interrupt_guard gate;
 
-        const u64 now = source.counter(source.context);
+        const u64 now  = source.counter(source.context);
+        const u64 mask = source.counter_mask;
 
-        // An already-reached deadline is serviced by the next periodic tick;
-        // arming it for one tick would re-enter the handler immediately.
-        if (timer_deadline_reached(now, deadline_ticks, source.counter_mask))
-            return;
+        per_cpu& self = local();
 
-        u64 relative = timer_relative_ticks(now, deadline_ticks, source.counter_mask);
+        // Maintain the single earliest parked target.  A deadline of 0 means
+        // the caller has none left: drop it so the periodic tick owns the
+        // comparator again.  A later deadline never replaces an earlier
+        // pending one, or the one-shot would fire late.
+        if (deadline_ns == 0) {
+            self.event_target = 0;
+        }
+        else {
+            u64 deadline_ticks = 0;
 
-        const u32 tick_interval = timer_interval_ticks.load(memory_order::acquire);
+            if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
+                return;
 
-        // The one-shot is shared between the periodic tick and parked-event
-        // deadlines: never push the next tick past its own period.  The tick
-        // phase is absolute, so clamp to the time remaining, not to a whole
-        // period.
-        if (tick_interval != 0) {
-            u64 tick_relative = tick_interval;
+            const bool pending = self.event_target != 0 &&
+                                 !timer_deadline_reached(now, self.event_target, mask);
 
-            if (local().tick_valid)
-                tick_relative =
-                    timer_relative_ticks(now, local().next_tick, source.counter_mask);
-
-            if (relative > tick_relative)
-                relative = tick_relative;
+            if (self.event_target == 0 ||
+                (pending && timer_delta(deadline_ticks, self.event_target, mask) < 0))
+                self.event_target = deadline_ticks;
         }
 
-        (void) astia::arch::armv7::timer::arm(relative);
+        (void) arm_earliest(now, mask, timer_interval_ticks.load(memory_order::acquire));
     }
 
     timer_source current_timer_source() {
