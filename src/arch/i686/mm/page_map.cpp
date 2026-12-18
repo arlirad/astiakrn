@@ -1466,6 +1466,9 @@ namespace astia::arch {
             write_cr4(cr4 | cr4_pae);
             enable_nx();
             load_cr3(static_cast<u32>(_root) & 0xFFFFFFE0u);
+            // WP is forced on with paging: the kernel must not write through
+            // read-only mappings (CoW splitting and text protection rely on
+            // it), so a bootloader's WP=0 is deliberately not preserved.
             write_cr0(cr0 | cr0_paging | cr0_write_protect);
         }
         else {
