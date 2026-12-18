@@ -91,11 +91,16 @@ namespace astia::arch {
     const u64 recursive_base   = 0;
     const u64 direct_map_limit = 0x20000000ull;
 
+    namespace {
+        // KSEG1: physical p at 0xa0000000 + p for the first 512 MiB.
+        constexpr u64 kseg1_start = 0xa0000000ull;
+        constexpr u64 kseg_window = 0x20000000ull;
+    } // namespace
+
     mmio_window_bounds mmio_window() {
-        // Devices on Malta live in low physical space (the FPGA UART at
-        // 0x1f00_0900, PCI windows below 0x2000_0000), so the KSEG0 direct
-        // window is also the MMIO window.
-        return {kernel_base, kernel_base + direct_map_limit};
+        // Devices are reached through KSEG1, the uncached direct window:
+        // KSEG0 is cached and must not back MMIO.
+        return {kseg1_start, kseg1_start + kseg_window};
     }
 
     mmio_window_bounds pci_high_window() {
@@ -120,13 +125,20 @@ namespace astia::arch {
     } // namespace
 
     mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        if (mapped_bytes == 0)
+            return mmio_conflict_status::absent;
+
         for (const mmio_reservation& reservation : reservations) {
             if (reservation.used &&
                 ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
                 return mmio_conflict_status::generic_owned;
         }
 
-        return mmio_conflict_status::direct_mapped;
+        // KSEG1 reaches every physical address in the first 512 MiB.
+        if (base < kseg_window && mapped_bytes <= kseg_window - base)
+            return mmio_conflict_status::direct_mapped;
+
+        return mmio_conflict_status::absent;
     }
 
     mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
@@ -175,37 +187,22 @@ namespace astia::arch {
         constexpr u64 page_bytes = 4096;
 
         if (size == 0 || (physical & (page_bytes - 1)) != 0 ||
-            (size & (page_bytes - 1)) != 0)
+            (size & (page_bytes - 1)) != 0 || physical >= kseg_window)
             return false;
 
-        page_map* map = kernel_page_map();
+        // KSEG1 needs no page-table entry: the mapping is the alias.
+        const u64 virt = kseg1_start + physical;
 
-        if (map == nullptr || !map->valid())
+        if (mmio_reserve_generic(physical, size, virt) != mmio_reserve_result::ok)
             return false;
 
-        const u64 virt = kernel_base + physical;
-
-        for (u64 offset = 0; offset < size; offset += page_bytes) {
-            if (!map->map_4k(virt + offset, physical + offset, mmio_device_page_flags()))
-                return false;
-        }
-
-        mapping = {physical, virt, virt, size};
+        mapping = {physical, virt, physical, size};
 
         return true;
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
-        constexpr u64 page_bytes = 4096;
-
-        page_map* map = kernel_page_map();
-
-        if (map == nullptr)
-            return;
-
-        for (u64 offset = 0; offset < size; offset += page_bytes) {
-            (void) map->unmap(virtual_address + offset);
-        }
+        (void) mmio_release_generic(virtual_address, size);
     }
 
     // ---------------------------------------------------------------- CPU
@@ -377,22 +374,36 @@ namespace astia::arch {
     void pio::write32(u16, u32) {}
 
     // ------------------------------------------------------- PCI config
-    // Malta routes PCI configuration through the GT64120 controller window
-    // at 0xbe00_0000 (config address/data pair).  M1 does not enumerate PCI;
-    // this keeps the generic PCI code linkable and fails closed on absent
-    // functions.
+    // Malta routes PCI configuration through the GT64120 controller: QEMU's
+    // bootloader moves its registers to physical 0x1be0_0000 and uses the
+    // classic 0xcf8 address / 0xcfc data pair, so the kernel sees them at the
+    // KSEG1 addresses below (same as the MIPS64 port).
     namespace {
-        constexpr u64 pci_config_address = 0xbe000cf8ull;
-        constexpr u64 pci_config_data    = 0xbe000cfcull;
+        constexpr u64 pci_config_address = 0xbbe00cf8ull;
+        constexpr u64 pci_config_data    = 0xbbe00cfcull;
 
         volatile u32& pci_word(u64 address) {
             return *reinterpret_cast<volatile u32*>(address);
         }
 
+        /// The GT64120 config registers are little-endian: on this
+        /// big-endian bus the address value must be byte-swapped, and so must
+        /// the data value - except for the host bridge itself, which QEMU
+        /// (like the hardware) leaves unswapped.
+        u32 data_value(pci_bdf bdf, u32 value) {
+            if (bdf.bus == 0 && bdf.device == 0)
+                return value;
+
+            return __builtin_bswap32(value);
+        }
+
         u32 config_address(pci_bdf bdf, u16 offset) {
-            return 0x80000000u | (static_cast<u32>(bdf.bus) << 16) |
-                   (static_cast<u32>(bdf.device) << 11) |
-                   (static_cast<u32>(bdf.function) << 8) | (offset & 0xfcu);
+            const u32 value = 0x80000000u | (static_cast<u32>(bdf.bus) << 16) |
+                              (static_cast<u32>(bdf.device) << 11) |
+                              (static_cast<u32>(bdf.function) << 8) | (offset & 0xfcu);
+
+            return ((value & 0x000000ffu) << 24) | ((value & 0x0000ff00u) << 8) |
+                   ((value & 0x00ff0000u) >> 8) | ((value & 0xff000000u) >> 24);
         }
     } // namespace
 
@@ -402,7 +413,7 @@ namespace astia::arch {
 
         pci_word(pci_config_address) = config_address(address, offset & ~3u);
 
-        return pci_word(pci_config_data);
+        return data_value(address, pci_word(pci_config_data));
     }
 
     void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
@@ -410,7 +421,7 @@ namespace astia::arch {
             return;
 
         pci_word(pci_config_address) = config_address(address, offset & ~3u);
-        pci_word(pci_config_data)    = value;
+        pci_word(pci_config_data)    = data_value(address, value);
     }
 
     void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
