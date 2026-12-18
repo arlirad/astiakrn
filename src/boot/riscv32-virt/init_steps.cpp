@@ -1,7 +1,9 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "board.hpp"
 #include "boot_state.hpp"
 
 // Generic init steps the RISC-V 32-bit port must register: the boot
@@ -51,6 +53,27 @@ namespace astia::boot::riscv32::virt::early {
         co_return astia::error_t::enone;
     }
 
+    /// Publish the PCIe host bridge memory window so the generic PCI core
+    /// can assign BARs: on a -kernel boot no firmware programmed them.
+    core::task<void> step_pci_window(init::context&) {
+        (void) astia::hw::pci_add_bar_window(
+            astia::hw::pci_bar_window{astia::plat::riscv32_virt::pci_mmio_base,
+                                      astia::plat::riscv32_virt::pci_mmio_base +
+                                          astia::plat::riscv32_virt::pci_mmio_size,
+                                      false});
+
+        co_return astia::error_t::enone;
+    }
+
+    /// Publish the PCI BAR mapper before the late PCI enumeration binds
+    /// drivers: a driver's BAR acquire goes through this hook.
+    core::task<void> step_pci_mmio(init::context&) {
+        const bool registered = astia::hw::pci_set_mmio_mapper(
+            astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
+
+        co_return registered ? astia::error_t::enone : astia::error_t::eio;
+    }
+
     core::task<void> step_interrupts(init::context&) {
         // stvec, the PLIC and the SBI timer are already armed by the early
         // entry before kmain_entry.
@@ -60,6 +83,10 @@ namespace astia::boot::riscv32::virt::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::riscv32::virt::early::step_boot_info)
 ASTIA_INIT_STEP(memory, paging, astia::boot::riscv32::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(devices, pci_window, astia::boot::riscv32::virt::early::step_pci_window,
+                "boot_info")
+ASTIA_INIT_STEP(devices, pci_mmio, astia::boot::riscv32::virt::early::step_pci_mmio,
+                "pci_window")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::riscv32::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::riscv32::virt::early::step_smp, "boot_info",
