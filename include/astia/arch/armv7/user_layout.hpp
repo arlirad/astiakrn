@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/resource_limits.hpp>
 
 // ARMv7-A with the short-descriptor MMU has a 32-bit virtual address space.
 // The kernel runs identity-mapped in RAM with the device windows below it,
@@ -44,6 +45,11 @@ namespace astia::arch::armv7 {
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
+        /// AIO ring slots the window is spaced for: one directly mapped
+        /// slot per ring.
+        inline static constexpr u32 max_ring_slots =
+            resource_limits::queue::aio_ring_slots;
+
         static_assert(kernel_window_base != 0 && (kernel_window_base & 0xfffffull) == 0,
                       "the ARMv7 kernel window base is a 1 MiB section slot");
         static_assert(process_tls_stride != 0, "the TLS stride must be nonzero");
@@ -51,6 +57,15 @@ namespace astia::arch::armv7 {
                           mmap_top < process_tls_first && process_tls_first < tls_base &&
                           tls_base < ring_base,
                       "the ARMv7 user regions must stay ordered");
+        // The rings are mapped directly, one slot per ring at
+        // ring_base + index * ring_slot_span, so the whole window must stay
+        // below the kernel identity window.  On the Allwinner A10 (16 MiB
+        // window) it ends exactly at kernel_window_base; the QEMU virt
+        // default leaves slack.  A slot-count or span change that crossed
+        // the boundary would let a ring mapping overwrite kernel memory.
+        static_assert(ring_base + static_cast<u64>(max_ring_slots) * ring_slot_span <=
+                          kernel_window_base,
+                      "the AIO ring window must not overlap the kernel window");
 
         /// With a 32-bit address space every representable address is
         /// canonical.
