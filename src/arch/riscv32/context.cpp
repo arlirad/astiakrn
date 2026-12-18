@@ -4,6 +4,8 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/tls.hpp>
 
+#include "../../core/panic.hpp"
+
 extern "C" void astia_riscv32_context_bootstrap();
 extern "C" void astia_riscv32_context_returned();
 extern "C" void astia_riscv32_user_start();
@@ -122,6 +124,10 @@ namespace astia::arch {
         // The syscall return path restores x4 from the trap frame, so the new
         // thread pointer must travel through the image it applies.
         image.set_thread_pointer(value->tp);
+    }
+
+    u32 context_saved_trap_depth(const context* value) {
+        return value == nullptr ? 0 : value->trap_depth;
     }
 
     u64 user_resume_flags() {
