@@ -123,14 +123,17 @@ namespace {
             if (controller == nullptr)
                 co_return astia::error_t::enodev;
 
+            auto keep_alive = controller->product();
+
             if (!controller->detach())
                 co_return astia::error_t::ebusy;
 
             (void) astia::fs::unregister_device_node(controller->node());
             controller->clear_node();
+            pci->set_driver_data(nullptr);
             controller->set_file({});
             controller->set_product({});
-            pci->set_driver_data(nullptr);
+            keep_alive = {};
             co_return astia::error_t::enone;
         }
 

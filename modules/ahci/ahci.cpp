@@ -221,13 +221,19 @@ bool ahci_controller::identify_device(astia::u8 port) {
 }
 
 long ahci_controller::read_blocks(void* buffer, astia::u32 length, astia::u64 offset) {
-    if (!_bar || _failed || buffer == nullptr || length == 0 ||
-        length > astia::mm::page_size || _sector_size == 0 ||
-        offset % _sector_size != 0 || length % _sector_size != 0 ||
+    astia::arch::interrupt_spinlock_guard guard(_io_lock);
+
+    if (!_bar)
+        return -ENODEV;
+
+    if (_failed)
+        return -EIO;
+
+    if (buffer == nullptr || length == 0 || length > astia::mm::page_size ||
+        _sector_size == 0 || offset % _sector_size != 0 || length % _sector_size != 0 ||
         offset > capacity_bytes() || length > capacity_bytes() - offset)
         return -EINVAL;
 
-    astia::arch::interrupt_spinlock_guard guard(_io_lock);
     auto* command = port_reg(_port, astia::ahci::port_cmd);
     auto* ci      = port_reg(_port, astia::ahci::port_ci);
     auto* status  = port_reg(_port, astia::ahci::port_is);
