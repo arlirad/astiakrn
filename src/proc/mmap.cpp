@@ -175,6 +175,14 @@ namespace astia::proc {
             const u64 page_bytes  = mm::phys_region::frame_size;
             const u64 arena_floor = floor > user_image_base ? floor : user_image_base;
 
+            // The mmap syscalls validate their lengths, but placement is
+            // shared with kernel-internal callers (stack builder, TLS clone)
+            // that pass a region size straight through.  A span that wraps
+            // at the arena ceiling would defeat place_mapping's hint check
+            // and the page probe's `at + offset` arithmetic.
+            if (page_bytes == 0 || want > ~u64{0} - user_mmap_top)
+                return 0;
+
             return place_mapping(
                 list, hint, want, user_mmap_top, arena_floor, page_bytes,
                 [&](u64 at) -> bool {
@@ -200,6 +208,18 @@ namespace astia::proc {
 
                     if (space == nullptr)
                         return true;
+
+                    // The bounded probe below only stays correct inside the
+                    // user window, where the VMA list and ring window above
+                    // are the authority: check that premise instead of
+                    // assuming place_mapping kept the candidate in range.
+                    // valid_user_range takes a usz length, so reject a span
+                    // that does not round-trip through it (32-bit ports).
+                    const usz length = static_cast<usz>(want);
+
+                    if (static_cast<u64>(length) != want ||
+                        !space->valid_user_range(at, length))
+                        return false;
 
                     return pages_absent(at, want, page_bytes, [&](u64 page) {
                         return space->translate(page) != mm::address_space::invalid;
@@ -399,6 +419,12 @@ namespace astia::proc {
                                   u64& base_out, usz region_page, bool shared, bool stack,
                                   u64 fixed_base, bool cow, bool beyond_eof, u64 floor) {
         const u64 page_bytes = mm::phys_region::frame_size;
+
+        // `pages` is a validated syscall length or an internal region size;
+        // converting it to bytes must not wrap before placement and the
+        // rlimit accounting below ever see it.
+        if (page_bytes == 0 || static_cast<u64>(pages) > ~u64{0} / page_bytes)
+            return false;
 
         // A copy-on-write range is writable as a VMA but starts read-only in
         // the page tables, so the first store faults into a private copy.
