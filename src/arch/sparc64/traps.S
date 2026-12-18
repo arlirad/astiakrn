@@ -392,6 +392,14 @@ spill_handler:
 /* Window fill (TT 0xc0-0xdf): mirror of the spill handler. */
 fill_handler:
     SET_NESTED_SCRATCH
+    /* A fill sources from the window's own %o6: it must be a real, biased
+       stack pointer.  Filling from zero would restore registers that were
+       never saved (and the matching spill faulted unaligned).  Park with
+       the window log intact instead of loading garbage. */
+    and   %sp, 7, %g1
+    cmp   %g1, 1
+    bne   park
+    nop
     ldx   [%sp + 2047], %l0
     ldx   [%sp + 2055], %l1
     ldx   [%sp + 2063], %l2
