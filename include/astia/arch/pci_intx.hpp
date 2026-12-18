@@ -66,11 +66,9 @@ namespace astia::arch {
                         u32& trigger) = nullptr;
         /// Program the controller for one resolved line and connect it to the
         /// line's callback list.  Idempotent for a shared line.  The line is
-        /// programmed but left masked; enable() opens it once its listeners
-        /// are linked.
+        /// programmed but left masked; the IRQ layer's unmask opens it once
+        /// its listeners are linked.
         bool (*route)(u8 line, u32 intid, u32 trigger) = nullptr;
-        /// Unmask the controller line routed by route().
-        bool (*enable)(u8 line, u32 intid) = nullptr;
         /// Drop one route() claim.  The last claim masks the controller line,
         /// clears its pending state and disconnects the line handler.
         bool (*release)(u8 line, u32 intid) = nullptr;
@@ -94,13 +92,8 @@ namespace astia::arch {
                pci_intx_platform.route(line, intid, trigger);
     }
 
-    /// A backend without the optional hooks has nothing to enable or
-    /// release, so the operation succeeds trivially.
-    inline bool enable_pci_intx(u8 line, u32 intid) {
-        return pci_intx_platform.enable == nullptr ||
-               pci_intx_platform.enable(line, intid);
-    }
-
+    /// A backend without the optional release hook has nothing to drop, so
+    /// the operation succeeds trivially.
     inline bool release_pci_intx(u8 line, u32 intid) {
         return pci_intx_platform.release == nullptr ||
                pci_intx_platform.release(line, intid);
