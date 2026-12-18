@@ -38,6 +38,13 @@ def configure(root):
             # compiler's __atomic builtins.
             ("kernel/src/arch/riscv32/atomic64.cpp", "kernel", ".cpp"),
             ("kernel/src/arch/ppc/runtime.cpp", "kernel", ".cpp"),
+            # The MIPS32 runtime has no 64-bit atomic instruction, so the
+            # generic __atomic_* ABI entry points are emulated on interrupt
+            # masking here.
+            ("kernel/src/arch/mips/support.cpp", "kernel", ".cpp"),
+            # SPARC V8 has no compare-and-swap either: the generic __atomic_*
+            # ABI entry points are serialized by a test-and-set lock.
+            ("kernel/src/arch/sparc/runtime.cpp", "kernel", ".cpp"),
         )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("kernel/include/astia/api/aio.h", "kernel", ".h"),
@@ -57,6 +64,13 @@ def configure(root):
             # compiler's __atomic builtins.
             ("src/arch/riscv32/atomic64.cpp", "src", ".cpp"),
             ("src/arch/ppc/runtime.cpp", "src", ".cpp"),
+            # The MIPS32 runtime has no 64-bit atomic instruction, so the
+            # generic __atomic_* ABI entry points are emulated on interrupt
+            # masking here.
+            ("src/arch/mips/support.cpp", "src", ".cpp"),
+            # SPARC V8 has no compare-and-swap either: the generic __atomic_*
+            # ABI entry points are serialized by a test-and-set lock.
+            ("src/arch/sparc/runtime.cpp", "src", ".cpp"),
         )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("include/astia/api/aio.h", "include", ".h"),
@@ -179,6 +193,8 @@ def self_test():
         write_fixture(root, "kernel/tests/init_libc.c")
         write_fixture(root, "kernel/src/arch/riscv32/atomic64.cpp")
         write_fixture(root, "kernel/src/arch/ppc/runtime.cpp")
+        write_fixture(root, "kernel/src/arch/mips/support.cpp")
+        write_fixture(root, "kernel/src/arch/sparc/runtime.cpp")
         write_fixture(root, "libc/src/process/pthread.c")
         write_fixture(root, "libc/src/process/semaphore.c")
         (root / "user" / "gnulib").mkdir(parents=True)

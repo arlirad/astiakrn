@@ -2,12 +2,18 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../arch/armv7/local_interrupts.hpp"
 #include "../../arch/armv7/mmu.hpp"
+#include "../../arch/armv7/pci_config.hpp"
+#include "../../arch/armv7/pci_intx.hpp"
 #include "../../dev/console.hpp"
 #include "generic_boot.hpp"
+#include "smp.hpp"
 
 // Platform steps of the generic init graph on ARMv7 `virt`: publish the boot
 // handoff and install the kernel page map the heap is backed from.
@@ -28,6 +34,37 @@ namespace astia::boot::armv7::virt::early {
 
     astia::core::task<void> step_boot(astia::init::context& ctx) {
         ctx.info = &astia::boot::armv7::virt::generic_info();
+
+        const auto& platform = astia::boot::armv7::virt::platform_info();
+
+        if (platform.pci_present) {
+            astia::arch::armv7::set_pci_ecam(
+                platform.pci_ecam.base, platform.pci_ecam.size, platform.pci_bus_start,
+                platform.pci_bus_end);
+            astia::arch::armv7::set_pci_mmio_window(platform.pci_mmio.base,
+                                                    platform.pci_mmio.size);
+
+            astia::hw::pci_bar_window window{};
+
+            window.base     = platform.pci_mmio.base;
+            window.limit    = platform.pci_mmio.base + platform.pci_mmio.size;
+            window.is_64bit = false;
+
+            (void) astia::hw::pci_add_bar_window(window);
+            (void) astia::hw::pci_set_bar_validator(
+                astia::arch::armv7::pci_bar_window_valid);
+
+            const bool mapped = astia::hw::pci_set_mmio_mapper(
+                astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
+
+            astia::log::context<"boot">::child<"pci">::info(
+                "ecam=%llx size=%llx bus=%u..%u mmio=%llx+%llx mapper=%d",
+                static_cast<unsigned long long>(platform.pci_ecam.base),
+                static_cast<unsigned long long>(platform.pci_ecam.size),
+                platform.pci_bus_start, platform.pci_bus_end,
+                static_cast<unsigned long long>(platform.pci_mmio.base),
+                static_cast<unsigned long long>(platform.pci_mmio.size), mapped);
+        }
 
         co_return astia::error_t::enone;
     }
@@ -69,7 +106,8 @@ namespace astia::boot::armv7::virt::early {
         astia::arch::kernel_page_map()->activate();
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base),
-                                   astia::mm::heap::region_bytes, heap_map);
+                                   astia::mm::heap::region_bytes, heap_map,
+                                   astia::mm::heap::unmap_kernel_page);
 
         co_return astia::error_t::enone;
     }
@@ -79,6 +117,17 @@ namespace astia::boot::armv7::virt::early {
     astia::core::task<void> step_interrupts(astia::init::context&) {
         if (!astia::arch::init_interrupts())
             co_return astia::error_t::eio;
+
+        // Publish the host bridge INTx routes now that the GIC is up and the
+        // boot CPU's target is known; a PCI driver later claims its pin
+        // through pci_irq without ACPI.
+        const auto& platform = astia::boot::armv7::virt::platform_info();
+
+        const astia::u32 target = astia::arch::armv7::smp::gic_target(0);
+
+        if (platform.pci_present && target != 0)
+            astia::arch::armv7::install_pci_intx(platform.pci_intx,
+                                                 static_cast<astia::u8>(target));
 
         astia::arch::cpu::interrupts();
 
@@ -95,10 +144,19 @@ namespace astia::boot::armv7::virt::early {
         co_return astia::error_t::enone;
     }
 
-    /// Single-core port: there is no secondary CPU to bring up, so the step
-    /// only publishes the boot CPU's topology state.
+    /// Bring up every secondary CPU the FDT describes through PSCI, then
+    /// report the resulting topology.  The secondaries park until the
+    /// scheduler publishes their per-CPU state in the scheduler_arch step.
     astia::core::task<void> step_smp(astia::init::context&) {
-        astia::arch::cpu::note_online(0);
+        const astia::boot::armv7::virt::boot_info& platform =
+            astia::boot::armv7::virt::platform_info();
+
+        astia::u32 online = 1;
+
+        if (!astia::boot::armv7::virt::smp::start(platform, online))
+            co_return astia::error_t::eio;
+
+        astia::log::info("smp: online=%u requested=%u", online, platform.cpu_count);
 
         co_return astia::error_t::enone;
     }

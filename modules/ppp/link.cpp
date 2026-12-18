@@ -4,11 +4,6 @@
 
 namespace astia::ppp {
     namespace {
-        bool control_protocol(u16 protocol) {
-            // LCP, NCP and authentication share the high bits (RFC 1661).
-            return (protocol & 0xc000) == 0xc000 || (protocol & 0x8000) == 0x8000;
-        }
-
         bool protocol_field(net::protocol_id id, u16& field) {
             switch (id) {
             case net::protocol_id::ipv4:
@@ -31,6 +26,22 @@ namespace astia::ppp {
         _local = net::address::from_packet(zero, sizeof zero);
     }
 
+    error_t link::transmit(u16 protocol, span<const u8> payload) {
+        if (payload.size() > _mru)
+            return error_t::e2big;
+
+        const encode_result encoded =
+            encode(span<u8>(_tx, sizeof _tx), protocol, payload, _decoder.send_accm());
+
+        if (!encoded.ok)
+            return error_t::e2big;
+
+        if (_transmit == nullptr)
+            return error_t::enodev;
+
+        return _transmit(_transmit_context, span<const u8>(_tx, encoded.length));
+    }
+
     core::task<void> link::send(const net::address&, net::protocol_id protocol,
                                 span<const u8> payload, core::cltoken token) {
         if (token.canceled())
@@ -41,19 +52,7 @@ namespace astia::ppp {
         if (!protocol_field(protocol, field))
             co_return error_t::enosys;
 
-        if (payload.size() > _mru)
-            co_return error_t::e2big;
-
-        const encode_result encoded =
-            encode(span<u8>(_tx, sizeof _tx), field, payload, _decoder.send_accm());
-
-        if (!encoded.ok)
-            co_return error_t::e2big;
-
-        if (_transmit == nullptr)
-            co_return error_t::enodev;
-
-        co_return _transmit(_transmit_context, span<const u8>(_tx, encoded.length));
+        co_return transmit(field, payload);
     }
 
     void link::rx(net::packet_view packet) {

@@ -33,12 +33,18 @@ namespace astia::arch {
         return "powerpc";
     }
 
-    // ppc32 ELF TLS is not implemented in M1.  Returning 0 selects the
-    // variant-II reading (no positive offset from the thread pointer) so no
-    // caller adds a bogus displacement to its thread pointer; the loader
-    // still owns the real placement when user mode lands.
+    // ppc32 TLS variant I: r13 is the thread pointer and addresses the TCB
+    // header, so the static TLS image follows it.  The userspace ABI fixes the
+    // header at 16 bytes -- the self pointer the kernel writes at TP followed
+    // by the DTV slot, the same header armv7 and aarch64 use -- so the first
+    // TLS variable is at TP + 16.
+    //
+    // Compiler @tprel sequences do not address r13: the ppc32 SysV ABI
+    // reserves r2 as their thread pointer, fixed 0x7000 bytes past the first
+    // byte of the static TLS block.  User entry therefore also derives r2
+    // from r13; see the TLS codegen base in prepare_user_context.
     u64 tls_thread_pointer_offset() {
-        return 0;
+        return 16;
     }
 
     namespace platform {
@@ -86,19 +92,14 @@ namespace astia::arch {
         // periodic service re-arms on every interrupt.
         constexpr u32 tick_hz = 100;
 
-        // MSR[PR] is bit 14 in the LSB-numbered 32-bit MSR (bit 17 in the
-        // e500 manual's MSB-first numbering).
-        constexpr u32 msr_problem_state = 0x4000;
-        constexpr u32 msr_recoverable   = 0x2; // MSR[RI]
-
-        /// User MSR policy: problem state, translation space 1 for instruction
-        /// and data fetches (the space the user TLB1 windows are tagged with),
-        /// and external interrupts enabled so the decrementer can preempt a
-        /// user thread.  Exception entry clears MSR[EE], so kernel handlers
-        /// always run with interrupts off and never nest.
+        /// User MSR policy (cpu.hpp owns it): problem state, translation
+        /// space 1 for instruction and data fetches - the space the user TLB1
+        /// windows are tagged with - external interrupts enabled so the
+        /// decrementer can preempt a user thread, and RI set.  Exception
+        /// entry clears MSR[EE], so kernel handlers always run with
+        /// interrupts off and never nest.
         u32 user_msr() {
-            return ppc::read_msr() | msr_problem_state | ppc::msr_instruction_space |
-                   ppc::msr_data_space | ppc::msr_external_interrupt | msr_recoverable;
+            return ppc::user_msr(ppc::read_msr());
         }
 
         volatile u64 tick_count          = 0;
@@ -112,7 +113,7 @@ namespace astia::arch {
 
             ppc::timer::acknowledge(tick_reload);
 
-            const bool from_user = (frame.srr1 & msr_problem_state) != 0;
+            const bool from_user = (frame.srr1 & ppc::msr_problem_state) != 0;
 
             if (from_user && !user_preempt_logged) {
                 user_preempt_logged = true;
@@ -171,6 +172,7 @@ namespace astia::arch {
 
     extern "C" void astia_ppc_context_bootstrap();
     extern "C" void astia_ppc_user_bootstrap();
+    extern "C" void astia_ppc_user_fork_bootstrap();
 
     context* context_create() {
         if (mm::heap::ready()) {
@@ -215,39 +217,161 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
+    namespace {
+        /// The ppc32 SysV TLS ABI reserves r2 as the compiler's thread pointer
+        /// and fixes it 0x7000 bytes past the first byte of the static TLS
+        /// block (glibc's TLS_TCB_OFFSET).  Astia's thread pointer is r13,
+        /// which addresses the TCB header with the image at
+        /// r13 + tls_thread_pointer_offset(), so user code needs
+        /// r2 = r13 + 0x7000 + that offset.  r2 is reserved by the ABI for
+        /// exactly this use, so the alias costs no general-purpose register;
+        /// the e500 EABI has no TOC pointer to preserve either.
+        constexpr u32 tls_codegen_offset = 0x7000;
+
+        u32 tls_codegen_base(u64 thread_pointer) {
+            return thread_pointer == 0
+                       ? 0
+                       : static_cast<u32>(thread_pointer + tls_codegen_offset +
+                                          tls_thread_pointer_offset());
+        }
+    } // namespace
+
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // The syscall return restores r13 and r2 from the trap frame, not
+        // from the live registers, so hand the new thread pointer and the
+        // compiler TLS base derived from it to the return image.
+        image.set_thread_pointer(value->tls);
+        image.set_tls_base(tls_codegen_base(value->tls));
+    }
+
+    namespace {
+        /// Shared user-entry context builder.  `called_entry` is true for a new
+        /// thread, whose entry is entered like a called function, and false for
+        /// a process entry point, which receives the startup vector at SP.
+        bool prepare_user_context(context* value, u64 kernel_stack_top,
+                                  u64 user_stack_top, u64 entry, u64 fs_base,
+                                  u64 argument0, u64 argument1, bool called_entry) {
+            if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+                entry == 0 || (kernel_stack_top & 15u) != 0 ||
+                (user_stack_top & 15u) != 0)
+                return false;
+
+            *value = context{};
+
+            // The bootstrap in context.S consumes these before rfi.
+            value->gpr[0] = static_cast<u32>(entry);
+            // A thread entry is entered as a called function: the 8-byte
+            // linkage area above its first frame lives at [top-16, top), so
+            // enter one 16-byte slot below the top and let the bootstrap
+            // terminate it.  A process entry point keeps SP at the startup
+            // vector.
+            value->gpr[1] =
+                static_cast<u32>(called_entry ? user_stack_top - 16 : user_stack_top);
+            value->gpr[2] = static_cast<u32>(argument0);
+            value->gpr[3] = static_cast<u32>(argument1);
+            value->gpr[4] = user_msr();
+            value->gpr[5] = called_entry ? 1u : 0u; // Zero the linkage area.
+
+            value->sp  = static_cast<u32>(kernel_stack_top);
+            value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
+            value->tls = static_cast<u32>(fs_base);
+            // The bootstrap enters user mode with this r2: compiler TLS code
+            // addresses r2, while the kernel's thread pointer stays in r13.
+            value->toc = tls_codegen_base(fs_base);
+            // The switch itself stays masked; the user image's EE bit is in
+            // SRR1.
+            value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
+
+            return true;
+        }
+    } // namespace
+
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
                               u64 entry, u64 fs_base) {
-        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
-                                          fs_base, 0, 0);
+        return prepare_user_context(value, kernel_stack_top, user_stack_top, entry,
+                                    fs_base, 0, 0, false);
     }
 
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
-        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
-            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
+        return prepare_user_context(value, kernel_stack_top, user_stack_top, entry,
+                                    fs_base, argument0, argument1, true);
+    }
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        // The rfi state and argument registers staged on the child kernel
+        // stack; consumed by astia_ppc_user_fork_bootstrap (context.S).
+        struct fork_frame {
+            u32 srr0;
+            u32 srr1;
+            u32 sp;
+            u32 lr;
+            u32 r4;
+            u32 r5;
+            u32 r6;
+            u32 r7;
+            u32 r8;
+            u32 pad[3];
+        };
+
+        static_assert(sizeof(fork_frame) == 48);
+
+        if (value == nullptr || image == nullptr || kernel_stack_top == 0 ||
+            kernel_stack_top < sizeof(fork_frame) || (kernel_stack_top & 15u) != 0)
             return false;
+
+        const auto& in = *static_cast<const ppc::user_image*>(image->data());
+
+        auto* frame = reinterpret_cast<fork_frame*>(static_cast<usz>(kernel_stack_top) -
+                                                    sizeof(fork_frame));
+
+        frame->srr0 = in.srr0;
+        frame->srr1 = in.srr1;
+        frame->sp   = in.sp;
+        frame->lr   = in.lr;
+
+        // gpr[0] is the fork() return value: the child must read 0.  The
+        // remaining argument registers are the parent's entry values, which
+        // the parent's own return path restores as well.
+        frame->r4 = in.gpr[1];
+        frame->r5 = in.gpr[2];
+        frame->r6 = in.gpr[3];
+        frame->r7 = in.gpr[4];
+        frame->r8 = in.gpr[5];
 
         *value = context{};
 
-        // The bootstrap in context.S consumes these before rfi.
-        value->gpr[0] = static_cast<u32>(entry);
-        value->gpr[1] = static_cast<u32>(user_stack_top);
-        value->gpr[2] = static_cast<u32>(argument0);
-        value->gpr[3] = static_cast<u32>(argument1);
-        value->gpr[4] = user_msr();
+        // context_switch restores r14..r31 from gpr[]; staging the parent's
+        // callee-saved image here leaves the bootstrap with only r0/r1/r3 to
+        // touch before rfi.
+        for (u32 index = 0; index < 18; ++index) {
+            value->gpr[index] = in.callee[index];
+        }
 
-        value->sp  = static_cast<u32>(kernel_stack_top);
-        value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
-        value->tls = static_cast<u32>(fs_base);
-        // The switch itself stays masked; the user image's EE bit is in SRR1.
+        value->sp  = static_cast<u32>(reinterpret_cast<usz>(frame));
+        value->lr  = reinterpret_cast<u32>(&astia_ppc_user_fork_bootstrap);
+        value->cr  = in.cr;
         value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
 
-        return true;
-    }
+        // r13 is the thread pointer and callee-saved: the C dispatcher has
+        // not touched the caller's, so read it live.  It names the exact
+        // thread that called fork, not just its process's main TLS.
+        u32 thread_pointer = 0;
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        return false;
+        asm volatile("mr %0, 13" : "=r"(thread_pointer));
+
+        value->tls = thread_pointer;
+        // The child's first kernel entry is the fork bootstrap, which does
+        // not call C: r2 can already carry the compiler's TLS base so the
+        // child's __thread code works before it ever returns to user.
+        value->toc = tls_codegen_base(thread_pointer);
+
+        return true;
     }
 
     void context_destroy(context* value) {
@@ -267,6 +391,7 @@ namespace astia::arch {
 
     namespace {
         static_assert(sizeof(ppc::user_image) <= max_user_context_bytes);
+        static_assert(sizeof(ppc::user_image) == syscall_return::bytes);
     } // namespace
 
     usz user_context_bytes() {
@@ -301,12 +426,14 @@ namespace astia::arch {
         out.srr1   = image.raw_.srr1;
         out.sp     = image.raw_.sp;
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             out.callee[index] = image.raw_.callee[index];
         }
 
-        out.lr = image.raw_.lr;
-        out.cr = image.raw_.cr;
+        out.lr     = image.raw_.lr;
+        out.cr     = image.raw_.cr;
+        out.tp     = image.raw_.tp;
+        out.resume = image.raw_.resume;
 
         return result;
     }
@@ -445,10 +572,6 @@ namespace astia::arch {
 
     void cpu::nointerrupts() {
         ppc::timer::disable_external_interrupt();
-    }
-
-    void cpu::relax() noexcept {
-        asm volatile("nop");
     }
 
     void cpu::flush_write_combining() noexcept {

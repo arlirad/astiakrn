@@ -3,8 +3,6 @@
 #include <astia/resource_limits.hpp>
 
 namespace astia::init {
-    extern "C" void astia_init_trace(const char* name, int status) __attribute__((weak));
-
     namespace {
 #ifndef ASTIA_HOST_TEST
         /// This module's log source.
@@ -82,9 +80,6 @@ namespace astia::init {
                 if (dep < 0) {
                     log_line(log::level::error, "unknown dependency %s", *deps);
 
-                    if (astia_init_trace != nullptr)
-                        astia_init_trace(*deps, -1);
-
                     return false;
                 }
 
@@ -97,9 +92,6 @@ namespace astia::init {
                 const isz dep = find(p.steps, p.count, *deps);
                 if (dep < 0) {
                     log_line(log::level::error, "unknown ordering %s", *deps);
-
-                    if (astia_init_trace != nullptr)
-                        astia_init_trace(*deps, -1);
 
                     return false;
                 }
@@ -125,8 +117,12 @@ namespace astia::init {
             for (phase level : phases) {
                 for (usz i = 0; i < p.count; ++i) {
                     if (p.steps[i].level == level && p.color[i] == 0) {
-                        if (!visit(p, i))
+                        if (!visit(p, i)) {
+                            // The caller panics without draining the log.
+                            astia::log::flush();
+
                             return false;
+                        }
                     }
                 }
             }
@@ -190,9 +186,6 @@ namespace astia::init {
 
                 p.status[index] = ok ? state::ok : state::failed;
 
-                if (astia_init_trace != nullptr)
-                    astia_init_trace(s.name, ok ? 1 : 0);
-
                 if (!ok) {
                     log_line(log::level::error, "FAILED %s", s.name);
 
@@ -200,6 +193,9 @@ namespace astia::init {
                         failed = true;
                 }
             }
+
+            if (failed)
+                astia::log::flush();
 
             co_return failed ? error_t::eio : error_t::enone;
         }

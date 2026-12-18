@@ -17,11 +17,10 @@ using logs = astia::log::context<"core">;
 #include "sys/syscall.hpp"
 
 namespace {
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
-
-    [[noreturn]] void launch_failed(const char* path) {
+    [[noreturn]] void launch_failed(const char* path, astia::error_t error) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);
+        logs::error("init launch error=%u", static_cast<unsigned>(error));
         astia::core::kpanic("init launch failed");
     }
 
@@ -70,23 +69,21 @@ namespace {
 
         const char* path = selected.path;
 
-        auto opened = co_await astia::fs::open_path(path);
+        long open_error = 0;
+
+        auto opened = co_await astia::fs::open_path(path, 0, &open_error);
 
         if (!opened || !opened.value) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("kmain:open", 0);
-
-            launch_failed(path);
+            logs::error("unable to open init path=%s error=%ld", path, open_error);
+            launch_failed(path, opened ? astia::error_t::enoent : opened.error);
         }
 
         auto file = opened.value;
 
         const long size = file->size();
         if (size <= 0) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("kmain:size", 0);
-
-            launch_failed(path);
+            logs::error("init image is empty path=%s size=%ld", path, size);
+            launch_failed(path, astia::error_t::einval);
         }
 
         char* argv[] = {const_cast<char*>(path), nullptr};
@@ -98,10 +95,9 @@ namespace {
             co_await astia::proc::spawnve(astia::proc::kernel_process(), file,
                                           static_cast<astia::usz>(size), argv, envp);
         if (!result) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("kmain:spawn", static_cast<int>(result.error));
-
-            launch_failed(path);
+            logs::error("spawnve failed path=%s error=%d", path,
+                        static_cast<int>(result.error));
+            launch_failed(path, result.error);
         }
 
         astia::mm::shptr<astia::proc::process> init_process =

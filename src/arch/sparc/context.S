@@ -1,0 +1,420 @@
+/*
+ * SPARC V8 cooperative context switch.
+ *
+ * The C++ side owns the layout (src/arch/sparc/context.hpp):
+ *
+ *   0x00 %o6 (SP)   0x04 %o7 (return)   0x08 PSR
+ *   0x0c %l0 ... 0x28 %l7
+ *   0x2c %i0 ... 0x48 %i7
+ *   0x4c %g7 (thread pointer)
+ *   0x50 WIM        0x54 ring captured flag
+ *   0x58 ring[8][16]: window w, %l0-%l7 at +0, %i0-%i7 at +0x20
+ *
+ * context_switch is a leaf routine: no SAVE runs, so %l/%i still belong to
+ * the caller's window and %o6/%o7 are the caller's stack and return address.
+ *
+ * The register ring is a CPU-wide resource, so a switch must carry all of it:
+ * saving only the caller's window leaves every other window of the resumed
+ * thread holding the previous thread's (or a trap handler's) registers, and
+ * WIM describes the previous thread's spill boundary.  The save/restore loops
+ * rotate CWP with WRPSR (which does not consult WIM) and keep all loop state
+ * in %g registers, because the %l/%i names follow the rotation.  Traps are
+ * masked at PIL 15 while the scheduler switches, and the loops only touch
+ * mapped context memory, so no window trap can interleave.
+ */
+.equ CTX_SP,         0x00
+.equ CTX_O7,         0x04
+.equ CTX_PSR,        0x08
+.equ CTX_L,          0x0c
+.equ CTX_I,          0x2c
+.equ CTX_TP,         0x4c
+.equ CTX_WIM,        0x50
+.equ CTX_RING_SAVED, 0x54
+.equ CTX_RING,       0x58
+.equ CTX_SPILL,      600
+/* One window spill_slot is 8192 bytes; eight of them per context. */
+.equ SPILL_STATE_WORDS, 16384
+/*
+ * The per-thread trap stack, depth and trap-stack ownership follow.  The top
+ * is diagnostic only: the live top is derived from the base and depth.
+ */
+.equ CTX_TRAP_STACK_TOP, (600 + 8 * 8192)
+.equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
+.equ CTX_TRAP_STACK_BASE, (600 + 8 * 8192 + 12)
+.equ CTX_TRAP_ABANDON,   (600 + 8 * 8192 + 16)
+/* Same geometry as context.hpp and trap.S. */
+.equ TRAP_SLICE_SHIFT,  15
+.equ TRAP_MAX_NEST,     3
+
+        .section .text, "ax"
+        .align 4
+        .global context_switch
+        .type context_switch, #function
+context_switch:
+        /* Save the caller's window into *old (%o0). */
+        mov     %o0, %g1
+        mov     %o1, %g2
+
+        /*
+         * Trap state is per thread: the trap stack and nesting depth of the
+         * trap this switch runs inside belong to the outgoing context, and
+         * the incoming context resumes with its own.
+         */
+        sethi   %hi(CTX_TRAP_DEPTH), %g5
+        or      %g5, %lo(CTX_TRAP_DEPTH), %g5
+        add     %g1, %g5, %g6
+        /*
+         * An abandoned context never resumes its trap, so record depth 0 for
+         * it - but leave the live trap_nest_depth alone: it still describes
+         * this trap until the incoming context is loaded below.
+         */
+        ld      [%g6 + (CTX_TRAP_ABANDON - CTX_TRAP_DEPTH)], %g3
+        cmp     %g3, 0
+        bne     1f
+        nop
+        sethi   %hi(trap_nest_depth), %g3
+        ld      [%g3 + %lo(trap_nest_depth)], %g4
+        st      %g4, [%g6]
+        ba      2f
+        nop
+1:
+        st      %g0, [%g6]
+2:
+        sethi   %hi(astia_sparc_trap_stack_top), %g3
+        ld      [%g3 + %lo(astia_sparc_trap_stack_top)], %g4
+        /* Diagnostic only: nothing restores the live path from this field. */
+        st      %g4, [%g6 + (CTX_TRAP_STACK_TOP - CTX_TRAP_DEPTH)]
+
+        /*
+         * Derive the incoming thread's top from its authoritative base and
+         * depth: top = base + (TRAP_MAX_NEST - depth) * slice.
+         */
+        add     %g2, %g5, %g6
+        ld      [%g6], %g4
+        sethi   %hi(trap_nest_depth), %g3
+        st      %g4, [%g3 + %lo(trap_nest_depth)]
+        ld      [%g6 + (CTX_TRAP_STACK_BASE - CTX_TRAP_DEPTH)], %g5
+        mov     TRAP_MAX_NEST, %g3
+        sub     %g3, %g4, %g3
+        sll     %g3, TRAP_SLICE_SHIFT, %g3
+        add     %g5, %g3, %g5
+        sethi   %hi(astia_sparc_trap_stack_top), %g3
+        st      %g5, [%g3 + %lo(astia_sparc_trap_stack_top)]
+
+        st      %o6, [%g1 + CTX_SP]
+        st      %o7, [%g1 + CTX_O7]
+        rd      %psr, %g3
+        st      %g3, [%g1 + CTX_PSR]
+        rd      %wim, %g4
+        st      %g4, [%g1 + CTX_WIM]
+        st      %l0, [%g1 + CTX_L + 0x00]
+        st      %l1, [%g1 + CTX_L + 0x04]
+        st      %l2, [%g1 + CTX_L + 0x08]
+        st      %l3, [%g1 + CTX_L + 0x0c]
+        st      %l4, [%g1 + CTX_L + 0x10]
+        st      %l5, [%g1 + CTX_L + 0x14]
+        st      %l6, [%g1 + CTX_L + 0x18]
+        st      %l7, [%g1 + CTX_L + 0x1c]
+        st      %i0, [%g1 + CTX_I + 0x00]
+        st      %i1, [%g1 + CTX_I + 0x04]
+        st      %i2, [%g1 + CTX_I + 0x08]
+        st      %i3, [%g1 + CTX_I + 0x0c]
+        st      %i4, [%g1 + CTX_I + 0x10]
+        st      %i5, [%g1 + CTX_I + 0x14]
+        st      %i6, [%g1 + CTX_I + 0x18]
+        st      %i7, [%g1 + CTX_I + 0x1c]
+        st      %g7, [%g1 + CTX_TP]
+
+        /* Capture every window: w = 0..7, CWP <- w, store %l/%i. */
+        mov     0, %g5
+1:
+        and     %g3, -32, %g4
+        or      %g4, %g5, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g5, 6, %g6
+        add     %g1, %g6, %g6
+        add     %g6, CTX_RING, %g6
+        st      %l0, [%g6 + 0x00]
+        st      %l1, [%g6 + 0x04]
+        st      %l2, [%g6 + 0x08]
+        st      %l3, [%g6 + 0x0c]
+        st      %l4, [%g6 + 0x10]
+        st      %l5, [%g6 + 0x14]
+        st      %l6, [%g6 + 0x18]
+        st      %l7, [%g6 + 0x1c]
+        st      %i0, [%g6 + 0x20]
+        st      %i1, [%g6 + 0x24]
+        st      %i2, [%g6 + 0x28]
+        st      %i3, [%g6 + 0x2c]
+        st      %i4, [%g6 + 0x30]
+        st      %i5, [%g6 + 0x34]
+        st      %i6, [%g6 + 0x38]
+        st      %i7, [%g6 + 0x3c]
+        inc     %g5
+        cmp     %g5, 8
+        bne     1b
+        nop
+
+        mov     1, %g4
+        st      %g4, [%g1 + CTX_RING_SAVED]
+
+        /*
+         * The active spill LIFO belongs to the live ring.  Migrate it into
+         * the outgoing context when it is not already there: the boot
+         * scratch before the first switch, or the scratch a freshly
+         * prepared context ran on.
+         */
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g5
+        add     %g1, CTX_SPILL, %g6
+        cmp     %g5, %g6
+        be      8f
+        nop
+        mov     %g5, %g7
+        mov     %g6, %g5
+        set     SPILL_STATE_WORDS, %g3
+1:
+        ld      [%g7], %g6
+        st      %g6, [%g5]
+        add     %g7, 4, %g7
+        add     %g5, 4, %g5
+        subcc   %g3, 1, %g3
+        bnz     1b
+        nop
+8:
+        /*
+         * The incoming context's spill state becomes active when it restores
+         * a captured ring.  A freshly prepared context keeps the live ring
+         * (the single-window path below writes no WIM), so it keeps the live
+         * spill state, moved to the boot scratch if needed.
+         */
+        ld      [%g2 + CTX_RING_SAVED], %g5
+        cmp     %g5, 0
+        be      9f
+        nop
+        add     %g2, CTX_SPILL, %g5
+        sethi   %hi(active_spill_state), %g4
+        st      %g5, [%g4 + %lo(active_spill_state)]
+        ba      10f
+        nop
+9:
+        sethi   %hi(boot_spill_state), %g6
+        or      %g6, %lo(boot_spill_state), %g6
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g5
+        cmp     %g5, %g6
+        be      10f
+        nop
+        mov     %g5, %g7
+        mov     %g6, %g5
+        set     SPILL_STATE_WORDS, %g3
+2:
+        ld      [%g7], %g4
+        st      %g4, [%g5]
+        add     %g7, 4, %g7
+        add     %g5, 4, %g5
+        subcc   %g3, 1, %g3
+        bnz     2b
+        nop
+        sethi   %hi(active_spill_state), %g4
+        sethi   %hi(boot_spill_state), %g5
+        or      %g5, %lo(boot_spill_state), %g5
+        st      %g5, [%g4 + %lo(active_spill_state)]
+10:
+
+        /*
+         * Restore `next` (%g2).  A context that has never been switched out
+         * (fresh thread, first user entry) has no captured ring and keeps the
+         * single-window path.
+         */
+        ld      [%g2 + CTX_RING_SAVED], %g4
+        cmp     %g4, 0
+        be      5f
+        nop
+
+        /* Restore every window of the target ring, then its exact PSR/WIM. */
+        ld      [%g2 + CTX_PSR], %g3
+        ld      [%g2 + CTX_WIM], %g4
+        wr      %g4, %wim
+        nop
+        nop
+        nop
+        mov     0, %g5
+2:
+        and     %g3, -32, %g4
+        or      %g4, %g5, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g5, 6, %g6
+        add     %g2, %g6, %g6
+        add     %g6, CTX_RING, %g6
+        ld      [%g6 + 0x00], %l0
+        ld      [%g6 + 0x04], %l1
+        ld      [%g6 + 0x08], %l2
+        ld      [%g6 + 0x0c], %l3
+        ld      [%g6 + 0x10], %l4
+        ld      [%g6 + 0x14], %l5
+        ld      [%g6 + 0x18], %l6
+        ld      [%g6 + 0x1c], %l7
+        ld      [%g6 + 0x20], %i0
+        ld      [%g6 + 0x24], %i1
+        ld      [%g6 + 0x28], %i2
+        ld      [%g6 + 0x2c], %i3
+        ld      [%g6 + 0x30], %i4
+        ld      [%g6 + 0x34], %i5
+        ld      [%g6 + 0x38], %i6
+        ld      [%g6 + 0x3c], %i7
+        inc     %g5
+        cmp     %g5, 8
+        bne     2b
+        nop
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+        ld      [%g2 + CTX_TP], %g7
+        ld      [%g2 + CTX_SP], %o6
+        ld      [%g2 + CTX_O7], %o7
+        jmp     %o7 + 8
+        nop
+
+        /* Single-window restore for a freshly prepared context. */
+5:
+        ld      [%g2 + CTX_PSR], %g3
+        ld      [%g2 + CTX_SP], %g5
+        ld      [%g2 + CTX_O7], %g6
+        /*
+         * The CWP in the prepared PSR was chosen from the WIM at prepare
+         * time, and the ring may have rotated since.  Derive it from the live
+         * WIM instead: the trampoline runs in window C and RETT enters C+1,
+         * which must be valid; C = invalid + 1 keeps the RETT target one
+         * window above the ring boundary.  WIM itself is deliberately not
+         * written: the ring's spill areas still describe the outgoing
+         * context, and marking a new window invalid would make the first
+         * overflow spill into an uninitialized window frame.
+         */
+        rd      %wim, %g4
+        cmp     %g4, 0
+        be      3f
+        nop
+        mov     0, %g7
+1:
+        andcc   %g4, 1, %g0
+        bnz     2f
+        nop
+        srl     %g4, 1, %g4
+        add     %g7, 1, %g7
+        ba      1b
+        nop
+2:
+        add     %g7, 1, %g7
+        and     %g7, 7, %g7
+        and     %g3, 0xffffffe0, %g3
+        or      %g3, %g7, %g3
+3:
+        /*
+         * Install a PSR with ET clear while the stack pointer still belongs
+         * to the outgoing context, load the prepared window, install %o6,
+         * then write the final PSR.
+         */
+        andn    %g3, 0x20, %g1
+        wr      %g1, %psr
+        nop
+        nop
+        nop
+        ld      [%g2 + CTX_I + 0x00], %i0
+        ld      [%g2 + CTX_I + 0x04], %i1
+        ld      [%g2 + CTX_I + 0x08], %i2
+        ld      [%g2 + CTX_I + 0x0c], %i3
+        ld      [%g2 + CTX_I + 0x10], %i4
+        ld      [%g2 + CTX_I + 0x14], %i5
+        ld      [%g2 + CTX_I + 0x18], %i6
+        ld      [%g2 + CTX_I + 0x1c], %i7
+        ld      [%g2 + CTX_L + 0x00], %l0
+        ld      [%g2 + CTX_L + 0x04], %l1
+        ld      [%g2 + CTX_L + 0x08], %l2
+        ld      [%g2 + CTX_L + 0x0c], %l3
+        ld      [%g2 + CTX_L + 0x10], %l4
+        ld      [%g2 + CTX_L + 0x14], %l5
+        ld      [%g2 + CTX_L + 0x18], %l6
+        ld      [%g2 + CTX_L + 0x1c], %l7
+        ld      [%g2 + CTX_TP], %g7
+        mov     %g5, %o6
+        /*
+         * With the incoming stack pointer installed, traps can be enabled:
+         * the C trampoline's first SAVE may then overflow a window and be
+         * serviced normally instead of halting in error mode.  The user-entry
+         * trampoline clears ET again before its RETT.
+         */
+        or      %g3, 0x20, %g1
+        wr      %g1, %psr
+        nop
+        nop
+        nop
+        jmp     %g6 + 8
+        nop
+        .size context_switch, . - context_switch
+
+/*
+ * First entry of a fresh kernel context.  context_prepare_kernel_entry stores
+ * the entry point in %i0 and its argument in %i1 and points %o7 here.  The
+ * trampoline is entered by context_switch's `jmp %o7 + 8`, so the return
+ * address convention matches a normal call.
+ */
+        .align 4
+        .global astia_sparc_context_entry
+        .type astia_sparc_context_entry, #function
+astia_sparc_context_entry:
+        mov     %i0, %o0
+        mov     %i1, %o1
+        call    astia_sparc_context_start
+        nop
+        call    astia_sparc_context_returned
+        nop
+1:
+        ba      1b
+        nop
+        .size astia_sparc_context_entry, . - astia_sparc_context_entry
+
+/*
+ * First user entry.  context_prepare_user_start set PSR.CWP to one below the
+ * user window and cleared PSR.PS, so RETT advances into the user window and
+ * restores PSR.S from PS (0 = user mode).  %l0 holds the user entry, while
+ * this window's %i registers are the user window's %o registers.
+ */
+        .align 4
+        .global astia_sparc_user_entry
+        .type astia_sparc_user_entry, #function
+astia_sparc_user_entry:
+        mov     %l0, %l1
+        add     %l1, 4, %l2
+        rd      %psr, %g1
+        andn    %g1, 0xf00, %g1
+        /* RETT is a trap return: PSR.ET must be clear when it executes. */
+        andn    %g1, 0x20, %g1
+        wr      %g1, %psr
+        nop
+        nop
+        jmp     %l1
+        rett    %l2
+        .size astia_sparc_user_entry, . - astia_sparc_user_entry
+
+/* Minimal ring-3 probe: one syscall, then spin. */
+        .align 4
+        .global astia_sparc_user_probe
+        .type astia_sparc_user_probe, #function
+astia_sparc_user_probe:
+        sethi   %hi(0x00001234), %g1
+        or      %g1, %lo(0x00001234), %g1
+        ta      0x10
+1:
+        ba      1b
+        nop
+        .size astia_sparc_user_probe, . - astia_sparc_user_probe
+
+        .section .note.GNU-stack,"",@progbits

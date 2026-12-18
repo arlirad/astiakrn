@@ -1,0 +1,121 @@
+// MIPS32 signal-context ABI.
+//
+// The saved context is the O32 syscall image followed by the signal
+// bookkeeping sigreturn validates.  M1 has no user mode, so these paths are
+// link-complete but only exercised by the generic signal delivery code once
+// EL0-style entry lands (M2b).
+#include <astia/arch/exception_frame.hpp>
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/signal.hpp>
+#include <astia/arch/signal_context.h>
+#include <astia/arch/syscall_image.hpp>
+#include <astia/arch/user_layout.hpp>
+
+namespace astia::arch {
+    namespace {
+        constexpr u64 signal_context_alt_stack = 1u << 0;
+        constexpr u64 signal_context_fault     = 1u << 1;
+    } // namespace
+
+    usz signal_context_bytes() {
+        return sizeof(mips_signal_context);
+    }
+
+    void capture_signal_context(void* storage, const syscall_return& image, i64 result,
+                                u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
+
+        auto& out = *static_cast<mips_signal_context*>(storage);
+
+        const auto& in = image.raw_;
+
+        out           = mips_signal_context{};
+        out.mode      = static_cast<u64>(return_mode::ordinary);
+        out.v0        = static_cast<u64>(result);
+        out.v1        = image.mode() == return_mode::ordinary ? 0 : 1;
+        out.a0        = in.a0;
+        out.a1        = in.a1;
+        out.a2        = in.a2;
+        out.a3        = in.a3;
+        out.arg4      = in.arg4;
+        out.arg5      = in.arg5;
+        out.epc       = in.epc;
+        out.status    = in.status;
+        out.sp        = in.sp;
+        out.callee[0] = in.callee[0];
+        out.callee[1] = in.callee[1];
+        out.callee[2] = in.callee[2];
+        out.callee[3] = in.callee[3];
+        out.callee[4] = in.callee[4];
+        out.callee[5] = in.callee[5];
+        out.callee[6] = in.callee[6];
+        out.callee[7] = in.callee[7];
+        out.fp        = in.fp;
+        out.ra        = in.ra;
+        out.gp        = in.gp;
+        out.hi        = in.hi;
+        out.lo        = in.lo;
+        out.blocked   = blocked;
+        out.flags     = alt_stack ? signal_context_alt_stack : 0;
+        out.fault_epc = 0;
+    }
+
+    void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
+                                      u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
+
+        auto& out = *static_cast<mips_signal_context*>(storage);
+
+        out           = mips_signal_context{};
+        out.mode      = static_cast<u64>(return_mode::ordinary);
+        out.v0        = 0;
+        out.v1        = 0;
+        out.a0        = frame.a0;
+        out.a1        = frame.a1;
+        out.a2        = frame.a2;
+        out.a3        = frame.a3;
+        out.arg4      = 0;
+        out.arg5      = 0;
+        out.epc       = frame.epc;
+        out.status    = frame.status;
+        out.sp        = frame.sp;
+        out.callee[0] = frame.s0;
+        out.callee[1] = frame.s1;
+        out.callee[2] = frame.s2;
+        out.callee[3] = frame.s3;
+        out.callee[4] = frame.s4;
+        out.callee[5] = frame.s5;
+        out.callee[6] = frame.s6;
+        out.callee[7] = frame.s7;
+        out.fp        = frame.fp;
+        out.ra        = frame.ra;
+        out.hi        = frame.hi;
+        out.lo        = frame.lo;
+        out.blocked   = blocked;
+        out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
+        out.fault_epc = frame.epc;
+    }
+
+    signal_restore_state validate_signal_context(const void* storage) {
+        signal_restore_state state{};
+
+        if (storage == nullptr)
+            return state;
+
+        const auto& in = *static_cast<const mips_signal_context*>(storage);
+
+        state.valid = in.epc != 0 && in.sp != 0 &&
+                      in.epc < user_layout_policy::address_limit &&
+                      in.sp < user_layout_policy::address_limit &&
+                      user_layout_policy::is_canonical(in.epc) &&
+                      user_layout_policy::is_canonical(in.sp);
+        state.faults = state.valid && (in.flags & signal_context_fault) != 0 &&
+                       in.epc == in.fault_epc;
+        state.blocked   = static_cast<u32>(in.blocked);
+        state.alt_stack = (in.flags & signal_context_alt_stack) != 0;
+
+        return state;
+    }
+} // namespace astia::arch

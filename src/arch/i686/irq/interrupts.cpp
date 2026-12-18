@@ -1,8 +1,17 @@
 #include "interrupts.hpp"
 
 #include <astia/arch/x86/descriptor.hpp>
+#include <astia/atomic.hpp>
+
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread when a signal marked it.
+    /// Weak: the bring-up image links this arch library without the process
+    /// layer.
+    void terminate_current_if_killed() __attribute__((weak));
+}
 
 namespace astia::arch::i686::interrupts {
+#ifndef ASTIA_HOST_TEST
     namespace {
         struct [[gnu::packed]] idt_entry {
             u16 offset_low;
@@ -64,6 +73,7 @@ namespace astia::arch::i686::interrupts {
     u16 idt_limit() {
         return descriptor.limit;
     }
+#endif
 } // namespace astia::arch::i686::interrupts
 
 // ---- generic interrupt contract (M1) --------------------------------------
@@ -104,7 +114,6 @@ namespace astia::arch {
             interrupt_vector_handler handler = nullptr;
             void*                    context = nullptr;
             u32                      owner   = 0;
-            bool                     masked  = true;
         };
 
         vector_binding vectors[256]{};
@@ -112,12 +121,34 @@ namespace astia::arch {
         u64 breakpoints       = 0;
         u32 next_vector_owner = 1;
 
+        /// Depth of the IRQ dispatch: unregistering a binding while its
+        /// handler can still be running would free the code it runs.
+        /// Atomic because a second CPU may dispatch while this one
+        /// registers (the aarch64 reference uses the same counter).
+        u32 irq_dispatch_depth = 0;
+
+        [[nodiscard]] u32 dispatch_depth_value() {
+            return astia::atomic_ref<u32>(irq_dispatch_depth)
+                .load(astia::memory_order::acquire);
+        }
+
+        void dispatch_depth_enter() {
+            (void) astia::atomic_ref<u32>(irq_dispatch_depth)
+                .fetch_add(1, astia::memory_order::acq_rel);
+        }
+
+        void dispatch_depth_leave() {
+            (void) astia::atomic_ref<u32>(irq_dispatch_depth)
+                .fetch_sub(1, astia::memory_order::acq_rel);
+        }
+
         user_fault_handler        page_fault_handler        = nullptr;
         user_fault_signal_handler page_fault_signal_handler = nullptr;
 
         constexpr u32 timer_frequency = 100;
     } // namespace
 
+#ifndef ASTIA_HOST_TEST
     bool init_interrupts() {
         i686::gdt::install();
 
@@ -154,6 +185,7 @@ namespace astia::arch {
         return true;
     }
 
+#endif
     bool register_irq_handler(u8 irq, irq_handler handler) {
         if (irq >= irq_lines || handler == nullptr || lines[irq].handler != nullptr ||
             lines[irq].context_handler != nullptr)
@@ -189,7 +221,15 @@ namespace astia::arch {
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
-        if (irq >= irq_lines || lines[irq].in_flight != 0)
+        // The depth/in-flight checks only close the window if the line can
+        // no longer dispatch: the caller masks it first (pci_irq does), and
+        // that contract is enforced here rather than assumed.
+        if (irq >= irq_lines ||
+            astia::atomic_ref<u32>(lines[irq].in_flight)
+                    .load(astia::memory_order::acquire) != 0 ||
+            dispatch_depth_value() != 0 ||
+            !astia::atomic_ref<bool>(lines[irq].masked)
+                 .load(astia::memory_order::acquire))
             return false;
 
         for (irq_callback** link = &lines[irq].callbacks; *link != nullptr;
@@ -219,7 +259,8 @@ namespace astia::arch {
         if (irq >= irq_lines)
             return false;
 
-        lines[irq].masked = true;
+        astia::atomic_ref<bool>(lines[irq].masked)
+            .store(true, astia::memory_order::release);
 
         i686::pic::mask(irq);
 
@@ -230,7 +271,8 @@ namespace astia::arch {
         if (irq >= irq_lines)
             return false;
 
-        lines[irq].masked = false;
+        astia::atomic_ref<bool>(lines[irq].masked)
+            .store(false, astia::memory_order::release);
 
         i686::pic::unmask(irq);
 
@@ -238,7 +280,13 @@ namespace astia::arch {
     }
 
     bool unregister_irq_handler(u8 irq) {
-        if (irq >= irq_lines || lines[irq].in_flight != 0)
+        // As in unregister_irq_callback: a masked line is the contract.
+        if (irq >= irq_lines ||
+            astia::atomic_ref<u32>(lines[irq].in_flight)
+                    .load(astia::memory_order::acquire) != 0 ||
+            dispatch_depth_value() != 0 ||
+            !astia::atomic_ref<bool>(lines[irq].masked)
+                 .load(astia::memory_order::acquire))
             return false;
 
         lines[irq].handler         = nullptr;
@@ -262,7 +310,6 @@ namespace astia::arch {
             vectors[vector].handler = handler;
             vectors[vector].context = context;
             vectors[vector].owner   = next_vector_owner++;
-            vectors[vector].masked  = false;
 
             route.vector = vector;
             route.owner  = vectors[vector].owner;
@@ -274,7 +321,8 @@ namespace astia::arch {
     }
 
     bool unregister_interrupt_vector(interrupt_vector route) {
-        if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
+        if (route.vector >= 256 || vectors[route.vector].owner != route.owner ||
+            dispatch_depth_value() != 0)
             return false;
 
         vectors[route.vector] = {};
@@ -286,16 +334,12 @@ namespace astia::arch {
         if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
             return false;
 
-        vectors[route.vector].masked = true;
-
         return true;
     }
 
     bool unmask_interrupt_vector(interrupt_vector route) {
         if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
             return false;
-
-        vectors[route.vector].masked = false;
 
         return true;
     }
@@ -313,23 +357,70 @@ namespace astia::arch {
         return true;
     }
 
+#ifndef ASTIA_HOST_TEST
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
-        return frame == nullptr ? 0 : frame->esp;
+        if (frame == nullptr)
+            return 0;
+
+        // A ring-3 trap/exception has the interrupted SS:ESP pair on the
+        // frame; the pushal esp slot is the ring-0 entry stack there.  A
+        // kernel-mode frame has no SS:ESP and the slot is all we have.
+        return (frame->cs & 3u) != 0 ? frame->esp_user : frame->esp;
     }
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
                                 u64 info, u64 context, u64 restorer) {
-        (void) signo;
-        (void) info;
-        (void) context;
-        (void) restorer;
-
         if (frame == nullptr)
             return;
 
         frame->eip = static_cast<u32>(handler);
-        frame->esp = static_cast<u32>(stack);
+        // iret loads EFLAGS straight from the frame: drop every privileged
+        // bit (IOPL, NT, VM, RF) and enable interrupts for the handler.
+        frame->eflags = (frame->eflags & ~(u32{0x3000} | u32{0x4000} | u32{0x10000} |
+                                           u32{0x20000} | u32{0x100} | u32{0x400})) |
+                        u32{0x200};
+
+        // A kernel-mode trap has no SS:ESP pair to resume the handler on;
+        // keep the old pushal-slot behavior and skip the cdecl block.
+        if ((frame->cs & 3u) == 0) {
+            frame->esp = static_cast<u32>(stack);
+
+            return;
+        }
+
+        // i386 cdecl handler entry, at `stack` (context - reserve):
+        //   [esp] restorer, [esp+4] signo, [esp+8] info, [esp+12] context.
+        // The generic delivery validated this user span and placed the
+        // saved context right above it (signal_context.h documents the
+        // restorer contract).  No SMAP on this port: the user stack is
+        // directly addressable from ring 0.
+        auto* slots = reinterpret_cast<volatile u32*>(static_cast<usz>(stack));
+
+        slots[0] = static_cast<u32>(restorer);
+        slots[1] = static_cast<u32>(signo);
+        slots[2] = static_cast<u32>(info);
+        slots[3] = static_cast<u32>(context);
+
+        // %ebx carries the context to the libc trampoline's SYS_SIGRETURN
+        // (callee-saved across the handler); sigreturn restores the
+        // interrupted value.
+        frame->ebx = static_cast<u32>(context);
+
+        // iret takes the ring-3 stack from the SS:ESP pair, not the pushal
+        // slot (which popal discards).
+        frame->esp_user = static_cast<u32>(stack);
     }
+
+    extern "C" void astia_i686_interrupt_user_return(interrupt_frame* frame) {
+        // The exception path queues a fatal signal's termination but has no
+        // syscall exit hook to run it (issue #407): returning to ring 3 would
+        // retry the faulting instruction forever.  Terminate here instead,
+        // exactly like the x86_64 reference's astia_interrupt_user_return.
+        if (frame != nullptr && (frame->cs & 3u) != 0 &&
+            astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
+    }
+#endif
 } // namespace astia::arch
 
 namespace astia::arch::i686::interrupts {
@@ -337,6 +428,7 @@ namespace astia::arch::i686::interrupts {
         return breakpoints;
     }
 
+#ifndef ASTIA_HOST_TEST
     bool handle_page_fault(interrupt_frame* frame) {
         if (frame == nullptr)
             return false;
@@ -353,14 +445,19 @@ namespace astia::arch::i686::interrupts {
             page_fault_handler(cr2, (frame->error & 0x2u) != 0))
             return true;
 
-        if (page_fault_signal_handler != nullptr &&
+        // Only a ring-3 fault belongs to the process's signal machinery: a
+        // kernel fault must never be turned into a user handler entry.
+        if ((frame->cs & 3u) != 0 && page_fault_signal_handler != nullptr &&
             page_fault_signal_handler(frame, cr2, frame->error))
             return true;
 
         return false;
     }
 
+#endif
     void service_irq(u32 vector) {
+        dispatch_depth_enter();
+
         const u32 line = vector - irq_vector_base;
 
         if (vector == timer_vector) {
@@ -369,32 +466,45 @@ namespace astia::arch::i686::interrupts {
         else if (line < irq_lines) {
             auto& binding = lines[line];
 
-            ++binding.in_flight;
+            (void) astia::atomic_ref<u32>(binding.in_flight)
+                .fetch_add(1, astia::memory_order::acq_rel);
 
-            bool entered = true;
+            // Same atomic object as mask_irq_handler/unmask_irq_handler: a
+            // plain read here would be a mixed atomic/non-atomic access.
+            const bool masked = astia::atomic_ref<bool>(binding.masked)
+                                    .load(astia::memory_order::acquire);
 
-            if (binding.enter != nullptr)
-                entered = binding.enter(binding.context);
+            // A masked line keeps its claim (in_flight above) but runs
+            // nothing - enter included, so enter/leave stay paired.
+            if (!masked) {
+                bool entered = true;
 
-            if (entered) {
-                if (binding.handler != nullptr)
-                    binding.handler();
+                if (binding.enter != nullptr)
+                    entered = binding.enter(binding.context);
 
-                if (binding.context_handler != nullptr)
-                    binding.context_handler(binding.context);
+                if (entered) {
+                    if (binding.handler != nullptr)
+                        binding.handler();
 
-                for (irq_callback* callback = binding.callbacks; callback != nullptr;
-                     callback               = callback->next) {
-                    callback->handler(callback->context);
+                    if (binding.context_handler != nullptr)
+                        binding.context_handler(binding.context);
+
+                    for (irq_callback* callback = binding.callbacks; callback != nullptr;
+                         callback               = callback->next) {
+                        callback->handler(callback->context);
+                    }
+
+                    if (binding.leave != nullptr)
+                        binding.leave(binding.context);
                 }
-
-                if (binding.leave != nullptr)
-                    binding.leave(binding.context);
             }
 
-            --binding.in_flight;
+            (void) astia::atomic_ref<u32>(binding.in_flight)
+                .fetch_sub(1, astia::memory_order::acq_rel);
         }
 
         i686::pic::eoi(vector);
+
+        dispatch_depth_leave();
     }
 } // namespace astia::arch::i686::interrupts

@@ -3,6 +3,7 @@
 #include <astia/arch/context.hpp>
 #include <astia/arch/exception_frame.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/mm/heap.hpp>
 
 namespace astia::arch {
     namespace {
@@ -140,6 +141,17 @@ namespace astia::arch {
     }
 
     context* context_create() {
+        // The static pool serves early boot, before the heap exists.  Runtime
+        // threads (services, forks) come from the heap: a fixed pool of eight
+        // runs out as soon as a few processes are alive and makes fork fail
+        // with EAGAIN.
+#if defined(ASTIA_ARMV7_GENERIC)
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+#endif
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
@@ -161,6 +173,10 @@ namespace astia::arch {
                 return;
             }
         }
+
+#if defined(ASTIA_ARMV7_GENERIC)
+        delete value;
+#endif
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
@@ -196,14 +212,18 @@ namespace astia::arch {
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
-        const u32 tpidr = static_cast<u32>(fs_base);
-
         if (value != nullptr)
-            value->tpidr = tpidr;
+            value->tpidr = static_cast<u32>(fs_base);
+    }
 
-        // The syscall return path (execve) resumes the caller's saved
-        // exception frame directly, so the live register must change too.
-        __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(tpidr) : "memory");
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // TPIDRURO holds the user thread pointer.  Only a thread resuming
+        // its own saved frame (execve) may write it; another thread's TLS is
+        // installed when its context is switched in.
+        __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(value->tpidr) : "memory");
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,

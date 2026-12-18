@@ -7,6 +7,14 @@
 namespace astia::arch {
     class user_context;
 
+    /// 32-bit registers carry signed and unsigned syscall arguments alike:
+    /// sign extension is the correct 64-bit image for negative ints and
+    /// offsets (lseek, exit status, -1 pids) and leaves user pointers
+    /// (< 0x80000000) unchanged.
+    constexpr i64 sign_extend_argument(u32 value) {
+        return static_cast<i64>(static_cast<i32>(value));
+    }
+
     /// Selects what the exit path does with the return image.
     enum class return_mode : u64 {
         ordinary  = 0,
@@ -31,6 +39,18 @@ namespace astia::arch {
 
         u64 stack_pointer() const noexcept {
             return raw_.sp;
+        }
+
+        /// The user thread pointer this image carries.  RISC-V restores x4
+        /// (tp) from the trap frame on return, so a thread resuming its own
+        /// frame (execve) publishes new TLS through the image, not a live
+        /// register write.
+        u64 thread_pointer() const noexcept {
+            return raw_.tp;
+        }
+
+        void set_thread_pointer(u64 tp) noexcept {
+            raw_.tp = static_cast<u32>(tp);
         }
 
         void set_resume_point(u64 sepc, u64 sp, u64 sstatus) noexcept {

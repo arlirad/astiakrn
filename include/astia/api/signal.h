@@ -26,6 +26,23 @@ typedef struct astia_siginfo {
 
 #define ASTIA_SIG_DFL ((uintptr_t) 0)
 #define ASTIA_SIG_IGN ((uintptr_t) 1)
+
+/* Fault signals (SEGV, BUS, ILL, FPE, TRAP, ...) are synchronous: unlike a
+ * signal sent with kill, one raised by a fault cannot wait for an unblock and
+ * cannot be discarded by an ignore.  When a fault's signal is blocked, or its
+ * disposition is ASTIA_SIG_IGN or ASTIA_SIG_DFL, the kernel takes the
+ * signal's default action - for the memory and arithmetic faults, terminating
+ * the process.  A handler therefore cannot make a fault non-fatal by ignoring
+ * its signal, and the automatic mask blocks a signal while its own handler
+ * runs.
+ *
+ * ASTIA_SA_NODEFER omits that automatic block, so a faulting handler can
+ * re-enter itself.  The kernel bounds the nesting to
+ * ASTIA_MAX_NESTED_FAULTS fault handler frames per thread; the next fault
+ * takes the default action.  The bound is a safety net, not a contract:
+ * programs must not rely on how many re-entries they get. */
+#define ASTIA_MAX_NESTED_FAULTS 3
+
 #define ASTIA_SA_ONSTACK 1
 #define ASTIA_SA_NOCLDWAIT 2
 #define ASTIA_SA_SIGINFO 4

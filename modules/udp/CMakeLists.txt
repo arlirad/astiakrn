@@ -55,8 +55,7 @@ foreach(_astia_udp_source IN LISTS ASTIA_UDP_SOURCES)
                     -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                    -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                    -mcmodel=large -fno-asynchronous-unwind-tables
+                    -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS} -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
@@ -70,7 +69,7 @@ endforeach()
 
 add_custom_command(
         OUTPUT ${ASTIA_UDP_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} -nostdlib -r ${ASTIA_UDP_OBJECTS}
+        COMMAND ${CMAKE_LINKER} -r ${ASTIA_UDP_OBJECTS}
                 -o ${ASTIA_UDP_OBJECT}
         DEPENDS ${ASTIA_UDP_OBJECTS}
         COMMENT "Linking UDP loadable module"

@@ -1,5 +1,7 @@
 #include "rtl8168.hpp"
 
+#include <astia/arch/cpu.hpp>
+
 namespace {
     constexpr u32 tx_descriptor_bytes =
         astia::rtl8168::tx_descriptor_count * sizeof(astia::rtl8168::tx_descriptor);
@@ -34,7 +36,7 @@ namespace {
     /// one may be issued; there is no sleep in this context, so spin.
     void phy_settle() {
         for (u32 spin = 0; spin < 5000; ++spin) {
-            asm volatile("pause");
+            astia::arch::cpu::relax();
         }
     }
 
@@ -87,7 +89,7 @@ bool rtl8168::reset_hardware() {
              static_cast<u8>(astia::rtl8168::command_reset)) == 0)
             return true;
 
-        asm volatile("pause");
+        astia::arch::cpu::relax();
     }
 
     return false;
@@ -205,7 +207,7 @@ bool rtl8168::power_on(astia::hw::pci_device* device) {
         // PCIe requires 10 ms after the D0 transition before the function is
         // usable again.
         for (u32 wait = 0; wait < 200000; ++wait) {
-            asm volatile("pause");
+            astia::arch::cpu::relax();
         }
 
         return true;
@@ -251,7 +253,7 @@ bool rtl8168::wait_phy_flag(u32 offset) {
         if ((_registers.at<astia::core::le<u32>>(offset) & 0x80000000u) != 0)
             return true;
 
-        asm volatile("pause");
+        astia::arch::cpu::relax();
     }
 
     return false;
@@ -264,7 +266,7 @@ bool rtl8168::wait_phy_idle(u32 offset) {
         if ((_registers.at<astia::core::le<u32>>(offset) & 0x80000000u) == 0)
             return true;
 
-        asm volatile("pause");
+        astia::arch::cpu::relax();
     }
 
     return false;
@@ -338,7 +340,7 @@ bool rtl8168::wait_for_link(u64 timeout_ns) {
             return true;
 
         for (u32 spin = 0; spin < 200000; ++spin) {
-            asm volatile("pause");
+            astia::arch::cpu::relax();
         }
 
         if (astia::arch::timer_ns() - start > timeout_ns)
@@ -458,7 +460,7 @@ int rtl8168::arp_probe(u32 target_ip) {
         }
 
         for (u32 wait = 0; wait < 5000; ++wait) {
-            asm volatile("pause");
+            astia::arch::cpu::relax();
         }
     }
 

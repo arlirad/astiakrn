@@ -158,6 +158,14 @@ target_include_directories(astia_test_support PUBLIC
 # The real kernel sources are compiled straight into the test binaries, so the
 # tests exercise shipping code rather than copies.
 set(_astia_test_includes
+
+# The 32-bit userspace ABI marker (<astia/api/aio.h>): fixtures compiled by
+# direct compiler invocations do not inherit add_compile_definitions, so
+# every such command appends this list.
+set(ASTIA_API_WIDTH_FLAGS "")
+if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(ASTIA_API_WIDTH_FLAGS -DASTIA_API_32BIT)
+endif ()
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc
@@ -339,6 +347,13 @@ target_include_directories(astia_aarch64_fdt_test PRIVATE
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+target_include_directories(astia_sun4i_handoff_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i)
+astia_add_test_label(astia_sun4i_handoff_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_pl011_test pl011_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
 target_include_directories(astia_pl011_test PRIVATE
@@ -349,14 +364,45 @@ astia_add_test_label(astia_timer_source_test "arch;timer;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
+# The Sv32 page_map, compiled for the host against the fixed arena.  The
+# generic-port macro selects the frame allocator path (the shipping kernel
+# configuration) instead of the early static table arena.
+astia_add_arena_test(astia_riscv32_page_map_publish_test
+        riscv32_page_map_publish_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp)
+target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
+        ASTIA_RISCV32_GENERIC=1)
+astia_add_test_label(astia_riscv32_page_map_publish_test
+        "riscv32;page_map;host;deterministic")
+astia_add_arena_test(astia_riscv64_page_map_publish_test
+        riscv64_page_map_publish_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp)
+target_compile_definitions(astia_riscv64_page_map_publish_test PRIVATE
+        ASTIA_RISCV64_GENERIC=1)
+astia_add_test_label(astia_riscv64_page_map_publish_test
+        "riscv64;page_map;host;deterministic")
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
 target_include_directories(astia_sparc_timer_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
+astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_test.cpp)
+target_include_directories(astia_sparc_context_registry_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
+astia_add_test_label(astia_sparc_context_registry_test "sparc;deterministic;host")
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_host_test(astia_aarch64_pci_mmio_test
+        aarch64_pci_mmio_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/pci_mmio.cpp)
+target_include_directories(astia_aarch64_pci_mmio_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
+target_compile_definitions(astia_aarch64_pci_mmio_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(astia_aarch64_pci_mmio_test "aarch64;host;deterministic")
 astia_add_host_test(astia_csprng_test
         csprng_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/crypto/csprng.cpp)
@@ -380,6 +426,8 @@ astia_add_host_test(astia_aarch64_exception_frame_test
         aarch64_exception_frame_test.cpp)
 target_include_directories(astia_aarch64_exception_frame_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/aarch64)
+astia_add_host_test(astia_ppc_exception_frame_test ppc_exception_frame_test.cpp)
+astia_add_test_label(astia_ppc_exception_frame_test "ppc;host;deterministic")
 astia_add_host_test(astia_aarch64_gic_test aarch64_gic_test.cpp)
 target_include_directories(astia_aarch64_gic_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
@@ -387,6 +435,14 @@ astia_add_host_test(astia_aarch64_user_layout_test aarch64_user_layout_test.cpp)
 astia_add_test_label(astia_aarch64_user_layout_test "aarch64;host;deterministic")
 astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
 astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
+# Threaded-userland TLS slots: the placement arithmetic shared with
+# process::clone_tls_for_thread stays clear of the virt MMIO block.
+astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
+astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
+astia_add_host_test(astia_mmap_place_test mmap_place_test.cpp)
+astia_add_test_label(astia_mmap_place_test "host;deterministic")
+astia_add_host_test(astia_memory_advice_test memory_advice_test.cpp)
+astia_add_test_label(astia_memory_advice_test "host;deterministic")
 
 # riscv32 signal: compile the shipping port sources against the riscv32 arch
 # headers.  The host build selects include/arch/x86_64 first, so this target
@@ -420,6 +476,155 @@ else ()
     add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
 endif ()
 astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
+
+# armv7 signal: the pure context decisions and FSR translation, compiled
+# against the armv7 arch headers.  signal.cpp itself is not host-buildable
+# (its capture helpers are ARM inline assembly), so the test drives the
+# header-level logic that file delegates to.
+add_executable(astia_armv7_signal_test
+        armv7_signal_test.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_armv7_signal_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_armv7_signal_test PRIVATE c astia_test_support)
+target_include_directories(astia_armv7_signal_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/armv7
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7)
+target_include_directories(astia_armv7_signal_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_armv7_signal_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_armv7_signal_test PRIVATE -Wl,--gc-sections)
+astia_apply_host_sanitizers(astia_armv7_signal_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_armv7_signal_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_armv7_signal_test>)
+else ()
+    add_test(NAME astia_armv7_signal_test COMMAND astia_armv7_signal_test)
+endif ()
+astia_add_test_label(astia_armv7_signal_test "armv7;signal;host;deterministic")
+
+# armv7 IRQ line table: the shipping support unit compiled against the armv7
+# arch headers, driven without a GIC.  Pins the in-flight refusal, the masked
+# claim, and listener ordering.
+add_executable(astia_armv7_irq_test
+        armv7_irq_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7/generic_support.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_armv7_irq_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_armv7_irq_test PRIVATE c astia_test_support)
+target_include_directories(astia_armv7_irq_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/armv7
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7)
+target_include_directories(astia_armv7_irq_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_armv7_irq_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_armv7_irq_test PRIVATE -Wl,--gc-sections)
+astia_apply_host_sanitizers(astia_armv7_irq_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_armv7_irq_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_armv7_irq_test>)
+else ()
+    add_test(NAME astia_armv7_irq_test COMMAND astia_armv7_irq_test)
+endif ()
+astia_add_test_label(astia_armv7_irq_test "armv7;irq;host;deterministic")
+
+# riscv32 user-fault dispatch: the plumbing lives in its own shipping TU so a
+# host test can drive it against the riscv32 arch headers.
+add_executable(astia_riscv32_user_fault_test
+        riscv32_user_fault_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/user_fault.cpp)
+target_link_libraries(astia_riscv32_user_fault_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv32_user_fault_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv32
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32)
+target_include_directories(astia_riscv32_user_fault_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv32_user_fault_test PRIVATE -fno-threadsafe-statics)
+astia_apply_host_sanitizers(astia_riscv32_user_fault_test)
+add_test(NAME astia_riscv32_user_fault_test COMMAND astia_riscv32_user_fault_test)
+astia_add_test_label(astia_riscv32_user_fault_test "riscv32;host;deterministic")
+
+# riscv64 exec TLS handoff: compile the shipping riscv64 context source
+# against the riscv64 arch headers.  The host build selects include/arch/x86_64
+# first, so this target puts the riscv64 overlay in front of it.
+add_executable(astia_riscv64_context_tls_test
+        riscv64_context_tls_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_riscv64_context_tls_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_riscv64_context_tls_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv64_context_tls_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64)
+target_include_directories(astia_riscv64_context_tls_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv64_context_tls_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_riscv64_context_tls_test PRIVATE -Wl,--gc-sections)
+# context.cpp's weak retirement fallback is guarded for the host assembler.
+set_source_files_properties(
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
+astia_apply_host_sanitizers(astia_riscv64_context_tls_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_riscv64_context_tls_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_riscv64_context_tls_test>)
+else ()
+    add_test(NAME astia_riscv64_context_tls_test COMMAND astia_riscv64_context_tls_test)
+endif ()
+astia_add_test_label(astia_riscv64_context_tls_test "riscv64;tls;exec;host;deterministic")
+
+# ppc32 syscall image: header-only thread-pointer round-trip against the ppc
+# overlay (the host build otherwise selects x86_64).
+add_executable(astia_ppc_syscall_image_test ppc_syscall_image_test.cpp)
+set_target_properties(astia_ppc_syscall_image_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_ppc_syscall_image_test PRIVATE c astia_test_support)
+target_include_directories(astia_ppc_syscall_image_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc)
+target_include_directories(astia_ppc_syscall_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc)
+target_include_directories(astia_ppc_syscall_image_test PRIVATE ${_astia_test_includes})
+astia_apply_host_sanitizers(astia_ppc_syscall_image_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_ppc_syscall_image_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_ppc_syscall_image_test>)
+else ()
+    add_test(NAME astia_ppc_syscall_image_test COMMAND astia_ppc_syscall_image_test)
+endif ()
+astia_add_test_label(astia_ppc_syscall_image_test "ppc;tls;exec;host;deterministic")
+
+# ppc32 sigreturn image policy: the pure validator generic_support.cpp uses,
+# exercised against legitimate and forged images (supervisor MSR, reserved
+# bits, misaligned stack, kernel-range addresses).
+add_executable(astia_ppc_signal_image_test ppc_signal_image_test.cpp)
+set_target_properties(astia_ppc_signal_image_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_ppc_signal_image_test PRIVATE c astia_test_support)
+target_include_directories(astia_ppc_signal_image_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc)
+target_include_directories(astia_ppc_signal_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc)
+target_include_directories(astia_ppc_signal_image_test PRIVATE ${_astia_test_includes})
+astia_apply_host_sanitizers(astia_ppc_signal_image_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_ppc_signal_image_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_ppc_signal_image_test>)
+else ()
+    add_test(NAME astia_ppc_signal_image_test COMMAND astia_ppc_signal_image_test)
+endif ()
+astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
+astia_add_host_test(astia_user_layout_policy_test user_layout_policy_test.cpp)
+astia_add_test_label(astia_user_layout_policy_test "arch;host;deterministic")
+astia_add_host_test(astia_i686_irq_dispatch_test i686_irq_dispatch_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/irq/interrupts.cpp)
+target_include_directories(astia_i686_irq_dispatch_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/irq)
+# Compiles out the IDT and 32-bit interrupt-frame code.  The test support
+# library also provides astia::arch IRQ stubs on the host, so the real i686
+# symbols under test are renamed to keep both definitions linkable.
+target_compile_definitions(astia_i686_irq_dispatch_test PRIVATE
+        ASTIA_HOST_TEST=1
+        register_irq_handler=astia_i686_test_register_irq_handler
+        mask_irq_handler=astia_i686_test_mask_irq_handler
+        unmask_irq_handler=astia_i686_test_unmask_irq_handler
+        unregister_irq_handler=astia_i686_test_unregister_irq_handler)
+astia_add_test_label(astia_i686_irq_dispatch_test "i686;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
@@ -858,6 +1063,7 @@ astia_add_host_test(astia_tty_test
 )
 target_compile_definitions(astia_tty_test PRIVATE ASTIA_TTY_HOST_TEST=1)
 target_include_directories(astia_tty_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_add_host_test(astia_uart_hw_test uart_hw_test.cpp)
 astia_add_host_test(astia_uart16550_test
         uart16550_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/uart16550.cpp
@@ -1432,6 +1638,33 @@ astia_add_host_test(astia_elf_mips_reloc_test
 )
 target_compile_definitions(astia_elf_mips_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS32=1)
 astia_add_test_label(astia_elf_mips_reloc_test "elf;mips;host;deterministic")
+
+# mips64: the same shared MIPS relocation code rebuilt for the N64 port, which
+# selects Elf64_Rel for SHT_REL instead of the RELA-only default.  The test
+# drives synthetic big-endian ELF64 ET_REL objects through load_relocatable.
+astia_add_host_test(astia_elf_mips64_reloc_test
+        elf_mips64_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_mips64_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS64=1)
+astia_add_test_label(astia_elf_mips64_reloc_test "elf;mips;host;deterministic")
+astia_add_arena_test(astia_tlb_pair_test
+        tlb_pair_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp
+)
+target_include_directories(astia_tlb_pair_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
+astia_add_test_label(astia_tlb_pair_test "deterministic;mips")
+
+astia_add_arena_test(astia_mips_page_table_test
+        mips_page_table_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/page_table.cpp
+)
+target_include_directories(astia_mips_page_table_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
+astia_add_test_label(astia_mips_page_table_test "deterministic;mips")
 
 # sparc: the R_SPARC relocation cases are selected by the port macro, which an
 # x86_64 host build leaves unset.  This target rebuilds the shipping loader
@@ -2828,7 +3061,7 @@ if (ARCH STREQUAL "x86_64")
         function(astia_add_boot_fixture output source)
             cmake_parse_arguments(B "" "" "FLAGS;LIBS;DEPENDS;COMMENT" ${ARGN})
             astia_add_compile_command("${output}"
-                    COMMAND ${CMAKE_C_COMPILER} ${B_FLAGS}
+                    COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} ${B_FLAGS}
                             -o "${output}" "${source}" ${B_LIBS}
                     DEPENDS "${source}" ${B_LIBS} ${B_DEPENDS}
                     COMMENT "${B_COMMENT}")

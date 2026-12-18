@@ -14,8 +14,6 @@ namespace astia::arch {
 
     void cpu::nointerrupts() {}
 
-    void cpu::relax() noexcept {}
-
     bool cpu::check_interrupts() {
         return false;
     }

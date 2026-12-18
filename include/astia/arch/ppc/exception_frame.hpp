@@ -7,14 +7,25 @@
 // overlay describe the same layout.
 
 namespace astia::arch::ppc {
+    /// Which save/restore register pair the vector captured.  The restore
+    /// path selects rfi, rfci or rfmci (or the SRR copy of the machine-check
+    /// image when rfmci is unavailable) from it (see vectors.S).
+    enum class return_register : u32 {
+        srr   = 0, ///< SRR0/SRR1: noncritical interrupts, rfi.
+        csrr  = 1, ///< CSRR0/CSRR1: critical, watchdog and e500 debug, rfci.
+        mcsrr = 2, ///< MCSRR0/MCSRR1: machine check, rfmci or the SRR fallback.
+    };
+
     /// Register image built by vectors.S.  Field order and size must match the
     /// offsets in that file.
     ///
     /// The first two words are the PowerPC linkage area: a callee stores its
     /// caller's LR at offset 4 of the caller's frame, so the dispatcher call
-    /// from the common path writes there.  SRR0/SRR1 are copied into the frame
-    /// because a preempted thread may switch away inside the handler and must
-    /// resume with its own return state, not whichever thread ran meanwhile.
+    /// from the common path writes there.  srr0/srr1 hold the interrupted
+    /// return address and MSR from whichever pair the interrupt class uses
+    /// (SRR, CSRR or MCSRR, recorded in return_kind): a preempted thread may
+    /// switch away inside the handler and must resume with its own return
+    /// state, not whichever thread ran meanwhile.
     struct exception_frame {
         u32 link[2]; ///< 0 back chain, 4 callee LR save.
         u32 interrupted_stack;
@@ -34,11 +45,11 @@ namespace astia::arch::ppc {
         u32 gpr10;
         u32 gpr11;
         u32 gpr12;
-        u32 srr0;
-        u32 srr1;
+        u32 srr0; ///< Return address (SRR0, CSRR0 or MCSRR0).
+        u32 srr1; ///< MSR image (SRR1, CSRR1 or MCSRR1).
         u32 ctr;
-        u32 gpr13; ///< ppc32 thread pointer (TLS).
-        u32 reserved[1];
+        u32 gpr13;       ///< ppc32 thread pointer (TLS).
+        u32 return_kind; ///< return_register value; selects the return instruction.
     };
 
     inline constexpr u32 exception_frame_size = 96;

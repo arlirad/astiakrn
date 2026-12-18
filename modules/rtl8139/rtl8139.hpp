@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/acpi.hpp>
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>

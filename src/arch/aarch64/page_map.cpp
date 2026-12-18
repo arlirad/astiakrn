@@ -26,6 +26,11 @@ namespace astia::arch {
 
         table_arena arena;
 
+        // High-half direct map (TTBR1). root == 0 keeps TTBR1 disabled and
+        // all table addressing at the identity address.
+        paddr_t direct_map_root = 0;
+        u64     direct_map_base = 0;
+
         paddr_t table_frame(usz index) {
             return reinterpret_cast<paddr_t>(arena.entries[index]);
         }
@@ -95,6 +100,9 @@ namespace astia::arch {
         }
 
         u64* table_pointer(paddr_t phys) {
+            if (direct_map_root != 0)
+                return reinterpret_cast<u64*>(direct_map_base + phys);
+
             return reinterpret_cast<u64*>(phys);
         }
 
@@ -229,7 +237,7 @@ namespace astia::arch {
             root_absent = false;
             level       = leaf_level::none;
 
-            if (!map.valid() || virt > policy::max_virtual_address)
+            if (!map.valid() || !policy::address_region_fits(virt))
                 return false;
 
             const u64* level0 = table_pointer(map.root());
@@ -407,7 +415,18 @@ namespace astia::arch {
 #endif
 
         page_map kernel_map_storage;
+
+        page_map direct_map_storage;
     } // namespace
+
+    void set_kernel_direct_map(paddr_t root, u64 base) {
+        direct_map_root = root;
+        direct_map_base = root == 0 ? 0 : base;
+    }
+
+    page_map* kernel_direct_map() {
+        return &direct_map_storage;
+    }
 
     page_map::page_map(page_map&& other) noexcept
         : _root(other._root), _parent(other._parent) {
@@ -514,7 +533,7 @@ namespace astia::arch {
     }
 
     bool page_map::unmap(vaddr_t virt) {
-        if (!valid() || virt > policy::max_virtual_address)
+        if (!valid() || !policy::address_region_fits(virt))
             return false;
 
         u64 leaf = 0;
@@ -619,7 +638,7 @@ namespace astia::arch {
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        if (!valid() || virt > policy::max_virtual_address ||
+        if (!valid() || !policy::address_region_fits(virt) ||
             (virt & (policy::page_size - 1)) != 0)
             return false;
 
@@ -720,9 +739,9 @@ namespace astia::arch {
             return;
 
         write_mair(policy::mair_value);
-        write_tcr(policy::tcr_value);
+        write_tcr(direct_map_root != 0 ? policy::tcr_value_ttbr1 : policy::tcr_value);
         write_ttbr0(_root);
-        write_ttbr1(0);
+        write_ttbr1(direct_map_root);
 
         dsb_ish();
         isb();
@@ -747,7 +766,7 @@ namespace astia::arch {
 
     void page_map::invalidate(vaddr_t virt) {
 #ifndef ASTIA_HOST_TEST
-        if (!mmu_active || virt > policy::max_virtual_address)
+        if (!mmu_active || !policy::address_region_fits(virt))
             return;
 
         // Order the descriptor write before the invalidate, then make the

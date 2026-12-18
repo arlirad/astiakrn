@@ -1,6 +1,8 @@
 add_library(arch_ppc STATIC
         start.S
         vectors.S
+        rfmci_probe.S
+        cpu.cpp
         exception.cpp
         runtime.cpp
         tlb.cpp

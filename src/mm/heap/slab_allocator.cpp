@@ -62,16 +62,17 @@ namespace astia::mm::heap::detail {
         s->class_index = static_cast<u8>(class_index);
         s->capacity =
             static_cast<u16>((slab_bytes - cls.object_offset) / cls.object_size);
-        s->bitmap_words = static_cast<u16>((s->capacity + 63) / 64);
-        s->free_count   = s->capacity;
-        s->cursor       = 0;
+        s->bitmap_words =
+            static_cast<u16>((s->capacity + slab_bits_per_word - 1) / slab_bits_per_word);
+        s->free_count = s->capacity;
+        s->cursor     = 0;
 
         // Bits past `capacity` are permanently allocated: ctz must never
         // return a slot that does not exist.
-        if ((s->capacity % 64) != 0) {
-            const u32 valid = s->capacity % 64;
+        if ((s->capacity % slab_bits_per_word) != 0) {
+            const u32 valid = s->capacity % slab_bits_per_word;
 
-            s->bitmap[s->bitmap_words - 1] = ~((1ull << valid) - 1);
+            s->bitmap[s->bitmap_words - 1] = ~((static_cast<usz>(1) << valid) - 1);
         }
     }
 
@@ -143,18 +144,18 @@ namespace astia::mm::heap::detail {
                 word -= words;
 
             while (true) {
-                u64 bits = astia::atomic_ref<u64>(s->bitmap[word])
+                usz bits = astia::atomic_ref<usz>(s->bitmap[word])
                                .load(astia::memory_order::acquire);
 
-                const u64 free_bits = ~bits;
+                const usz free_bits = ~bits;
 
                 if (free_bits == 0)
                     break;
 
                 const u32 bit  = static_cast<u32>(astia::bit::countr_zero(free_bits));
-                const u64 next = bits | (1ull << bit);
+                const usz next = bits | (static_cast<usz>(1) << bit);
 
-                if (!astia::atomic_ref<u64>(s->bitmap[word])
+                if (!astia::atomic_ref<usz>(s->bitmap[word])
                          .compare_exchange_weak(bits, next, astia::memory_order::acq_rel,
                                                 astia::memory_order::acquire))
                     continue;
@@ -162,7 +163,7 @@ namespace astia::mm::heap::detail {
                 (void) astia::atomic_ref<u32>(s->free_count)
                     .fetch_sub(1, astia::memory_order::acq_rel);
 
-                out = object(s, word * 64 + bit);
+                out = object(s, word * slab_bits_per_word + bit);
 
                 return true;
             }
@@ -275,11 +276,11 @@ namespace astia::mm::heap::detail {
         if (index >= s->capacity)
             return;
 
-        const u32 word = index / 64;
-        const u32 bit  = index % 64;
-        const u64 mask = 1ull << bit;
+        const u32 word = index / slab_bits_per_word;
+        const u32 bit  = index % slab_bits_per_word;
+        const usz mask = static_cast<usz>(1) << bit;
 
-        if ((astia::atomic_ref<u64>(s->bitmap[word]).load(astia::memory_order::acquire) &
+        if ((astia::atomic_ref<usz>(s->bitmap[word]).load(astia::memory_order::acquire) &
              mask) == 0)
             return; // double free
 
@@ -288,7 +289,7 @@ namespace astia::mm::heap::detail {
         (void) astia::atomic_ref<u32>(s->free_count)
             .fetch_add(1, astia::memory_order::acq_rel);
 
-        const u64 cleared = astia::atomic_ref<u64>(s->bitmap[word])
+        const usz cleared = astia::atomic_ref<usz>(s->bitmap[word])
                                 .fetch_and(~mask, astia::memory_order::acq_rel);
 
         if ((cleared & mask) == 0) {
@@ -323,11 +324,14 @@ namespace astia::mm::heap::detail {
                 u32 allocated = 0;
 
                 for (u32 word = 0; word < s->bitmap_words; ++word) {
-                    u64 bits = astia::atomic_ref<u64>(s->bitmap[word])
+                    usz bits = astia::atomic_ref<usz>(s->bitmap[word])
                                    .load(astia::memory_order::acquire);
 
-                    if (word + 1 == s->bitmap_words && (s->capacity % 64) != 0)
-                        bits &= (1ull << (s->capacity % 64)) - 1;
+                    if (word + 1 == s->bitmap_words &&
+                        (s->capacity % slab_bits_per_word) != 0)
+                        bits &=
+                            (static_cast<usz>(1) << (s->capacity % slab_bits_per_word)) -
+                            1;
 
                     allocated += astia::bit::popcount(bits);
                 }

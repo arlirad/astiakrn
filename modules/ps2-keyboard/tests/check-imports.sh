@@ -22,6 +22,7 @@ _ZN5astia5input11open_deviceEv
 _ZN5astia5input12close_deviceENS0_13device_handleE
 _ZN5astia5input6submitENS0_13device_handleENS0_9key_eventE
 _Znwm
+_Znwj
 _ZdlPv
 memcpy
 memset

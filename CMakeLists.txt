@@ -103,10 +103,19 @@ if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif ()
 
+if (ARCH STREQUAL "mips64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_definitions(ASTIA_TASK_DEBUG=1)
+endif ()
+
 # The userspace ABI structs (<astia/api/aio.h>) are the 64-bit layout: a
 # 32-bit port compiles the kernel against them but publishes no ABI, so it
 # skips the width asserts.
-if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+# CMAKE_SIZEOF_VOID_P is empty for a freestanding cross toolchain whose
+# try-compile cannot link or run the pointer-size probe, while the compiler
+# ABI-info variable is still filled in by CMake.
+if (CMAKE_SIZEOF_VOID_P EQUAL 4 OR CMAKE_CXX_SIZEOF_DATA_PTR EQUAL 4 OR
+    CMAKE_C_SIZEOF_DATA_PTR EQUAL 4)
+    set(ASTIA_TARGET_32BIT TRUE)
     add_compile_definitions(ASTIA_API_32BIT)
 endif ()
 
@@ -115,10 +124,10 @@ set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i68
 set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv32 riscv64 sparc sparc64)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4m, sun4u")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4m sun4u)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4m, sun4u")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4m sun4u)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4i, sun4m, sun4u")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4i sun4m sun4u)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4i, sun4m, sun4u")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4i sun4m sun4u)
 
 if (ARCH STREQUAL "sparc64")
     if (NOT PLATFORM STREQUAL "sun4u" OR NOT BOOT STREQUAL "sun4u")
@@ -133,10 +142,12 @@ elseif (ARCH STREQUAL "ppc64")
                 "the supported ppc64 target is ARCH=ppc64, PLATFORM=pseries, BOOT=pseries")
     endif ()
 elseif (ARCH STREQUAL "armv7")
-    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+    if (NOT ((PLATFORM STREQUAL "virt" AND BOOT STREQUAL "virt") OR
+             (PLATFORM STREQUAL "sun4i" AND BOOT STREQUAL "sun4i")))
         message(FATAL_ERROR
                 "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-                "the supported ARMv7 target is ARCH=armv7, PLATFORM=virt, BOOT=virt")
+                "the supported ARMv7 targets are ARCH=armv7, PLATFORM=virt, BOOT=virt "
+                "and ARCH=armv7, PLATFORM=sun4i, BOOT=sun4i")
     endif ()
 elseif (ARCH STREQUAL "i686")
     if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")

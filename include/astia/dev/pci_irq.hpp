@@ -1,14 +1,23 @@
 #pragma once
 
+#include <astia/atomic.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/dev/irq.hpp>
 #include <astia/dev/polled_irq.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/mm/shptr.hpp>
 
 namespace astia::dev {
     /// Interrupt source of one PCI function: the legacy INTx line when the
     /// platform routed one, otherwise an MSI-X vector.  The handle is shared
     /// by every listener of the source; the source is claimed while at least
     /// one listener is attached.
+    ///
+    /// INTx lines are shared between functions too.  The controller mask is
+    /// line-wide (the arch layer's mask/unmask gates every user), while the
+    /// per-function mask is the PCI command register's INTx-disable bit,
+    /// which this class clears on claim and sets on release.  A release
+    /// re-enables the line whenever another claim remains.
     class pci_irq final : public irq {
         public:
         static constexpr u32 max_listeners = 4;
@@ -22,8 +31,12 @@ namespace astia::dev {
         pci_irq(const pci_irq&)            = delete;
         pci_irq& operator=(const pci_irq&) = delete;
 
-        void reset(astia::hw::pci_device& device) {
-            _device = &device;
+        /// Bind the slot to a device and keep it alive: the registry may be
+        /// cleared before the source is torn down, and releasing an MSI-X
+        /// route still needs the device's config space and BAR state.
+        void reset(const astia::mm::shptr<astia::hw::pci_device_info>& device) {
+            _device_ref = device;
+            _device     = device ? &device->mutable_device() : nullptr;
         }
 
         bool attach(irqable& listener) override;
@@ -31,11 +44,11 @@ namespace astia::dev {
         bool unmask() override;
 
         bool active() const override {
-            return _active;
+            return _active.load();
         }
 
         bool message_signaled() const override {
-            return _active && !_legacy && !_polled_mode;
+            return _active.load() && !_legacy && !_polled_mode;
         }
 
         bool polled() const override {
@@ -64,17 +77,41 @@ namespace astia::dev {
         bool claim_legacy();
         bool claim_msix();
 
-        astia::hw::pci_device*    _device = nullptr;
-        astia::hw::pci_msix_route _route{};
-        astia::arch::irq_callback _callback{};
-        polled_irq                _polled{};
-        irqable*                  _listeners[max_listeners]{};
-        u32                       _listener_count = 0;
-        u32                       _line           = 0;
-        bool                      _legacy         = false;
-        bool                      _polled_mode    = false;
-        bool                      _prefer_polled  = false;
-        bool                      _active         = false;
+        /// Point a spent slot at the device now occupying its registry
+        /// index.  Refused while a listener or an in-flight dispatch still
+        /// owns the old source, so the caller never tears down live state.
+        bool rebind(const astia::mm::shptr<astia::hw::pci_device_info>& device);
+
+        friend irq* pci_irq_for(astia::hw::pci_device& device);
+
+        /// IRQ-safe lock over the listener array, its count, and _closing.
+        /// Dispatch holds it while calling listeners, so a detach can never
+        /// compact the array under a running callback.
+        astia::core::spinlock _listeners_lock{};
+
+        /// Strong reference to the device the slot is bound to.  It keeps
+        /// _device valid across a registry clear: teardown of the old source
+        /// runs against the live object, and only then is the reference
+        /// dropped for the new one.
+        astia::mm::shptr<astia::hw::pci_device_info> _device_ref{};
+        astia::hw::pci_device*                       _device = nullptr;
+        astia::hw::pci_msix_route                    _route{};
+        astia::arch::irq_callback                    _callback{};
+        polled_irq                                   _polled{};
+        irqable*                                     _listeners[max_listeners]{};
+        u32                                          _listener_count = 0;
+        u32                                          _line           = 0;
+        u32                                          _intid          = 0;
+        bool                                         _legacy         = false;
+        bool                                         _platform_line  = false;
+        bool                                         _polled_mode    = false;
+        bool                                         _prefer_polled  = false;
+        /// A process-context operation owns the source lifecycle; dispatch
+        /// skips the list while it is set.
+        bool _closing = false;
+        /// Read from dispatch and the public accessors, written while
+        /// _closing is set, so it is atomic rather than lock-guarded.
+        astia::atomic<bool> _active{false};
     };
 
     /// The shared interrupt handle of a PCI function, owned by the layer that

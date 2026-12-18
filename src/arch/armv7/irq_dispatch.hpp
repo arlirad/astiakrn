@@ -9,4 +9,11 @@ namespace astia::arch {
     /// Dispatch one acknowledged GICv2 INTID to the handler registered for
     /// it.  False when no route owns the line.
     bool dispatch_irq_handler(u8 irq);
+
+    /// Hold the dispatch depth across a whole IRQ service (acknowledge,
+    /// handler, end-of-interrupt).  Registration and teardown refuse while
+    /// it is nonzero, so a handler cannot disappear between acknowledge and
+    /// EOI.  Every enter must be paired with one leave.
+    void enter_irq_dispatch();
+    void leave_irq_dispatch();
 } // namespace astia::arch

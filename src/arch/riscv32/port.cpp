@@ -56,8 +56,14 @@ namespace astia::arch {
         mmio_reservation reservations[max_mmio_reservations]{};
         u32              next_vector_owner = 1;
 
-        [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
-        [[maybe_unused]] user_fault_signal_handler fault_signal_handler = nullptr;
+        // The FDT /chosen/rng-seed, handed over once by the boot stage.
+        // Entropy gathering runs on first use, after the install; without a
+        // seed the CSPRNG stays unseeded and callers get EAGAIN rather than
+        // predictable bytes.
+        constexpr u32 boot_seed_words = 8;
+
+        u64 boot_seed[boot_seed_words]{};
+        u32 boot_seed_count = 0;
 
         void emit_text(dbg::sink_fn sink, void* context, const char* text) {
             u32 length = 0;
@@ -151,13 +157,22 @@ namespace astia::arch {
         }
     } // namespace hpet
 
+    // No hardware RNG on this port: the loader seed is the one strong
+    // source, and the cycle counter stays weak mixing material only.
     u32 hardware_random(u64* words, u32 capacity) {
-        (void) words;
-        (void) capacity;
+        const u32 count = boot_seed_count < capacity ? boot_seed_count : capacity;
 
-        // The cycle counter is weak mixing material only; report no strong
-        // hardware source rather than overstating entropy quality.
-        return 0;
+        for (u32 index = 0; index < count; ++index) {
+            words[index] = boot_seed[index];
+        }
+
+        for (u32 index = 0; index < boot_seed_count; ++index) {
+            boot_seed[index] = 0;
+        }
+
+        boot_seed_count = 0;
+
+        return count;
     }
 
     bool wall_clock(u64& stamp) {
@@ -210,18 +225,6 @@ namespace astia::arch {
         emit_field(sink, context, "riscv32: stval=", stval);
         emit_field(sink, context, "riscv32: satp=", riscv32::csr::read_satp());
         emit_text(sink, context, "riscv32: stack trace unavailable");
-    }
-
-    bool register_user_fault_handler(user_fault_handler handler) {
-        fault_handler = handler;
-
-        return true;
-    }
-
-    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
-        fault_signal_handler = handler;
-
-        return true;
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
@@ -477,8 +480,40 @@ namespace astia::arch {
         (void) size;
     }
 
+    // RISC-V uses TLS variant I: tp points at the thread control block and
+    // the static TLS image follows it.  Reserve the psABI TCB lead (two
+    // pointer-sized words) so the toolchain's tp-relative offsets
+    // (tp + lead + tprel) resolve.
     u64 tls_thread_pointer_offset() {
-        // RISC-V TLS layout is settled with the user-mode entry milestone.
-        return 0;
+        return 16;
+    }
+
+    namespace riscv32 {
+        void install_boot_random_seed(const u8* bytes, usz length) {
+            if (bytes == nullptr)
+                return;
+
+            boot_seed_count = 0;
+
+            for (usz index = 0;
+                 index + sizeof(u64) <= length && boot_seed_count < boot_seed_words;
+                 index += sizeof(u64)) {
+                u64 word = 0;
+
+                for (usz byte = 0; byte < sizeof(u64); ++byte) {
+                    word |= static_cast<u64>(bytes[index + byte]) << (8 * byte);
+                }
+
+                boot_seed[boot_seed_count] = word;
+
+                ++boot_seed_count;
+            }
+        }
+    } // namespace riscv32
+
+    // AT_ASTIA_TLS_TP publishes the architectural register value.  The
+    // process still stores the TCB base for cloning and context conversion.
+    u64 tls_auxv_thread_pointer(u64 loader_tp) {
+        return loader_tp + tls_thread_pointer_offset();
     }
 } // namespace astia::arch

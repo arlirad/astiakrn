@@ -71,10 +71,18 @@ namespace astia::arch {
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->fs_base = fs_base;
+    }
 
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // IA32_FS_BASE holds the user thread pointer.  Only a thread
+        // resuming its own saved frame (execve) may write it; another
+        // thread's TLS is installed when its context is switched in.
         constexpr u32 ia32_fs_base = 0xC0000100u;
-        const u32     low          = static_cast<u32>(fs_base);
-        const u32     high         = static_cast<u32>(fs_base >> 32);
+        const u32     low          = static_cast<u32>(value->fs_base);
+        const u32     high         = static_cast<u32>(value->fs_base >> 32);
 
         asm volatile("wrmsr" : : "c"(ia32_fs_base), "a"(low), "d"(high) : "memory");
     }

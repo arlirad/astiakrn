@@ -16,7 +16,7 @@ PORT_TIMEOUT="${ASTIA_ARMV7_VIRT_TIMEOUT:-20}"
 PORT_QEMU="${QEMU:-qemu-system-arm}"
 PORT_READELF="${READELF:-arm-none-eabi-readelf}"
 PORT_QEMU_ARGS=(
-    -machine virt
+    -machine virt,highmem=off
     -cpu cortex-a15
     -m 256M
     -display none

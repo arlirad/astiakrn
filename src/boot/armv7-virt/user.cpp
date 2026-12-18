@@ -1,6 +1,7 @@
 #include "user.hpp"
 
 #include "board.hpp"
+#include "cpu.hpp"
 #include "pl011.hpp"
 #include "usermode.hpp"
 
@@ -21,6 +22,12 @@ namespace astia::boot::armv7::virt::user {
         console.initialize(static_cast<u32>(pl011_clock));
 
         console.write_line("ASTIA ARMV7 VIRT BOOT: USER MODE");
+
+        // The proof only exercises SVCs.  Keep maskable interrupts closed
+        // across the mode switch (armv7_enter_user inherits the mask), so
+        // the still-armed 1 ms tick cannot interleave with the user-mode
+        // sequence and make the proof depend on timing.
+        astia::arch::armv7::cpu::nointerrupts();
 
         astia::arch::armv7::armv7_enter_user(
             static_cast<u32>(reinterpret_cast<usz>(&armv7_user_entry)),

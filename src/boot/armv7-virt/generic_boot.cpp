@@ -1,5 +1,6 @@
 #include "generic_boot.hpp"
 
+#include <astia/arch/armv7/entropy.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
@@ -171,6 +172,13 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
             astia::arch::armv7::cpu::halt();
         }
     }
+
+    // Hand the loader seed and the RTC to the entropy source before any
+    // userspace can ask for random bytes.
+    astia::arch::armv7::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
+
+    if (info.rtc.base != 0)
+        astia::arch::armv7::install_wall_clock(info.rtc.base);
 
     astia::boot::armv7::virt::publish_handoff(info, dtb_base);
 

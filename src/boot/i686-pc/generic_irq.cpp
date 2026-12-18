@@ -150,22 +150,30 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
     }
 
     if (frame->vector == 0x80) {
-        console.write("syscall: nr=0x");
-        console.write_hex(frame->eax, 8);
-        console.write(" cs=0x");
-        console.write_hex(frame->cs, 4);
-        console.write_line("");
-
         astia::arch::syscall_return image{};
-        const astia::i64            result =
+
+        // The CPU pushes SS:ESP only on a ring transition; the pushal slot is
+        // the ring-0 entry stack there, so the caller's stack pointer is
+        // esp_user.  A kernel-mode trap has no SS:ESP and uses the slot.
+        const bool from_user = (frame->cs & 3u) != 0;
+
+        // The return image starts as the interrupted caller: fork copies it
+        // into the child, and execve redirects it to the new image.
+        image.capture(frame->eip, from_user ? frame->esp_user : frame->esp, frame->eflags,
+                      frame->ebx, frame->ecx, frame->edx, frame->esi, frame->edi,
+                      frame->ebp);
+
+        const astia::i64 result =
             astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,
                                    frame->esi, frame->edi, frame->ebp, &image);
 
-        console.write("syscall: ret=0x");
-        console.write_hex(static_cast<astia::u32>(result), 8);
-        console.write_line("");
-
-        frame->eax = static_cast<astia::u32>(result);
+        // Apply the return image: an ordinary return may have been
+        // redirected (execve's resume point), signal entry switches the
+        // frame to the handler with its cdecl arguments in place, and
+        // sigreturn restores the interrupted context (M5, #407).  iret
+        // takes the ring-3 stack pointer from the SS:ESP pair, not from
+        // the pushal slot, so a redirected stack lands in esp_user.
+        image.apply_to(*frame, result);
 
         return;
     }
