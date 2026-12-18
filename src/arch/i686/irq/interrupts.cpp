@@ -396,7 +396,9 @@ namespace astia::arch::i686::interrupts {
             page_fault_handler(cr2, (frame->error & 0x2u) != 0))
             return true;
 
-        if (page_fault_signal_handler != nullptr &&
+        // Only a ring-3 fault belongs to the process's signal machinery: a
+        // kernel fault must never be turned into a user handler entry.
+        if ((frame->cs & 3u) != 0 && page_fault_signal_handler != nullptr &&
             page_fault_signal_handler(frame, cr2, frame->error))
             return true;
 
