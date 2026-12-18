@@ -2,8 +2,9 @@
 #include "support/test.hpp"
 
 // Argument validation for the memory-residency syscalls: the accepted
-// mlockall flag combinations and madvise advices are pure predicates, so
-// they run on the host without a process or a page map.
+// mlockall flag combinations, the madvise advices and the page-rounded ranges
+// are pure predicates, so they run on the host without a process or a page
+// map.
 namespace {
     using namespace astia;
 
@@ -27,10 +28,81 @@ namespace {
         ASTIA_CHECK(proc::syscalls::valid_madvise_advice(MADV_NORMAL));
         ASTIA_CHECK(proc::syscalls::valid_madvise_advice(MADV_DONTNEED));
         ASTIA_CHECK(proc::syscalls::valid_madvise_advice(MADV_DONTDUMP));
+
+        // MADV_DONTNEED stays a hint: without a read-fault repopulation path
+        // the pages cannot be discarded, and keeping their contents is a
+        // permitted outcome of advisory advice.
     }
 
     ASTIA_TEST(madvise_rejects_unknown_advice) {
         ASTIA_CHECK(!proc::syscalls::valid_madvise_advice(7));
         ASTIA_CHECK(!proc::syscalls::valid_madvise_advice(0x7fffffffu));
+    }
+
+    ASTIA_TEST(madvise_range_requires_an_aligned_start_and_rounds_up) {
+        u64 first = 0;
+        u64 last  = 0;
+
+        // One byte inside a page still names the whole page.
+        ASTIA_CHECK(proc::syscalls::madvise_range(0x1000, 1, first, last));
+        ASTIA_CHECK(first == 0x1000 && last == 0x2000);
+
+        ASTIA_CHECK(proc::syscalls::madvise_range(0x2000, 0x1000, first, last));
+        ASTIA_CHECK(first == 0x2000 && last == 0x3000);
+
+        // The start, unlike the length, must be page-aligned.
+        ASTIA_CHECK(!proc::syscalls::madvise_range(0x1001, 0x1000, first, last));
+        ASTIA_CHECK(!proc::syscalls::madvise_range(0x1000, -1, first, last));
+    }
+
+    ASTIA_TEST(madvise_zero_length_is_a_noop_success) {
+        u64 first = 0;
+        u64 last  = 0;
+
+        // Linux returns 0 for an aligned zero-length range without checking
+        // that the address is mapped; an unaligned start is still EINVAL.
+        ASTIA_CHECK(proc::syscalls::madvise_range(0, 0, first, last));
+        ASTIA_CHECK(first == 0 && last == 0);
+
+        ASTIA_CHECK(proc::syscalls::madvise_range(0x4000, 0, first, last));
+        ASTIA_CHECK(first == 0x4000 && last == 0x4000);
+
+        ASTIA_CHECK(!proc::syscalls::madvise_range(0x4001, 0, first, last));
+    }
+
+    ASTIA_TEST(mlock_range_rounds_to_the_containing_pages) {
+        u64 first = 0;
+        u64 last  = 0;
+
+        // Linux: PAGE_ALIGN(len + (addr & ~PAGE_MASK)), start rounded down.
+        ASTIA_CHECK(proc::syscalls::mlock_range(0x1800, 0x900, first, last));
+        ASTIA_CHECK(first == 0x1000 && last == 0x3000);
+
+        ASTIA_CHECK(proc::syscalls::mlock_range(0x1000, 0x1000, first, last));
+        ASTIA_CHECK(first == 0x1000 && last == 0x2000);
+
+        ASTIA_CHECK(!proc::syscalls::mlock_range(0x1000, -1, first, last));
+    }
+
+    ASTIA_TEST(mlock_zero_length_names_no_page_when_aligned) {
+        u64 first = 0;
+        u64 last  = 0;
+
+        // PAGE_ALIGN(0 + offset): an aligned start leaves nothing to lock
+        // (success), an unaligned one still names the containing page.
+        ASTIA_CHECK(proc::syscalls::mlock_range(0xc000, 0, first, last));
+        ASTIA_CHECK(first == 0xc000 && last == 0xc000);
+
+        ASTIA_CHECK(proc::syscalls::mlock_range(0xc123, 0, first, last));
+        ASTIA_CHECK(first == 0xc000 && last == 0xd000);
+    }
+
+    ASTIA_TEST(memory_advice_ranges_reject_wrapping_ranges) {
+        u64 first = 0;
+        u64 last  = 0;
+
+        ASTIA_CHECK(!proc::syscalls::mlock_range(~u64{0}, 2, first, last));
+        ASTIA_CHECK(!proc::syscalls::madvise_range(~u64{0} - 0xfff, 0x1000, first, last));
+        ASTIA_CHECK(!proc::syscalls::madvise_range(~u64{0} - 0x7ff, 0x1000, first, last));
     }
 } // namespace
