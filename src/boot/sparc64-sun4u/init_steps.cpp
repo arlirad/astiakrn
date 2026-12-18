@@ -4,6 +4,7 @@
 // window and the loaded kernel image; the OpenBIOS device tree is not parsed
 // yet.  Paging publishes the heap window on the TSB-backed kernel page map.
 
+#include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/boot.hpp>
 #include <astia/init.hpp>
@@ -171,9 +172,11 @@ namespace astia::boot::sparc64::sun4u {
             return true;
         }
 
-        // QEMU -fw_cfg delivered initrd (test/VM workaround while the
-        // firmware address remains unresolved).
-        alignas(8) astia::u8 initrd_file_buffer[256 * 1024];
+        // QEMU -fw_cfg delivered initrd: streamed into reserved low RAM
+        // (16 MiB at 0x07000000) through the direct map, not a static
+        // buffer - the SSH image is ~14 MiB.
+        constexpr astia::u64 initrd_file_base     = 0x07000000ull;
+        constexpr astia::u64 initrd_file_capacity = 0x01000000ull;
     } // namespace
 
     astia::core::task<void> step_boot(astia::init::context& ctx) {
@@ -191,9 +194,6 @@ namespace astia::boot::sparc64::sun4u {
             // The loaded image (entry, trap table, TSB, stacks) is live.
             boot_information.memory.add(0x400000, image_size,
                                         astia::mm::memory_type::reserved);
-            boot_information.memory.add(image_end, ram_window - image_end,
-                                        astia::mm::memory_type::usable);
-
             // The initrd can arrive two ways.  OpenBIOS publishes one via
             // fw_cfg entries 0x0a/0x0b, but that address is a firmware
             // address, not a physical one (see docs/sparc64-sun4u-boot.md).
@@ -202,11 +202,12 @@ namespace astia::boot::sparc64::sun4u {
             // real physical range the initrd step can mount.
             astia::u64 copied_initrd = 0;
 
-            if (fw_cfg_initrd_file(initrd_file_buffer, sizeof initrd_file_buffer,
+            auto* const initrd_target = reinterpret_cast<astia::u8*>(
+                astia::arch::kernel_base + initrd_file_base);
+
+            if (fw_cfg_initrd_file(initrd_target, initrd_file_capacity,
                                    copied_initrd)) {
-                boot_information.initrd.paddr =
-                    reinterpret_cast<astia::u64>(initrd_file_buffer) -
-                    (kernel_virtual_base - 0x400000);
+                boot_information.initrd.paddr = initrd_file_base;
                 boot_information.initrd.size = copied_initrd;
             }
             else {
@@ -215,6 +216,26 @@ namespace astia::boot::sparc64::sun4u {
                     boot_information.initrd.paddr = fw_cfg_read_u32(fw_cfg_initrd_addr);
                     boot_information.initrd.size  = initrd_size;
                 }
+            }
+
+            // The streamed initrd is live firmware data: keep it out of the
+            // frame allocator.
+            if (boot_information.initrd.paddr == initrd_file_base &&
+                boot_information.initrd.size <= initrd_file_capacity) {
+                const astia::u64 size = boot_information.initrd.size;
+
+                boot_information.memory.add(image_end, initrd_file_base - image_end,
+                                            astia::mm::memory_type::usable);
+                boot_information.memory.add(initrd_file_base, size,
+                                            astia::mm::memory_type::reserved);
+                boot_information.memory.add(
+                    initrd_file_base + size,
+                    ram_window - (initrd_file_base + size),
+                    astia::mm::memory_type::usable);
+            }
+            else {
+                boot_information.memory.add(image_end, ram_window - image_end,
+                                            astia::mm::memory_type::usable);
             }
 
             boot_information_ready = true;
