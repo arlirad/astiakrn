@@ -22,7 +22,6 @@ namespace {
     astia::arch::user_fault_handler        user_fault_resolver = nullptr;
     astia::arch::user_fault_signal_handler user_fault_signaler = nullptr;
 
-    constexpr astia::u32 msr_problem_state = 0x4000; // MSR[PR]
     // Book E carries the data fault address/syndrome in DEAR/ESR (SPR
     // 61/62); DAR/DSISR are the classic-PowerPC registers and read as zero
     // on the e500.  ESR[ST] marks a store.
@@ -126,7 +125,7 @@ namespace astia::arch::ppc {
             // The frame carries the return MSR from the vector's own pair
             // (SRR1, CSRR1 or MCSRR1), so this works for the debug vector as
             // well as the storage/program vectors.
-            if ((frame.srr1 & msr_problem_state) == 0)
+            if ((frame.srr1 & ppc::msr_problem_state) == 0)
                 return false;
 
             u64 address = 0;
