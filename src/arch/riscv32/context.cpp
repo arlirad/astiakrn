@@ -22,6 +22,12 @@ namespace astia::arch {
         // at base + lead.  Program the architectural thread pointer (the
         // image start) rather than the TCB start, or the TCB self word
         // aliases the first TLS variable (libc's g_ring at tp+0).
+        //
+        // Contract with exec: exec publishes user_tls_base + lead + delta,
+        // and the weak default delta is -lead, so tp_out is the TCB BASE.
+        // The TLS image (first PT_TLS byte) starts at tp_out + lead - the
+        // architectural TP this entry programs.  Net: TP = user_tls_base +
+        // lead (16).  _tls_tp stays the TCB base for clone.
         u32 user_thread_pointer(u64 tls_base) {
             if (tls_base == 0)
                 return 0;
