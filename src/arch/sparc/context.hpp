@@ -2,6 +2,8 @@
 
 #include <astia/common.hpp>
 
+#include "context_registry.hpp"
+
 // SPARC V8 kernel execution context.
 //
 // A windowed switch must carry the whole register ring, not just the window
@@ -79,9 +81,15 @@ namespace astia::arch {
         u32 trap_stack_owned;
         u32 trap_stack_base;
         u32 trap_abandon;
+
+        /// Registry membership while this heap context is live.  The static
+        /// pool never links itself; context_create()/context_destroy() own
+        /// the transitions for heap contexts.
+        sparc::context_registry_link registry;
     };
 
-    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 24);
+    // 20 bytes of trap state plus the 12-byte registry link.
+    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 32);
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);
@@ -100,6 +108,8 @@ namespace astia::arch {
                   600 + 8 * sizeof(spill_slot) + 12);
     static_assert(__builtin_offsetof(context, trap_abandon) ==
                   600 + 8 * sizeof(spill_slot) + 16);
+    static_assert(__builtin_offsetof(context, registry) ==
+                  600 + 8 * sizeof(spill_slot) + 20);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
     /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per
