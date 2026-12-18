@@ -62,6 +62,19 @@ namespace astia::proc {
     /// the kernel's ordinary mappings (stack, TLS, image segments) exactly.
     inline constexpr u64 placement_probe_pages = u64{1} << 14;
 
+    /// A span of `want` bytes placed below `ceiling` must not wrap the
+    /// address space: the placement hint check and the page probe both do
+    /// `at + offset` arithmetic on it.
+    inline constexpr bool span_fits_below(u64 ceiling, u64 want) {
+        return want <= ~u64{0} - ceiling;
+    }
+
+    /// Converting a page count to bytes must not wrap before placement and
+    /// rlimit accounting see it.
+    inline constexpr bool pages_fit_in_bytes(u64 pages, u64 page_bytes) {
+        return page_bytes != 0 && pages <= ~u64{0} / page_bytes;
+    }
+
     /// True when no page of [at, at + want) is reported mapped by
     /// `mapped(page)`.  Placement must not hand out a span with a mapped
     /// page: a range whose first and last pages are free can still straddle
