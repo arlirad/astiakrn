@@ -4,6 +4,8 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mips/cp0.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_intx.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
@@ -13,6 +15,7 @@
 #include "cpu.hpp"
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
+#include "malta_intx.hpp"
 #include "malta_pic.hpp"
 
 using logs = astia::log::context<"boot">::child<"mips">;
@@ -59,6 +62,7 @@ namespace astia::boot::mips::malta {
 
     astia::core::task<void> step_interrupts(astia::init::context&) {
         astia::plat::mips_malta::pic::remap();
+        astia::plat::mips_malta::install_pci_intx();
 
         co_return astia::arch::init_interrupts() ? astia::error_t::enone
                                                  : astia::error_t::eio;
@@ -277,6 +281,48 @@ namespace astia::boot::mips::malta {
 
         co_return served ? astia::error_t::enone : astia::error_t::eio;
     }
+
+    /// Resolve, route and release one real PCI INTx: the PIIX4 USB function
+    /// (0:a.2) always exists on Malta.  QEMU's Malta swizzle sends slot 10 to
+    /// PIRQ D, and the PIIX4 route registers read back as A/B=11, C/D=10, so
+    /// the line is ISA IRQ 10.
+    astia::core::task<void> step_intx_route(astia::init::context&) {
+        astia::u8  line    = 0;
+        astia::u32 intid   = 0;
+        astia::u32 trigger = 0;
+
+        bool resolved = false;
+
+        for (astia::u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
+            const astia::hw::pci_device* device = astia::hw::pci_devices().at(index);
+
+            if (device->interrupt_pin == 0 || device->device != 10 ||
+                device->function != 2)
+                continue;
+
+            resolved = astia::arch::resolve_pci_intx(
+                device->bus, device->device, device->function, device->interrupt_pin,
+                line, intid, trigger);
+
+            break;
+        }
+
+        const bool routed = resolved && astia::arch::route_pci_intx(line, intid, trigger);
+        const bool claimed = routed && astia::arch::mask_irq_handler(line);
+
+        astia::u32 remaining = 0;
+
+        const bool released =
+            routed && astia::arch::release_pci_intx(line, intid, remaining);
+
+        logs::info("pci intx selftest resolved=%d line=%u routed=%d claimed=%d "
+                   "released=%d remaining=%u",
+                   resolved, static_cast<unsigned>(line), routed, claimed, released,
+                   static_cast<unsigned>(remaining));
+
+        co_return resolved&& routed&& claimed&& released ? astia::error_t::enone
+                                                         : astia::error_t::eio;
+    }
 } // namespace astia::boot::mips::malta
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::mips::malta::step_boot)
@@ -289,3 +335,4 @@ ASTIA_INIT_STEP(devices, smp, astia::boot::mips::malta::step_smp, "boot_info",
 ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch, "smp")
 ASTIA_INIT_STEP(late, atomic64, astia::boot::mips::malta::step_atomic64, "smp")
 ASTIA_INIT_STEP(late, isa_irq, astia::boot::mips::malta::step_isa_irq, "smp")
+ASTIA_INIT_STEP(late, intx_route, astia::boot::mips::malta::step_intx_route, "pci")
