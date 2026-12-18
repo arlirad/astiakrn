@@ -1,5 +1,6 @@
-#include "test.hpp"
 #include <astia/proc/user_layout.hpp>
+
+#include "test.hpp"
 
 using astia::proc::is_user_address_canonical;
 using astia::proc::is_user_address_range;
@@ -24,4 +25,9 @@ ASTIA_TEST(user_layout_user_address_ranges) {
     ASTIA_CHECK(!is_user_address_range(0x0001000000000000ull));
     ASTIA_CHECK(!is_user_address_range(~astia::u64{}, 2));
     ASTIA_CHECK(!is_user_address_range(user_image_base, 0));
+    // The user window starts at image_base: a free address below it (the
+    // kernel's own half on unified-address-space ports) is not a user range.
+    ASTIA_CHECK(!is_user_address_range(user_image_base - 1));
+    ASTIA_CHECK(!is_user_address_range(user_image_base - 1, astia::mm::page_size));
+    ASTIA_CHECK(!is_user_address_range(0));
 }
