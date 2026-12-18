@@ -98,6 +98,7 @@ ASTIA_TEST(i686_irq_masked_line_runs_nothing) {
 
 ASTIA_TEST(i686_irq_refused_enter_skips_leave_and_handler) {
     reset();
+
     enter_result = false;
 
     ASTIA_CHECK(arch::register_irq_handler(test_line, handler, enter, leave, nullptr));

@@ -195,7 +195,6 @@ namespace astia::dev {
             platform_routed
                 ? astia::arch::route_pci_intx(line, intid, trigger)
                 : astia::arch::route_gsi(line, astia::acpi::ioapic_base(), gsi);
-
         if (!routed) {
             // Unregister refuses a live line: mask it first (no route means
             // no interrupt is delivered), then drain a dispatch that raced
@@ -207,6 +206,7 @@ namespace astia::dev {
 
             for (unsigned spin = 0; !removed && spin < 1000000; ++spin) {
                 astia::arch::cpu::relax();
+
                 removed = astia::arch::unregister_irq_callback(line, _callback);
             }
 
@@ -265,6 +265,7 @@ namespace astia::dev {
 
             for (unsigned spin = 0; !released && spin < 1000000; ++spin) {
                 astia::arch::cpu::relax();
+
                 released = astia::arch::unregister_irq_callback(static_cast<u8>(_line),
                                                                 _callback);
             }
