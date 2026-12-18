@@ -197,10 +197,17 @@ namespace astia::boot::armv7::fdt {
             u32       bus_range_length  = 0;
             // The cells a node declares for its children, needed to decode
             // `ranges`: the PCI bus address space is not the parent's.
-            u32  child_address_cells     = 2;
-            u32  child_size_cells        = 1;
-            bool has_child_address_cells = false;
-            bool has_child_size_cells    = false;
+            u32       child_address_cells     = 2;
+            u32       child_size_cells        = 1;
+            bool      has_child_address_cells = false;
+            bool      has_child_size_cells    = false;
+            u32       interrupt_cells         = 0;
+            u32       phandle                 = 0;
+            bool      has_phandle             = false;
+            const u8* intx_map                = nullptr;
+            u32       intx_map_length         = 0;
+            const u8* intx_mask               = nullptr;
+            u32       intx_mask_length        = 0;
 
             bool has_initrd_start = false;
             bool has_initrd_end   = false;
@@ -223,10 +230,10 @@ namespace astia::boot::armv7::fdt {
                 states_[value.depth]           = node_state{};
                 states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
                 states_[value.depth].is_cpu    = value.depth != 0 &&
-                                              path_is_cpu_child(value.path) &&
-                                              base_name_is(value.name, "cpu");
-                states_[value.depth].is_psci = equal_text(value.path, "/psci");
-                current_depth_               = value.depth;
+                                                 path_is_cpu_child(value.path) &&
+                                                 base_name_is(value.name, "cpu");
+                states_[value.depth].is_psci   = equal_text(value.path, "/psci");
+                current_depth_                 = value.depth;
 
                 return true;
             }
@@ -268,6 +275,46 @@ namespace astia::boot::armv7::fdt {
                 if (equal_text(value.name, "bus-range")) {
                     state.bus_range        = value.value;
                     state.bus_range_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "#interrupt-cells")) {
+                    if (value.length != 4) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.interrupt_cells = core::be<u32>::load(value.value);
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "phandle") ||
+                    equal_text(value.name, "linux,phandle")) {
+                    if (value.length != 4) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.phandle     = core::be<u32>::load(value.value);
+                    state.has_phandle = true;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "interrupt-map")) {
+                    state.intx_map        = value.value;
+                    state.intx_map_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "interrupt-map-mask")) {
+                    state.intx_mask        = value.value;
+                    state.intx_mask_length = value.length;
 
                     return true;
                 }
@@ -507,6 +554,14 @@ namespace astia::boot::armv7::fdt {
                     return false;
                 }
 
+                const error intx = resolve_pci_intx();
+
+                if (intx != error::none) {
+                    status_ = intx;
+
+                    return false;
+                }
+
                 if (!validate_pci_windows()) {
                     status_ = error::bad_pci;
 
@@ -640,6 +695,13 @@ namespace astia::boot::armv7::fdt {
 
                 info_.gic_distributor   = {ranges[0].base, ranges[0].size};
                 info_.gic_cpu_interface = {ranges[1].base, ranges[1].size};
+
+                // The GIC is the interrupt parent the host bridge map points
+                // at; keep its phandle and child cell counts for the INTx
+                // translation, which runs after the whole tree is walked.
+                gic_phandle_              = state.has_phandle ? state.phandle : 0;
+                gic_parent_address_cells_ = state.child_address_cells;
+                gic_interrupt_cells_      = state.interrupt_cells;
 
                 return true;
             }
@@ -775,7 +837,129 @@ namespace astia::boot::armv7::fdt {
                 info_.pci_bus_end   = bus_end;
                 info_.pci_present   = true;
 
+                // INTx routing is resolved after the walk: the interrupt-map's
+                // parent cell counts come from the GIC node, which may follow
+                // this one in the blob.
+                if (state.intx_map != nullptr) {
+                    intx_map_                   = state.intx_map;
+                    intx_map_length_            = state.intx_map_length;
+                    intx_child_address_cells_   = state.child_address_cells;
+                    intx_child_interrupt_cells_ = state.interrupt_cells;
+                    has_pci_intx_               = true;
+                }
+
+                if (state.intx_mask != nullptr) {
+                    intx_mask_        = state.intx_mask;
+                    intx_mask_length_ = state.intx_mask_length;
+                    has_intx_mask_    = true;
+                }
+
                 return true;
+            }
+
+            /// Translate the host bridge interrupt-map into the runtime INTx
+            /// table.  One entry is <child unit address, child interrupt
+            /// specifier, parent phandle, parent unit address, parent interrupt
+            /// specifier>.  Every entry must name the GIC as its parent: the
+            /// stride depends on the parent's cell counts, so a foreign parent
+            /// cannot be skipped without losing the position of the rest.
+            [[nodiscard]] error resolve_pci_intx() {
+                if (!has_pci_intx_)
+                    return error::none;
+
+                // No GIC: the map cannot be translated, and the PCI host
+                // stays usable through polling.
+                if (gic_phandle_ == 0 || info_.gic_distributor.base == 0)
+                    return error::none;
+
+                if (intx_child_address_cells_ != astia::arch::pci_intx_address_cells ||
+                    intx_child_interrupt_cells_ != 1 || (intx_map_length_ & 3u) != 0 ||
+                    intx_map_length_ == 0)
+                    return error::bad_cells;
+
+                if (gic_interrupt_cells_ != 3 || gic_parent_address_cells_ > 4)
+                    return error::bad_cells;
+
+                const u32 total_cells = intx_map_length_ / 4;
+                const u32 entry_cells = intx_child_address_cells_ +
+                                        intx_child_interrupt_cells_ + 1 +
+                                        gic_parent_address_cells_ + gic_interrupt_cells_;
+
+                if (total_cells % entry_cells != 0)
+                    return error::bad_cells;
+
+                astia::arch::pci_intx_table table{};
+
+                for (u32& mask : table.address_mask) {
+                    mask = 0xffffffffU;
+                }
+
+                table.pin_mask = 0xffffffffU;
+
+                if (has_intx_mask_) {
+                    const u32 mask_cells =
+                        intx_child_address_cells_ + intx_child_interrupt_cells_;
+
+                    if ((intx_mask_length_ & 3u) != 0 ||
+                        intx_mask_length_ / 4 != mask_cells)
+                        return error::bad_cells;
+
+                    for (u32 cell = 0; cell < mask_cells; ++cell) {
+                        const u32 value = core::be<u32>::load(intx_mask_ + cell * 4);
+
+                        if (cell < astia::arch::pci_intx_address_cells)
+                            table.address_mask[cell] = value;
+                        else
+                            table.pin_mask = value;
+                    }
+                }
+
+                for (u32 offset = 0; offset < total_cells; offset += entry_cells) {
+                    const u8* entry = intx_map_ + offset * 4;
+
+                    u32 cursor = 0;
+                    u32 address[astia::arch::pci_intx_address_cells]{};
+
+                    for (u32 cell = 0; cell < intx_child_address_cells_; ++cell) {
+                        address[cell] = core::be<u32>::load(entry + (cursor++) * 4);
+                    }
+
+                    const u32 pin    = core::be<u32>::load(entry + (cursor++) * 4);
+                    const u32 parent = core::be<u32>::load(entry + (cursor++) * 4);
+
+                    if (parent != gic_phandle_)
+                        return error::bad_cells;
+
+                    cursor += gic_parent_address_cells_;
+
+                    const u32 type   = core::be<u32>::load(entry + (cursor++) * 4);
+                    const u32 number = core::be<u32>::load(entry + (cursor++) * 4);
+                    const u32 flags  = core::be<u32>::load(entry + (cursor++) * 4);
+
+                    // Only SPI parents are routable through the GICv2
+                    // distributor's shared interrupt space.
+                    if (type != 0 || number > 987)
+                        continue;
+
+                    if (table.count >= astia::arch::max_pci_intx_entries)
+                        return error::too_many_regions;
+
+                    astia::arch::pci_intx_entry& out = table.entries[table.count++];
+
+                    for (u32 cell = 0; cell < astia::arch::pci_intx_address_cells;
+                         ++cell) {
+                        out.address[cell] =
+                            cell < intx_child_address_cells_ ? address[cell] : 0;
+                    }
+
+                    out.pin     = pin;
+                    out.intid   = 32 + number;
+                    out.trigger = flags;
+                }
+
+                info_.pci_intx = table;
+
+                return error::none;
             }
 
             /// The ECAM and BAR windows are untrusted DTB values: both must
@@ -845,6 +1029,22 @@ namespace astia::boot::armv7::fdt {
             bool found_console_   = false;
             bool has_stdout_path_ = false;
             char stdout_path_[virt::console_path_capacity]{};
+
+            // Host bridge INTx state: the raw interrupt-map (a window into
+            // the blob), its mask, and the cell counts of both ends.
+            bool      has_pci_intx_               = false;
+            const u8* intx_map_                   = nullptr;
+            u32       intx_map_length_            = 0;
+            const u8* intx_mask_                  = nullptr;
+            u32       intx_mask_length_           = 0;
+            bool      has_intx_mask_              = false;
+            u32       intx_child_address_cells_   = 0;
+            u32       intx_child_interrupt_cells_ = 0;
+
+            // Interrupt parent (the GIC) as described by its own node.
+            u32 gic_phandle_              = 0;
+            u32 gic_parent_address_cells_ = 0;
+            u32 gic_interrupt_cells_      = 0;
 
             error status_ = error::none;
         };

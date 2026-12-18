@@ -7,8 +7,10 @@
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../arch/armv7/local_interrupts.hpp"
 #include "../../arch/armv7/mmu.hpp"
 #include "../../arch/armv7/pci_config.hpp"
+#include "../../arch/armv7/pci_intx.hpp"
 #include "../../dev/console.hpp"
 #include "generic_boot.hpp"
 #include "smp.hpp"
@@ -115,6 +117,17 @@ namespace astia::boot::armv7::virt::early {
     astia::core::task<void> step_interrupts(astia::init::context&) {
         if (!astia::arch::init_interrupts())
             co_return astia::error_t::eio;
+
+        // Publish the host bridge INTx routes now that the GIC is up and the
+        // boot CPU's target is known; a PCI driver later claims its pin
+        // through pci_irq without ACPI.
+        const auto& platform = astia::boot::armv7::virt::platform_info();
+
+        const astia::u32 target = astia::arch::armv7::smp::gic_target(0);
+
+        if (platform.pci_present && target != 0)
+            astia::arch::armv7::install_pci_intx(platform.pci_intx,
+                                                 static_cast<astia::u8>(target));
 
         astia::arch::cpu::interrupts();
 

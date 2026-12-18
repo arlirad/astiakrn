@@ -37,7 +37,16 @@ namespace astia::arch::armv7::gicv2 {
 
     void enable_interrupt(u32 irq);
     void disable_interrupt(u32 irq);
+
+    /// Drop a pending interrupt (GICD_ICPENDR), so a level already asserted
+    /// before its route was programmed is delivered once, not as a stale edge.
+    void clear_pending(u32 irq);
+
     void set_priority(u32 irq, u8 priority);
+
+    /// Program the interrupt's trigger type: edge-sensitive when `edge`,
+    /// level-sensitive otherwise (GICD_ICFGR bit 1 of the interrupt's pair).
+    void set_config(u32 irq, bool edge);
 
     /// Program the interrupt's CPU target byte.  PPI targets are banked per
     /// CPU but still reset to zero, so the owning CPU must claim its own
