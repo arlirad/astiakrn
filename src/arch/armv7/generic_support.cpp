@@ -4,6 +4,7 @@
 #include <astia/common.hpp>
 
 #include "irq_dispatch.hpp"
+#include "pci_intx.hpp"
 
 namespace astia::arch {
     namespace {
@@ -193,12 +194,15 @@ namespace astia::arch {
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        irq_route& route = routes[irq];
+
         // A dispatch in flight may be walking the list; unlinking would free
         // the callback under it.  The owner retries once references drain.
-        if (dispatch_depth_value() != 0)
+        // The line must also be masked: the depth check only closes the
+        // window on a dispatch already running, not on one that starts
+        // during the unlink.
+        if (dispatch_depth_value() != 0 || !line_masked(route))
             return false;
-
-        irq_route& route = routes[irq];
 
         if (callback_head(route) == &callback) {
             publish_head(route, callback_next(callback));
@@ -234,6 +238,10 @@ namespace astia::arch {
 
         set_line_masked(route, true);
 
+        // Quiet the controller too: an INTx route disables its SPI here, so
+        // a still-asserted level line stops reaching the CPU.
+        (void) armv7::set_pci_intx_line_enabled(irq, false);
+
         return true;
     }
 
@@ -245,11 +253,16 @@ namespace astia::arch {
 
         set_line_masked(route, false);
 
+        (void) armv7::set_pci_intx_line_enabled(irq, true);
+
         return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
-        if (!routes[irq].used || dispatch_depth_value() != 0)
+        irq_route& route = routes[irq];
+
+        // As in unregister_irq_callback: a masked line is the contract.
+        if (!route.used || dispatch_depth_value() != 0 || !line_masked(route))
             return false;
 
         routes[irq] = irq_route{};

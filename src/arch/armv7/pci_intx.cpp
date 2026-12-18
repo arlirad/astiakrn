@@ -168,17 +168,27 @@ namespace astia::arch::armv7 {
             return true;
         }
 
-        bool enable(u8 line, u32 intid) {
+        /// Open or quiet the SPI owning `line`.  The route's claim count is
+        /// the line refcount: no user means the SPI must stay masked.
+        bool set_line_enabled(u8 line, bool enabled) {
             astia::arch::interrupt_spinlock_guard guard(route_lock);
 
-            const spi_route* entry = route_of(intid);
+            for (spi_route& entry : routes) {
+                if (!entry.used || entry.line != line || entry.users == 0)
+                    continue;
 
-            if (entry == nullptr || entry->line != line || entry->users == 0)
-                return false;
+                if (enabled) {
+                    gicv2::enable_interrupt(entry.intid);
+                }
+                else {
+                    gicv2::disable_interrupt(entry.intid);
+                    gicv2::clear_pending(entry.intid);
+                }
 
-            gicv2::enable_interrupt(intid);
+                return true;
+            }
 
-            return true;
+            return false;
         }
 
         bool release(u8 line, u32 intid) {
@@ -230,7 +240,11 @@ namespace astia::arch::armv7 {
                               static_cast<unsigned>(max_intid));
         }
 
-        set_pci_intx_ops({resolve, route, enable, release});
+        set_pci_intx_ops({resolve, route, release});
+    }
+
+    bool set_pci_intx_line_enabled(u8 line, bool enabled) {
+        return set_line_enabled(line, enabled);
     }
 
     bool dispatch_pci_intx(u32 intid) {
