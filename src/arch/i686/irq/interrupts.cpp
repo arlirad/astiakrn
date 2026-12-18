@@ -459,25 +459,34 @@ namespace astia::arch::i686::interrupts {
             (void) astia::atomic_ref<u32>(binding.in_flight)
                 .fetch_add(1, astia::memory_order::acq_rel);
 
-            bool entered = true;
+            // Same atomic object as mask_irq_handler/unmask_irq_handler: a
+            // plain read here would be a mixed atomic/non-atomic access.
+            const bool masked = astia::atomic_ref<bool>(binding.masked)
+                                    .load(astia::memory_order::acquire);
 
-            if (binding.enter != nullptr)
-                entered = binding.enter(binding.context);
+            // A masked line keeps its claim (in_flight above) but runs
+            // nothing - enter included, so enter/leave stay paired.
+            if (!masked) {
+                bool entered = true;
 
-            if (entered && !binding.masked) {
-                if (binding.handler != nullptr)
-                    binding.handler();
+                if (binding.enter != nullptr)
+                    entered = binding.enter(binding.context);
 
-                if (binding.context_handler != nullptr)
-                    binding.context_handler(binding.context);
+                if (entered) {
+                    if (binding.handler != nullptr)
+                        binding.handler();
 
-                for (irq_callback* callback = binding.callbacks; callback != nullptr;
-                     callback               = callback->next) {
-                    callback->handler(callback->context);
+                    if (binding.context_handler != nullptr)
+                        binding.context_handler(binding.context);
+
+                    for (irq_callback* callback = binding.callbacks; callback != nullptr;
+                         callback               = callback->next) {
+                        callback->handler(callback->context);
+                    }
+
+                    if (binding.leave != nullptr)
+                        binding.leave(binding.context);
                 }
-
-                if (binding.leave != nullptr)
-                    binding.leave(binding.context);
             }
 
             (void) astia::atomic_ref<u32>(binding.in_flight)
