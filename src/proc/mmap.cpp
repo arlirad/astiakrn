@@ -221,9 +221,13 @@ namespace astia::proc {
                         !space->valid_user_range(at, length))
                         return false;
 
-                    return pages_absent(at, want, page_bytes, [&](u64 page) {
-                        return space->translate(page) != mm::address_space::invalid;
-                    });
+                    return pages_absent(
+                        at, want, page_bytes,
+                        [&](u64 page) {
+                            return space->translate(page) != mm::address_space::invalid;
+                        },
+                        placement_probe_pages,
+                        [&](u64 page) { return space->absent_slot_bytes(page); });
                 });
         }
 
