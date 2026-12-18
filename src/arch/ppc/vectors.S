@@ -72,8 +72,8 @@
 .set MCSRR1, 571
 
 /* FRAME_RET values: which pair holds the return image, so the restore path
- * knows whether to return with rfci or with rfi (SRR, and the MCSRR image
- * copied into SRR). */
+ * knows whether to return with rfci, rfi or rfmci (SRR, or the MCSRR image
+ * copied into SRR when rfmci is unavailable). */
 .set RETURN_SRR,   0
 .set RETURN_CSRR,  1
 .set RETURN_MCSRR, 2
@@ -89,7 +89,7 @@
 /* Nesting record (ppc_trap_record in exception.cpp), one per CPU:
  *   0 active    nonzero while a guarded exception is in flight
  *   4 exception IVOR index of that exception
- *   8 srr0      16 SRR0  12 srr1  its interrupted NIP/MSR
+ *   8 srr0      12 srr1  its interrupted NIP/MSR
  * A guarded vector checks it before pushing anything, so a fault taken
  * inside a handler is reported instead of re-entering until the stack is
  * gone.  The record holds the outer context because the hardware SRRs are

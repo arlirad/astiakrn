@@ -260,7 +260,8 @@ namespace {
     // tables): SRR0/SRR1 for noncritical interrupts, CSRR0/CSRR1 for critical
     // ones (critical input, watchdog and - on the e500 - debug), and
     // MCSRR0/MCSRR1 for machine check.  The vector must detect user mode from
-    // that pair, keep it in the frame and return through it.
+    // that pair, keep it in the frame and return through it (rfmci, or the
+    // SRR copy with rfi when the CPU lacks rfmci).
     //
     // Checked here:
     //   - a live critical input from the MPIC (IVOR0, CSRR pair);
@@ -510,8 +511,8 @@ namespace {
         // the pair still holds the interrupted image afterwards.
         const bool ok = debug_count == 1 && debug_exception == 15 &&
                         (debug_srr1 & msr_problem_state) == 0 &&
+                        (debug_srr1 & msr_debug_interrupt) != 0 &&
                         (debug_entry_msr & mask_critical_debug_external) == 0 &&
-                        (seen_msr & msr_debug_interrupt) != 0 &&
                         in_kernel_text(debug_srr0) &&
                         astia::arch::ppc::read_spr<spr_csrr0>() == debug_srr0 &&
                         astia::arch::ppc::read_spr<spr_csrr1>() == debug_srr1;
@@ -682,6 +683,8 @@ namespace {
         astia_ppc_probe_csrr(vector, reinterpret_cast<astia::u32>(&probe_continue),
                              image_msr);
 
+        const astia::u32 csrr_kind = static_cast<astia::u32>(ppc::return_register::csrr);
+
         // rfci restored the image: CE/DE are live again.  Check that, then
         // close them before the next probe.
         const astia::u32 returned_msr = ppc::read_msr();
@@ -690,6 +693,7 @@ namespace {
 
         bool ok =
             probe_count == 1 && probe_exception == exception &&
+            probe_return_kind == csrr_kind &&
             probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
             probe_srr1 == image_msr && probe_continued != 0 &&
             (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
@@ -752,12 +756,20 @@ namespace {
     }
 
     /// Enter the MCSRR vector stub synthetically and return through the
-    /// machine-check image.  The e500 has no safely triggerable machine check,
-    /// so this is the only way to exercise the MCSRR capture on QEMU.
+    /// machine-check pair - rfmci when the CPU has it, otherwise the SRR copy
+    /// with rfi.  The e500 has no safely triggerable machine check, so this is
+    /// the only way to exercise the MCSRR capture on QEMU.
     bool probe_mcsrr() {
         namespace ppc = astia::arch::ppc;
 
         const astia::u32 msr = probe_msr();
+
+        // The probe image is left in MCSRR by both return paths and, on the
+        // rfi fallback, in SRR too: save every pair and put it back after.
+        const astia::u32 saved_srr0   = ppc::read_spr<spr_srr0>();
+        const astia::u32 saved_srr1   = ppc::read_spr<spr_srr1>();
+        const astia::u32 saved_mcsrr0 = ppc::read_spr<spr_mcsrr0>();
+        const astia::u32 saved_mcsrr1 = ppc::read_spr<spr_mcsrr1>();
 
         probe_stage     = probe_stage_mcsrr;
         probe_count     = 0;
@@ -766,20 +778,39 @@ namespace {
         astia_ppc_probe_mcsrr(ppc_vector_1, reinterpret_cast<astia::u32>(&probe_continue),
                               msr);
 
+        const astia::u32 mcsrr_kind =
+            static_cast<astia::u32>(ppc::return_register::mcsrr);
+
         const astia::u32 returned_msr = ppc::read_msr();
 
         ppc::write_msr(returned_msr & ~(msr_critical_interrupt | msr_debug_interrupt));
 
-        return probe_count == 1 && probe_exception == 1 &&
-               probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
-               probe_srr1 == msr && probe_continued != 0 &&
-               (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
-               (returned_msr & (msr_critical_interrupt | msr_debug_interrupt)) ==
-                   (msr & (msr_critical_interrupt | msr_debug_interrupt)) &&
-               ppc::read_spr<spr_mcsrr0>() == probe_srr0 &&
-               ppc::read_spr<spr_mcsrr1>() == msr &&
-               ppc::read_spr<spr_srr0>() == probe_srr0 &&
-               ppc::read_spr<spr_srr1>() == msr;
+        bool ok =
+            probe_count == 1 && probe_exception == 1 && probe_return_kind == mcsrr_kind &&
+            probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
+            probe_srr1 == msr && probe_continued != 0 &&
+            (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
+            (returned_msr & (msr_critical_interrupt | msr_debug_interrupt)) ==
+                (msr & (msr_critical_interrupt | msr_debug_interrupt)) &&
+            ppc::read_spr<spr_mcsrr0>() == probe_srr0 &&
+            ppc::read_spr<spr_mcsrr1>() == msr;
+
+        // rfmci leaves SRR alone; the documented rfi fallback overwrites it
+        // with the machine-check image, so only the rfmci path can assert
+        // preservation, while the fallback must have copied the image.
+        if (ppc::rfmci_available())
+            ok = ok && ppc::read_spr<spr_srr0>() == saved_srr0 &&
+                 ppc::read_spr<spr_srr1>() == saved_srr1;
+        else
+            ok = ok && ppc::read_spr<spr_srr0>() == probe_srr0 &&
+                 ppc::read_spr<spr_srr1>() == msr;
+
+        ppc::write_spr<spr_srr0>(saved_srr0);
+        ppc::write_spr<spr_srr1>(saved_srr1);
+        ppc::write_spr<spr_mcsrr0>(saved_mcsrr0);
+        ppc::write_spr<spr_mcsrr1>(saved_mcsrr1);
+
+        return ok;
     }
 
     void return_pair_check(astia::hw::uart16550& uart) {
