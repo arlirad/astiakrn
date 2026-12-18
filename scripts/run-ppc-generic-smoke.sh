@@ -1076,26 +1076,39 @@ static void sign_extension_check(astia_rings* ring) {
 /* getrandom: the ppc32 kernel must seed its CSPRNG from the loader seed QEMU
  * injects through /chosen/rng-seed.  libc's arc4random aborts when getrandom
  * fails, which is exactly what sshd/login would hit, so a full-length,
- * nonzero result is the SSH-MVP contract.  Returns 0 on success, else the
- * fixture status to exit with. */
+ * nonzero result is the SSH-MVP contract; two consecutive draws must also
+ * differ, or the buffer is not coming from a running generator.  Returns 0 on
+ * success, else the fixture status to exit with. */
 static int random_check(astia_rings* ring) {
-    unsigned char bytes[32];
+    unsigned char first[32];
+    unsigned char second[32];
 
-    for (unsigned long i = 0; i < sizeof bytes; ++i)
-        bytes[i] = 0;
+    for (unsigned long i = 0; i < sizeof first; ++i) {
+        first[i]  = 0;
+        second[i] = 0;
+    }
 
-    const long count = astia_getrandom(bytes, sizeof bytes, 0);
-
-    if (count != (long) sizeof bytes)
+    if (astia_getrandom(first, sizeof first, 0) != (long) sizeof first)
         return 0x20;
 
     unsigned long seen = 0;
 
-    for (unsigned long i = 0; i < sizeof bytes; ++i)
-        seen |= bytes[i];
+    for (unsigned long i = 0; i < sizeof first; ++i)
+        seen |= first[i];
 
     if (seen == 0)
         return 0x27;
+
+    if (astia_getrandom(second, sizeof second, 0) != (long) sizeof second)
+        return 0x29;
+
+    unsigned long different = 0;
+
+    for (unsigned long i = 0; i < sizeof first; ++i)
+        different |= (unsigned long) (first[i] ^ second[i]);
+
+    if (different == 0)
+        return 0x2a;
 
     static const char line[] = "ppc32: getrandom ok\n";
 
