@@ -534,9 +534,13 @@ namespace {
 
         receive(protocol, link, segment, length, remote_ip, local_ip);
 
-        auto* child = protocol.accept(listener);
+        // A half-open child stays off the accept queue.
+        assert(protocol.accept(listener) == nullptr);
+
+        auto* child = protocol.child_for_test(listener);
 
         assert(child != nullptr);
+        assert(child->state == astia::tcp::connection_state::syn_received);
 
         length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_nxt,
                                astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
@@ -544,6 +548,7 @@ namespace {
         receive(protocol, link, segment, length, remote_ip, local_ip);
 
         assert(child->state == astia::tcp::connection_state::established);
+        assert(protocol.accept(listener) == child);
 
         return child;
     }
@@ -577,7 +582,11 @@ namespace {
 
         receive(protocol, link, segment, length, remote_ip, local_ip);
 
-        auto* child = protocol.accept(*listener);
+        // The half-open child is not acceptable: handing it out lets the
+        // session close the handshake before the final ACK arrives.
+        assert(protocol.accept(*listener) == nullptr);
+
+        auto* child = protocol.child_for_test(*listener);
 
         assert(child != nullptr);
         assert(child->state == astia::tcp::connection_state::syn_received);
@@ -593,6 +602,7 @@ namespace {
         receive(protocol, link, segment, length, remote_ip, local_ip);
 
         assert(child->state == astia::tcp::connection_state::established);
+        assert(protocol.accept(*listener) == child);
 
         const char payload[] = "hello";
 
@@ -921,6 +931,17 @@ void test_accept_and_receive() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
+    // The half-open child does not complete accept().
+    assert(accepted.resume());
+    assert(!accepted.done());
+
+    const u32 child_isn = static_cast<u32>(last_header(ipv4).sequence);
+
+    length = build_segment(segment, 40000, 80, 101, child_isn + 1,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
     while (!accepted.done()) {
         assert(accepted.resume());
     }
@@ -929,13 +950,6 @@ void test_accept_and_receive() {
     assert(*accepted.value() != nullptr);
 
     auto* child = *accepted.value();
-
-    assert(child->state == astia::tcp::connection_state::syn_received);
-
-    length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_nxt,
-                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
-
-    receive(protocol, link, segment, length, remote_ip, local_ip);
 
     assert(child->state == astia::tcp::connection_state::established);
 
@@ -1311,7 +1325,7 @@ void test_out_of_order_reassembly() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
 
@@ -1724,7 +1738,7 @@ void test_mss_negotiation() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
     assert(child->peer_mss == 536);
@@ -1780,7 +1794,7 @@ void test_peer_window_blocks_send() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
 
@@ -1844,7 +1858,7 @@ void test_retransmit_queue_and_backoff() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
 
@@ -1923,16 +1937,32 @@ void test_listener_backlog_and_accept_once() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* first = protocol.accept(*listener);
+    // A half-open child is kept, but never handed out.
+    auto* first = protocol.child_for_test(*listener);
 
     assert(first != nullptr);
-    // An accepted child is handed out once; the listener does not re-deliver.
+    assert(first->state == astia::tcp::connection_state::syn_received);
+    assert(protocol.accept(*listener) == nullptr);
+
+    length = build_segment(segment, 40000, 80, 101, first->snd_nxt,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    // An established child is handed out once; the listener does not
+    // re-deliver it.
+    assert(protocol.accept(*listener) == first);
     assert(protocol.accept(*listener) == nullptr);
 
     length = build_segment(segment, 40001, 80, 200, 0, astia::tcp::flag_syn, nullptr, 0,
                            remote_ip, local_ip);
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    auto* second = protocol.child_for_test(*listener);
+
+    assert(second != nullptr);
+    assert(second != first);
 
     const u32 sends = ipv4.sends;
 
@@ -1948,12 +1978,6 @@ void test_listener_backlog_and_accept_once() {
     assert((last_header(ipv4).flags() & astia::tcp::flag_ack) != 0);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == 301);
     assert(protocol.connection_count() == 3); // listener + two children
-
-    auto* second = protocol.accept(*listener);
-
-    assert(second != nullptr);
-    assert(second != first);
-    assert(protocol.accept(*listener) == nullptr);
 
     const u32 cookie_sequence = static_cast<u32>(last_header(ipv4).sequence);
 
@@ -2666,7 +2690,7 @@ void test_sack_receiver_reports_blocks() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
     assert(child->sack_ok);
@@ -3259,7 +3283,7 @@ void test_sack_receiver_reports_many_blocks() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
     assert(child->sack_ok);
@@ -3447,7 +3471,7 @@ void test_mtu_black_hole_collapses() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
     assert(child->peer_mss == 1200);
@@ -3500,7 +3524,7 @@ void test_mtu_recovers_upward() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* child = protocol.accept(*listener);
+    auto* child = protocol.child_for_test(*listener);
 
     assert(child != nullptr);
 
@@ -3586,7 +3610,7 @@ void test_syn_cookie_preserves_negotiation() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    auto* filler = protocol.accept(*listener);
+    auto* filler = protocol.child_for_test(*listener);
 
     assert(filler != nullptr);
     assert(filler->state == astia::tcp::connection_state::syn_received);
@@ -3806,6 +3830,25 @@ void test_stale_link_handle_does_not_dereference() {
     assert(astia::net::resolve_link(stale).get() == nullptr);
 }
 
+    void test_time_unit_conversions() {
+        assert(astia::tcp::milliseconds_to_nanoseconds(0) == 0);
+        assert(astia::tcp::milliseconds_to_nanoseconds(1) == 1'000'000);
+        assert(astia::tcp::milliseconds_to_nanoseconds(1000) == 1'000'000'000);
+        assert(astia::tcp::milliseconds_to_nanoseconds(60000) == 60'000'000'000ull);
+
+        // The host timer runs at 1 kHz: one tick is one millisecond.
+        assert(astia::tcp::ticks_to_milliseconds(0) == 0);
+        assert(astia::tcp::ticks_to_milliseconds(1000) == 1000);
+        assert(astia::tcp::ticks_to_milliseconds(2500) == 2500);
+
+        // One epoch per minute at the same rate.
+        assert(astia::tcp::cookie_epoch(0) == 0);
+        assert(astia::tcp::cookie_epoch(59999) == 0);
+        assert(astia::tcp::cookie_epoch(60000) == 1);
+        assert(astia::tcp::cookie_epoch(119999) == 1);
+        assert(astia::tcp::cookie_epoch(120000) == 2);
+    }
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -3865,6 +3908,7 @@ int main() {
     test_delayed_ack_rules();
     test_link_teardown_aborts_connection();
     test_stale_link_handle_does_not_dereference();
+    test_time_unit_conversions();
 
     return 0;
 }
