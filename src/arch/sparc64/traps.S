@@ -723,8 +723,6 @@ nested_miss:
     sub   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4
-    srlx  %g4, 16, %g4
     brz   %g4, .Lnest_data_hit
     nop
     sethi %hi(TSB_WAY_BYTES), %g4
@@ -732,8 +730,6 @@ nested_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4
-    srlx  %g4, 16, %g4
     brz   %g4, .Lnest_data_hit
     nop
     ba    .Lnest_park
@@ -741,6 +737,9 @@ nested_miss:
 .Lnest_data_hit:
     add   %g2, 8, %g2
     ldxa  [%g2] 0x15, %g5
+    srlx  %g5, 63, %g4         ! TTE.V: never install an invalid entry
+    brz   %g4, .Lnest_park
+    nop
     or    %g5, 1, %g5          ! G: handler entries must match every context
     stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
     membar #Sync
@@ -755,8 +754,6 @@ nested_miss:
     sub   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4
-    srlx  %g4, 16, %g4
     brz   %g4, .Lnest_instruction_hit
     nop
     sethi %hi(TSB_WAY_BYTES), %g4
@@ -764,8 +761,6 @@ nested_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4
-    srlx  %g4, 16, %g4
     brz   %g4, .Lnest_instruction_hit
     nop
     ba    .Lnest_park
@@ -773,6 +768,9 @@ nested_miss:
 .Lnest_instruction_hit:
     add   %g2, 8, %g2
     ldxa  [%g2] 0x15, %g5
+    srlx  %g5, 63, %g4         ! TTE.V: never install an invalid entry
+    brz   %g4, .Lnest_park
+    nop
     or    %g5, 1, %g5          ! G: handler entries must match every context
     stxa  %g5, [%g0] 0x54       ! I-TLB Data In
     membar #Sync
