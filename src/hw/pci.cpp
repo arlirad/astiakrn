@@ -1,5 +1,7 @@
 #include <astia/arch/layout.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/endian.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
@@ -82,6 +84,15 @@ namespace astia::hw {
         constexpr u32 restore_attempts      = 2;
 
         using logs = astia::log::context<"hw">::child<"pci">;
+
+        /// Serialises the shared PCI state below: the config backend, the
+        /// platform mapper/validator, the BAR windows and the resource
+        /// (allocator) table.  Interrupt-safe because a driver may reach
+        /// config space or a BAR table from an IRQ handler while another CPU
+        /// enumerates or probes.  Never held across configuration I/O that can
+        /// sleep, and never nested under the device-registry lock.
+        core::spinlock pci_state_lock;
+
         pci_config_backend  backend{};
         pci_mmio_map_fn     mmio_map     = nullptr;
         pci_bar_validate_fn bar_validate = nullptr;
@@ -139,6 +150,8 @@ namespace astia::hw {
         }
 
         bool windows_configured() {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
             for (const bar_window& window : bar_windows) {
                 if (window.used)
                     return true;
@@ -164,11 +177,33 @@ namespace astia::hw {
         }
 
         pci_config_read_fn read_fn() {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
             return backend.read == nullptr ? default_read : backend.read;
         }
 
         pci_config_write_fn write_fn() {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
             return backend.write == nullptr ? default_write : backend.write;
+        }
+
+        pci_bar_validate_fn bar_validator() {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+            return bar_validate;
+        }
+
+        pci_mmio_map_fn mmio_mapper() {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+            return mmio_map;
+        }
+
+        pci_mmio_unmap_fn mmio_unmapper() {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+            return mmio_unmap;
         }
 
         bool valid_offset(u16 offset) {
@@ -312,7 +347,8 @@ namespace astia::hw {
             return first < other ? other - first < size : first - other < other_size;
         }
 
-        bool reserve_range(u64 base, u64 size, pci_bdf owner, u8 bar) {
+        /// Caller holds pci_state_lock.
+        bool reserve_range_locked(u64 base, u64 size, pci_bdf owner, u8 bar) {
             if (size == 0 || base > ~u64{0} - size)
                 return false;
 
@@ -339,6 +375,12 @@ namespace astia::hw {
             return false;
         }
 
+        bool reserve_range(u64 base, u64 size, pci_bdf owner, u8 bar) {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+            return reserve_range_locked(base, size, owner, bar);
+        }
+
         bool reserve_resource(pci_device& device, u8 bar) {
             const pci_bar& value = device.bars[bar];
 
@@ -349,6 +391,8 @@ namespace astia::hw {
         }
 
         void release_resource(pci_bdf address, u8 bar) {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
             for (resource& item : resources) {
                 if (item.used && item.owner == address && item.bar == bar) {
                     item = {};
@@ -359,6 +403,8 @@ namespace astia::hw {
         }
 
         void release_device_resources(pci_bdf address) {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
             for (resource& item : resources) {
                 if (item.used && item.owner == address)
                     item = {};
@@ -366,6 +412,8 @@ namespace astia::hw {
         }
 
         /// Lowest aligned hole in one window that no live resource covers.
+        /// Caller holds pci_state_lock (the search and the reservation must be
+        /// one critical section or two allocators can pick the same hole).
         bool allocate_in_window(const bar_window& window, u64 size, pci_bdf owner, u8 bar,
                                 u64& address) {
             if (!window.used || size == 0 || window.base >= window.limit)
@@ -401,7 +449,7 @@ namespace astia::hw {
                     (size > 0x100000000ull || candidate > 0xffffffffull - (size - 1)))
                     return false;
 
-                if (!reserve_range(candidate, size, owner, bar))
+                if (!reserve_range_locked(candidate, size, owner, bar))
                     return false;
 
                 address = candidate;
@@ -419,6 +467,8 @@ namespace astia::hw {
 
             if (!bar.present || bar.io || bar.size == 0)
                 return false;
+
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
 
             for (u32 pass = 0; pass < 2; ++pass) {
                 if (pass == 1 && !bar.is_64bit)
@@ -571,6 +621,8 @@ namespace astia::hw {
             if (!windows_configured())
                 return true;
 
+            const pci_bar_validate_fn validate = bar_validator();
+
             u32  memory_bars      = 0;
             bool needs_assignment = false;
 
@@ -585,8 +637,7 @@ namespace astia::hw {
                     if (bar.address == 0) {
                         needs_assignment = true;
                     }
-                    else if ((bar_validate != nullptr &&
-                              !bar_validate(bar.address, bar.size)) ||
+                    else if ((validate != nullptr && !validate(bar.address, bar.size)) ||
                              !reserve_resource(device, index)) {
                         logs::error("bar %u at %u:%u.%u: address range not usable", index,
                                     device.bdf.bus, device.bdf.device,
@@ -913,12 +964,16 @@ namespace astia::hw {
         if (value.read == nullptr || value.write == nullptr)
             return false;
 
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
         backend = value;
 
         return true;
     }
 
     void pci_reset_config_backend() {
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
         backend = {};
     }
 
@@ -929,6 +984,8 @@ namespace astia::hw {
         // A 32-bit BAR cannot encode an address at or above 4 GiB.
         if (!window.is_64bit && window.base >= 0x100000000ull)
             return false;
+
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
 
         for (const bar_window& item : bar_windows) {
             if (item.used && item.base == window.base && item.limit == window.limit &&
@@ -949,6 +1006,8 @@ namespace astia::hw {
     }
 
     void pci_reset_bar_windows() {
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
         for (bar_window& item : bar_windows) {
             item = {};
         }
@@ -987,7 +1046,24 @@ namespace astia::hw {
     }
 
     void pci_registry::clear() {
-        for (auto& slot : devices_) {
+        // Detach every slot under the lock, then tear the devices down
+        // without it: teardown takes the PCI state lock (BAR release), and
+        // the state lock may take this one (pci_set_mmio_mapper), so holding
+        // both in the other order would deadlock.
+        mm::shptr<pci_device_info> removed[max_devices]{};
+
+        const pci_mmio_unmap_fn unmap = mmio_unmapper();
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            for (u32 index = 0; index < max_devices; ++index) {
+                removed[index]  = devices_[index];
+                devices_[index] = {};
+            }
+        }
+
+        for (auto& slot : removed) {
             if (!slot)
                 continue;
 
@@ -996,32 +1072,51 @@ namespace astia::hw {
             for (u8 bar = 0;
                  bar < device.bar_count && bar < resource_limits::abi::pci_bar_count;
                  ++bar) {
-                if (device.bars[bar].mapped_valid && mmio_unmap != nullptr)
-                    mmio_unmap(device.bars[bar].mapped, device.bars[bar].size);
+                if (device.bars[bar].mapped_valid) {
+                    if (unmap != nullptr)
+                        unmap(device.bars[bar].mapped, device.bars[bar].size);
+
+                    // A holder (the IRQ slot table) may keep the device
+                    // object alive past clear(); its BAR state must match the
+                    // mapping this loop just dropped or a later unmap would
+                    // release the same address twice.
+                    device.bars[bar].mapped       = 0;
+                    device.bars[bar].mapped_valid = false;
+                }
 
                 // Assigned BARs hold a reservation even before a driver maps
                 // them; the next enumeration must be able to allocate them
-                // again, so drop it with the device.
+                // again, so drop it with the device.  This empties the
+                // allocator: every reservation is owned by a registered
+                // device and released here, so a re-enumeration starts from
+                // the same table state as the first one.
                 release_resource(device.bdf, bar);
             }
 
             slot->detach();
-
-            slot = {};
         }
     }
 
     mm::shptr<pci_device_info> pci_registry::add_shared(const pci_device& value) {
-        if (find(value.bdf) != nullptr)
+        // Allocate before taking the lock: the heap may block, the lock may
+        // not be held across it.
+        mm::shptr<pci_device_info> node(new pci_device_info(value));
+
+        if (!node)
             return {};
+
+        core::spinlock_guard guard(_lock);
+
+        for (const auto& slot : devices_) {
+            if (slot && slot->device().bdf == value.bdf)
+                return {};
+        }
 
         for (auto& slot : devices_) {
             if (slot)
                 continue;
 
-            slot = mm::shptr<pci_device_info>(new pci_device_info(value));
-            if (!slot)
-                return {};
+            slot = node;
 
             return slot;
         }
@@ -1034,6 +1129,8 @@ namespace astia::hw {
     }
 
     pci_device* pci_registry::find(pci_bdf address) {
+        core::spinlock_guard guard(_lock);
+
         for (auto& slot : devices_) {
             if (slot && slot->device().bdf == address)
                 return &slot->mutable_device();
@@ -1043,6 +1140,8 @@ namespace astia::hw {
     }
 
     const pci_device* pci_registry::find(pci_bdf address) const {
+        core::spinlock_guard guard(_lock);
+
         for (const auto& slot : devices_) {
             if (slot && slot->device().bdf == address)
                 return &slot->device();
@@ -1052,6 +1151,8 @@ namespace astia::hw {
     }
 
     u32 pci_registry::count() const {
+        core::spinlock_guard guard(_lock);
+
         u32 count = 0;
 
         for (const auto& slot : devices_) {
@@ -1063,11 +1164,21 @@ namespace astia::hw {
     }
 
     pci_device_info* pci_registry::at_info(u32 index) {
+        core::spinlock_guard guard(_lock);
+
         return index < max_devices && devices_[index] ? devices_[index].get() : nullptr;
     }
 
     const pci_device_info* pci_registry::at_info(u32 index) const {
+        core::spinlock_guard guard(_lock);
+
         return index < max_devices && devices_[index] ? devices_[index].get() : nullptr;
+    }
+
+    mm::shptr<pci_device_info> pci_registry::shared_at(u32 index) {
+        core::spinlock_guard guard(_lock);
+
+        return index < max_devices ? devices_[index] : mm::shptr<pci_device_info>{};
     }
 
     pci_device* pci_registry::at(u32 index) {
@@ -1366,6 +1477,8 @@ namespace astia::hw {
     }
 
     bool pci_set_bar_validator(pci_bar_validate_fn validate) {
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
         bar_validate = validate;
 
         return true;
@@ -1374,6 +1487,8 @@ namespace astia::hw {
     bool pci_set_mmio_mapper(pci_mmio_map_fn map, pci_mmio_unmap_fn unmap) {
         if (map == nullptr || unmap == nullptr)
             return false;
+
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
 
         for (u32 i = 0; i < pci_devices().count(); ++i) {
             const pci_device* device = pci_devices().at(i);
@@ -1393,10 +1508,13 @@ namespace astia::hw {
     }
 
     bool pci_map_bar(pci_device& device, u8 index) {
+        const pci_mmio_map_fn   map   = mmio_mapper();
+        const pci_mmio_unmap_fn unmap = mmio_unmapper();
+
         if (index >= device.bar_count || index >= resource_limits::abi::pci_bar_count ||
             device.bars[index].io || !device.bars[index].present ||
             device.bars[index].probe_failed || device.bars[index].mapped_valid ||
-            mmio_map == nullptr)
+            map == nullptr)
             return false;
 
         if (!reserve_resource(device, index))
@@ -1404,8 +1522,8 @@ namespace astia::hw {
 
         arch::pci_mmio_mapping mapping{};
 
-        if (!mmio_map(device.bars[index].address, device.bars[index].size,
-                      device.bars[index].prefetchable, mapping)) {
+        if (!map(device.bars[index].address, device.bars[index].size,
+                 device.bars[index].prefetchable, mapping)) {
             release_resource(device.bdf, index);
 
             return false;
@@ -1415,8 +1533,8 @@ namespace astia::hw {
         // only enabled once the mapping is owned: a failure here rolls the
         // mapping back instead of leaving decode on with no BAR behind it.
         if (!pci_enable_memory(device)) {
-            if (mmio_unmap != nullptr)
-                mmio_unmap(mapping.virtual_address, mapping.size);
+            if (unmap != nullptr)
+                unmap(mapping.virtual_address, mapping.size);
 
             release_resource(device.bdf, index);
 
@@ -1430,11 +1548,13 @@ namespace astia::hw {
     }
 
     bool pci_unmap_bar(pci_device& device, u8 index) {
+        const pci_mmio_unmap_fn unmap = mmio_unmapper();
+
         if (index >= device.bar_count || index >= resource_limits::abi::pci_bar_count ||
-            !device.bars[index].mapped_valid || mmio_unmap == nullptr)
+            !device.bars[index].mapped_valid || unmap == nullptr)
             return false;
 
-        mmio_unmap(device.bars[index].mapped, device.bars[index].size);
+        unmap(device.bars[index].mapped, device.bars[index].size);
         release_resource(device.bdf, index);
 
         device.bars[index].mapped       = 0;

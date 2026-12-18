@@ -19,6 +19,10 @@ extern "C" void armv7_irq_dispatch(astia::u32* frame) {
 
     astia::arch::cpu::interrupt_enter();
 
+    // Depth covers acknowledge through EOI: a teardown may not unlink a
+    // handler while this CPU can still be running it.
+    astia::arch::enter_irq_dispatch();
+
     const astia::u32 iar       = astia::arch::armv7::gicv2::acknowledge();
     const astia::u32 interrupt = astia::arch::armv7::gicv2::intid(iar);
 
@@ -33,6 +37,8 @@ extern "C" void armv7_irq_dispatch(astia::u32* frame) {
 
         astia::arch::armv7::gicv2::end(iar);
     }
+
+    astia::arch::leave_irq_dispatch();
 
     astia::arch::cpu::interrupt_exit();
 
