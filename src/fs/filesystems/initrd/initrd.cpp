@@ -597,7 +597,7 @@ namespace astia::fs::filesystems {
                 return order != 0 ? order < 0 : lhs < rhs;
             });
 
-            u32             unique = 0;
+            u32 unique = 0;
 
             child_name_view previous;
 
