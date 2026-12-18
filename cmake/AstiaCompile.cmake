@@ -34,21 +34,13 @@ function(astia_add_module_object)
     if (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "i686")
         set(_astia_module_register_flags -mno-sse -mno-mmx)
     endif ()
-    # 32-bit x86 keeps x87 (libc++ headers instantiate long double), and the
-    # MIPS, ARMv7, RISC-V 32 and ppc clang targets reject -mgeneral-regs-only
-    # entirely.
+    # 32-bit x86 keeps x87 (libc++ headers instantiate long double), the
+    # MIPS clang targets reject -mgeneral-regs-only entirely, and ARMv7 has
+    # no such option either.
     if (NOT ARCH STREQUAL "i686" AND NOT ARCH STREQUAL "mips" AND
         NOT ARCH STREQUAL "mips64" AND NOT ARCH STREQUAL "armv7" AND
-        NOT ARCH STREQUAL "riscv32" AND NOT ARCH STREQUAL "ppc" AND
-        NOT ARCH STREQUAL "ppc64")
+        NOT ARCH STREQUAL "riscv32" AND NOT ARCH STREQUAL "riscv64")
         list(APPEND _astia_module_register_flags -mgeneral-regs-only)
-    endif ()
-    # ppc32 has no 64-bit atomics: Clang lowers them to compiler-runtime
-    # calls, which is a documented cost (see arch/ppc runtime.cpp).  The
-    # kernel build gets this from Compilers.cmake, but modules are added
-    # before that file is included, so suppress the diagnostic here too.
-    if (ARCH STREQUAL "ppc")
-        list(APPEND _astia_module_register_flags -Wno-atomic-alignment)
     endif ()
     # Custom commands do not inherit add_compile_definitions: pass the
     # 32-bit userspace ABI marker explicitly, like the kernel targets get it.
