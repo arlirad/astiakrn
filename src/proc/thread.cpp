@@ -14,6 +14,13 @@ extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
 #include "proc.hpp"
 #include "scheduler.hpp"
 
+namespace astia::arch {
+    /// Optional: saved trap depth of a suspended context (0 when the port
+    /// does not track one).  Weak so ports without per-thread trap state
+    /// link unchanged.
+    u32 context_saved_trap_depth(const context* value) __attribute__((weak));
+} // namespace astia::arch
+
 namespace astia::proc {
     namespace {
         // The exec path (process::load_user_file_async -> lookup_unix_path ->
@@ -149,6 +156,17 @@ namespace astia::proc {
     }
 
     void thread::release_kernel_stack() {
+        // Lifetime invariant: a live thread's kernel stack may only go away
+        // when no trap frame points into it.  A dead thread is different - it
+        // exited without unwinding and its frames are abandoned with it - so
+        // only a context that can still resume is checked.  A trap (not
+        // kpanic) keeps this file linkable in host tests without the logging
+        // stack; the exception report names the faulting pc (astiakrn#690).
+        if (_context != nullptr && state() != thread_state::dead &&
+            arch::context_saved_trap_depth != nullptr &&
+            arch::context_saved_trap_depth(_context) != 0)
+            __builtin_trap();
+
         mm::heap::free(_kernel_stack);
 
         _kernel_stack              = nullptr;
