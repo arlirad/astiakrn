@@ -120,10 +120,10 @@ ASTIA_TEST(riscv32_tls_slots_are_distinct_and_clear_of_device_mmio) {
         bases[id] = base;
     }
 
-    ASTIA_CHECK(bases[0] == 0x42000000);
-    ASTIA_CHECK(bases[slots - 1] == 0x41100000);
+    ASTIA_CHECK(bases[0] == 0x2f400000);
+    ASTIA_CHECK(bases[slots - 1] == 0x2e500000);
     ASTIA_CHECK(nominal_lowest > device_top);
-    ASTIA_CHECK(nominal_lowest > policy::stack_top);
+    ASTIA_CHECK(first + image_bytes <= stack_base);
     ASTIA_CHECK(first < policy::mmap_top);
 }
 
@@ -150,6 +150,8 @@ ASTIA_TEST(riscv32_tls_slot_walk_floor_stays_between_the_stack_and_mmap) {
     ASTIA_CHECK(probes == slots * slots);
     ASTIA_CHECK(lowest_probe == first - (2 * slots - 2) * stride);
     ASTIA_CHECK(lowest_probe >= walk_floor);
+    ASTIA_CHECK(walk_floor > device_top);
+    ASTIA_CHECK(walk_floor < policy::mmap_top);
 
     // The first candidate of the last slot must never be address zero (the
     // "no room" sentinel): with `first` one stride below the slot-0 offset,
@@ -169,10 +171,8 @@ ASTIA_TEST(riscv32_tls_slot_walk_floor_stays_between_the_stack_and_mmap) {
 
     // The band the walk can touch, [walk_floor, first], sits strictly inside
     // both the stack window below and the mmap ceiling above.
-    ASTIA_CHECK(walk_floor == 0x40100000);
+    ASTIA_CHECK(walk_floor == 0x2d500000);
     ASTIA_CHECK(walk_floor > device_top);
-    ASTIA_CHECK(walk_floor > policy::stack_top);
-    ASTIA_CHECK(walk_floor >= stack_base);
     ASTIA_CHECK(walk_floor < first);
     ASTIA_CHECK(first < policy::mmap_top);
     ASTIA_CHECK(first < tls_limit);

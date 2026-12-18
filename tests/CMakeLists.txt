@@ -541,6 +541,12 @@ target_compile_options(astia_riscv32_user_fault_test PRIVATE -fno-threadsafe-sta
 astia_apply_host_sanitizers(astia_riscv32_user_fault_test)
 add_test(NAME astia_riscv32_user_fault_test COMMAND astia_riscv32_user_fault_test)
 astia_add_test_label(astia_riscv32_user_fault_test "riscv32;host;deterministic")
+add_executable(astia_riscv32_pci_ecam_test riscv32_pci_ecam_test.cpp)
+target_link_libraries(astia_riscv32_pci_ecam_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv32_pci_ecam_test PRIVATE ${_astia_test_includes})
+astia_apply_host_sanitizers(astia_riscv32_pci_ecam_test)
+add_test(NAME astia_riscv32_pci_ecam_test COMMAND astia_riscv32_pci_ecam_test)
+astia_add_test_label(astia_riscv32_pci_ecam_test "riscv32;host;deterministic")
 
 # riscv64 exec TLS handoff: compile the shipping riscv64 context source
 # against the riscv64 arch headers.  The host build selects include/arch/x86_64
