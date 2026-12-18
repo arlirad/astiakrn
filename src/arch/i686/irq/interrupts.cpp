@@ -11,6 +11,7 @@ namespace astia::proc {
 }
 
 namespace astia::arch::i686::interrupts {
+#ifndef ASTIA_HOST_TEST
     namespace {
         struct [[gnu::packed]] idt_entry {
             u16 offset_low;
@@ -72,6 +73,7 @@ namespace astia::arch::i686::interrupts {
     u16 idt_limit() {
         return descriptor.limit;
     }
+#endif
 } // namespace astia::arch::i686::interrupts
 
 // ---- generic interrupt contract (M1) --------------------------------------
@@ -147,6 +149,7 @@ namespace astia::arch {
         constexpr u32 timer_frequency = 100;
     } // namespace
 
+#ifndef ASTIA_HOST_TEST
     bool init_interrupts() {
         i686::gdt::install();
 
@@ -183,6 +186,7 @@ namespace astia::arch {
         return true;
     }
 
+#endif
     bool register_irq_handler(u8 irq, irq_handler handler) {
         if (irq >= irq_lines || handler == nullptr || lines[irq].handler != nullptr ||
             lines[irq].context_handler != nullptr)
@@ -218,10 +222,15 @@ namespace astia::arch {
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        // The depth/in-flight checks only close the window if the line can
+        // no longer dispatch: the caller masks it first (pci_irq does), and
+        // that contract is enforced here rather than assumed.
         if (irq >= irq_lines ||
             astia::atomic_ref<u32>(lines[irq].in_flight)
                     .load(astia::memory_order::acquire) != 0 ||
-            dispatch_depth_value() != 0)
+            dispatch_depth_value() != 0 ||
+            !astia::atomic_ref<bool>(lines[irq].masked)
+                 .load(astia::memory_order::acquire))
             return false;
 
         for (irq_callback** link = &lines[irq].callbacks; *link != nullptr;
@@ -272,10 +281,13 @@ namespace astia::arch {
     }
 
     bool unregister_irq_handler(u8 irq) {
+        // As in unregister_irq_callback: a masked line is the contract.
         if (irq >= irq_lines ||
             astia::atomic_ref<u32>(lines[irq].in_flight)
                     .load(astia::memory_order::acquire) != 0 ||
-            dispatch_depth_value() != 0)
+            dispatch_depth_value() != 0 ||
+            !astia::atomic_ref<bool>(lines[irq].masked)
+                 .load(astia::memory_order::acquire))
             return false;
 
         lines[irq].handler         = nullptr;
@@ -351,6 +363,7 @@ namespace astia::arch {
         return true;
     }
 
+#ifndef ASTIA_HOST_TEST
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
         if (frame == nullptr)
             return 0;
@@ -413,6 +426,7 @@ namespace astia::arch {
             astia::proc::terminate_current_if_killed != nullptr)
             astia::proc::terminate_current_if_killed();
     }
+#endif
 } // namespace astia::arch
 
 namespace astia::arch::i686::interrupts {
@@ -420,6 +434,7 @@ namespace astia::arch::i686::interrupts {
         return breakpoints;
     }
 
+#ifndef ASTIA_HOST_TEST
     bool handle_page_fault(interrupt_frame* frame) {
         if (frame == nullptr)
             return false;
@@ -445,6 +460,7 @@ namespace astia::arch::i686::interrupts {
         return false;
     }
 
+#endif
     void service_irq(u32 vector) {
         dispatch_depth_enter();
 
