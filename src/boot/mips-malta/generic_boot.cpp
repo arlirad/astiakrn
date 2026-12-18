@@ -43,6 +43,7 @@ extern "C" volatile astia::u32 astia_mips_switch_target[3];
 #include "cpu.hpp"
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
+#include "malta_pic.hpp"
 #include "malta_uart.hpp"
 #include "timer.hpp"
 
@@ -346,6 +347,19 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
             timer::notify_tick_hook(false);
         }
 
+        // IP2 is the PIIX4 8259 output: acknowledge the vector, run the ISA
+        // line's listeners, then EOI.  Line 2 is the cascade itself and is
+        // owned here, so the generic loop below skips it.
+        if ((cause & (1u << (8 + 2))) != 0 && (frame->status & (1u << (8 + 2))) != 0) {
+            const astia::u32 vector = astia::plat::mips_malta::pic::acknowledge();
+
+            if (vector >= astia::plat::mips_malta::pic::irq_base) {
+                astia::arch::dispatch_irq(static_cast<astia::u8>(
+                    vector - astia::plat::mips_malta::pic::irq_base));
+                astia::plat::mips_malta::pic::eoi(vector);
+            }
+        }
+
         // Device lines 0-6: dispatch whatever is pending and enabled.  The
         // line's handler acks the source; dispatch_irq skips a masked line.
         // A masked pending line would otherwise re-enter forever, so its
@@ -354,7 +368,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         for (astia::u32 line = 0; line < 7; ++line) {
             const astia::u32 bit = 1u << (8 + line);
 
-            if ((cause & bit) == 0 || (frame->status & bit) == 0)
+            if (line == 2 || (cause & bit) == 0 || (frame->status & bit) == 0)
                 continue;
 
             if (astia::arch::irq_line_masked(static_cast<astia::u8>(line)))
