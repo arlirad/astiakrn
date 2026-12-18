@@ -242,7 +242,7 @@ namespace astia::arch {
         }
 
         packed.ra = image.raw_.ra;
-        packed.tp = fs_base;
+        packed.tp = user_thread_pointer(fs_base);
         packed.gp = image.raw_.gp;
 
         for (usz index = 0; index < sizeof(user_image); ++index) {
