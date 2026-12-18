@@ -83,6 +83,7 @@ int main() {
         completion_type::awaiter awaiter(completion);
 
         block.read_result = 0;
+
         request.uncached(true);
 
         const long result = block.submit(request);
@@ -103,6 +104,7 @@ int main() {
         completion_type::awaiter awaiter(completion);
 
         block.read_result = -EIO;
+
         request.uncached(true);
 
         const long result = block.submit(request);
@@ -126,6 +128,7 @@ int main() {
         completion_type::awaiter awaiter(completion);
 
         block.write_result = 512;
+
         request.uncached(true);
 
         const long result = block.submit(request);
@@ -142,6 +145,7 @@ int main() {
     {
         fake_block         block;
         astia::io::request request(nullptr, 0, 0, 0, astia::io::direction::input);
+
         const unsigned     before = ahci_test::blk_submits;
 
         const long result = block.submit(request);
