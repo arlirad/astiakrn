@@ -10,6 +10,7 @@ namespace {
     using astia::proc::mmap_region;
     using astia::proc::pages_absent;
     using astia::proc::place_mapping;
+    using astia::proc::placement_probe_pages;
 
     using policy = arch::riscv32::user_layout_policy;
 
@@ -95,5 +96,83 @@ namespace {
         ASTIA_CHECK(pages_absent(base, page, page, mapped));
         ASTIA_CHECK(pages_absent(hole + page, page, page, mapped));
         ASTIA_CHECK(pages_absent(base, 3 * page, page, [](u64) { return false; }));
+    }
+
+    ASTIA_TEST(mmap_place_checks_every_page_of_a_larger_range) {
+        constexpr u64 base  = 0x40000000;
+        constexpr u64 pages = 128;
+
+        ASTIA_CHECK(!pages_absent(base, pages * page, page,
+                                  [](u64 at) { return at == base + 64 * page; }));
+        ASTIA_CHECK(pages_absent(base, pages * page, page, [](u64) { return false; }));
+    }
+
+    ASTIA_TEST(mmap_place_probes_the_page_holding_the_last_byte) {
+        constexpr u64 base = 0x40000000;
+
+        // want is not a page multiple: the final partial page still counts.
+        ASTIA_CHECK(!pages_absent(base, page + 1, page,
+                                  [](u64 at) { return at == base + page; }));
+        ASTIA_CHECK(pages_absent(base, page + 1, page,
+                                 [](u64 at) { return at == base + 2 * page; }));
+        ASTIA_CHECK(pages_absent(base, 0, page, [](u64) { return true; }));
+    }
+
+    ASTIA_TEST(mmap_place_bounds_the_page_probe) {
+        constexpr u64 base       = 0x40000000;
+        constexpr u64 span_pages = placement_probe_pages + 16;
+
+        u64 probes = 0;
+
+        ASTIA_CHECK(pages_absent(base, span_pages * page, page, [&](u64) {
+            ++probes;
+
+            return false;
+        }));
+
+        // The capped scan plus the final page, not the whole span.
+        ASTIA_CHECK(probes == placement_probe_pages + 1);
+    }
+
+    ASTIA_TEST(mmap_place_probes_past_the_cap_only_at_the_end) {
+        constexpr u64 base       = 0x40000000;
+        constexpr u64 span_pages = placement_probe_pages + 16;
+
+        // The documented tradeoff: a mapping past the cap is not probed...
+        ASTIA_CHECK(pages_absent(base, span_pages * page, page, [](u64 at) {
+            return at == base + placement_probe_pages * page;
+        }));
+
+        // ...but the final page of a capped span is.
+        ASTIA_CHECK(!pages_absent(base, span_pages * page, page, [](u64 at) {
+            return at == base + (span_pages - 1) * page;
+        }));
+    }
+
+    ASTIA_TEST(mmap_place_rejects_a_malformed_span) {
+        // A wrapping range and a zero page size are malformed requests, not
+        // free space - `mapped` is never consulted.
+        constexpr u64 top = ~u64{0} - page + 1;
+
+        ASTIA_CHECK(!pages_absent(top, 2 * page, page, [](u64) { return false; }));
+        ASTIA_CHECK(!pages_absent(0x40000000, page, 0, [](u64) { return false; }));
+    }
+
+    ASTIA_TEST(mmap_place_ignores_a_wrapping_hint) {
+        mmap_region busy{};
+
+        busy.base  = 0x40000000;
+        busy.pages = 0x10;
+
+        const u64 ceiling = busy.end();
+        const u64 hint    = ~u64{0} - page + 1;
+
+        const u64 placed = place_mapping(
+            &busy, hint, want, ceiling, 0, page,
+            [&](u64 at) { return overlaps(&busy, at, want); }, available);
+
+        // hint + want wraps, so the hint is ignored and the hole below wins.
+        ASTIA_CHECK(placed != hint);
+        ASTIA_CHECK(placed == busy.base - want);
     }
 } // namespace
