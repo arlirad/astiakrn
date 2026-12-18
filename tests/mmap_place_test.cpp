@@ -176,3 +176,20 @@ namespace {
         ASTIA_CHECK(placed == busy.base - want);
     }
 } // namespace
+
+ASTIA_TEST(mmap_place_span_fits_below) {
+    ASTIA_CHECK(astia::proc::span_fits_below(0x80000000ull, 0x1000));
+    ASTIA_CHECK(astia::proc::span_fits_below(0x80000000ull, ~u64{0} - 0x80000000ull));
+    ASTIA_CHECK(
+        !astia::proc::span_fits_below(0x80000000ull, ~u64{0} - 0x80000000ull + 1));
+    ASTIA_CHECK(astia::proc::span_fits_below(~u64{0}, 0));
+    ASTIA_CHECK(!astia::proc::span_fits_below(~u64{0}, 1));
+}
+
+ASTIA_TEST(mmap_place_pages_fit_in_bytes) {
+    ASTIA_CHECK(!astia::proc::pages_fit_in_bytes(1, 0));
+    ASTIA_CHECK(astia::proc::pages_fit_in_bytes(0xffffffffull, 4096));
+    ASTIA_CHECK(!astia::proc::pages_fit_in_bytes(0x10000000000000ull, 4096));
+    ASTIA_CHECK(astia::proc::pages_fit_in_bytes(0xfffffffffffffull, 4096));
+    ASTIA_CHECK(astia::proc::pages_fit_in_bytes(~u64{0}, 1));
+}
