@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
 
 // MIPS32 user address layout: USEG, the low 2 GiB (0x0000_0000 ..
