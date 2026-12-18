@@ -130,6 +130,28 @@ namespace astia::mm {
             _count = 0;
         }
 
+        /// Clip every region to [0, limit): regions at or above the limit are
+        /// dropped and a region spanning it is shortened.  A 32-bit kernel
+        /// uses this to keep memory it cannot address out of the frame pool
+        /// and the direct map.
+        void clip(u64 limit) {
+            usz kept = 0;
+
+            for (usz i = 0; i < _count; ++i) {
+                memory_region region = _regions[i];
+
+                if (region.base >= limit)
+                    continue;
+
+                if (region.size > limit - region.base)
+                    region.size = limit - region.base;
+
+                _regions[kept++] = region;
+            }
+
+            _count = kept;
+        }
+
         usz count() const {
             return _count;
         }
