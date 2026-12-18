@@ -4,8 +4,8 @@
 # returns through SYS_SIGRETURN; then it delivers SIGUSR1 to itself and
 # returns through the int 0x80 signal image the same way.  The handlers
 # rewrite the saved context's eip and eax; the final done label exits with
-# the marker.  The kernel's reap line "init exited pid=1 status=17152"
-# (0x43 << 8) proves handler entry with the cdecl argument layout and a
+# the marker.  The kernel's reap line "init exited pid=1 status=17408"
+# (0x44 << 8) proves handler entry with the cdecl argument layout and a
 # completed sigreturn on both paths (#407, M5).
 #
 # Environment overrides: ASTIA_I686_GENERIC_BUILD (build dir), QEMU, CMAKE,
@@ -47,8 +47,8 @@ cat "$log"
 printf '%s\n' '--- end QEMU serial output ---'
 [[ "$status" -eq 0 || "$status" -eq 124 ]] || die "QEMU exited with status $status"
 grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
-# The handlers restored eax = 0x43; a normal exit status is encoded << 8.
-grep -Eq 'init exited pid=1 status=17152' "$log" ||
+# The handlers restored eax = 0x44; a normal exit status is encoded << 8.
+grep -Eq 'init exited pid=1 status=17408' "$log" ||
     die "handler/sigreturn did not resume the rewritten context with the marker"
 faults="$(grep -c 'page fault' "$log" || true)"
 [[ "$faults" -eq 1 ]] || die "expected exactly one page fault, saw $faults"

@@ -14,10 +14,17 @@
  *   Phase 2 - syscall-exit delivery:
  *   6. install a SIGUSR1 handler and kill(self, SIGUSR1); the signal is
  *      delivered on the kill syscall's exit through the int 0x80 image;
- *   7. that handler rewrites the saved context to `done` with eax = 0x43,
- *      the restorer sigreturns again, and done exits with 0x43.
+ *   7. that handler rewrites the saved context with eax = 0x43 and resumes
+ *      at after_usr1.
  *
- * The kernel's reap log line "init exited pid=1 status=17152" (0x43 << 8) is
+ *   Phase 3 - plain handler (no ASTIA_SA_SIGINFO):
+ *   8. install a SIGUSR2 handler without the flag and kill(self, SIGUSR2);
+ *   9. the handler asserts the i386 SysV entry alignment (esp % 16 == 12),
+ *      the signo slot, and that the context slot is populated anyway, then
+ *      rewrites the saved context with eax = 0x44 and resumes at done;
+ *      done exits with 0x44.
+ *
+ * The kernel's reap log line "init exited pid=1 status=17408" (0x44 << 8) is
  * the user-mode marker: the Astia ABI has no synchronous write syscall, so
  * the handlers' markers travel through the restored register image into the
  * exit status.
@@ -26,7 +33,9 @@
  * 0x73 context/eip, 0x74 sigaction, 0x75 sigreturn returned, 0x76 the
  * restorer slot at [esp], 0x77 the phase-1 marker, 0x78 the phase-2 signal
  * was never entered, 0x79 phase-2 sigaction, 0x7a phase-2 signo, 0x7b
- * phase-2 info, 0x7c phase-2 context/eip.
+ * phase-2 info, 0x7c phase-2 context/eip, 0x7d phase-3 sigaction,
+ * 0x7e phase-3 alignment, 0x7f phase-3 signo, 0x80 phase-3 context,
+ * 0x81 phase-2 marker.
  */
     .text
     .globl _start
@@ -134,6 +143,57 @@ handler_usr1:
     jne context2_bad
 
     movl $0x43, (%eax)
+    movl $after_usr1, 28(%eax)
+    ret
+
+after_usr1:
+    cmpl $0x43, %eax
+    jne marker2_bad
+
+    /* Phase 3: a plain handler (no ASTIA_SA_SIGINFO).  The context slot is
+       populated anyway, which is what lets the restorer sigreturn. */
+    movl $handler_plain, action3
+    movl $0, action3 + 4
+    movl $0, action3 + 8
+    movl $restorer, action3 + 12
+
+    movl $21, %eax             /* SYS_SIGACTION */
+    movl $12, %ebx             /* SIGUSR2 */
+    movl $action3, %ecx
+    xorl %edx, %edx
+    int $0x80
+
+    testl %eax, %eax
+    js action3_failed
+
+    movl $10, %eax             /* SYS_GETPID */
+    int $0x80
+    movl %eax, %ebx
+    movl $20, %eax             /* SYS_KILL */
+    movl $12, %ecx             /* SIGUSR2 */
+    int $0x80
+after_kill2:
+    movl $0x81, %ebx
+    jmp exit
+
+handler_plain:
+    /* i386 SysV function entry: esp % 16 == 12 (the call pushed the
+       return address). */
+    movl %esp, %eax
+    andl $15, %eax
+    cmpl $12, %eax
+    jne plain_align_bad
+
+    cmpl $12, 4(%esp)
+    jne plain_signo_bad
+
+    movl 12(%esp), %eax
+    testl %eax, %eax
+    jz plain_context_bad
+    cmpl $after_kill2, 28(%eax) /* saved eip is the int 0x80 return address */
+    jne plain_context_bad
+
+    movl $0x44, (%eax)
     movl $done, 28(%eax)
     ret
 
@@ -184,6 +244,21 @@ info2_bad:
     jmp exit
 context2_bad:
     movl $0x7c, %ebx
+    jmp exit
+action3_failed:
+    movl $0x7d, %ebx
+    jmp exit
+plain_align_bad:
+    movl $0x7e, %ebx
+    jmp exit
+plain_signo_bad:
+    movl $0x7f, %ebx
+    jmp exit
+plain_context_bad:
+    movl $0x80, %ebx
+    jmp exit
+marker2_bad:
+    movl $0x81, %ebx
 exit:
     movl $8, %eax              /* SYS_EXIT */
     int $0x80
@@ -194,4 +269,6 @@ exit:
 action:
     .long 0, 0, 0, 0
 action2:
+    .long 0, 0, 0, 0
+action3:
     .long 0, 0, 0, 0
