@@ -1,5 +1,7 @@
 #pragma once
 
+#include <astia/atomic.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/dev/irq.hpp>
 #include <astia/dev/polled_irq.hpp>
 #include <astia/hw/pci.hpp>
@@ -42,11 +44,11 @@ namespace astia::dev {
         bool unmask() override;
 
         bool active() const override {
-            return _active;
+            return _active.load();
         }
 
         bool message_signaled() const override {
-            return _active && !_legacy && !_polled_mode;
+            return _active.load() && !_legacy && !_polled_mode;
         }
 
         bool polled() const override {
@@ -82,6 +84,11 @@ namespace astia::dev {
 
         friend irq* pci_irq_for(astia::hw::pci_device& device);
 
+        /// IRQ-safe lock over the listener array, its count, and _closing.
+        /// Dispatch holds it while calling listeners, so a detach can never
+        /// compact the array under a running callback.
+        astia::core::spinlock _listeners_lock{};
+
         /// Strong reference to the device the slot is bound to.  It keeps
         /// _device valid across a registry clear: teardown of the old source
         /// runs against the live object, and only then is the reference
@@ -99,7 +106,12 @@ namespace astia::dev {
         bool                                         _platform_line  = false;
         bool                                         _polled_mode    = false;
         bool                                         _prefer_polled  = false;
-        bool                                         _active         = false;
+        /// A process-context operation owns the source lifecycle; dispatch
+        /// skips the list while it is set.
+        bool _closing = false;
+        /// Read from dispatch and the public accessors, written while
+        /// _closing is set, so it is atomic rather than lock-guarded.
+        astia::atomic<bool> _active{false};
     };
 
     /// The shared interrupt handle of a PCI function, owned by the layer that

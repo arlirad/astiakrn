@@ -1,5 +1,6 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/mmio.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
 
@@ -10,26 +11,40 @@ namespace astia::arch {
     namespace {
         constexpr u32 irq_lines = 256;
 
-        /// One interrupt line's claim plus its shared callback list.  The
-        /// GICv2 dispatch in the boot stage calls into this table; masking is
-        /// tracked here and the owning controller is told through its own
-        /// route table (PCI INTx), so a level line can be quieted.
+        /// One interrupt line's claim plus its shared callback list.  Every
+        /// field is protected by the line's lock; the callback links are
+        /// additionally published atomically because a dispatch walks them
+        /// after dropping the lock.
         struct irq_route {
             irq_handler        handler   = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
             void*              context   = nullptr;
             irq_callback*      callbacks = nullptr;
-            bool               used      = false;
-            bool               masked    = false;
+            u32                in_flight = 0;
+            /// Nesting count of mask requests.  The controller line is
+            /// disabled only on 0 -> 1 and re-enabled on 1 -> 0, so one
+            /// listener's mask cannot silence the others and the last
+            /// unmask really opens the line.
+            u32  masks = 0;
+            bool used  = false;
         };
 
         irq_route routes[irq_lines]{};
 
-        /// Nesting depth of line dispatch.  Dispatch may run concurrently on
-        /// every CPU the GIC targets while registration and teardown run in
-        /// process context, so the depth guard, the mask flag, and the
-        /// callback links are accessed atomically.
+        /// One lock per line.  Registration, mask state, the in-flight count
+        /// and unlink all run under it, so no dispatch can enter between the
+        /// in-flight check and an unlink.  A dispatch drops it before calling
+        /// handlers; callback registration only appends.
+        core::spinlock line_locks[irq_lines]{};
+
+        /// Orders mask/unmask pairs across CPUs: the mask count and the
+        /// controller state change as one operation, so the hardware cannot
+        /// end up disabled while the count says every user unmasked.
+        core::spinlock mask_lock;
+
+        /// Nesting depth of the whole IRQ service (acknowledge..EOI).
+        /// Atomic: a second CPU may dispatch while this one registers.
         u32 irq_dispatch_depth = 0;
 
         [[nodiscard]] u32 dispatch_depth_value() {
@@ -45,6 +60,10 @@ namespace astia::arch {
         void leave_line_dispatch() {
             (void) astia::atomic_ref<u32>(irq_dispatch_depth)
                 .fetch_sub(1, astia::memory_order::release);
+        }
+
+        [[nodiscard]] core::spinlock& line_lock(u8 irq) {
+            return line_locks[irq];
         }
 
         [[nodiscard]] irq_callback* callback_head(irq_route& route) {
@@ -64,16 +83,6 @@ namespace astia::arch {
 
         void publish_head(irq_route& route, irq_callback* value) {
             astia::atomic_ref<irq_callback*>(route.callbacks)
-                .store(value, astia::memory_order::release);
-        }
-
-        [[nodiscard]] bool line_masked(irq_route& route) {
-            return astia::atomic_ref<bool>(route.masked)
-                .load(astia::memory_order::acquire);
-        }
-
-        void set_line_masked(irq_route& route, bool value) {
-            astia::atomic_ref<bool>(route.masked)
                 .store(value, astia::memory_order::release);
         }
 
@@ -146,17 +155,24 @@ namespace astia::arch {
 
     bool register_irq_handler(u8 irq, irq_handler handler, irq_callback_enter enter,
                               irq_callback_leave leave, void* context) {
-        if (handler == nullptr || routes[irq].used)
+        if (handler == nullptr)
+            return false;
+
+        astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
+
+        irq_route& route = routes[irq];
+
+        if (route.used)
             return false;
 
         // Claiming the line installs the handler; callbacks may already be
         // linked to it (a PCI INTx bridge registers its callback before it
         // routes the line), so the list must survive the claim.
-        routes[irq].used    = true;
-        routes[irq].handler = handler;
-        routes[irq].enter   = enter;
-        routes[irq].leave   = leave;
-        routes[irq].context = context;
+        route.used    = true;
+        route.handler = handler;
+        route.enter   = enter;
+        route.leave   = leave;
+        route.context = context;
 
         return true;
     }
@@ -164,6 +180,10 @@ namespace astia::arch {
     bool register_irq_callback(u8 irq, irq_callback& callback) {
         if (callback.handler == nullptr || callback_next(callback) != nullptr)
             return false;
+
+        // The line lock serialises appends: two registrations racing would
+        // otherwise both link from the same tail and lose one.
+        astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
 
         irq_route& route = routes[irq];
 
@@ -194,14 +214,17 @@ namespace astia::arch {
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
+
         irq_route& route = routes[irq];
 
         // A dispatch in flight may be walking the list; unlinking would free
         // the callback under it.  The owner retries once references drain.
         // The line must also be masked: the depth check only closes the
         // window on a dispatch already running, not on one that starts
-        // during the unlink.
-        if (dispatch_depth_value() != 0 || !line_masked(route))
+        // during the unlink.  in_flight is checked under the same lock a
+        // dispatch takes to enter, so there is no check-then-unlink gap.
+        if (dispatch_depth_value() != 0 || route.masks == 0 || route.in_flight != 0)
             return false;
 
         if (callback_head(route) == &callback) {
@@ -231,41 +254,78 @@ namespace astia::arch {
     }
 
     bool mask_irq_handler(u8 irq) {
-        irq_route& route = routes[irq];
+        // Held across the count update and the controller write: two CPUs
+        // masking/unmasking must not leave the hardware in the opposite
+        // state of the count.
+        astia::arch::interrupt_spinlock_guard order(mask_lock);
 
-        if (!route.used && callback_head(route) == nullptr)
-            return false;
+        bool disable = false;
 
-        set_line_masked(route, true);
+        {
+            astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
 
-        // Quiet the controller too: an INTx route disables its SPI here, so
-        // a still-asserted level line stops reaching the CPU.
-        (void) armv7::set_pci_intx_line_enabled(irq, false);
+            irq_route& route = routes[irq];
+
+            if (!route.used && callback_head(route) == nullptr)
+                return false;
+
+            ++route.masks;
+
+            disable = route.masks == 1;
+        }
+
+        // Quiet the controller on the first mask only: an INTx route
+        // disables its SPI here, so a still-asserted level line stops
+        // reaching the CPU.  Other users keep their claim.
+        if (disable)
+            (void) armv7::set_pci_intx_line_enabled(irq, false);
 
         return true;
     }
 
     bool unmask_irq_handler(u8 irq) {
-        irq_route& route = routes[irq];
+        astia::arch::interrupt_spinlock_guard order(mask_lock);
 
-        if (!route.used && callback_head(route) == nullptr)
-            return false;
+        bool enable = false;
 
-        set_line_masked(route, false);
+        {
+            astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
 
-        (void) armv7::set_pci_intx_line_enabled(irq, true);
+            irq_route& route = routes[irq];
+
+            if (!route.used && callback_head(route) == nullptr)
+                return false;
+
+            if (route.masks != 0)
+                --route.masks;
+
+            enable = route.masks == 0;
+        }
+
+        // The last unmask reopens the line; a level line that stayed
+        // asserted fires again once its listeners are reachable.
+        if (enable)
+            (void) armv7::set_pci_intx_line_enabled(irq, true);
 
         return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
+        astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
+
         irq_route& route = routes[irq];
 
-        // As in unregister_irq_callback: a masked line is the contract.
-        if (!route.used || dispatch_depth_value() != 0 || !line_masked(route))
+        // As in unregister_irq_callback: a masked line is the contract, and
+        // a callback still linked to the line is not ours to drop.
+        if (!route.used || dispatch_depth_value() != 0 || route.masks == 0 ||
+            route.in_flight != 0 || callback_head(route) != nullptr)
             return false;
 
-        routes[irq] = irq_route{};
+        route.handler = nullptr;
+        route.enter   = nullptr;
+        route.leave   = nullptr;
+        route.context = nullptr;
+        route.used    = false;
 
         return true;
     }
@@ -281,32 +341,62 @@ namespace astia::arch {
     bool dispatch_irq_handler(u8 irq) {
         irq_route& route = routes[irq];
 
-        if (!route.used && callback_head(route) == nullptr)
-            return false;
+        irq_handler        handler = nullptr;
+        irq_callback_enter enter   = nullptr;
+        irq_callback_leave leave   = nullptr;
+        void*              context = nullptr;
 
-        if (line_masked(route))
-            return false;
+        {
+            astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
 
-        if (route.enter != nullptr && !route.enter(route.context))
-            return false;
+            if (route.masks != 0 || (!route.used && callback_head(route) == nullptr))
+                return false;
 
+            // Enter under the same lock unregister checks: an unlink can
+            // only proceed once this dispatch is accounted and finished.
+            ++route.in_flight;
+
+            handler = route.handler;
+            enter   = route.enter;
+            leave   = route.leave;
+            context = route.context;
+        }
+
+        // Hold the depth guard across the guard, the handler, the listeners
+        // and leave(): every one of them is code that a teardown could
+        // otherwise unlink while it runs.
         enter_line_dispatch();
 
-        if (route.handler != nullptr)
-            route.handler();
+        bool entered = true;
 
-        for (irq_callback* callback = callback_head(route); callback != nullptr;
-             callback               = callback_next(*callback)) {
-            if (callback->handler != nullptr)
-                callback->handler(callback->context);
+        if (enter != nullptr)
+            entered = enter(context);
+
+        if (entered) {
+            if (handler != nullptr)
+                handler();
+
+            for (irq_callback* callback = callback_head(route); callback != nullptr;
+                 callback               = callback_next(*callback)) {
+                if (callback->handler != nullptr)
+                    callback->handler(callback->context);
+            }
+
+            if (leave != nullptr)
+                leave(context);
         }
 
         leave_line_dispatch();
 
-        if (route.leave != nullptr)
-            route.leave(route.context);
+        {
+            astia::arch::interrupt_spinlock_guard guard(line_lock(irq));
 
-        return true;
+            if (route.in_flight != 0)
+                --route.in_flight;
+        }
+
+        // A refused enter ran nothing; report it like the previous table.
+        return entered;
     }
 
     bool register_interrupt_vector(interrupt_vector_handler, void*,
