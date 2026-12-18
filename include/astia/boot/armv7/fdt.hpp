@@ -21,6 +21,7 @@ namespace astia::boot::armv7::fdt {
         no_console,
         bad_console,
         bad_gic,
+        bad_psci,
     };
 
     const char* describe(error value);

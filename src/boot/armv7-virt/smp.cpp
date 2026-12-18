@@ -29,6 +29,25 @@ namespace astia::boot::armv7::virt::smp {
         /// MPIDR bits the PSCI target and the FDT `reg` share (Aff2:Aff0).
         constexpr u32 affinity_mask = 0x00ffffff;
 
+        const char* describe_bringup(astia::arch::armv7::smp::bringup_state state) {
+            using state_type = astia::arch::armv7::smp::bringup_state;
+
+            switch (state) {
+            case state_type::pending:
+                return "pending";
+            case state_type::online:
+                return "online";
+            case state_type::gic_interface_failed:
+                return "gic cpu interface";
+            case state_type::local_interrupts_failed:
+                return "local interrupts";
+            case state_type::timer_failed:
+                return "timer ppi";
+            }
+
+            return "unknown";
+        }
+
         /// Everything a secondary needs before it has its own stack and
         /// translation regime.  The boot CPU fills one per secondary; the
         /// MMU is still off when the trampoline reads it, which works
@@ -209,11 +228,35 @@ namespace astia::boot::armv7::virt::smp {
 
         arch::armv7::cpu::install_vector_base(__vector_table);
 
-        (void) arch::armv7::gicv2::initialize_cpu_interface(context->gic_cpu_interface);
-        (void) arch::armv7::smp::configure_local_interrupts(context->cpu_index,
-                                                            context->mpidr);
+        const u32 index = context->cpu_index;
 
-        arch::cpu::note_online(context->cpu_index);
+        // Local bring-up runs with IRQs still masked; every failure is
+        // reported to the boot CPU before this core parks, so start() can
+        // fail instead of silently running with a half-configured CPU.
+        auto failed = [index](arch::armv7::smp::bringup_state state) {
+            arch::armv7::smp::report_bringup(index, state);
+
+            arch::cpu::nointerrupts();
+
+            while (true) {
+                arch::cpu::halt();
+            }
+        };
+
+        if (!arch::armv7::gicv2::initialize_cpu_interface(context->gic_cpu_interface))
+            failed(arch::armv7::smp::bringup_state::gic_interface_failed);
+
+        if (!arch::armv7::smp::configure_local_interrupts(index, context->mpidr))
+            failed(arch::armv7::smp::bringup_state::local_interrupts_failed);
+
+        // The tick service was configured before the secondaries were
+        // released, so this core programs its banked timer PPI now.  IRQs
+        // are still masked, so the first tick is taken after the report.
+        if (!arch::armv7::smp::arm_local_timer())
+            failed(arch::armv7::smp::bringup_state::timer_failed);
+
+        arch::cpu::note_online(index);
+        arch::armv7::smp::report_bringup(index, arch::armv7::smp::bringup_state::online);
 
         arch::cpu::interrupts();
 
@@ -222,10 +265,6 @@ namespace astia::boot::armv7::virt::smp {
         while (!arch::armv7::smp::scheduler_ready()) {
             arch::cpu::relax();
         }
-
-        // The tick service now exists: this core programs its own banked
-        // timer PPI before entering idle.
-        (void) arch::armv7::smp::arm_local_timer();
 
         // The bring-up stack is about to be left behind; a clobbered canary
         // means it overflowed and the scheduler handoff cannot be trusted.
@@ -336,8 +375,8 @@ namespace astia::boot::armv7::virt::smp {
                 mpidr, reinterpret_cast<u32>(&astia_armv7_secondary_entry),
                 reinterpret_cast<u32>(&context));
             if (status != 0) {
-                astia::log::warning("smp: cpu=%u mpidr=0x%x cpu_on status=%d", logical,
-                                    mpidr, status);
+                astia::log::error("smp: cpu=%u mpidr=0x%x cpu_on status=%d", logical,
+                                  mpidr, status);
 
                 continue;
             }
@@ -345,9 +384,12 @@ namespace astia::boot::armv7::virt::smp {
             ++started;
         }
 
-        if (started == 0) {
-            astia::log::error("smp: none of the %u secondary CPUs could be started",
-                              info.cpu_count - 1);
+        // Every CPU the tree asks for must start: a partial bring-up leaves
+        // the scheduler with CPUs it can never run on.
+        const u32 requested = cpu_total - 1;
+
+        if (started != requested) {
+            astia::log::error("smp: started %u/%u secondary CPUs", started, requested);
 
             return false;
         }
@@ -375,8 +417,34 @@ namespace astia::boot::armv7::virt::smp {
             }
         };
 
-        while (astia::arch::platform::online_cpu_count() < 1 + started) {
+        while (true) {
             announce();
+
+            bool all_online = true;
+
+            for (u32 logical = 1; logical < cpu_total; ++logical) {
+                const astia::arch::armv7::smp::bringup_state state =
+                    astia::arch::armv7::smp::bringup_of(logical);
+
+                if (state == astia::arch::armv7::smp::bringup_state::online)
+                    continue;
+
+                if (state == astia::arch::armv7::smp::bringup_state::pending) {
+                    all_online = false;
+
+                    continue;
+                }
+
+                astia::log::error("smp: cpu=%u bring-up failed (%s)", logical,
+                                  describe_bringup(state));
+
+                online = astia::arch::platform::online_cpu_count();
+
+                return false;
+            }
+
+            if (all_online)
+                break;
 
             if (timed ? astia::arch::timer_ns() >= deadline : spins++ > 200000000u) {
                 astia::log::error("smp: timed out with %u/%u CPUs online",
@@ -402,8 +470,13 @@ namespace astia::boot::armv7::virt::smp {
                 continue;
 
             const u32 before = astia::arch::armv7::smp::ipi_count(logical);
-            const u32 target =
-                1u << ((info.cpus[cpu_order[logical]].mpidr & affinity_mask) & 0x7u);
+            const u32 target = astia::arch::armv7::smp::gic_target(logical);
+
+            if (target == 0) {
+                astia::log::error("smp: cpu=%u has no GIC target", logical);
+
+                continue;
+            }
 
             gicv2::send_sgi(gicv2::reschedule_sgi, static_cast<u8>(target));
 
