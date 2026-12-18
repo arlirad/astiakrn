@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# i686 ring-3 signal-frame smoke: boot the generic kernel with a cpio initrd
+# whose /sbin/init installs a SIGSEGV handler with a restorer, faults, and
+# returns through SYS_SIGRETURN; then it delivers SIGUSR1 to itself and
+# returns through the int 0x80 signal image the same way.  The handlers
+# rewrite the saved context's eip and eax; the final done label exits with
+# the marker.  The kernel's reap line "init exited pid=1 status=17152"
+# (0x43 << 8) proves handler entry with the cdecl argument layout and a
+# completed sigreturn on both paths (#407, M5).
+#
+# Environment overrides: ASTIA_I686_GENERIC_BUILD (build dir), QEMU, CMAKE,
+# ASTIA_I686_TIMEOUT (seconds).
+set -Eeuo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+build="${ASTIA_I686_GENERIC_BUILD:-${root}/build/i686-generic}"
+qemu="${QEMU:-qemu-system-i386}"
+cmake_bin="${CMAKE:-cmake}"
+toolchain="${root}/cmake/toolchain-i686-pc.cmake"
+timeout_seconds="${ASTIA_I686_TIMEOUT:-120}"
+
+die() { printf 'i686 init sigreturn smoke: error: %s\n' "$*" >&2; exit 1; }
+
+for tool in "$cmake_bin" "$qemu" clang cpio; do
+    command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' is not available"
+done
+
+"$cmake_bin" -S "$root" -B "$build" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+    -DARCH=i686 -DPLATFORM=pc -DBOOT=pc \
+    -DASTIA_I686_GENERIC=ON -DASTIA_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Debug
+"$cmake_bin" --build "$build" --target astiakrn --parallel
+
+"$root/tests/integration/i686-init/build-sigreturn-init.sh"
+initrd="$root/tests/integration/i686-init/initrd-sigreturn.cpio"
+image="$build/src/astiakrn"
+log="$build/qemu-init-sigreturn-smoke.log"
+
+set +e
+timeout "$timeout_seconds" "$qemu" \
+    -M pc -m 256M -display none -monitor none -serial stdio -no-reboot \
+    -kernel "$image" -initrd "$initrd" >"$log" 2>&1
+status=$?
+set -e
+printf '%s\n' '--- QEMU serial output ---'
+cat "$log"
+printf '%s\n' '--- end QEMU serial output ---'
+[[ "$status" -eq 0 || "$status" -eq 124 ]] || die "QEMU exited with status $status"
+grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
+# The handlers restored eax = 0x43; a normal exit status is encoded << 8.
+grep -Eq 'init exited pid=1 status=17152' "$log" ||
+    die "handler/sigreturn did not resume the rewritten context with the marker"
+faults="$(grep -c 'page fault' "$log" || true)"
+[[ "$faults" -eq 1 ]] || die "expected exactly one page fault, saw $faults"
+printf 'i686 init sigreturn smoke: PASS\n'

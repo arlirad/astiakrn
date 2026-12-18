@@ -75,7 +75,8 @@ namespace astia::proc {
                 suspended ? self->signal_restore_mask() : self->signals().blocked();
 
             if (disposition.action == signal_action::handler) {
-                const usz bytes = saved_bytes + sizeof(astia_siginfo_t) + 8;
+                const usz bytes =
+                    saved_bytes + sizeof(astia_siginfo_t) + arch::signal_frame_reserve;
                 const u64 stack = image.stack_pointer();
 
                 if (stack < bytes || disposition.restorer == 0)
@@ -99,7 +100,7 @@ namespace astia::proc {
                 }
 
                 const u64 info_address = context + saved_bytes;
-                const u64 retaddr      = context - 8;
+                const u64 retaddr      = context - arch::signal_frame_reserve;
 
                 if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
                     !sys::user_span_ok(
@@ -261,7 +262,8 @@ namespace astia::proc {
 
             alignas(16) u8 storage[capacity]{};
 
-            const usz bytes = saved_bytes + sizeof(astia_siginfo_t) + 8;
+            const usz bytes =
+                saved_bytes + sizeof(astia_siginfo_t) + arch::signal_frame_reserve;
             const u64 stack = arch::interrupt_stack_pointer(raw_frame);
 
             if (stack < bytes || disposition.restorer == 0)
@@ -285,7 +287,7 @@ namespace astia::proc {
             }
 
             const u64 info_address = context + saved_bytes;
-            const u64 retaddr      = context - 8;
+            const u64 retaddr      = context - arch::signal_frame_reserve;
 
             if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
                 !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)))

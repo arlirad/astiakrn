@@ -321,21 +321,47 @@ namespace astia::arch {
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
-        return frame == nullptr ? 0 : frame->esp;
+        if (frame == nullptr)
+            return 0;
+
+        // A ring-3 trap/exception has the interrupted SS:ESP pair on the
+        // frame; the pushal esp slot is the ring-0 entry stack there.  A
+        // kernel-mode frame has no SS:ESP and the slot is all we have.
+        return (frame->cs & 3u) != 0 ? frame->esp_user : frame->esp;
     }
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
                                 u64 info, u64 context, u64 restorer) {
-        (void) signo;
-        (void) info;
-        (void) context;
-        (void) restorer;
-
         if (frame == nullptr)
             return;
 
-        frame->eip = static_cast<u32>(handler);
-        frame->esp = static_cast<u32>(stack);
+        frame->eip    = static_cast<u32>(handler);
+        frame->eflags = (frame->eflags & ~(u32{0x100} | u32{0x400})) | u32{0x200};
+
+        // A kernel-mode trap has no SS:ESP pair to resume the handler on;
+        // keep the old pushal-slot behavior and skip the cdecl block.
+        if ((frame->cs & 3u) == 0) {
+            frame->esp = static_cast<u32>(stack);
+
+            return;
+        }
+
+        // i386 cdecl handler entry, at `stack` (context - reserve):
+        //   [esp] restorer, [esp+4] signo, [esp+8] info, [esp+12] context.
+        // The generic delivery validated this user span and placed the
+        // saved context right above it (signal_context.h documents the
+        // restorer contract).  No SMAP on this port: the user stack is
+        // directly addressable from ring 0.
+        auto* slots = reinterpret_cast<volatile u32*>(static_cast<usz>(stack));
+
+        slots[0] = static_cast<u32>(restorer);
+        slots[1] = static_cast<u32>(signo);
+        slots[2] = static_cast<u32>(info);
+        slots[3] = static_cast<u32>(context);
+
+        // iret takes the ring-3 stack from the SS:ESP pair, not the pushal
+        // slot (which popal discards).
+        frame->esp_user = static_cast<u32>(stack);
     }
 
     extern "C" void astia_i686_interrupt_user_return(interrupt_frame* frame) {
