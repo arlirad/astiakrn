@@ -429,11 +429,49 @@ static void busy_loop(void) {
 
 static astia_rings* live_ring;
 
+/* Top of the stack the kernel handed this process (the startup vector).  The
+ * signal frame is built below it, so a handler's stack must be inside. */
+static unsigned long stack_top;
+
+/* The ppc32 ABI enters a function with a 16-byte aligned SP and a valid
+ * 8-byte linkage area above it.  Returns 0 when the entered handler obeys
+ * that, else a distinct nonzero code.  Always inlined so the r1 it reads is
+ * the handler's own frame: its back chain is then the entry SP. */
+static inline __attribute__((always_inline)) int handler_stack_ok(void) {
+    unsigned long sp;
+    __asm__ volatile("mr %0, 1" : "=r"(sp));
+
+    const unsigned long chain = ((volatile unsigned long*) sp)[0];
+    const unsigned long entry = chain > sp ? chain : sp;
+
+    if ((entry & 15ul) != 0)
+        return 1;
+
+    /* The stack grows down from stack_top; the signal frame plus this call
+     * depth is far below 64 KiB, so a larger gap means SP is not the stack
+     * the process was given. */
+    if (entry + 8 > stack_top || sp + 8 > stack_top || stack_top - entry > 0x10000ul)
+        return 2;
+
+    /* The linkage area belongs to the caller (the kernel): its back chain is
+     * terminated.  The LR save word above it is the handler's own return
+     * address, written by its prologue. */
+    if (((volatile unsigned long*) entry)[0] != 0)
+        return 3;
+
+    return 0;
+}
+
 /* Runs in user mode when the deliberate bad access below is delivered. */
 static void segv_handler(int32_t signo, astia_siginfo_t* info, void* context) {
     static const char message[] = "ppc32: SIGSEGV handler ran\n";
 
     (void) context;
+
+    const int stack_status = handler_stack_ok();
+
+    if (stack_status != 0)
+        astia_exit(0x68 + stack_status);
 
     if (live_ring != 0 &&
         claim_write(live_ring, (uint64_t) (uintptr_t) message, sizeof message - 1,
@@ -907,6 +945,11 @@ static void usr1_handler(int32_t signo, astia_siginfo_t* info, void* context) {
     if (signo != 10 || info == 0 || context == 0)
         astia_exit(0x80);
 
+    const int stack_status = handler_stack_ok();
+
+    if (stack_status != 0)
+        astia_exit(0x88 + stack_status);
+
     usr1_context = (unsigned long) context;
 
     if (astia_getpid() != init_pid)
@@ -951,6 +994,8 @@ void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
     static const char tls_line[] = "ppc32 tls: main and thread copies ok\n";
+
+    stack_top = (unsigned long) initial_stack;
 
     /* 0x50 + code: the native-word startup vector did not match the ABI. */
     const int stack_status = initial_stack_ok(initial_stack);
