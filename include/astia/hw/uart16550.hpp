@@ -56,6 +56,11 @@ namespace astia::hw {
                 if (divisor > 0xFFFF)
                     divisor = 0xFFFF;
 
+                // A divisor of 0 stops the transmitter: a clock too slow
+                // for the baud rate still needs the shortest divisor.
+                if (divisor == 0)
+                    divisor = 1;
+
                 write_register(uart_detail::line_control,
                                uart_detail::line_control_divisor_latch);
                 write_register(uart_detail::divisor_low,
