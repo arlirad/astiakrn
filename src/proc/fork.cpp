@@ -61,8 +61,9 @@ namespace astia::proc {
             cloned = result && result.value;
         }
 
-        if (!cloned || !register_process(child)) {
-            // The child shptr drops here; ~process releases every
+        if (!cloned ||
+            !register_process(
+                child)) { // The child shptr drops here; ~process releases every
             // backing reference and descriptor its failed clone took.
             co_return -EAGAIN;
         }
