@@ -143,18 +143,34 @@ extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* f
         console.write_hex(frame->cpsr & 0x1fu, 2);
         console.write(" pc=0x");
         console.write_hex(frame->pc, 8);
-        console.write(" lr=0x");
+        // The frame's lr is the return address the abort handler retries,
+        // not the interrupted user lr (which stays in the USR bank).
+        console.write(" retry=0x");
         console.write_hex(frame->lr, 8);
 
-        if (from_user) {
+        if (user) {
+            // Read the banked USR sp/lr through the SYS window.  The output
+            // registers are pinned: a compiler-chosen register could be r14,
+            // and writing it in SYS mode would destroy the user lr.
             astia::u32 user_sp = 0;
+            astia::u32 user_lr = 0;
 
-            __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tcps #0x13"
-                             : "=r"(user_sp)
-                             :
-                             : "memory");
+            {
+                register astia::u32 bank_sp asm("r0");
+                register astia::u32 bank_lr asm("r1");
+
+                __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tmov %1, lr\n\tcps #0x13"
+                                 : "=r"(bank_sp), "=r"(bank_lr)
+                                 :
+                                 : "memory");
+
+                user_sp = bank_sp;
+                user_lr = bank_lr;
+            }
             console.write(" usp=0x");
             console.write_hex(user_sp, 8);
+            console.write(" ulr=0x");
+            console.write_hex(user_lr, 8);
         }
 
         console.write(" r7=0x");
