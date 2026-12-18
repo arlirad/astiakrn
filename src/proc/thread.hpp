@@ -299,6 +299,19 @@ namespace astia::proc {
             _signal_restore_armed = false;
         }
 
+        /// Handler frames entered but not yet left, with the fault-nesting
+        /// depth each was entered at.  SA_NODEFER lets a faulting handler
+        /// re-enter itself, so the fault path caps the chain at
+        /// max_nested_fault_deliveries and sigreturn restores the recorded
+        /// depth instead of decrementing blindly.
+        signal_frame_records& signal_frames() {
+            return _signal_frames;
+        }
+
+        const signal_frame_records& signal_frames() const {
+            return _signal_frames;
+        }
+
         signal_state& signals() {
             return _signals;
         }
@@ -481,6 +494,7 @@ namespace astia::proc {
         u32                     _run_slot             = ~u32{0};
         u32                     _signal_restore_mask  = 0;
         bool                    _signal_restore_armed = false;
+        signal_frame_records    _signal_frames{};
         signal_state            _signals{};
         uintptr_t               _signal_stack_sp     = 0;
         u64                     _signal_stack_size   = 0;
