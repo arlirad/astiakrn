@@ -222,15 +222,6 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
-    void context_activate_fs_base(const context* value, syscall_return& image) {
-        if (value == nullptr)
-            return;
-
-        // The syscall return restores r13 from the trap frame, not from the
-        // live register, so hand the new thread pointer to the return image.
-        image.set_thread_pointer(value->tls);
-    }
-
     namespace {
         /// The ppc32 SysV TLS ABI reserves r2 as the compiler's thread pointer
         /// and fixes it 0x7000 bytes past the first byte of the static TLS
@@ -248,7 +239,20 @@ namespace astia::arch {
                        : static_cast<u32>(thread_pointer + tls_codegen_offset +
                                           tls_thread_pointer_offset());
         }
+    } // namespace
 
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // The syscall return restores r13 and r2 from the trap frame, not
+        // from the live registers, so hand the new thread pointer and the
+        // compiler TLS base derived from it to the return image.
+        image.set_thread_pointer(value->tls);
+        image.set_tls_base(tls_codegen_base(value->tls));
+    }
+
+    namespace {
         /// Shared user-entry context builder.  `called_entry` is true for a new
         /// thread, whose entry is entered like a called function, and false for
         /// a process entry point, which receives the startup vector at SP.
@@ -431,9 +435,10 @@ namespace astia::arch {
             out.callee[index] = image.raw_.callee[index];
         }
 
-        out.lr = image.raw_.lr;
-        out.cr = image.raw_.cr;
-        out.tp = image.raw_.tp;
+        out.lr     = image.raw_.lr;
+        out.cr     = image.raw_.cr;
+        out.tp     = image.raw_.tp;
+        out.resume = image.raw_.resume;
 
         return result;
     }
