@@ -1,0 +1,550 @@
+/*
+ * SPARC V9 trap table for the sun4u bring-up port.
+ *
+ * Every entry is eight instructions (32 bytes); 512 entries therefore span
+ * 16 KiB, but TBA holds TBA<63:15>, so the table is 32 KiB aligned and the
+ * hardware indexes TL>1 traps at TBA + 0x4000.  Both halves are therefore
+ * populated: the first handles TL=1, the second parks any nested trap.  Level-14
+ * interrupts are the %tick compare interrupt used by the timer proof; every
+ * other TL=1 trap is delegated to the firmware handler.
+ *
+ * Trap handlers run with alternate globals (or MMU globals for TLB traps) and
+ * no usable C environment, so they use only %g registers and the MMU-bypass
+ * serial access.
+ */
+
+#include "trap_frame_defs.h"
+#include "tsb_defs.h"
+
+    .section .vectors, "ax"
+    .balign 32768
+    .globl astia_sparc64_trap_table
+astia_sparc64_trap_table:
+
+    .macro PUTC reg
+    /* 0x1fe020003f8 = (0x1fe02000 << 12) | 0x3f8 */
+    sethi %hi(0x1fe02000), %g6
+    sllx  %g6, 12, %g6
+    or    %g6, 0x3f8, %g6
+1\@:
+    lduba [%g6 + 5] %asi, %g7
+    andcc %g7, 0x20, %g0
+    bz    1\@b
+    nop
+    stba  \reg, [%g6] %asi
+    .endm
+
+    .macro PUTHEX reg
+    mov   64, %g3
+    sethi %hi(hex_digits), %g4
+    or    %g4, %lo(hex_digits), %g4
+1\@:
+    sub   %g3, 4, %g3
+    srlx  \reg, %g3, %g5
+    and   %g5, 0xf, %g5
+    ldub  [%g4 + %g5], %g5
+    PUTC  %g5
+    brgz  %g3, 1\@b
+    nop
+    .endm
+
+    .macro TRAP_ENTRY handler
+    ba    \handler
+    mov   trap_index, %g1
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .set  trap_index, trap_index + 1
+    .endm
+
+    /* Window spill/fill entries: the handler needs no %g1 trap index. */
+    .macro WINDOW_ENTRY handler
+    ba    \handler
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .set  trap_index, trap_index + 1
+    .endm
+
+    .set trap_index, 0
+    /* TT 0 doubles as a probe pad: start.S calls it so the trap table page
+       is resident before the firmware table is replaced. */
+    retl
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .set trap_index, 1
+    .rept 0x23
+    TRAP_ENTRY delegate_trap
+    .endr
+    .rept 4
+    TRAP_ENTRY clean_window
+    .endr
+    .rept 0x4e - 0x28
+    TRAP_ENTRY delegate_trap
+    .endr
+    TRAP_ENTRY tick_irq
+    .set trap_index, 0x4f
+    .rept 0x64 - 0x4f
+    TRAP_ENTRY delegate_trap
+    .endr
+    /* TT 0x64-0x67: instruction MMU miss; 0x68-0x6b: data MMU miss. */
+    .rept 4
+    TRAP_ENTRY fast_instruction_miss
+    .endr
+    .rept 4
+    TRAP_ENTRY fast_data_miss
+    .endr
+    .rept 0x80 - 0x6c
+    TRAP_ENTRY delegate_trap
+    .endr
+    /* TT 0x80-0x9f: spill_n_normal (WSTATE.NORMAL selects one of the eight
+       128-byte groups).  TT 0xc0-0xdf: fill_n_normal.  The OTHERWIN halves
+       park until address spaces exist. */
+    .rept 0x20
+    WINDOW_ENTRY spill_handler
+    .endr
+    .rept 0x20
+    TRAP_ENTRY c_trap
+    .endr
+    .rept 0x20
+    WINDOW_ENTRY fill_handler
+    .endr
+    .rept 0x20
+    TRAP_ENTRY c_trap
+    .endr
+
+    /*
+     * Second half of the TBA region: traps taken at TL>1.  Alternate globals
+     * are already in use by the TL=1 handler, so a nested trap cannot safely
+     * delegate to firmware or handle a tick; park it with its trap state
+     * instead of corrupting the outer handler.
+     */
+    .set trap_index, 0
+    .rept 0x200
+    TRAP_ENTRY bad_trap
+    .endr
+
+/*
+ * Chain to the firmware's own trap table entry for this trap type.  The
+ * port owns the trap table but not yet the MMU: OpenBIOS's TLB miss and
+ * window handlers keep working, with its TSB and mappings untouched, as long
+ * as we enter them in exactly the state a trap delivers.  %g1 carries TT.
+ */
+delegate_trap:
+    /*
+     * Only traps taken outside the kernel image are delegated.  OpenBIOS
+     * handlers must run with firmware windows and a firmware stack; a trap
+     * from kernel code parks instead of entering firmware on our stack.
+     */
+    rdpr  %tpc, %g2
+    sethi %hi(__image_start), %g3
+    or    %g3, %lo(__image_start), %g3
+    cmp   %g2, %g3
+    blu,pn %xcc, 1f
+    nop
+    sethi %hi(__image_end), %g3
+    or    %g3, %lo(__image_end), %g3
+    cmp   %g2, %g3
+    bgeu,pn %xcc, 1f
+    nop
+    ba    c_trap
+    nop
+
+1:
+    /* Trace: 'D' plus the trap type being delegated.  PUTHEX/PUTC use
+       %g3-%g7 only, so %g1 (TT) survives. */
+    mov   0x44, %g5
+    PUTC  %g5
+    PUTHEX %g1
+    mov   0x20, %g5
+    PUTC  %g5
+    rdpr  %tpc, %g2
+    PUTHEX %g2
+    mov   0x20, %g5
+    PUTC  %g5
+
+    sethi %hi(firmware_tba), %g2
+    or    %g2, %lo(firmware_tba), %g2
+    ldx   [%g2], %g2
+    sllx  %g1, 5, %g3
+    add   %g2, %g3, %g3
+    jmp   %g3
+    nop
+
+/*
+ * Window spill (TT 0x80-0x9f).  On a spill trap the hardware CWP points at
+ * the window to save and %sp is that window's %o6, so the 64-bit ABI save
+ * area [%sp + 2047, %sp + 2175) belongs to it.  Only the target window's
+ * windowed registers are touched, %g registers are scratch at TL=1, and no
+ * memory besides the save area is read or written, so the handler cannot
+ * fault.
+ */
+spill_handler:
+    stx   %l0, [%sp + 2047]
+    stx   %l1, [%sp + 2055]
+    stx   %l2, [%sp + 2063]
+    stx   %l3, [%sp + 2071]
+    stx   %l4, [%sp + 2079]
+    stx   %l5, [%sp + 2087]
+    stx   %l6, [%sp + 2095]
+    stx   %l7, [%sp + 2103]
+    stx   %i0, [%sp + 2111]
+    stx   %i1, [%sp + 2119]
+    stx   %i2, [%sp + 2127]
+    stx   %i3, [%sp + 2135]
+    stx   %i4, [%sp + 2143]
+    stx   %i5, [%sp + 2151]
+    stx   %i6, [%sp + 2159]
+    stx   %i7, [%sp + 2167]
+    sethi %hi(window_spill_count), %g1
+    or    %g1, %lo(window_spill_count), %g1
+    ldx   [%g1], %g2
+    add   %g2, 1, %g2
+    stx   %g2, [%g1]
+    saved
+    retry
+
+/* Window fill (TT 0xc0-0xdf): mirror of the spill handler. */
+fill_handler:
+    ldx   [%sp + 2047], %l0
+    ldx   [%sp + 2055], %l1
+    ldx   [%sp + 2063], %l2
+    ldx   [%sp + 2071], %l3
+    ldx   [%sp + 2079], %l4
+    ldx   [%sp + 2087], %l5
+    ldx   [%sp + 2095], %l6
+    ldx   [%sp + 2103], %l7
+    ldx   [%sp + 2111], %i0
+    ldx   [%sp + 2119], %i1
+    ldx   [%sp + 2127], %i2
+    ldx   [%sp + 2135], %i3
+    ldx   [%sp + 2143], %i4
+    ldx   [%sp + 2151], %i5
+    ldx   [%sp + 2159], %i6
+    ldx   [%sp + 2167], %i7
+    sethi %hi(window_fill_count), %g1
+    or    %g1, %lo(window_fill_count), %g1
+    ldx   [%g1], %g2
+    add   %g2, 1, %g2
+    stx   %g2, [%g1]
+    restored
+    retry
+
+/*
+ * Adopt the register windows after the port's trap table is installed:
+ * FLUSHW spills every window except the current one to its own stack (via
+ * the handlers above) and leaves the canonical V9 state CANSAVE =
+ * NWINDOWS-2, CANRESTORE = 0.  From then on firmware frames live on the
+ * firmware stack and delegated handlers can rebuild them by filling.
+ */
+    .globl astia_sparc64_adopt_windows
+astia_sparc64_adopt_windows:
+    flushw
+    wrpr  %g0, 0, %otherwin
+    wrpr  %g0, 0, %wstate
+    retl
+    nop
+
+/*
+ * Probe pad on the handler page: start.S calls it so the page holding the
+ * miss/clean-window handlers is resident before TBA switches over.
+ */
+    .globl astia_sparc64_handlers_probe
+astia_sparc64_handlers_probe:
+    retl
+    nop
+
+/*
+ * Clean-window trap (TT 0x24..0x27): SAVE found no clean window.  Zero the
+ * registers of the window being allocated and account it in CLEANWIN, then
+ * retry the SAVE.
+ */
+clean_window:
+    rdpr  %cleanwin, %g1
+    add   %g1, 1, %g1
+    wrpr  %g1, 0x0, %cleanwin
+    clr   %o0
+    clr   %o1
+    clr   %o2
+    clr   %o3
+    clr   %o4
+    clr   %o5
+    clr   %o6
+    clr   %o7
+    clr   %l0
+    clr   %l1
+    clr   %l2
+    clr   %l3
+    clr   %l4
+    clr   %l5
+    clr   %l6
+    clr   %l7
+    retry
+
+/*
+ * Fast TLB miss handlers.  The hardware has already loaded the Tag Access
+ * register with the missing VA and context; the TSB pointer register holds
+ * the address of the matching TTE tag.  Two ways are checked: way 0 at the
+ * hardware pointer, way 1 one TSB-register-size (32 KiB) above it.
+ *
+ * These run with MMU globals and must never fault themselves: the code page,
+ * the TSB and the console are locked in the TLB by the port.
+ */
+    .globl astia_sparc64_miss_handlers_start
+astia_sparc64_miss_handlers_start:
+fast_instruction_miss:
+    ldxa  [%g0] 0x51, %g2        ! I-TSB 8K pointer (virtual address)
+    ldxa  [%g0] 0x50, %g3        ! I Tag Target
+    sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2         ! physical address of the tag
+    ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
+    xor   %g3, %g4, %g4
+    brz   %g4, 1f
+    nop
+    add   %g2, TSB_WAY_BYTES, %g2 ! way 1 lives one TSB size above
+    ldxa  [%g2] 0x15, %g4
+    xor   %g3, %g4, %g4
+    brz   %g4, 1f
+    nop
+    ba    c_trap
+    nop
+1:
+    add   %g2, 8, %g2
+    ldxa  [%g2] 0x15, %g5
+    brlz,pn %g5, 2f            ! V is bit 63: only a valid TTE is installed
+    nop
+    ba    c_trap
+    nop
+2:
+    stxa  %g5, [%g0] 0x54       ! I-TLB Data In
+    membar #Sync
+    retry
+
+fast_data_miss:
+    ldxa  [%g0] 0x59, %g2        ! D-TSB 8K pointer (virtual address)
+    ldxa  [%g0] 0x58, %g3        ! D Tag Target
+    sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2         ! physical address of the tag
+    ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
+    xor   %g3, %g4, %g4
+    brz   %g4, 1f
+    nop
+    add   %g2, TSB_WAY_BYTES, %g2 ! way 1 lives one TSB size above
+    ldxa  [%g2] 0x15, %g4
+    xor   %g3, %g4, %g4
+    brz   %g4, 1f
+    nop
+    ba    c_trap
+    nop
+1:
+    add   %g2, 8, %g2
+    ldxa  [%g2] 0x15, %g5
+    brlz,pn %g5, 2f            ! V is bit 63: only a valid TTE is installed
+    nop
+    ba    c_trap
+    nop
+2:
+    stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
+    membar #Sync
+    retry
+
+    .globl astia_sparc64_miss_handlers_end
+astia_sparc64_miss_handlers_end:
+
+/*
+ * Unhandled trap: print TT, TPC, TNPC and TSTATE compactly, then park.
+ */
+    .globl bad_trap
+bad_trap:
+    wr    %g0, 0x15, %asi
+    mov   %g1, %g2
+
+    mov   0x54, %g5        ! 'T'
+    PUTC  %g5
+    mov   0x3a, %g5        ! ':'
+    PUTC  %g5
+    PUTHEX %g2
+
+    rdpr  %tpc, %g2
+    mov   0x20, %g5
+    PUTC  %g5
+    PUTHEX %g2
+
+    rdpr  %tnpc, %g2
+    mov   0x20, %g5
+    PUTC  %g5
+    PUTHEX %g2
+
+    rdpr  %tstate, %g2
+    mov   0x20, %g5
+    PUTC  %g5
+    PUTHEX %g2
+
+    mov   0xd, %g5
+    PUTC  %g5
+    mov   0xa, %g5
+    PUTC  %g5
+
+    /* Record the trap for a debugger; the handler parks right after. */
+    sethi %hi(bad_trap_count), %g2
+    or    %g2, %lo(bad_trap_count), %g2
+    ldx   [%g2], %g3
+    add   %g3, 1, %g3
+    stx   %g3, [%g2]
+
+park:
+    ba    park
+    nop
+
+/*
+ * Entry into the C trap dispatcher for TL=1 traps the port cannot handle.
+ * Builds a trap frame on the dedicated trap stack and calls
+ * astia_sparc64_trap_dispatch, which reports and halts.  %g1 carries TT.
+ *
+ * Nested traps do not come here: they have already clobbered the shared
+ * alternate globals, so the TBA second half parks them instead.
+ */
+c_trap:
+    /*
+     * The ABI stack pointer carries the 2047 bias (%%sp is 1 mod 8), so the
+     * frame cannot be %%sp-relative.  It goes to fixed storage instead; the
+     * trap stack is only the C stack.
+     */
+    sethi %hi(trap_frame_storage), %g2
+    or    %g2, %lo(trap_frame_storage), %g2
+    stx   %o0, [%g2 + TRAP_FRAME_O0]
+    stx   %o1, [%g2 + TRAP_FRAME_O1]
+    stx   %o2, [%g2 + TRAP_FRAME_O2]
+    stx   %o3, [%g2 + TRAP_FRAME_O3]
+    stx   %o4, [%g2 + TRAP_FRAME_O4]
+    stx   %o5, [%g2 + TRAP_FRAME_O5]
+    stx   %o6, [%g2 + TRAP_FRAME_SP]
+    stx   %o7, [%g2 + TRAP_FRAME_O7]
+    stx   %l0, [%g2 + TRAP_FRAME_L0]
+    stx   %l1, [%g2 + TRAP_FRAME_L1]
+    stx   %l2, [%g2 + TRAP_FRAME_L2]
+    stx   %l3, [%g2 + TRAP_FRAME_L3]
+    stx   %l4, [%g2 + TRAP_FRAME_L4]
+    stx   %l5, [%g2 + TRAP_FRAME_L5]
+    stx   %l6, [%g2 + TRAP_FRAME_L6]
+    stx   %l7, [%g2 + TRAP_FRAME_L7]
+    stx   %i0, [%g2 + TRAP_FRAME_I0]
+    stx   %i1, [%g2 + TRAP_FRAME_I1]
+    stx   %i2, [%g2 + TRAP_FRAME_I2]
+    stx   %i3, [%g2 + TRAP_FRAME_I3]
+    stx   %i4, [%g2 + TRAP_FRAME_I4]
+    stx   %i5, [%g2 + TRAP_FRAME_I5]
+    stx   %i6, [%g2 + TRAP_FRAME_I6]
+    stx   %i7, [%g2 + TRAP_FRAME_I7]
+    rdpr  %tpc, %g3
+    stx   %g3, [%g2 + TRAP_FRAME_TPC]
+    rdpr  %tnpc, %g3
+    stx   %g3, [%g2 + TRAP_FRAME_TNPC]
+    rdpr  %tstate, %g3
+    stx   %g3, [%g2 + TRAP_FRAME_TSTATE]
+    stx   %g1, [%g2 + TRAP_FRAME_TT]
+
+    sethi %hi(trap_stack_top), %g3
+    or    %g3, %lo(trap_stack_top), %g3
+    sub   %g3, 0x87f, %g3
+    mov   %g3, %sp
+    mov   %g2, %o0
+    call  astia_sparc64_trap_dispatch
+    nop
+1:
+    ba    1b
+    nop
+
+/*
+ * Level-14 interrupt (%tick compare or another softint source): clear the
+ * TICK_INT and softint-14 pending bits, count the tick, and re-arm the
+ * compare with the configured interval.
+ *
+ * This runs at TL=1 only (the TBA second half parks nested traps).  V9 does
+ * not rotate CWP on a trap, so %l0-%l7 belong to the interrupted window and
+ * must not be touched; %g1-%g7 are the alternate globals, which the hardware
+ * swaps back on retry, so they need no saving either.
+ */
+tick_irq:
+    mov   1, %g2
+    wr    %g2, 0, %clear_softint
+    sllx  %g2, 14, %g2
+    wr    %g2, 0, %clear_softint
+
+    sethi %hi(timer_ticks), %g2
+    or    %g2, %lo(timer_ticks), %g2
+    ldx   [%g2], %g3
+    add   %g3, 1, %g3
+    stx   %g3, [%g2]
+
+    /* Re-arm one interval from now.  %tick<63> is NPT and
+       %tick_cmpr<63> is INT_DIS, so the value is masked to 63 bits. */
+    sethi %hi(timer_interval), %g4
+    or    %g4, %lo(timer_interval), %g4
+    ldx   [%g4], %g5
+    rd    %tick, %g6
+    add   %g6, %g5, %g6
+    sllx  %g6, 1, %g6
+    srlx  %g6, 1, %g6
+    wr    %g6, %tick_cmpr
+
+    retry
+
+    .section .rodata, "a"
+hex_digits:
+    .asciz "0123456789abcdef"
+
+    .section .data, "aw"
+    .balign 8
+    .globl firmware_tba
+firmware_tba:
+    .xword 0
+    .globl timer_ticks
+timer_ticks:
+    .xword 0
+    .globl timer_interval
+timer_interval:
+    .xword 1000000
+    .globl bad_trap_count
+bad_trap_count:
+    .xword 0
+    .globl window_spill_count
+window_spill_count:
+    .xword 0
+    .globl window_fill_count
+window_fill_count:
+    .xword 0
+
+    /*
+     * Stack for the C trap dispatcher.  It is used instead of the interrupted
+     * stack so the frame survives even when the trap came from a bad stack.
+     * The entry window needs the usual 2047 bias plus 128 bytes of save area
+     * below trap_stack_top; the frame itself grows upward from %sp.
+     */
+    .balign 8
+    .globl trap_frame_storage
+trap_frame_storage:
+    .space TRAP_FRAME_SIZE
+
+    .balign 16
+    .globl trap_stack_bottom
+trap_stack_bottom:
+    .space 0x2000
+    .globl trap_stack_top
+trap_stack_top:
+
+    .section .note.GNU-stack, "", @progbits

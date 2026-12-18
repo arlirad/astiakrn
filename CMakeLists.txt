@@ -59,7 +59,11 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra 
 # (for example Clang's ARMv7 and MIPS targets).
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
-if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY AND NOT ARCH STREQUAL "i686")
+    # 32-bit x86 keeps x87 available: -mgeneral-regs-only makes clang reject
+    # `long double`, which libc++'s <limits>/<cmath> instantiate even in
+    # freestanding code.  SSE/MMX stay disabled through the port's own
+    # -mno-sse/-mno-mmx flags.
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
 endif ()
 # operator new returns nullptr when the kernel heap is exhausted (the
@@ -99,17 +103,53 @@ if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif ()
 
+if (ARCH STREQUAL "mips64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_definitions(ASTIA_TASK_DEBUG=1)
+endif ()
+
+# The userspace ABI structs (<astia/api/aio.h>) are the 64-bit layout: a
+# 32-bit port compiles the kernel against them but publishes no ABI, so it
+# skips the width asserts.
+# CMAKE_SIZEOF_VOID_P is empty for a freestanding cross toolchain whose
+# try-compile cannot link or run the pointer-size probe, while the compiler
+# ABI-info variable is still filled in by CMake.
+if (CMAKE_SIZEOF_VOID_P EQUAL 4 OR CMAKE_CXX_SIZEOF_DATA_PTR EQUAL 4 OR
+    CMAKE_C_SIZEOF_DATA_PTR EQUAL 4)
+    set(ASTIA_TARGET_32BIT TRUE)
+    add_compile_definitions(ASTIA_API_32BIT)
+endif ()
+
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64, ppc, riscv64, sparc")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc riscv64 sparc)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv32, riscv64, sparc, sparc64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv32 riscv64 sparc sparc64)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4i, sun4m, sun4u")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4i sun4m sun4u)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4i, sun4m, sun4u")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4i sun4m sun4u)
 
-if (ARCH STREQUAL "i686")
+if (ARCH STREQUAL "sparc64")
+    if (NOT PLATFORM STREQUAL "sun4u" OR NOT BOOT STREQUAL "sun4u")
+        message(FATAL_ERROR
+                "Unsupported SPARC64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported SPARC64 target is ARCH=sparc64, PLATFORM=sun4u, BOOT=sun4u")
+    endif ()
+elseif (ARCH STREQUAL "ppc64")
+    if (NOT PLATFORM STREQUAL "pseries" OR NOT BOOT STREQUAL "pseries")
+        message(FATAL_ERROR
+                "Unsupported ppc64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ppc64 target is ARCH=ppc64, PLATFORM=pseries, BOOT=pseries")
+    endif ()
+elseif (ARCH STREQUAL "armv7")
+    if (NOT ((PLATFORM STREQUAL "virt" AND BOOT STREQUAL "virt") OR
+             (PLATFORM STREQUAL "sun4i" AND BOOT STREQUAL "sun4i")))
+        message(FATAL_ERROR
+                "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ARMv7 targets are ARCH=armv7, PLATFORM=virt, BOOT=virt "
+                "and ARCH=armv7, PLATFORM=sun4i, BOOT=sun4i")
+    endif ()
+elseif (ARCH STREQUAL "i686")
     if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
         message(FATAL_ERROR
                 "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
@@ -120,6 +160,12 @@ elseif (ARCH STREQUAL "ppc")
         message(FATAL_ERROR
                 "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported PowerPC target is ARCH=ppc, PLATFORM=e500, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "riscv32")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported RISC-V 32 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported RISC-V 32 target is ARCH=riscv32, PLATFORM=virt, BOOT=virt")
     endif ()
 elseif (ARCH STREQUAL "riscv64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
@@ -154,7 +200,7 @@ elseif (ARCH STREQUAL "sparc")
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with BOOT=virt")
+            "the supported targets are ARCH=x86_64, ARCH=aarch64, ARCH=armv7, ARCH=mips, ARCH=mips64 and ARCH=ppc with their documented PLATFORM/BOOT")
 elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
     message(FATAL_ERROR
             "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")
@@ -167,6 +213,18 @@ if (NOT EXISTS "${ASTIA_LINKER_SCRIPT}")
     message(FATAL_ERROR
             "No linker script for kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}): "
             "${ASTIA_LINKER_SCRIPT}")
+endif ()
+
+# ARMv7 kernel identity window.  The address-space port shares
+# [base, 4 GiB) into every process map, so a platform lowers it to its lowest
+# device address (the A10 peripherals start at 0x01c0_0000).  The user layout
+# derives its regions from the value; override at configure time with
+# -DASTIA_ARMV7_KERNEL_WINDOW_BASE=0x01000000.
+if (ARCH STREQUAL "armv7")
+    set(ASTIA_ARMV7_KERNEL_WINDOW_BASE "0x08000000" CACHE STRING
+            "First address of the ARMv7 kernel identity window")
+    add_compile_definitions(
+            ASTIA_ARMV7_KERNEL_WINDOW_BASE=${ASTIA_ARMV7_KERNEL_WINDOW_BASE})
 endif ()
 
 # Generate compile_commands.json for tooling

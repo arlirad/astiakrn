@@ -1,0 +1,646 @@
+#include <astia/boot/armv7/fdt.hpp>
+#include <astia/boot/fdt.hpp>
+#include <astia/core/endian.hpp>
+
+namespace astia::boot::armv7::fdt {
+    namespace {
+        constexpr usz max_register_pairs = 4;
+        constexpr u32 max_depth          = 64;
+
+        [[nodiscard]] bool equal_bytes(const u8* bytes, u32 length, const char* text) {
+            u32 index = 0;
+
+            while (index < length && text[index] != '\0') {
+                if (bytes[index] != static_cast<u8>(text[index]))
+                    return false;
+
+                ++index;
+            }
+
+            return index == length && text[index] == '\0';
+        }
+
+        [[nodiscard]] bool equal_text(const char* first, const char* second) {
+            while (*first != '\0' && *first == *second) {
+                ++first;
+                ++second;
+            }
+
+            return *first == *second;
+        }
+
+        [[nodiscard]] bool base_name_is(const char* name, const char* text) {
+            u32 base_length = 0;
+
+            while (name[base_length] != '\0' && name[base_length] != '@') {
+                ++base_length;
+            }
+
+            return equal_bytes(reinterpret_cast<const u8*>(name), base_length, text);
+        }
+
+        /// True for a direct child of /cpus ("/cpus/cpu@N"): the CPU nodes
+        /// only, not cpu-map entries or other nodes that happen to share the
+        /// base name.
+        [[nodiscard]] bool path_is_cpu_child(const char* path) {
+            const char* prefix = "/cpus/";
+
+            while (*prefix != '\0') {
+                if (*path++ != *prefix++)
+                    return false;
+            }
+
+            if (*path == '\0')
+                return false;
+
+            while (*path != '\0') {
+                if (*path == '/')
+                    return false;
+
+                ++path;
+            }
+
+            return true;
+        }
+
+        /// Copy a NUL-terminated path into `destination`, failing instead of
+        /// leaving it unterminated when it does not fit.
+        [[nodiscard]] bool copy_path(const char* source, char* destination,
+                                     usz capacity) {
+            usz index = 0;
+
+            while (index < capacity && source[index] != '\0') {
+                destination[index] = source[index];
+
+                ++index;
+            }
+
+            if (index >= capacity)
+                return false;
+
+            destination[index] = '\0';
+
+            return true;
+        }
+
+        /// Big-endian FDT value of 4 or 8 bytes: the initrd range properties
+        /// are one or two cells depending on the loader.
+        [[nodiscard]] bool read_be_value(const u8* bytes, u32 length, u64& out) {
+            if (length != 4 && length != 8)
+                return false;
+
+            out = 0;
+
+            for (u32 index = 0; index < length; ++index) {
+                out = (out << 8) | bytes[index];
+            }
+
+            return true;
+        }
+
+        [[nodiscard]] bool read_string(const u8* bytes, u32 length, char* destination,
+                                       usz capacity) {
+            u32 index = 0;
+
+            while (index < length && bytes[index] != '\0') {
+                if (index + 1 >= capacity)
+                    return false;
+
+                destination[index] = static_cast<char>(bytes[index]);
+
+                ++index;
+            }
+
+            if (index == length)
+                return false;
+
+            destination[index] = '\0';
+
+            return true;
+        }
+
+        /// Per-node classification state.  Nodes nest, so it is indexed by
+        /// depth; the walker hands the path and bus cells back at end_node.
+        struct node_state {
+            bool      is_pl011          = false;
+            bool      is_gic            = false;
+            bool      is_chosen         = false;
+            bool      is_cpu            = false;
+            bool      is_psci           = false;
+            bool      disabled          = false;
+            const u8* reg               = nullptr;
+            u32       reg_length        = 0;
+            bool      enable_psci       = false;
+            bool      has_enable_method = false;
+
+            bool has_initrd_start = false;
+            bool has_initrd_end   = false;
+            u64  initrd_start     = 0;
+            u64  initrd_end       = 0;
+        };
+
+        class virt_interpreter final : public astia::boot::fdt::visitor {
+            public:
+            virt_interpreter(console_policy console, virt::boot_info& info)
+                : console_(console), info_(info) {}
+
+            bool begin_node(const astia::boot::fdt::node& value) override {
+                if (value.depth >= max_depth) {
+                    status_ = error::depth_overflow;
+
+                    return false;
+                }
+
+                states_[value.depth]           = node_state{};
+                states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
+                states_[value.depth].is_cpu    = value.depth != 0 &&
+                                              path_is_cpu_child(value.path) &&
+                                              base_name_is(value.name, "cpu");
+                states_[value.depth].is_psci = equal_text(value.path, "/psci");
+                current_depth_               = value.depth;
+
+                return true;
+            }
+
+            bool property(const astia::boot::fdt::property& value) override {
+                node_state& state = states_[current_depth_];
+
+                if (equal_text(value.name, "reg")) {
+                    state.reg        = value.value;
+                    state.reg_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "compatible")) {
+                    const astia::boot::fdt::property compatible{value.name, value.value,
+                                                                value.length};
+
+                    if (astia::boot::fdt::compatible_contains(compatible, "arm,pl011"))
+                        state.is_pl011 = true;
+
+                    if (astia::boot::fdt::compatible_contains(compatible,
+                                                              "arm,cortex-a15-gic") ||
+                        astia::boot::fdt::compatible_contains(compatible,
+                                                              "arm,gic-400") ||
+                        astia::boot::fdt::compatible_contains(compatible,
+                                                              "arm,cortex-a9-gic") ||
+                        astia::boot::fdt::compatible_contains(compatible, "arm,gic"))
+                        state.is_gic = true;
+
+                    return true;
+                }
+
+                if (state.is_cpu && equal_text(value.name, "enable-method")) {
+                    char method[16]{};
+
+                    if (!read_string(value.value, value.length, method, sizeof method)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    state.has_enable_method = true;
+                    state.enable_psci       = equal_text(method, "psci");
+
+                    return true;
+                }
+
+                if (state.is_cpu && equal_text(value.name, "status")) {
+                    char status[16]{};
+
+                    if (!read_string(value.value, value.length, status, sizeof status)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    state.disabled =
+                        !(equal_text(status, "okay") || equal_text(status, "ok"));
+
+                    return true;
+                }
+
+                if (state.is_psci && equal_text(value.name, "method")) {
+                    char method[8]{};
+
+                    if (!read_string(value.value, value.length, method, sizeof method)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    // The conduit is a closed set: silently treating an
+                    // unknown value as HVC would issue the wrong call on
+                    // SMC-only firmware.
+                    if (equal_text(method, "smc")) {
+                        info_.psci.smc = true;
+                    }
+                    else if (equal_text(method, "hvc")) {
+                        info_.psci.smc = false;
+                    }
+                    else {
+                        status_ = error::bad_psci;
+
+                        return false;
+                    }
+
+                    info_.psci.present = true;
+
+                    return true;
+                }
+
+                if (state.is_psci && equal_text(value.name, "cpu_on")) {
+                    u64 function = 0;
+
+                    if (!read_be_value(value.value, value.length, function)) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    info_.psci.present         = true;
+                    info_.psci.cpu_on_function = static_cast<u32>(function);
+
+                    return true;
+                }
+
+                if (state.is_chosen && equal_text(value.name, "bootargs")) {
+                    if (!read_string(value.value, value.length, info_.cmdline,
+                                     sizeof info_.cmdline)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    return true;
+                }
+
+                if (state.is_chosen && equal_text(value.name, "linux,initrd-start")) {
+                    if (!read_be_value(value.value, value.length, state.initrd_start)) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.has_initrd_start = true;
+
+                    return true;
+                }
+
+                if (state.is_chosen && equal_text(value.name, "linux,initrd-end")) {
+                    if (!read_be_value(value.value, value.length, state.initrd_end)) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.has_initrd_end = true;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "stdout-path")) {
+                    char path[virt::console_path_capacity]{};
+
+                    if (!read_string(value.value, value.length, path, sizeof path)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    // stdout-path may carry an option suffix (":115200n8");
+                    // only the path participates in the console comparison.
+                    for (usz index = 0; index < sizeof path; ++index) {
+                        if (path[index] == ':') {
+                            path[index] = '\0';
+
+                            break;
+                        }
+
+                        if (path[index] == '\0')
+                            break;
+                    }
+
+                    // An alias (not an absolute path) is left to the platform
+                    // default policy; only absolute paths are compared.
+                    if (path[0] == '/' &&
+                        copy_path(path, stdout_path_, sizeof stdout_path_))
+                        has_stdout_path_ = true;
+                }
+
+                return true;
+            }
+
+            bool end_node(const astia::boot::fdt::node& value) override {
+                const node_state& state = states_[value.depth];
+
+                // A /psci node without a method property keeps the HVC
+                // default: QEMU virt uses HVC whenever EL2 is provided.  An
+                // unknown method was rejected while parsing it.
+                if (state.is_psci && !info_.psci.present)
+                    info_.psci.present = true;
+
+                if (base_name_is(value.name, "memory"))
+                    return finish_memory(state, value);
+
+                if (state.is_cpu)
+                    return finish_cpu(state, value);
+
+                if (state.is_chosen) {
+                    if (!state.has_initrd_start && !state.has_initrd_end)
+                        return true;
+
+                    if (!state.has_initrd_start || !state.has_initrd_end ||
+                        state.initrd_end <= state.initrd_start) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    info_.initrd = {state.initrd_start,
+                                    state.initrd_end - state.initrd_start};
+
+                    return true;
+                }
+
+                if (state.is_pl011)
+                    return finish_pl011(state, value);
+
+                if (state.is_gic)
+                    return finish_gic(state, value);
+
+                return true;
+            }
+
+            [[nodiscard]] error status() const {
+                return status_;
+            }
+
+            [[nodiscard]] bool finish() {
+                if (info_.memory_count == 0) {
+                    status_ = error::no_memory;
+
+                    return false;
+                }
+
+                // A tree without CPU nodes still describes the boot CPU.
+                if (info_.cpu_count == 0)
+                    info_.cpus[info_.cpu_count++] = {};
+
+                if (!found_console_) {
+                    status_ = error::no_console;
+
+                    return false;
+                }
+
+                if (has_stdout_path_ && !equal_text(stdout_path_, info_.console_path)) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            private:
+            [[nodiscard]] bool decode(const node_state&                state,
+                                      const astia::boot::fdt::node&    owner,
+                                      astia::boot::fdt::address_range* ranges,
+                                      u32 capacity, u32& count) const {
+                if (state.reg == nullptr)
+                    return false;
+
+                astia::boot::fdt::node bus = owner;
+
+                bus.address_cells = owner.address_cells;
+                bus.size_cells    = owner.size_cells;
+
+                return astia::boot::fdt::decode_reg(
+                    bus, astia::boot::fdt::property{"reg", state.reg, state.reg_length},
+                    ranges, capacity, count);
+            }
+
+            /// A CPU node is a candidate when it carries a `reg` (the MPIDR)
+            /// and does not opt out of PSCI through `enable-method`.  The
+            /// custom arm32 DTBs used by the port sometimes omit
+            /// enable-method entirely, so absence means PSCI when /psci is
+            /// present.  The MPIDR is the low 32-bit cell of the address,
+            /// whichever #address-cells the /cpus node declares.
+            bool finish_cpu(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                const u32 cells = value.address_cells == 0 ? 1 : value.address_cells;
+
+                if (state.disabled || state.reg == nullptr ||
+                    state.reg_length < cells * 4)
+                    return true;
+
+                if (state.has_enable_method && !state.enable_psci)
+                    return true;
+
+                // GICv2 tops out at eight CPU interfaces; a larger tree is
+                // clamped rather than rejected.
+                if (info_.cpu_count >= virt::max_cpus)
+                    return true;
+
+                info_.cpus[info_.cpu_count++] = {
+                    astia::core::be<u32>::load(state.reg + (cells - 1) * 4)};
+
+                return true;
+            }
+
+            bool finish_memory(const node_state&             state,
+                               const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count)) {
+                    status_ = error::bad_cells;
+
+                    return false;
+                }
+
+                for (u32 index = 0; index < count; ++index) {
+                    if (ranges[index].size == 0)
+                        continue;
+
+                    if (info_.memory_count >= virt::max_memory_regions) {
+                        status_ = error::too_many_regions;
+
+                        return false;
+                    }
+
+                    info_.memory[info_.memory_count++] = {ranges[index].base,
+                                                          ranges[index].size};
+                }
+
+                return true;
+            }
+
+            bool finish_pl011(const node_state&             state,
+                              const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 1) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                if (ranges[0].base != console_.base ||
+                    ranges[0].size < console_.minimum_size || found_console_) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                if (!copy_path(value.path, info_.console_path,
+                               virt::console_path_capacity)) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                info_.console  = {ranges[0].base, ranges[0].size};
+                found_console_ = true;
+
+                return true;
+            }
+
+            bool finish_gic(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 2 || ranges[0].base == 0 || ranges[0].size == 0 ||
+                    ranges[1].base == 0 || ranges[1].size == 0) {
+                    status_ = error::bad_gic;
+
+                    return false;
+                }
+
+                info_.gic_distributor   = {ranges[0].base, ranges[0].size};
+                info_.gic_cpu_interface = {ranges[1].base, ranges[1].size};
+
+                return true;
+            }
+
+            console_policy   console_{};
+            virt::boot_info& info_;
+
+            node_state states_[max_depth]{};
+            u32        current_depth_ = 0;
+
+            bool found_console_   = false;
+            bool has_stdout_path_ = false;
+            char stdout_path_[virt::console_path_capacity]{};
+
+            error status_ = error::none;
+        };
+
+        [[nodiscard]] error translate(astia::boot::fdt::error value) {
+            using shared = astia::boot::fdt::error;
+
+            switch (value) {
+            case shared::none:
+                return error::none;
+            case shared::bad_magic:
+                return error::bad_magic;
+            case shared::too_small:
+                return error::too_small;
+            case shared::bad_version:
+                return error::bad_version;
+            case shared::bad_bounds:
+                return error::bad_bounds;
+            case shared::bad_structure:
+                return error::bad_structure;
+            case shared::bad_token:
+                return error::bad_token;
+            case shared::depth_overflow:
+                return error::depth_overflow;
+            case shared::bad_string:
+                return error::bad_string;
+            case shared::bad_name:
+                return error::bad_name;
+            case shared::rejected:
+                return error::none;
+            }
+
+            return error::bad_structure;
+        }
+    } // namespace
+
+    const char* describe(error value) {
+        switch (value) {
+        case error::none:
+            return "none";
+        case error::bad_magic:
+            return "bad magic";
+        case error::too_small:
+            return "blob does not fit the window";
+        case error::bad_version:
+            return "unsupported FDT version";
+        case error::bad_bounds:
+            return "structure or strings block out of bounds";
+        case error::bad_alignment:
+            return "misaligned block";
+        case error::bad_structure:
+            return "malformed structure block";
+        case error::bad_token:
+            return "unknown structure token";
+        case error::depth_overflow:
+            return "device tree nesting too deep";
+        case error::bad_string:
+            return "malformed string";
+        case error::bad_name:
+            return "invalid node name";
+        case error::bad_cells:
+            return "invalid cell encoding";
+        case error::too_many_regions:
+            return "too many memory or register regions";
+        case error::no_memory:
+            return "no usable memory node";
+        case error::no_console:
+            return "no PL011 console node";
+        case error::bad_console:
+            return "console outside the platform policy";
+        case error::bad_gic:
+            return "invalid GIC node";
+        case error::bad_psci:
+            return "unsupported PSCI conduit";
+        }
+
+        return "unknown";
+    }
+
+    error parse(const u8* blob, u32 window_size, console_policy console,
+                virt::boot_info& info) {
+        virt_interpreter interpreter{console, info};
+
+        const astia::boot::fdt::error walk_result =
+            astia::boot::fdt::walk(blob, window_size, interpreter);
+
+        if (walk_result == astia::boot::fdt::error::rejected)
+            return interpreter.status();
+
+        const error translated = translate(walk_result);
+
+        if (translated != error::none)
+            return translated;
+
+        if (!interpreter.finish())
+            return interpreter.status();
+
+        const u32 totalsize = core::be<u32>::load(blob + 4);
+
+        info.dtb_size = totalsize;
+
+        return error::none;
+    }
+} // namespace astia::boot::armv7::fdt

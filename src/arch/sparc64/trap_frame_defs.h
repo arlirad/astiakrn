@@ -1,0 +1,42 @@
+#ifndef ASTIA_ARCH_SPARC64_TRAP_FRAME_DEFS_H
+#define ASTIA_ARCH_SPARC64_TRAP_FRAME_DEFS_H
+
+// Trap frame layout shared by traps.S and trap_dispatch.cpp.  This header
+// must stay preprocessor-only: traps.S includes it through cpp.
+//
+// The frame records the trapped window (o0-o7, l0-l7, i0-i7) plus the trap
+// state registers.  It deliberately has no %g registers: at TL=1 the handler
+// runs on the alternate globals, and the interrupted code's normal globals are
+// not visible here.
+
+#define TRAP_FRAME_SP 0
+#define TRAP_FRAME_O0 8
+#define TRAP_FRAME_O1 16
+#define TRAP_FRAME_O2 24
+#define TRAP_FRAME_O3 32
+#define TRAP_FRAME_O4 40
+#define TRAP_FRAME_O5 48
+#define TRAP_FRAME_O7 56
+#define TRAP_FRAME_L0 64
+#define TRAP_FRAME_L1 72
+#define TRAP_FRAME_L2 80
+#define TRAP_FRAME_L3 88
+#define TRAP_FRAME_L4 96
+#define TRAP_FRAME_L5 104
+#define TRAP_FRAME_L6 112
+#define TRAP_FRAME_L7 120
+#define TRAP_FRAME_I0 128
+#define TRAP_FRAME_I1 136
+#define TRAP_FRAME_I2 144
+#define TRAP_FRAME_I3 152
+#define TRAP_FRAME_I4 160
+#define TRAP_FRAME_I5 168
+#define TRAP_FRAME_I6 176
+#define TRAP_FRAME_I7 184
+#define TRAP_FRAME_TPC 192
+#define TRAP_FRAME_TNPC 200
+#define TRAP_FRAME_TSTATE 208
+#define TRAP_FRAME_TT 216
+#define TRAP_FRAME_SIZE 224
+
+#endif

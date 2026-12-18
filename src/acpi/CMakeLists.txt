@@ -1,6 +1,9 @@
-if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "sparc")
-    # Neither port has an ACPI firmware interface to consume; the stub keeps
-    # the shared hw/shutdown callers linkable.
+if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "sparc" OR
+        ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc64" OR
+        ARCH STREQUAL "ppc" OR ARCH STREQUAL "riscv32" OR
+        ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+    # No ACPI firmware interface on these ports yet: the generic graph links
+    # the stub so acpi-dependent init steps report "unsupported" honestly.
     add_library(acpi STATIC stub.cpp)
 
     target_include_directories(acpi PUBLIC
@@ -42,7 +45,7 @@ target_include_directories(acpi PUBLIC
 )
 
 target_include_directories(acpi PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/platform
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/${ARCH}/platform
 )
 
 target_link_libraries(acpi PUBLIC libcore core log hw arch_${ARCH} mm acpi_madt)

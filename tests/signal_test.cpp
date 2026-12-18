@@ -297,6 +297,33 @@ ASTIA_TEST(signal_state_default_disposition_keeps_pending_instance) {
     ASTIA_CHECK(state.pending() == bit);
 }
 
+ASTIA_TEST(fault_takes_default_action_when_its_signal_is_blocked) {
+    using namespace astia;
+
+    signal_disposition handled{};
+
+    handled.action = signal_action::handler;
+
+    const signal_mask segv = signal_bit(signal_number::segv);
+    const signal_mask usr1 = signal_bit(signal_number::usr1);
+
+    // Unblocked: the handler runs.
+    ASTIA_CHECK(!fault_takes_default_action(handled, 0, signal_number::segv));
+    // Blocked - the automatic mask while its own handler runs: default action.
+    ASTIA_CHECK(fault_takes_default_action(handled, segv, signal_number::segv));
+    // Some other blocked signal does not deflect this fault.
+    ASTIA_CHECK(!fault_takes_default_action(handled, usr1, signal_number::segv));
+
+    // Defaulted or ignored fault signals are fatal regardless of the mask.
+    ASTIA_CHECK(fault_takes_default_action({}, 0, signal_number::segv));
+
+    signal_disposition ignored{};
+
+    ignored.action = signal_action::ignore;
+
+    ASTIA_CHECK(fault_takes_default_action(ignored, 0, signal_number::segv));
+}
+
 ASTIA_TEST(signal_state_preserves_user_signal_metadata) {
     astia::signal_state state;
     astia::signal_info  sent{static_cast<astia::i32>(astia::signal_number::usr1),

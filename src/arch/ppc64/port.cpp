@@ -1,0 +1,524 @@
+// ppc64 architecture port for the generic kernel graph.
+//
+// Supplies the CPU primitives, the timer surface, the address-space
+// constants and the kernel context implementation the generic code links
+// against.  The pseries boot stage owns device setup.
+#include <astia/arch/context.hpp>
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
+#include <astia/arch/platform.hpp>
+#include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/timer.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/arch/timer_source.hpp>
+#include <astia/arch/tls.hpp>
+#include <astia/atomic.hpp>
+#include <astia/common.hpp>
+
+#include "context.hpp"
+
+// Published for the assembly 0xC00 syscall entry, which cannot walk per_cpu.
+extern "C" astia::u64 __ppc64_syscall_stack_top;
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 max_cpus = platform::max_cpu_count;
+
+        struct per_cpu {
+            volatile u32       interrupt_depth = 0;
+            astia::atomic<u32> reschedule_pending{0};
+            volatile bool      should_yield     = false;
+            u64                kernel_stack_top = 0;
+        };
+
+        per_cpu cpus[8]{};
+        u32     online_mask[8]{};
+
+        timer_hook tick_hook = nullptr;
+
+        u32 current_cpu_index = 0;
+
+        per_cpu& local() {
+            return cpus[current_cpu_index < 8 ? current_cpu_index : 0];
+        }
+
+        context context_pool[8]{};
+
+        u64 decrementer_counter(void*) {
+            return astia::arch::ppc64::timebase_read();
+        }
+
+        void decrementer_arm(void*, u64 relative_ticks) {
+            asm volatile("mtdec %0" : : "r"(relative_ticks) : "memory");
+        }
+
+        timers::timer_source boot_timer_source() {
+            return timers::timer_source{
+                static_cast<u32>(astia::arch::ppc64::timebase_frequency()),
+                ~u64{0},
+                0x7fffffffull,
+                nullptr,
+                decrementer_counter,
+                decrementer_arm,
+                nullptr,
+            };
+        }
+    } // namespace
+
+    const char* machine_name() {
+        return "ppc64";
+    }
+
+    // ppc64 ELFv2 reserves r13 as the thread pointer.  The TCB layout work is
+    // part of the user-context milestone; the kernel graph does not use it.
+    u64 tls_thread_pointer_offset() {
+        return 0;
+    }
+
+    i64 tls_thread_pointer_delta(u64 lead, u64 tls_span) {
+        // PowerPC ELFv2 TLS: lld encodes tprel = S - TLS_start - 0x7000 for
+        // local-exec, so the thread pointer sits 0x7000 bytes into the
+        // static TLS block (the TCB is at TP).  Measured on our toolchain:
+        // a _Thread_local at the block start links to -0x7000.
+        (void) lead;
+        (void) tls_span;
+
+        return 0x7000;
+    }
+
+    bool init_scheduler() {
+        current_cpu_index = 0;
+
+        per_cpu& self = local();
+
+        self.interrupt_depth  = 0;
+        self.should_yield     = false;
+        self.kernel_stack_top = 0;
+
+        self.reschedule_pending.store(0, memory_order::release);
+
+        online_mask[0] = 1;
+
+        return true;
+    }
+
+    const u64 kernel_base      = 0;
+    const u64 image_base       = 0x400000;
+    const u64 recursive_base   = 0;
+    const u64 direct_map_limit = 0;
+
+    mmio_window_bounds mmio_window() {
+        return {0, 1ULL << 32};
+    }
+
+    mmio_window_bounds pci_high_window() {
+        return {0, 0};
+    }
+
+    bool write_combining_supported() {
+        return false;
+    }
+
+    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
+        return false;
+    }
+
+    void pci_mmio_unmap(u64, u64) {}
+
+    void cpu::halt() {
+        while (true) {
+            asm volatile("or 1,1,1");
+        }
+    }
+
+    void cpu::interrupts() {
+        u64 value = 0;
+
+        asm volatile("mfmsr %0" : "=r"(value));
+
+        value |= 0x8000;
+
+        asm volatile("mtmsrd %0, 1" : : "r"(value) : "memory");
+        asm volatile("isync" : : : "memory");
+    }
+
+    void cpu::nointerrupts() {
+        u64 value = 0;
+
+        asm volatile("mfmsr %0" : "=r"(value));
+
+        value &= ~static_cast<u64>(0x8000);
+
+        asm volatile("mtmsrd %0, 1" : : "r"(value) : "memory");
+        asm volatile("isync" : : : "memory");
+    }
+
+    void cpu::relax() noexcept {
+        asm volatile("or 1,1,1");
+    }
+
+    void cpu::flush_write_combining() noexcept {
+        asm volatile("sync" : : : "memory");
+    }
+
+    void cpu::store_fence() noexcept {
+        asm volatile("lwsync" : : : "memory");
+    }
+
+    void cpu::full_fence() noexcept {
+        asm volatile("sync" : : : "memory");
+    }
+
+    bool cpu::check_interrupts() {
+        u64 value = 0;
+
+        asm volatile("mfmsr %0" : "=r"(value));
+
+        return (value & 0x8000) != 0;
+    }
+
+    void cpu::set_kernel_stack(u64 stack_top) {
+        local().kernel_stack_top = stack_top;
+
+        // The 0xC00 syscall entry is assembly and cannot walk per_cpu: publish
+        // the running thread's kernel stack top where it loads it from.
+        __ppc64_syscall_stack_top = stack_top;
+    }
+
+    void cpu::interrupt_enter() {
+        per_cpu& state = local();
+
+        state.interrupt_depth = state.interrupt_depth + 1;
+    }
+
+    void cpu::interrupt_exit() {
+        per_cpu& state = local();
+
+        if (state.interrupt_depth != 0)
+            state.interrupt_depth = state.interrupt_depth - 1;
+
+        if (state.interrupt_depth == 0 &&
+            state.reschedule_pending.exchange(0, memory_order::acq_rel) != 0)
+            state.should_yield = true;
+    }
+
+    bool cpu::in_interrupt() {
+        return local().interrupt_depth != 0;
+    }
+
+    bool cpu::consume_should_yield() {
+        per_cpu& state = local();
+
+        const bool value = state.should_yield;
+
+        state.should_yield = false;
+
+        return value;
+    }
+
+    void cpu::request_reschedule() {
+        request_local_reschedule();
+    }
+
+    void cpu::note_online(u32 cpu_index) {
+        if (cpu_index >= max_cpus)
+            return;
+
+        online_mask[cpu_index / 32] |= 1u << (cpu_index % 32);
+    }
+
+    void cpu::note_offline(u32 cpu_index) {
+        if (cpu_index >= max_cpus)
+            return;
+
+        online_mask[cpu_index / 32] &= ~(1u << (cpu_index % 32));
+    }
+
+    void cpu::request_local_reschedule() {
+        local().reschedule_pending.store(1, memory_order::release);
+    }
+
+    bool cpu::consume_reschedule() {
+        return local().reschedule_pending.exchange(0, memory_order::acq_rel) != 0;
+    }
+
+    u32 cpu::current_index() {
+        return current_cpu_index;
+    }
+
+    namespace platform {
+        u32 online_cpu_count() {
+            u32 count = 0;
+
+            for (u32 index = 0; index < max_cpus; ++index) {
+                if ((online_mask[index / 32] & (1u << (index % 32))) != 0)
+                    ++count;
+            }
+
+            return count == 0 ? 1 : count;
+        }
+
+        namespace {
+            // Direct PAPR terminal write for the panic path: the console
+            // backend is not trustworthy once kpanic has been reached.
+            void panic_putc(char value) {
+                const u64 packed = static_cast<u64>(static_cast<u8>(value)) << 56;
+
+                (void) ppc64::hypercall(0x58, 0, 1, packed, 0);
+            }
+
+            void panic_text(const char* text) {
+                while (*text != '\0') {
+                    panic_putc(*text++);
+                }
+            }
+
+            void panic_hex(u64 value, u32 digits) {
+                constexpr char hex[] = "0123456789abcdef";
+
+                for (u32 index = digits; index > 0; --index) {
+                    panic_putc(hex[(value >> ((index - 1) * 4)) & 0xf]);
+                }
+            }
+        } // namespace
+
+        void debug_exit(u32 status) {
+            u64 link_register = 0;
+
+            asm volatile("mflr %0" : "=r"(link_register));
+
+            panic_text("\nppc64: DEBUG EXIT status=0x");
+            panic_hex(status, 8);
+            panic_text(" lr=0x");
+            panic_hex(link_register, 16);
+            panic_text(" backchain:");
+
+            u64 frame_base = 0;
+            u64 frame      = 0;
+
+            asm volatile("mr %0, 1" : "=r"(frame));
+
+            frame_base = frame;
+
+            for (u32 depth = 0; depth < 8 && frame != 0; ++depth) {
+                const volatile u64* record = reinterpret_cast<const volatile u64*>(frame);
+
+                const u64 next = record[0];
+                const u64 link = record[1];
+
+                panic_text(" 0x");
+                panic_hex(link, 16);
+
+                if (next <= frame)
+                    break;
+
+                frame = next;
+            }
+
+            panic_text("\nstack:");
+
+            for (u32 word = 0; word < 96; ++word) {
+                const volatile u64* slot =
+                    reinterpret_cast<const volatile u64*>(frame_base + word * 8);
+
+                panic_text(" ");
+                panic_hex(*slot, 16);
+            }
+
+            panic_text("\n");
+
+            while (true) {
+                cpu::halt();
+            }
+        }
+    } // namespace platform
+
+    bool init_interrupts() {
+        // The pseries boot stage installs the IVT handlers before kmain.
+        return true;
+    }
+
+    u64 timer_ticks() {
+        return boot_timer_source().counter(nullptr);
+    }
+
+    u32 timer_hz() {
+        return boot_timer_source().frequency_hz;
+    }
+
+    u64 timer_ns() {
+        const u64 frequency = timer_hz();
+        if (frequency == 0)
+            return 0;
+
+        const u64 ticks  = timer_ticks();
+        const u64 second = ticks / frequency;
+        const u64 remain = ticks % frequency;
+
+        return second * 1000000000ULL + (remain * 1000000000ULL) / frequency;
+    }
+
+    u32 timer_resolution_ns() {
+        const u64 frequency = timer_hz();
+
+        return frequency == 0 ? 0 : static_cast<u32>(1000000000ULL / frequency);
+    }
+
+    void arm_next_event(u64 deadline_ns) {
+        const timers::timer_source source = boot_timer_source();
+
+        if (source.frequency_hz == 0 || source.arm == nullptr || deadline_ns == 0)
+            return;
+
+        const u64 now_ns = timer_ns();
+
+        if (deadline_ns <= now_ns)
+            return;
+
+        u64 delta_ticks = 0;
+
+        if (!timer_ns_to_ticks(deadline_ns - now_ns, source.frequency_hz, delta_ticks))
+            return;
+
+        const u64 longest = timer_max_interval(source);
+        if (longest == 0)
+            return;
+
+        if (delta_ticks > longest)
+            delta_ticks = longest;
+
+        source.arm(source.context, delta_ticks);
+    }
+
+    timer_source current_timer_source() {
+        return timer_source::generic;
+    }
+
+    bool register_timer_hook(timer_hook hook) {
+        if (tick_hook != nullptr && tick_hook != hook)
+            return false;
+
+        tick_hook = hook;
+
+        return true;
+    }
+
+    void notify_timer_tick() {
+        if (tick_hook != nullptr)
+            tick_hook(false);
+    }
+
+    context* context_create() {
+        for (context& value : context_pool) {
+            if (!value.used) {
+                value      = context{};
+                value.used = true;
+
+                return &value;
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
+        if (value == nullptr || entry == 0)
+            return false;
+
+        *value      = context{};
+        value->used = true;
+
+        value->registers[0] = stack_top & ~static_cast<u64>(15);
+
+        asm volatile("mr %0, 2" : "=r"(value->registers[1]));
+
+        // r13 is the ELFv2 thread pointer: leave it zero in kernel contexts.
+        value->registers[3]  = entry;
+        value->registers[21] = reinterpret_cast<u64>(astia_ppc64_context_start);
+        value->registers[22] = 0;
+
+        return true;
+    }
+
+    namespace {
+        // User resume image built on the kernel stack for the bootstrap in
+        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1.
+        struct user_image {
+            u64 gpr[32];
+            u64 cr;
+            u64 lr;
+            u64 ctr;
+            u64 xer;
+            u64 srr0;
+            u64 srr1;
+        };
+
+        // MSR for ELFv2 user mode: SF, EE, PR, ME, IR and DR.
+        constexpr u64 user_msr = 0x800000000000d030ULL;
+    } // namespace
+
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
+    }
+
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
+            return false;
+
+        constexpr usz image_bytes = sizeof(user_image);
+        const u64     slot = (kernel_stack_top - image_bytes) & ~static_cast<u64>(15);
+
+        auto* image = reinterpret_cast<user_image*>(slot);
+
+        *image = user_image{};
+
+        image->gpr[1] = user_stack_top;
+        image->gpr[3] = argument0;
+        image->gpr[4] = argument1;
+        // ELFv2 global entry: the startup code derives r2 (TOC) from r12.
+        image->gpr[12] = entry;
+        image->gpr[13] = fs_base;
+        image->srr0    = entry;
+        image->srr1    = user_msr;
+
+        *value      = context{};
+        value->used = true;
+
+        value->registers[0] = kernel_stack_top;
+
+        asm volatile("mr %0, 2" : "=r"(value->registers[1]));
+
+        value->registers[3]  = slot; // r14: image pointer for the bootstrap
+        value->registers[21] = reinterpret_cast<u64>(astia_ppc64_user_bootstrap);
+
+        return true;
+    }
+
+    void context_destroy(context* value) {
+        if (value != nullptr)
+            value->used = false;
+    }
+
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr) {
+            // ppc64 has no FS/GS base; the ELFv2 thread pointer is r13.
+            value->registers[2] = fs_base;
+        }
+    }
+
+    void context_activate_fs_base(const context*, syscall_return&) {
+        // This port returns through __ppc64_syscall_entry (exception.S), which
+        // restores only the registers it saved and never consumes the
+        // syscall_return image: syscall_entry_capture/return are still stubs.
+        // So neither the exec resume point nor the thread pointer can be
+        // installed here today.  context->registers[2] is applied by the next
+        // context_switch; until the return image is wired, userspace must
+        // establish r13 itself for the image it execs.
+    }
+} // namespace astia::arch

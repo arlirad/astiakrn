@@ -1,0 +1,472 @@
+#include <astia/arch/entropy.hpp>
+#include <astia/arch/exception_frame.hpp>
+#include <astia/arch/hpet.hpp>
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/interrupts.hpp>
+#include <astia/arch/io.hpp>
+#include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
+#include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_config.hpp>
+#include <astia/arch/platform.hpp>
+#include <astia/arch/tls.hpp>
+#include <astia/common.hpp>
+#include <astia/dbg/panic_report.hpp>
+
+#include "csr.hpp"
+#include "sbi.hpp"
+
+// Architecture port glue for the generic RISC-V 32-bit kernel.  The QEMU
+// virt machine has no legacy port I/O, PCI config space or HPET; those entry
+// points stay inert so generic drivers link.  Layout, panic reporting,
+// interrupt registration and MMIO bookkeeping are implemented.
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 max_irq_lines         = 64;
+        constexpr u32 max_vectors           = 64;
+        constexpr u32 max_mmio_reservations = 16;
+        constexpr u64 page_bytes            = 4096;
+
+        struct irq_slot {
+            irq_handler         handler         = nullptr;
+            irq_context_handler context_handler = nullptr;
+            void*               context         = nullptr;
+            irq_callback_enter  enter           = nullptr;
+            irq_callback_leave  leave           = nullptr;
+            irq_callback*       callbacks       = nullptr;
+            bool                claimed         = false;
+        };
+
+        struct vector_slot {
+            interrupt_vector_handler handler = nullptr;
+            void*                    context = nullptr;
+            u32                      owner   = 0;
+        };
+
+        struct mmio_reservation {
+            u64  base            = 0;
+            u64  size            = 0;
+            u64  virtual_address = 0;
+            bool used            = false;
+        };
+
+        irq_slot         irq_lines[max_irq_lines]{};
+        vector_slot      vectors[max_vectors]{};
+        mmio_reservation reservations[max_mmio_reservations]{};
+        u32              next_vector_owner = 1;
+
+        void emit_text(dbg::sink_fn sink, void* context, const char* text) {
+            u32 length = 0;
+
+            while (text[length] != '\0') {
+                ++length;
+            }
+
+            sink(context, text, length);
+        }
+
+        void emit_field(dbg::sink_fn sink, void* context, const char* label, u64 value) {
+            char buffer[64]{};
+            u32  used = 0;
+
+            while (label[used] != '\0') {
+                buffer[used] = label[used];
+
+                ++used;
+            }
+
+            buffer[used++] = '0';
+            buffer[used++] = 'x';
+
+            for (u32 index = 0; index < 8; ++index) {
+                const u32 shift = (7 - index) * 4;
+                const u32 digit = static_cast<u32>((value >> shift) & 0xf);
+
+                buffer[used++] =
+                    static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10));
+            }
+
+            sink(context, buffer, used);
+        }
+
+        [[nodiscard]] bool ranges_overlap(u64 first_base, u64 first_size, u64 second_base,
+                                          u64 second_size) {
+            return first_base < second_base + second_size &&
+                   second_base < first_base + first_size;
+        }
+    } // namespace
+
+    // Identity mapped: the direct map is the physical address itself.
+    const u64 kernel_base      = 0;
+    const u64 image_base       = 0x80200000;
+    const u64 recursive_base   = 0;
+    const u64 direct_map_limit = u64{1} << 32;
+
+    u8 pio::read8(u16) {
+        return 0xff;
+    }
+
+    u16 pio::read16(u16) {
+        return 0xffff;
+    }
+
+    u32 pio::read32(u16) {
+        return 0xffffffff;
+    }
+
+    void pio::write8(u16, u8) {}
+
+    void pio::write16(u16, u16) {}
+
+    void pio::write32(u16, u32) {}
+
+    u32 pci_config_read32(pci_bdf, u16) {
+        return 0xffffffffu;
+    }
+
+    void pci_config_write32(pci_bdf, u16, u32) {}
+
+    void pci_config_write8(pci_bdf, u16, u8) {}
+
+    namespace platform {
+        void debug_exit(u32 status) {
+            (void) status;
+            riscv32::sbi::shutdown();
+        }
+    } // namespace platform
+
+    bool init_scheduler() {
+        return true;
+    }
+
+    namespace hpet {
+        bool initialize(u64 physical_base) {
+            (void) physical_base;
+
+            return false;
+        }
+    } // namespace hpet
+
+    u32 hardware_random(u64* words, u32 capacity) {
+        (void) words;
+        (void) capacity;
+
+        // The cycle counter is weak mixing material only; report no strong
+        // hardware source rather than overstating entropy quality.
+        return 0;
+    }
+
+    bool wall_clock(u64& stamp) {
+        (void) stamp;
+
+        return false;
+    }
+
+    bool set_wall_clock(u64 stamp) {
+        (void) stamp;
+
+        return false;
+    }
+
+    const char* panic_arch_name() {
+        return "riscv32";
+    }
+
+    u64 panic_address_space_root() {
+        return riscv32::csr::read_satp();
+    }
+
+    void panic_report_registers(dbg::sink_fn sink, void* context, const void* frame) {
+        if (sink == nullptr)
+            return;
+
+        u64 sepc    = 0;
+        u64 sstatus = 0;
+        u64 scause  = 0;
+        u64 stval   = 0;
+
+        if (frame != nullptr) {
+            const auto* saved = static_cast<const riscv32::exception_frame*>(frame);
+
+            sepc    = saved->sepc;
+            sstatus = saved->sstatus;
+            scause  = saved->scause;
+            stval   = saved->stval;
+        }
+        else {
+            sepc    = riscv32::csr::read_sepc();
+            sstatus = riscv32::csr::read_sstatus();
+            scause  = riscv32::csr::read_scause();
+            stval   = riscv32::csr::read_stval();
+        }
+
+        emit_field(sink, context, "riscv32: sepc=", sepc);
+        emit_field(sink, context, "riscv32: sstatus=", sstatus);
+        emit_field(sink, context, "riscv32: scause=", scause);
+        emit_field(sink, context, "riscv32: stval=", stval);
+        emit_field(sink, context, "riscv32: satp=", riscv32::csr::read_satp());
+        emit_text(sink, context, "riscv32: stack trace unavailable");
+    }
+
+    u64 interrupt_stack_pointer(const interrupt_frame* frame) {
+        if (frame == nullptr)
+            return 0;
+
+        return frame->x[2];
+    }
+
+    void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
+                                u64 info, u64 context, u64 restorer) {
+        if (frame == nullptr)
+            return;
+
+        frame->sepc  = static_cast<u32>(handler);
+        frame->x[2]  = static_cast<u32>(stack);
+        frame->x[10] = static_cast<u32>(signo);
+        frame->x[11] = static_cast<u32>(info);
+        frame->x[12] = static_cast<u32>(context);
+        frame->x[1]  = static_cast<u32>(restorer);
+        // Return to U-mode with interrupts enabled in the handler.
+        frame->sstatus = (frame->sstatus & ~(u32{1} << 8)) | (u32{1} << 5);
+    }
+
+    bool register_irq_handler(u8 irq, irq_handler handler) {
+        if (irq >= max_irq_lines || handler == nullptr)
+            return false;
+
+        irq_slot& slot = irq_lines[irq];
+
+        if (slot.claimed)
+            return false;
+
+        slot         = irq_slot{};
+        slot.handler = handler;
+        slot.claimed = true;
+
+        return true;
+    }
+
+    bool register_irq_handler(u8 irq, irq_handler handler, irq_callback_enter enter,
+                              irq_callback_leave leave, void* context) {
+        if (irq >= max_irq_lines || handler == nullptr)
+            return false;
+
+        irq_slot& slot = irq_lines[irq];
+
+        if (slot.claimed)
+            return false;
+
+        slot         = irq_slot{};
+        slot.handler = handler;
+        slot.enter   = enter;
+        slot.leave   = leave;
+        slot.context = context;
+        slot.claimed = true;
+
+        return true;
+    }
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= max_irq_lines || !irq_lines[irq].claimed ||
+            callback.handler == nullptr)
+            return false;
+
+        callback.next            = irq_lines[irq].callbacks;
+        irq_lines[irq].callbacks = &callback;
+
+        return true;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= max_irq_lines)
+            return false;
+
+        irq_callback** link = &irq_lines[irq].callbacks;
+
+        while (*link != nullptr) {
+            if (*link == &callback) {
+                *link         = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+
+            link = &(*link)->next;
+        }
+
+        return false;
+    }
+
+    bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi) {
+        (void) irq;
+        (void) ioapic_base;
+        (void) gsi;
+
+        return false;
+    }
+
+    bool mask_irq_handler(u8 irq) {
+        return irq < max_irq_lines && irq_lines[irq].claimed;
+    }
+
+    bool unmask_irq_handler(u8 irq) {
+        return irq < max_irq_lines && irq_lines[irq].claimed;
+    }
+
+    bool unregister_irq_handler(u8 irq) {
+        if (irq >= max_irq_lines || !irq_lines[irq].claimed)
+            return false;
+
+        irq_lines[irq] = irq_slot{};
+
+        return true;
+    }
+
+    bool register_interrupt_vector(interrupt_vector_handler handler, void* context,
+                                   interrupt_vector& route) {
+        if (handler == nullptr)
+            return false;
+
+        for (u32 index = 1; index < max_vectors; ++index) {
+            if (vectors[index].handler != nullptr)
+                continue;
+
+            vectors[index].handler = handler;
+            vectors[index].context = context;
+            vectors[index].owner   = next_vector_owner++;
+
+            route.vector = index;
+            route.owner  = vectors[index].owner;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool unregister_interrupt_vector(interrupt_vector route) {
+        if (route.vector == 0 || route.vector >= max_vectors ||
+            vectors[route.vector].owner != route.owner)
+            return false;
+
+        vectors[route.vector] = vector_slot{};
+
+        return true;
+    }
+
+    bool mask_interrupt_vector(interrupt_vector route) {
+        return route.vector != 0 && route.vector < max_vectors &&
+               vectors[route.vector].owner == route.owner;
+    }
+
+    bool unmask_interrupt_vector(interrupt_vector route) {
+        return mask_interrupt_vector(route);
+    }
+
+    bool interrupt_vector_message(interrupt_vector, msi_message& message) {
+        message = msi_message{};
+
+        return false;
+    }
+
+    mmio_window_bounds mmio_window() {
+        return {0, 0};
+    }
+
+    mmio_window_bounds pci_high_window() {
+        return {0, 0};
+    }
+
+    bool write_combining_supported() {
+        return false;
+    }
+
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        if (mapped_bytes == 0 || base > direct_map_limit ||
+            mapped_bytes > direct_map_limit - base)
+            return mmio_conflict_status::out_of_range;
+
+        for (const mmio_reservation& reservation : reservations) {
+            if (!reservation.used)
+                continue;
+
+            if (ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_conflict_status::generic_owned;
+        }
+
+        return mmio_conflict_status::direct_mapped;
+    }
+
+    mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
+                                             u64 virtual_address) {
+        if (mapped_bytes == 0 || (base & (page_bytes - 1)) != 0 ||
+            (mapped_bytes & (page_bytes - 1)) != 0 ||
+            (virtual_address & (page_bytes - 1)) != 0)
+            return mmio_reserve_result::invalid;
+
+        mmio_reservation* free_entry = nullptr;
+
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used) {
+                if (free_entry == nullptr)
+                    free_entry = &reservation;
+
+                continue;
+            }
+
+            if (ranges_overlap(base, mapped_bytes, reservation.base, reservation.size) ||
+                ranges_overlap(virtual_address, mapped_bytes, reservation.virtual_address,
+                               reservation.size))
+                return mmio_reserve_result::busy;
+        }
+
+        if (free_entry == nullptr)
+            return mmio_reserve_result::full;
+
+        free_entry->base            = base;
+        free_entry->size            = mapped_bytes;
+        free_entry->virtual_address = virtual_address;
+        free_entry->used            = true;
+
+        return mmio_reserve_result::ok;
+    }
+
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used || reservation.virtual_address != virtual_address ||
+                reservation.size != mapped_bytes)
+                continue;
+
+            reservation = mmio_reservation{};
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
+                      pci_mmio_mapping& mapping) {
+        (void) physical;
+        (void) size;
+        (void) prefetchable;
+
+        mapping = pci_mmio_mapping{};
+
+        return false;
+    }
+
+    void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        (void) virtual_address;
+        (void) size;
+    }
+
+    // RISC-V uses TLS variant I: tp points at the thread control block and
+    // the static TLS image follows it.  Reserve the psABI TCB lead (two
+    // pointer-sized words) so the toolchain's tp-relative offsets
+    // (tp + lead + tprel) resolve.
+    u64 tls_thread_pointer_offset() {
+        return 16;
+    }
+} // namespace astia::arch

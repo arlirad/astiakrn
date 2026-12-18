@@ -38,6 +38,29 @@ _start:
     b       1b
     nop
 2:
+    /* Run C++ static constructors (.init_array) before any C++ code. */
+    /* Constructors may clobber every caller-saved register, including the
+       loader's a0-a3 arguments: stage them in callee-saved registers. */
+    move    $s3, $4
+    move    $s4, $5
+    move    $s5, $6
+    move    $s6, $7
+    dla     $s0, __init_array_start
+    dla     $s1, __init_array_end
+3:
+    beq     $s0, $s1, 4f
+    nop
+    ld      $s2, 0($s0)
+    jalr    $s2
+    nop
+    daddiu  $s0, $s0, 8
+    b       3b
+    nop
+4:
+    move    $4, $s3
+    move    $5, $s4
+    move    $6, $s5
+    move    $7, $s6
     jal     astia_mips64_early_main
     nop
 

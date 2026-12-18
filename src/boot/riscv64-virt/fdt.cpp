@@ -69,6 +69,17 @@ namespace astia::boot::riscv64::fdt {
             return true;
         }
 
+        [[nodiscard]] u64 decode_cells(const u8* value, u32 cells) {
+            u64 result = 0;
+
+            for (u32 index = 0; index < cells; ++index) {
+                result = (result << 32) |
+                         static_cast<u64>(core::be<u32>::load(value + index * 4));
+            }
+
+            return result;
+        }
+
         [[nodiscard]] astia::boot::fdt::property view(const u8* value, u32 length) {
             astia::boot::fdt::property result{};
 
@@ -95,6 +106,11 @@ namespace astia::boot::riscv64::fdt {
 
             u32  timebase_frequency = 0;
             bool has_timebase       = false;
+
+            u64  initrd_start     = 0;
+            u64  initrd_end       = 0;
+            bool has_initrd_start = false;
+            bool has_initrd_end   = false;
 
             u32 address_cells = 2;
             u32 size_cells    = 1;
@@ -142,6 +158,20 @@ namespace astia::boot::riscv64::fdt {
                 else if (equal_text(value.name, "compatible")) {
                     frame.compatible        = value.value;
                     frame.compatible_length = value.length;
+                }
+                else if (equal_text(value.name, "initrd-start") ||
+                         equal_text(value.name, "linux,initrd-start")) {
+                    if (value.length == 4 || value.length == 8) {
+                        frame.initrd_start = decode_cells(value.value, value.length / 4);
+                        frame.has_initrd_start = true;
+                    }
+                }
+                else if (equal_text(value.name, "initrd-end") ||
+                         equal_text(value.name, "linux,initrd-end")) {
+                    if (value.length == 4 || value.length == 8) {
+                        frame.initrd_end = decode_cells(value.value, value.length / 4);
+                        frame.has_initrd_end = true;
+                    }
                 }
                 else if (equal_text(value.name, "timebase-frequency")) {
                     if (value.length >= 4) {
@@ -355,8 +385,23 @@ namespace astia::boot::riscv64::fdt {
                     return;
                 }
 
+                if (base_name_is(frame.name, "chosen") && frame.has_initrd_start &&
+                    frame.has_initrd_end) {
+                    info_.initrd_start = frame.initrd_start;
+                    info_.initrd_end   = frame.initrd_end;
+                }
+
                 if (base_name_is(frame.name, "cpus") && frame.has_timebase)
                     info_.timebase_frequency = frame.timebase_frequency;
+
+                if (base_name_is(frame.name, "cpu") && frame.reg_length >= 4) {
+                    if (info_.hart_count < virt::max_harts) {
+                        info_.hart_ids[info_.hart_count] =
+                            astia::core::be<u32>::load(frame.reg);
+
+                        ++info_.hart_count;
+                    }
+                }
             }
 
             console_policy   console_;

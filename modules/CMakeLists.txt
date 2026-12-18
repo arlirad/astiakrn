@@ -34,10 +34,12 @@ add_custom_target(devd_index ALL DEPENDS ${CMAKE_BINARY_DIR}/modules/devd.index)
 add_subdirectory(tests)
 add_subdirectory(devfs)
 add_subdirectory(nvme)
+add_subdirectory(ahci)
 add_subdirectory(virtio-blk)
 add_subdirectory(usb)
 add_subdirectory(rtl8139)
 add_subdirectory(rtl8168)
+add_subdirectory(ppp)
 add_subdirectory(ps2-keyboard)
 add_subdirectory(ip)
 add_subdirectory(udp)
@@ -57,6 +59,8 @@ if(ASTIA_BUILD_TESTS)
             astia_typed_header_alone
             astia_arch_context_module
             nvme_teardown_target
+            ahci_unit_target
+            ahci_module
             nvme_start_target
             nvme_async_target
             virtio_blk_unit_target
@@ -68,6 +72,7 @@ if(ASTIA_BUILD_TESTS)
             intel8265_rx_unit_target
             intel8265_tx_unit_target
             intel8265_alive_unit_target
+            intel8265_mvm_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
@@ -99,7 +104,13 @@ if(ASTIA_BUILD_TESTS)
             ext4_journal_unit_target
             fat_unit_target
             fat_image_tool_target
-            eth_unit_target)
+            eth_unit_target
+            ppp_unit_target
+            ppp_link_unit_target
+            ppp_control_unit_target
+            ppp_device_unit_target
+            ppp_tty_unit_target
+            ppp_module)
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")

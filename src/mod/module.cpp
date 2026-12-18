@@ -30,6 +30,10 @@
 
 #include "exports.hpp"
 
+#if defined(__arm__)
+#include "../arch/armv7/module_layout.hpp"
+#endif
+
 namespace astia::proc {
     class thread;
     thread* current_thread();
@@ -599,6 +603,31 @@ namespace astia::mod {
                 return nullptr; // the frame allocator cannot honor a fixed address
             }
 
+#if defined(__arm__)
+            // ARM branches reach +/-32 MiB: images come from the boot-reserved
+            // window near the kernel text, already identity-mapped executable.
+            // The window is never handed back - a handful of resident modules
+            // fit in it many times over.
+            constexpr u64 window_size = astia::arch::armv7::module_window_size;
+
+            static u64 window_used = 0;
+
+            const usz aligned =
+                (size + fa::frame_size - 1) & ~static_cast<usz>(fa::frame_size - 1);
+
+            if (window_used > window_size || aligned > window_size - window_used)
+                return nullptr;
+
+            void* address = reinterpret_cast<void*>(
+                astia::arch::armv7::module_window_base + window_used);
+
+            window_used += aligned;
+
+            if (context != nullptr)
+                static_cast<load_state*>(context)->dso = address;
+
+            return address;
+#else
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
             u64 phys   = mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous);
 
@@ -631,15 +660,21 @@ namespace astia::mod {
                 static_cast<load_state*>(context)->dso = image;
 
             return image;
+#endif
         }
 
         void image_unmap(void*, void* address, usz size) {
+#if defined(__arm__)
+            (void) address;
+            (void) size;
+#else
             using fa = mm::allocator;
 
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
             u64 phys   = mm::kernel_frames().to_phys(address);
 
             mm::kernel_frames().release(phys, frames);
+#endif
         }
 
         /// Backs the loader's undefined-symbol resolution with the linked

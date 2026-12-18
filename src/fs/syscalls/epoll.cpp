@@ -204,8 +204,14 @@ namespace astia::fs {
             u64          _next_ticket = 0;
         };
 
-        core::spinlock     g_waiter_lock;
-        waiter_registry    g_waiters;
+        core::spinlock g_waiter_lock;
+
+        waiter_registry& epoll_waiters() {
+            static waiter_registry value;
+
+            return value;
+        }
+
         astia::atomic<u32> g_active_waits{0};
 
         /// The readiness and tick hooks run for every device event and every
@@ -386,8 +392,8 @@ namespace astia::fs {
             {
                 arch::interrupt_spinlock_guard guard(g_waiter_lock);
 
-                current =
-                    g_waiters.registration_current(entry.registration, entry.value.get());
+                current = epoll_waiters().registration_current(entry.registration,
+                                                               entry.value.get());
             }
 
             if (!current)
@@ -410,7 +416,7 @@ namespace astia::fs {
             {
                 arch::interrupt_spinlock_guard guard(g_waiter_lock);
 
-                count = g_waiters.wake(entries, epoll_waiter_slots);
+                count = epoll_waiters().wake(entries, epoll_waiter_slots);
             }
 
             for (u32 index = 0; index < count; ++index) {
@@ -426,7 +432,7 @@ namespace astia::fs {
 
             arch::interrupt_spinlock_guard guard(g_waiter_lock);
 
-            return g_waiters.add(retained, timed, deadline);
+            return epoll_waiters().add(retained, timed, deadline);
         }
 
         void remove_waiter(proc::thread& self) {
@@ -435,14 +441,14 @@ namespace astia::fs {
             {
                 arch::interrupt_spinlock_guard guard(g_waiter_lock);
 
-                (void) g_waiters.remove(&self, removed, epoll_waiter_slots);
+                (void) epoll_waiters().remove(&self, removed, epoll_waiter_slots);
             }
         }
 
         bool waiter_expired(proc::thread& self) {
             arch::interrupt_spinlock_guard guard(g_waiter_lock);
 
-            return g_waiters.timed_out(&self);
+            return epoll_waiters().timed_out(&self);
         }
 
         class epoll_park {
@@ -460,7 +466,7 @@ namespace astia::fs {
                 {
                     arch::interrupt_spinlock_guard guard(g_waiter_lock);
 
-                    parked = !g_waiters.consume_wake(&_self);
+                    parked = !epoll_waiters().consume_wake(&_self);
 
                     if (parked)
                         parked = _self.arm_park_unless_cancelled(continuation);
@@ -497,8 +503,8 @@ extern "C" void astia_epoll_expire_waiters(astia::u64 now_ticks) {
     {
         astia::arch::interrupt_spinlock_guard guard(astia::fs::g_waiter_lock);
 
-        count = astia::fs::g_waiters.expire(now_ticks, entries,
-                                            astia::fs::epoll_waiter_slots);
+        count = astia::fs::epoll_waiters().expire(now_ticks, entries,
+                                                  astia::fs::epoll_waiter_slots);
     }
 
     for (astia::u32 index = 0; index < count; ++index) {

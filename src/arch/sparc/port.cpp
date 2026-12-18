@@ -12,6 +12,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/syscall_image.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
@@ -341,6 +342,17 @@ namespace astia::arch {
             value->tp = static_cast<u32>(fs_base);
 
         __asm__ volatile("mov %0, %%g7" : : "r"(static_cast<u32>(fs_base)) : "memory");
+    }
+
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // %g7 does not survive the trap return: trap.S reloads it from the
+        // saved frame.  Hand the new thread pointer to the return image
+        // instead; the sun4m dispatcher copies it into the frame's %g7 slot
+        // when execve moved the resume point (where %y has no meaning).
+        image.raw_.tp = value->tp;
     }
 
     void context_destroy(context* value) {

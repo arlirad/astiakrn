@@ -5,6 +5,7 @@ namespace astia::arch::aarch64::gicv3 {
         constexpr u64 gicd_ctlr_offset       = 0x0000;
         constexpr u64 gicd_igroupr_offset    = 0x0080;
         constexpr u64 gicd_isenabler_offset  = 0x0100;
+        constexpr u64 gicd_ispendr_offset    = 0x0200;
         constexpr u64 gicd_ipriorityr_offset = 0x0400;
         constexpr u64 gicd_icfgr_offset      = 0x0c00;
         constexpr u64 gicd_irouter_offset    = 0x6000;
@@ -352,7 +353,7 @@ namespace astia::arch::aarch64::gicv3 {
         return error::none;
     }
 
-    bool enable_spi(region distributor, u32 intid, u32 affinity) {
+    bool enable_spi(region distributor, u32 intid, u32 affinity, trigger type) {
         if (!valid_region(distributor) || intid < irq::first_spi_id ||
             intid > irq::last_spi_id)
             return false;
@@ -374,13 +375,15 @@ namespace astia::arch::aarch64::gicv3 {
 
         write32(distributor.base, gicd_ipriorityr_offset + priority_index * 4, priority);
 
-        // Level-sensitive: both config bits clear (IHI 0069G, 12.9.9).
+        // Level-sensitive config bits are both clear; edge-sensitive sets
+        // bit 1 of the pair (IHI 0069G, 12.9.9).
         const u32 config_index = intid / 16;
         const u32 config_shift = (intid % 16) * 2;
         u32       config = read32(distributor.base, gicd_icfgr_offset + config_index * 4);
+        const u32 config_value = type == trigger::edge ? 2u : 0u;
 
         write32(distributor.base, gicd_icfgr_offset + config_index * 4,
-                config & ~(3u << config_shift));
+                (config & ~(3u << config_shift)) | (config_value << config_shift));
 
         write32(distributor.base, gicd_irouter_offset + intid * 8, affinity);
         write32(distributor.base, gicd_irouter_offset + intid * 8 + 4, 0);
@@ -390,6 +393,21 @@ namespace astia::arch::aarch64::gicv3 {
 
         return (read32(distributor.base, gicd_isenabler_offset + word * 4) &
                 (1u << bit)) != 0;
+    }
+
+    bool pend_spi(region distributor, u32 intid) {
+        if (!valid_region(distributor) || intid < irq::first_spi_id ||
+            intid > irq::last_spi_id)
+            return false;
+
+        const u32 word = intid / 32;
+        const u32 bit  = intid % 32;
+
+        write32(distributor.base, gicd_ispendr_offset + word * 4, 1u << bit);
+        dsb_sy();
+
+        return (read32(distributor.base, gicd_ispendr_offset + word * 4) & (1u << bit)) !=
+               0;
     }
 
     void trigger_self_sgi() {

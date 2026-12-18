@@ -69,6 +69,28 @@ port_require_marker 'ASTIA PPC BOOT: EXCEPTION VECTORS'
 port_require_pattern '^timer: reload=0x[0-9a-f]{8}$'
 port_require_marker 'ASTIA PPC BOOT: TIMER ARMED'
 
+port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION'
+port_require_pattern '^tlb0: pid-a=0xaaaaaaaa pid-b=0xbbbbbbbb$'
+port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION OK'
+
+# A kernel window installed in the parent after the child address space was
+# created still resolves in the child (and in a parentless map) through the
+# global TLB1: ppc32 has no kernel-half top-level entries to propagate (#530).
+port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF'
+port_require_pattern '^page-map: child=0x[0-9a-f]{2} parent-translate=0x[0-9a-f]{8} child-translate=0x[0-9a-f]{8} orphan-translate=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF OK'
+
+# The nesting guard stops a fault taken inside a handler.  The bring-up
+# injects an unmapped load whose IVOR2/IVOR13 handler then executes a trap
+# (IVOR6); both faults must be reported and the CPU must halt instead of
+# recursing until the stack is exhausted.
+port_require_marker 'ASTIA PPC BOOT: NESTED EXCEPTION GUARD'
+port_require_marker 'ASTIA PPC PANIC: NESTED EXCEPTION'
+port_require_pattern '^nested-outer: exception=0x0[2d] srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+port_require_pattern '^nested-inner: exception=0x06 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8} esr=0x[0-9a-f]{8} dear=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC PANIC: NESTED EXCEPTION HALT'
+port_reject_marker 'ASTIA PPC BOOT: NESTED EXCEPTION GUARD FAILED'
+
 port_require_ordered \
     'ASTIA PPC BOOT: TIMER TICK 1' \
     'ASTIA PPC BOOT: TIMER TICK 2' \
@@ -76,6 +98,17 @@ port_require_ordered \
     'ASTIA PPC BOOT: TIMER TICK 4' \
     'ASTIA PPC BOOT: TIMER TICK 5' \
     'ASTIA PPC BOOT: TIMER PROOF OK'
+
+# Alternate save/restore register pairs (#456): a live critical input
+# (IVOR0) and single-step debug interrupt (IVOR15) take and return through
+# CSRR0/CSRR1, and the synthetic entries prove the CSRR/MCSRR frame capture
+# including the user-mode stack switch.
+port_require_marker 'ASTIA PPC BOOT: CRITICAL INPUT OK'
+port_require_pattern '^critical: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: DEBUG INTERRUPT OK'
+port_require_pattern '^debug: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: RETURN PAIR CAPTURE OK'
+port_require_pattern '^return-pair: csrr=0x1 user=0x1 mcsrr=0x1$'
 
 ! grep -Fq 'fault: exception=' "$PORT_LOG" || port_die "guest reported an exception"
 

@@ -13,36 +13,38 @@ namespace astia::arch {
     class cpu_mask {
         public:
         static constexpr u32 capacity   = platform::max_cpu_count;
-        static constexpr u32 word_count = (capacity + 63) / 64;
+        static constexpr u32 word_bits  = sizeof(usz) * 8;
+        static constexpr u32 word_count = (capacity + word_bits - 1) / word_bits;
 
         void set(u32 cpu) {
             if (cpu >= capacity)
                 return;
 
-            _words[cpu / 64].fetch_or(u64{1} << (cpu % 64), astia::memory_order::release);
+            _words[cpu / word_bits].fetch_or(usz{1} << (cpu % word_bits),
+                                             astia::memory_order::release);
         }
 
         void clear(u32 cpu) {
             if (cpu >= capacity)
                 return;
 
-            _words[cpu / 64].fetch_and(~(u64{1} << (cpu % 64)),
-                                       astia::memory_order::release);
+            _words[cpu / word_bits].fetch_and(~(usz{1} << (cpu % word_bits)),
+                                              astia::memory_order::release);
         }
 
         bool test(u32 cpu) const {
             if (cpu >= capacity)
                 return false;
 
-            return (_words[cpu / 64].load(astia::memory_order::acquire) &
-                    (u64{1} << (cpu % 64))) != 0;
+            return (_words[cpu / word_bits].load(astia::memory_order::acquire) &
+                    (usz{1} << (cpu % word_bits))) != 0;
         }
 
         u32 count() const {
             u32 total = 0;
 
             for (u32 word = 0; word < word_count; ++word) {
-                u64 bits = _words[word].load(astia::memory_order::acquire);
+                usz bits = _words[word].load(astia::memory_order::acquire);
 
                 while (bits != 0) {
                     bits &= bits - 1;
@@ -60,11 +62,11 @@ namespace astia::arch {
         template <typename Fn>
         void for_each(Fn&& fn) const {
             for (u32 word = 0; word < word_count; ++word) {
-                u64 bits = _words[word].load(astia::memory_order::acquire);
+                usz bits = _words[word].load(astia::memory_order::acquire);
 
                 while (bits != 0) {
                     const u32 bit = static_cast<u32>(__builtin_ctzll(bits));
-                    const u32 cpu = word * 64 + bit;
+                    const u32 cpu = word * word_bits + bit;
 
                     bits &= bits - 1;
 
@@ -75,7 +77,7 @@ namespace astia::arch {
         }
 
         private:
-        astia::atomic<u64> _words[word_count]{};
+        astia::atomic<usz> _words[word_count]{};
     };
 
     /// The CPUs a scheduler IPI may target, with the online/offline transition

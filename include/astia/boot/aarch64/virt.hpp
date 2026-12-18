@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
 #include <astia/mm/memory_map.hpp>
 
@@ -8,6 +9,7 @@ namespace astia::boot::aarch64::virt {
     inline constexpr usz cmdline_capacity      = 512;
     inline constexpr u32 max_cpus              = 8;
     inline constexpr u32 max_virtio_mmio       = 32;
+    inline constexpr u32 max_pci_ranges        = 8;
 
     enum class console_source : u8 {
         device_tree,
@@ -47,12 +49,25 @@ namespace astia::boot::aarch64::virt {
         u32 size = 0;
     };
 
+    /// One entry of the PCI host bridge `ranges` property, already
+    /// translated to the CPU address space. Only memory ranges are kept.
+    struct pci_range_info {
+        u64  base         = 0;
+        u64  size         = 0;
+        bool is_64bit     = false;
+        bool prefetchable = false;
+    };
+
     struct pci_ecam_info {
         u64  base      = 0;
         u64  size      = 0;
         u8   bus_start = 0;
         u8   bus_end   = 0;
         bool present   = false;
+        /// Legacy INTx pin routing from the host bridge interrupt-map.
+        astia::arch::pci_intx_table intx;
+        pci_range_info ranges[max_pci_ranges]; ///< Memory windows for BAR assignment.
+        u32            range_count = 0;
     };
 
     struct psci_info {

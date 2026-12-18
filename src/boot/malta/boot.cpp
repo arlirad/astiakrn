@@ -1,0 +1,238 @@
+#include <astia/boot.hpp>
+#include <astia/common.hpp>
+#include <astia/log.hpp>
+
+#include "board.hpp"
+#include "dev/console.hpp"
+
+extern "C" void kmain_entry(void* start_info);
+
+namespace {
+    using namespace astia;
+
+    constexpr u32 max_prom_entries = 16;
+
+    u64 physical_of(const void* address) {
+        return reinterpret_cast<u64>(address) - plat::malta::ram_base;
+    }
+
+    bool starts_with(const char* text, const char* prefix) {
+        while (*prefix != '\0') {
+            if (*text++ != *prefix++)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// Pointer just past `needle` in `text`, or nullptr.
+    const char* find(const char* text, const char* needle) {
+        usz length = 0;
+
+        while (needle[length] != '\0') {
+            ++length;
+        }
+
+        for (; *text != '\0'; ++text) {
+            if (starts_with(text, needle))
+                return text + length;
+        }
+
+        return nullptr;
+    }
+
+    bool parse_number(const char*& text, bool hexadecimal, u64& value) {
+        value = 0;
+
+        u32 digits = 0;
+
+        while (*text != '\0') {
+            const char character = *text;
+            u32        digit     = 0;
+
+            if (character >= '0' && character <= '9')
+                digit = static_cast<u32>(character - '0');
+            else if (hexadecimal && character >= 'a' && character <= 'f')
+                digit = static_cast<u32>(character - 'a') + 10;
+            else if (hexadecimal && character >= 'A' && character <= 'F')
+                digit = static_cast<u32>(character - 'A') + 10;
+            else
+                break;
+
+            value = value * (hexadecimal ? 16u : 10u) + digit;
+
+            ++text;
+            ++digits;
+        }
+
+        return digits != 0;
+    }
+
+    struct initrd_range {
+        u64 start = 0;
+        u64 size  = 0;
+    };
+
+    void scan_initrd(const char* text, initrd_range& range) {
+        if (const char* value = find(text, "rd_start=0x")) {
+            u64 start = 0;
+
+            if (parse_number(value, true, start)) {
+                // QEMU writes the KSEG0 address of the initrd.
+                range.start = start >= plat::malta::ram_base
+                                  ? start - plat::malta::ram_base
+                                  : start;
+            }
+        }
+
+        if (const char* value = find(text, "rd_size=")) {
+            u64 size = 0;
+
+            if (parse_number(value, false, size))
+                range.size = size;
+        }
+    }
+
+    [[noreturn]] void halt() {
+        while (true) {
+            __asm__ volatile("wait");
+        }
+    }
+
+    /// Early diagnostic console over the Malta FPGA UART, registered before
+    /// the generic device init so boot logs reach the serial line even when an
+    /// init step fails.
+    class malta_console final : public dev::console_backend {
+        public:
+        bool write_byte(u8 byte) override {
+            auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
+
+            // Registers are 8 bytes apart: index 5 (LSR) is u32 slot 10.
+            constexpr u32 line_status_slot = 5 * 2;
+            constexpr u32 transmit_empty   = 1u << 5;
+            constexpr u32 spin_limit       = 1u << 20;
+
+            u32 spins = 0;
+
+            while ((uart[line_status_slot] & transmit_empty) == 0 && spins < spin_limit) {
+                ++spins;
+            }
+
+            if (spins == spin_limit)
+                return false;
+
+            uart[0] = byte;
+
+            return true;
+        }
+    };
+
+    malta_console early_console;
+
+    void uart_hex(u64 value, u32 digits) {
+        auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
+
+        for (u32 index = 0; index < digits; ++index) {
+            const u32 shift = (digits - 1 - index) * 4;
+            const u32 digit = static_cast<u32>((value >> shift) & 0xfu);
+
+            uart[0] = digit < 10 ? '0' + digit : 'a' + (digit - 10);
+        }
+    }
+
+    /// Weak hook from the task frame guard: dump the frame words and halt.
+    void frame_guard_report(const void* frame) {
+        auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
+
+        for (const char* text = "frame guard: "; *text != '\0'; ++text) {
+            uart[0] = static_cast<u32>(*text);
+        }
+
+        uart_hex(reinterpret_cast<u64>(frame), 16);
+
+        const auto* words = static_cast<const u64*>(frame);
+
+        for (u32 index = 0; index < 16; ++index) {
+            uart[0] = ' ';
+
+            uart_hex(words[index], 16);
+        }
+
+        uart[0] = '\n';
+
+        while (true) {
+            __asm__ volatile("wait");
+        }
+    }
+} // namespace
+
+// The Malta bootloader enters with a0 argc, a1 prom pointer table, a2 a1+8 and
+// a3 usable RAM bytes.  The prom table is a NULL-terminated char*[] whose
+// strings carry the command line and, with -initrd, rd_start/rd_size.
+extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64 argv,
+                                                     astia::u64 envp,
+                                                     astia::u64 memsize) {
+    using namespace astia;
+
+    (void) argc;
+    (void) envp;
+
+    // Boot logs must be visible even if a later init step fails.
+    (void) dev::register_console("/dev/console", &early_console);
+
+    boot::boot_info info{};
+
+    (void) info.memory.try_add(0, memsize, mm::memory_type::usable);
+
+    extern char __kernel_start[];
+    extern char __kernel_end[];
+
+    const u64 kernel_physical = physical_of(__kernel_start);
+    const u64 kernel_size     = static_cast<u64>(__kernel_end - __kernel_start);
+
+    info.memory.add(kernel_physical, kernel_size, mm::memory_type::reserved);
+
+    // The frame allocator only subtracts ranges from boot_reservations, not
+    // same-map reserved entries: publish the image there or its metadata can
+    // overwrite the kernel.
+    info.boot_data.paddr = kernel_physical;
+    info.boot_data.size  = kernel_size;
+
+    // The prom table is an array of 32-bit char* values (QEMU writes
+    // uint32_t slots), not 64-bit pointers.  Sign-extend each KSEG0 address
+    // into the 64-bit register form - reading it as u64 would pair two slots
+    // into one bogus address.
+    const auto* table = reinterpret_cast<const u32*>(argv);
+
+    initrd_range initrd{};
+    const char*  command_line = nullptr;
+
+    for (u32 index = 0; index < max_prom_entries; ++index) {
+        const u32 slot = table[index];
+        if (slot == 0)
+            break;
+
+        const auto* text = reinterpret_cast<const char*>(
+            static_cast<u64>(static_cast<i64>(static_cast<i32>(slot))));
+
+        if (index == 1)
+            command_line = text;
+
+        scan_initrd(text, initrd);
+    }
+
+    info.cmdline = command_line;
+
+    if (initrd.size != 0) {
+        info.initrd.paddr = initrd.start;
+        info.initrd.size  = initrd.size;
+    }
+
+    kmain_entry(&info);
+
+    halt();
+}
+
+extern "C" void astia_frame_guard_failed(const void* frame) {
+    frame_guard_report(frame);
+}

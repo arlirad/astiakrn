@@ -19,6 +19,7 @@
 // 64-bit ABI concerns.
 namespace astia::arch {
     class user_context;
+    struct context;
 
     /// Selects what the exit path does with the return image.
     enum class return_mode : u64 {
@@ -143,6 +144,7 @@ namespace astia::arch {
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& pc,
                                          u64& npc, u64& psr, u64& sp, u64* callee,
                                          u64& fp, u64& lr, u64& o7, u64& y, i64 result);
+        friend void context_activate_fs_base(const context* value, syscall_return& image);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

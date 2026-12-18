@@ -196,8 +196,8 @@ namespace astia::core {
             }
         }
 
-        mutable u32             _readers = 0;
-        mutable u64             _epoch   = 1;
+        mutable u32 _readers             = 0;
+        alignas(8) mutable u64 _epoch    = 1;
         mutable retired_record* _retired = nullptr;
     };
 } // namespace astia::core

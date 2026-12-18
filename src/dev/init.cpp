@@ -23,7 +23,10 @@ namespace astia::dev {
     }
 
     static core::task<void> step_uart16550_irq(init::context&) {
-        if (!uart16550_platform_pio.valid() || !uart16550_platform_irq.valid())
+        // The console itself only needs the byte-PIO bus: register it even
+        // when the platform has no UART interrupt line, so early diagnostics
+        // reach the serial port on polled-only ports (RISC-V virt).
+        if (!uart16550_platform_pio.valid())
             co_return astia::error_t::enone;
 
         co_return (uart16550_init_irq()) ? astia::error_t::enone : astia::error_t::eio;

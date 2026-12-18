@@ -9,7 +9,11 @@ extern const unsigned char _binary_aex2_font_psf_end[];
 
 namespace astia::dev {
     namespace {
-        framebuffer_console display;
+        framebuffer_console& display() {
+            static framebuffer_console value;
+
+            return value;
+        }
     } // namespace
 
     bool framebuffer_console::initialize(const boot::framebuffer_info& info) {
@@ -72,13 +76,13 @@ namespace astia::dev {
     }
 
     framebuffer_console* framebuffer_console_display() {
-        return display.available() ? &display : nullptr;
+        return display().available() ? &display() : nullptr;
     }
 
     bool framebuffer_console_init(const boot::boot_info* info) {
         if (info == nullptr || !info->framebuffer.valid())
             return true;
 
-        return display.initialize(info->framebuffer);
+        return display().initialize(info->framebuffer);
     }
 } // namespace astia::dev

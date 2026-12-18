@@ -88,6 +88,15 @@ namespace {
         astia::arch::syscall_entry_return(image, args, resume_pc, resume_npc, resume_psr,
                                           sp, callee, fp, lr, o7, resume_y, result);
 
+        // execve's fresh image carries its thread pointer in the image slot
+        // that normally holds %y.  %g7 is restored from this frame after the
+        // dispatcher returns, so write it there and drop the stale %y value
+        // (a newly exec'd image has no use for the old one).
+        if (image.resume_point_moved()) {
+            frame.g7 = static_cast<astia::u32>(resume_y);
+            resume_y = 0;
+        }
+
         // An ordinary return resumes after the TA.  When the saved nPC is not
         // PC+4 the TA sat in a branch delay slot, so the branch target is the
         // resume point.  A resume point moved by the dispatcher (execve) and

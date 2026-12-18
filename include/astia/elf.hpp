@@ -4,27 +4,31 @@
 #include <astia/core/task.hpp>
 #include <astia/span.hpp>
 
-// A freestanding x86-64 ELF loader, generic over the two shapes the kernel
+// A freestanding ELF loader, generic over the two shapes the kernel
 // actually consumes:
 //
-//   - Relocatable objects (ET_REL, `gcc -c`): kernel modules. The loader
-//     lays out the SHF_ALLOC sections, resolves undefined symbols against the
-//     caller, and applies the section relocations.
+//   - Relocatable objects (ET_REL, `gcc -c`): kernel modules. The image may
+//     be ELF32 or ELF64 in either byte order, as long as it targets the
+//     machine this kernel runs on. The loader lays out the SHF_ALLOC
+//     sections, resolves undefined symbols against the caller, and applies
+//     the section relocations.
 //   - Linked executables (ET_EXEC and PIE ET_DYN): userspace programs. The
 //     loader maps the PT_LOAD segments, picks a load bias (0 for the fixed
-//     ET_EXEC case, allocator-chosen for ET_DYN), applies the R_X86_64_RELATIVE
-//     dynamic relocations a PIE needs, and hands back e_entry + bias.
+//     ET_EXEC case, allocator-chosen for ET_DYN), applies the
+//     R_X86_64_RELATIVE dynamic relocations a PIE needs, and hands back
+//     e_entry + bias.
 //
 // Both paths are policy-free: where memory comes from and how symbols are
 // resolved are supplied by the caller as function pointers, so the identical
 // code runs against the kernel's frame allocator (identity-mapped) with the
 // export table as resolver, and against a host mmap arena in tests.
 //
-// Out of scope (rejected rather than silently mishandled): x86-64 only, ELF64
-// little-endian only, ET_REL uses RELA only, and executables may contain only
-// R_X86_64_RELATIVE dynamic relocations — full dynamic linking (GOT/PLT symbol
-// binding against a runtime libc) is a separate, larger concern. COMMON symbols
-// are likewise rejected.
+// Out of scope (rejected rather than silently mishandled): the executable
+// path accepts only the running machine's ELF class, byte order and machine
+// (never a foreign image), ET_REL uses RELA only, and executables may contain
+// only the native R_*_RELATIVE dynamic relocations — full dynamic linking
+// (GOT/PLT symbol binding against a runtime libc) is a separate, larger
+// concern. COMMON symbols are likewise rejected.
 
 namespace astia::elf::loader {
     /// ELF identification bytes required by the System V ELF format.

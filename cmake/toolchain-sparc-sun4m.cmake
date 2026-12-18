@@ -17,6 +17,7 @@ set(ASTIA_PORT_TRIPLE sparc-unknown-elf)
 set(ASTIA_PORT_MACHINE_FLAGS
         "-mcpu=v8 -DASTIA_PAGE_SIZE_OVERRIDE=4096 -Wno-atomic-alignment")
 set(ASTIA_PORT_ENDIAN big)
+# GNU SPARC selects big-endian by default and rejects -mbig-endian.
 set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)

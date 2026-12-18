@@ -33,32 +33,26 @@ namespace astia::elf::loader {
         };
 
         constexpr usz stream_read_chunk_size = 4096;
-        // Large enough for an Elf64_Rela and for the ELF32 REL/RELA entries.
-        constexpr usz stream_reloc_buffer_size = sizeof(elf64_rela) * 170;
+        constexpr usz stream_rela_chunk_size = sizeof(elf_rela) * 170;
 
-        template <u8 Class>
         struct loader_scratch {
-            using traits = elf_traits<Class>;
-
-            typename traits::phdr ph[max_program_headers]{};
-            u8                    buffer[stream_read_chunk_size]{};
-            u8                    zero[stream_read_chunk_size]{};
-            u8                    reloc_buffer[stream_reloc_buffer_size]{};
+            program_header ph[max_program_headers]{};
+            u8             buffer[stream_read_chunk_size]{};
+            u8             zero[stream_read_chunk_size]{};
+            u8             rela_buffer[stream_rela_chunk_size]{};
         };
 
-        template <u8 Class>
         struct loader_scratch_owner {
-            loader_scratch<Class>* value = nullptr;
+            loader_scratch* value = nullptr;
 
             ~loader_scratch_owner() {
                 delete value;
             }
         };
 
-        template <u8 Class>
-        bool validate_load_phdr(const typename elf_traits<Class>::phdr& ph, usz file_size,
+        bool validate_load_phdr(const program_header& ph, usz file_size,
                                 u64& map_alignment) {
-            if ((ph.p_memsz) < ph.p_filesz || ph.p_vaddr > ~u64{0} - ph.p_memsz ||
+            if (ph.p_memsz < ph.p_filesz || ph.p_vaddr > ~u64{0} - ph.p_memsz ||
                 !in_bounds(ph.p_offset, ph.p_filesz, file_size))
                 return false;
 
@@ -77,9 +71,8 @@ namespace astia::elf::loader {
             return true;
         }
 
-        template <u8 Class>
-        bool load_bias_alignment_ok(const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                                    u64 mapped_addr, u64 span_start) {
+        bool load_bias_alignment_ok(const program_header* ph, u16 phnum, u64 mapped_addr,
+                                    u64 span_start) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type == pt_load && ph[i].p_align > 1 &&
                     (mapped_addr & (ph[i].p_align - 1)) !=
@@ -90,9 +83,8 @@ namespace astia::elf::loader {
             return true;
         }
 
-        template <u8 Class>
-        bool vaddr_range_to_off(const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                                u64 vaddr, u64 size, usz len, u64& off) {
+        bool vaddr_range_to_off(const program_header* ph, u16 phnum, u64 vaddr, u64 size,
+                                usz len, u64& off) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load ||
                     !in_bounds(ph[i].p_offset, ph[i].p_filesz, len) ||
@@ -108,9 +100,8 @@ namespace astia::elf::loader {
             return false;
         }
 
-        template <u8 Class>
-        bool vaddr_range_in_load(const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                                 u64 vaddr, u64 size) {
+        bool vaddr_range_in_load(const program_header* ph, u16 phnum, u64 vaddr,
+                                 u64 size) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load || vaddr < ph[i].p_vaddr ||
                     vaddr - ph[i].p_vaddr > ph[i].p_memsz ||
@@ -125,9 +116,8 @@ namespace astia::elf::loader {
 
         /// Inverse of vaddr_range_to_off: the in-memory virtual address a
         /// file range is loaded at (AT_PHDR for the startup vector).
-        template <u8 Class>
-        bool offset_range_to_vaddr(const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                                   u64 off, u64 size, u64& vaddr) {
+        bool offset_range_to_vaddr(const program_header* ph, u16 phnum, u64 off, u64 size,
+                                   u64& vaddr) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load || off < ph[i].p_offset ||
                     off - ph[i].p_offset > ph[i].p_filesz ||
@@ -145,9 +135,8 @@ namespace astia::elf::loader {
         /// Record the phdr table address and the interpreter request the
         /// image exposes.  A malformed or duplicated PT_INTERP is a load
         /// error, not something the consumer should have to notice.
-        template <u8 Class>
-        bool fill_image_tables(const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                               u64 phoff, u64 phbytes, u64 filesize, u64 bias,
+        bool fill_image_tables(const program_header* ph, u16 phnum, u64 phoff,
+                               u64 phbytes, usz phent, u64 filesize, u64 bias,
                                image& out) {
             bool interp_seen = false;
 
@@ -165,11 +154,11 @@ namespace astia::elf::loader {
             }
 
             out.phnum = phnum;
-            out.phent = sizeof(typename elf_traits<Class>::phdr);
+            out.phent = static_cast<u16>(phent);
 
             u64 phdr_vaddr = 0;
 
-            if (offset_range_to_vaddr<Class>(ph, phnum, phoff, phbytes, phdr_vaddr) &&
+            if (offset_range_to_vaddr(ph, phnum, phoff, phbytes, phdr_vaddr) &&
                 phdr_vaddr <= ~u64{0} - bias)
                 out.phdr_vaddr = phdr_vaddr + bias;
 
@@ -178,9 +167,8 @@ namespace astia::elf::loader {
 
         // Translate a virtual address to a file offset using the PT_LOAD
         // segments (the only segments whose bytes live in the file).
-        template <u8 Class>
-        bool vaddr_to_off(const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                          u64 vaddr, usz len, u64& off) {
+        bool vaddr_to_off(const program_header* ph, u16 phnum, u64 vaddr, usz len,
+                          u64& off) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load)
                     continue;
@@ -203,14 +191,15 @@ namespace astia::elf::loader {
             return false;
         }
 
-        // Apply RELATIVE dynamic relocations from .dynamic (ELF64: RELA with an
-        // explicit addend).  A PIE's link-time absolute pointers are stored
-        // relative; each needs `*loc = bias + addend`.  Any other dynamic
-        // relocation type means real dynamic linking, which this loader
-        // deliberately does not do, so we reject it.
-        bool apply_relative_relocs_64(span<const u8> bytes, const elf64_phdr* ph,
-                                      u16 phnum, u64 mapped_addr, u64 span_start,
-                                      u64 span_end) {
+        // Apply the native R_*_RELATIVE dynamic relocations named by
+        // .dynamic.  A PIE's link-time absolute pointers are stored
+        // link-time-relative; each needs `*loc = bias + addend` to be usable
+        // at its run address.  Any other dynamic relocation type means real
+        // dynamic linking, which this loader deliberately does not do, so we
+        // reject it.
+        bool apply_relative_relocs(span<const u8> bytes, const view& v,
+                                   const program_header* ph, u16 phnum, u64 mapped_addr,
+                                   u64 span_start, u64 span_end) {
             // With an interpreter, symbol relocations are its job: leave
             // them in place instead of failing the load.
             bool has_interp = false;
@@ -220,22 +209,24 @@ namespace astia::elf::loader {
                     has_interp = true;
             }
 
-            const usz len = bytes.size();
+            const usz len             = bytes.size();
+            const usz dyn_entry       = dyn_entsize(v);
+            const usz rela_size_bytes = rela_entsize(v);
+            const usz ptr_size        = pointer_size(v);
 
             // Find PT_DYNAMIC; a fully static ET_EXEC has none, which is fine.
-            const elf64_dyn* dyn = nullptr;
+            const u8* dyn = nullptr;
 
             u64 dyn_count = 0;
 
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type == pt_dynamic) {
-                    if (ph[i].p_filesz == 0 || ph[i].p_filesz % sizeof(elf64_dyn) != 0 ||
+                    if (ph[i].p_filesz == 0 || ph[i].p_filesz % dyn_entry != 0 ||
                         !in_bounds(ph[i].p_offset, ph[i].p_filesz, len))
                         return false;
 
-                    dyn =
-                        reinterpret_cast<const elf64_dyn*>(bytes.data() + ph[i].p_offset);
-                    dyn_count = ph[i].p_filesz / sizeof(elf64_dyn);
+                    dyn       = bytes.data() + ph[i].p_offset;
+                    dyn_count = ph[i].p_filesz / dyn_entry;
 
                     break;
                 }
@@ -253,30 +244,34 @@ namespace astia::elf::loader {
             bool terminated = false;
 
             for (u64 i = 0; i < dyn_count; ++i) {
-                if (dyn[i].d_tag == dt_null) {
+                const u8* entry = dyn + i * dyn_entry;
+
+                const i64 tag   = dyn_tag(v, entry);
+                const u64 value = dyn_val(v, entry);
+
+                if (tag == dt_null) {
                     terminated = true;
 
                     break;
                 }
 
-                if (dyn[i].d_tag == dt_rela) {
-                    rela_vaddr = dyn[i].d_val;
+                if (tag == dt_rela) {
+                    rela_vaddr = value;
                     rela_tag   = true;
                 }
-                else if (dyn[i].d_tag == dt_relasz) {
-                    rela_size  = dyn[i].d_val;
+                else if (tag == dt_relasz) {
+                    rela_size  = value;
                     relasz_tag = true;
                 }
-                else if (dyn[i].d_tag == dt_relaent) {
-                    if (dyn[i].d_val != sizeof(elf64_rela)) {
+                else if (tag == dt_relaent) {
+                    if (value != rela_size_bytes) {
                         return false; // unexpected RELA entry size
                     }
                 }
             }
 
             if (!terminated || rela_tag != relasz_tag ||
-                rela_size % sizeof(elf64_rela) != 0 ||
-                (rela_size != 0 && rela_vaddr == 0) ||
+                rela_size % rela_size_bytes != 0 || (rela_size != 0 && rela_vaddr == 0) ||
                 (rela_size == 0 && rela_vaddr != 0))
                 return false;
 
@@ -286,21 +281,20 @@ namespace astia::elf::loader {
 
             u64 rela_off = 0;
 
-            if (!vaddr_to_off<elfclass64>(ph, phnum, rela_vaddr, len, rela_off))
+            if (!vaddr_to_off(ph, phnum, rela_vaddr, len, rela_off))
                 return false;
 
             if (!in_bounds(rela_off, rela_size, len))
                 return false;
 
-            u64 count = rela_size / sizeof(elf64_rela);
+            u64 count = rela_size / rela_size_bytes;
 
             const u8* rela = bytes.data() + rela_off;
 
             for (u64 k = 0; k < count; ++k) {
-                const u8* entry = rela + k * sizeof(elf64_rela);
+                const u8* entry = rela + k * rela_size_bytes;
 
-                const u64 r_info = read_u64_bytes(entry + 8);
-                const u32 type   = r_type(r_info);
+                const u32 type = rela_type(v, entry);
                 if (type == r_native_none)
                     continue;
 
@@ -312,1040 +306,727 @@ namespace astia::elf::loader {
                 }
 
                 // The patched slot lives in the mapped image at vaddr + bias.
-                u64 loc_vaddr = read_u64_bytes(entry);
+                const u64 loc_vaddr = rela_offset(v, entry);
 
                 if (loc_vaddr < span_start || loc_vaddr > span_end ||
-                    sizeof(u64) > span_end - loc_vaddr ||
-                    !vaddr_range_in_load<elfclass64>(ph, phnum, loc_vaddr, sizeof(u64)) ||
+                    ptr_size > span_end - loc_vaddr ||
+                    !vaddr_range_in_load(ph, phnum, loc_vaddr, ptr_size) ||
                     loc_vaddr - span_start > ~u64{0} - mapped_addr)
                     return false;
 
-                const u64 addend = read_u64_bytes(entry + 16);
+                const i64 addend = rela_addend(v, entry);
                 u64       value  = 0;
 
-                if (!checked_biased_value(mapped_addr, span_start,
-                                          static_cast<i64>(addend), value))
-                    return false;
-
-                const u64 location = mapped_addr + (loc_vaddr - span_start);
-
-                if (!fits_pointer(location))
-                    return false;
-
-                write_u64(reinterpret_cast<u8*>(static_cast<usz>(location)), value);
-            }
-
-            return true;
-        }
-
-        // ELF32 dynamic relocations: MIPS uses SHT_REL (DT_REL), where the
-        // addend is the value already in the relocated word.  R_MIPS_REL32
-        // with symbol index 0 means "add the load bias", the 32-bit relative
-        // form a PIE needs.
-        bool apply_relative_relocs_32(span<const u8> bytes, const elf32_phdr* ph,
-                                      u16 phnum, u64 mapped_addr, u64 span_start,
-                                      u64 span_end) {
-            bool has_interp = false;
-
-            for (u16 i = 0; i < phnum; ++i) {
-                if (ph[i].p_type == pt_interp)
-                    has_interp = true;
-            }
-
-            const usz len = bytes.size();
-
-            const elf32_dyn* dyn = nullptr;
-
-            u64 dyn_count = 0;
-
-            for (u16 i = 0; i < phnum; ++i) {
-                if (ph[i].p_type == pt_dynamic) {
-                    if (ph[i].p_filesz == 0 || ph[i].p_filesz % sizeof(elf32_dyn) != 0 ||
-                        !in_bounds(ph[i].p_offset, ph[i].p_filesz, len))
-                        return false;
-
-                    dyn =
-                        reinterpret_cast<const elf32_dyn*>(bytes.data() + ph[i].p_offset);
-                    dyn_count = ph[i].p_filesz / sizeof(elf32_dyn);
-
-                    break;
-                }
-            }
-
-            if (dyn == nullptr)
-                return true;
-
-            u64  rel_vaddr  = 0;
-            u64  rel_size   = 0;
-            bool rel_tag    = false;
-            bool relsz_tag  = false;
-            bool terminated = false;
-            bool is_rela    = false;
-
-            for (u64 i = 0; i < dyn_count; ++i) {
-                const i32 tag   = dyn[i].d_tag;
-                const u32 value = dyn[i].d_val;
-
-                if (tag == dt_null) {
-                    terminated = true;
-
-                    break;
-                }
-
-                if (tag == dt_rel) {
-                    rel_vaddr = value;
-                    rel_tag   = true;
-                    is_rela   = false;
-                }
-                else if (tag == dt_relsz) {
-                    rel_size  = value;
-                    relsz_tag = true;
-                }
-                else if (tag == dt_relent) {
-                    if (value != sizeof(elf32_rel))
-                        return false;
-                }
-                else if (tag == dt_rela) {
-                    rel_vaddr = value;
-                    rel_tag   = true;
-                    is_rela   = true;
-                }
-                else if (tag == dt_relasz) {
-                    rel_size  = value;
-                    relsz_tag = true;
-                }
-                else if (tag == dt_relaent) {
-                    if (value != sizeof(elf32_rela))
-                        return false;
-                }
-            }
-
-            const usz entry_size = is_rela ? sizeof(elf32_rela) : sizeof(elf32_rel);
-
-            if (!terminated || rel_tag != relsz_tag || rel_size % entry_size != 0 ||
-                (rel_size != 0 && rel_vaddr == 0) || (rel_size == 0 && rel_vaddr != 0))
-                return false;
-
-            if (rel_size == 0)
-                return true;
-
-            u64 rel_off = 0;
-
-            if (!vaddr_to_off<elfclass32>(ph, phnum, rel_vaddr, len, rel_off))
-                return false;
-
-            if (!in_bounds(rel_off, rel_size, len))
-                return false;
-
-            const u64 count = rel_size / entry_size;
-
-            const u8* rel = bytes.data() + rel_off;
-
-            for (u64 k = 0; k < count; ++k) {
-                const u8* entry = rel + k * entry_size;
-
-                const u64 loc_vaddr = read_u32_bytes(entry);
-                const u32 r_info    = read_u32_bytes(entry + 4);
-                const u32 type      = r_type(r_info);
-
-                if (type == r_native32_none)
-                    continue;
-
-                if (loc_vaddr < span_start || loc_vaddr > span_end ||
-                    4 > span_end - loc_vaddr ||
-                    !vaddr_range_in_load<elfclass32>(ph, phnum, loc_vaddr, 4) ||
-                    loc_vaddr - span_start > ~u64{0} - mapped_addr)
-                    return false;
-
-                const u64 location = mapped_addr + (loc_vaddr - span_start);
-
-                if (!fits_pointer(location))
-                    return false;
-
-                u8* const slot = reinterpret_cast<u8*>(static_cast<usz>(location));
-
-                const u32 field = read_u32_bytes(slot);
-                const i64 addend =
-                    is_rela
-                        ? static_cast<i64>(static_cast<i32>(read_u32_bytes(entry + 8)))
-                        : static_cast<i64>(field);
-
-                if (type != r_native32_relative || r_sym(r_info) != 0) {
-                    if (has_interp)
-                        continue;
-
-                    return false;
-                }
-
-                u64 value = 0;
-
                 if (!checked_biased_value(mapped_addr, span_start, addend, value) ||
-                    value > 0xffffffffull)
+                    !pointer_fits(v, value))
                     return false;
 
-                write_u32(slot, static_cast<u32>(value));
+                write_pointer(
+                    v, reinterpret_cast<u8*>(mapped_addr + (loc_vaddr - span_start)),
+                    value);
             }
 
             return true;
         }
+    } // namespace
 
-        template <u8 Class>
-        bool apply_relative_relocs(span<const u8>                          bytes,
-                                   const typename elf_traits<Class>::phdr* ph, u16 phnum,
-                                   u64 mapped_addr, u64 span_start, u64 span_end) {
-            if constexpr (Class == elfclass64)
-                return apply_relative_relocs_64(bytes, ph, phnum, mapped_addr, span_start,
-                                                span_end);
-            else
-                return apply_relative_relocs_32(bytes, ph, phnum, mapped_addr, span_start,
-                                                span_end);
+    bool load_executable(span<const u8> bytes, const env& e, image& out) {
+        const usz len = bytes.size();
+
+        if (e.map == nullptr || e.unmap == nullptr)
+            return false;
+
+        u16 type = 0;
+
+        view v{};
+
+        if (!ident_executable(bytes, v) ||
+            ((type = eh_type(v)) != et_exec && type != et_dyn))
+            return false;
+
+        const usz phent = phdr_native_size(v);
+
+        if (eh_ehsize(v) != ehdr_native_size(v) || eh_phnum(v) == 0 ||
+            eh_phnum(v) > max_program_headers || eh_phentsize(v) != phent)
+            return false;
+
+        if (!in_bounds(eh_phoff(v), static_cast<u64>(eh_phnum(v)) * phent, bytes.size()))
+            return false;
+
+        // PPC e_flags: a relocatable executable expects the loader to apply
+        // its dynamic relocations from a section table we do not consume.
+        // Reject it instead of entering an image linked for another base.
+        if (!v.is64 && eh_machine(v) == em_ppc) {
+            constexpr u32 ef_ppc_relocatable     = 0x00010000;
+            constexpr u32 ef_ppc_relocatable_lib = 0x00008000;
+
+            if ((eh_flags(v) & (ef_ppc_relocatable | ef_ppc_relocatable_lib)) != 0)
+                return false;
         }
 
-        template <u8 Class>
-        bool load_executable_impl(span<const u8> bytes, const env& e, image& out) {
-            using traits = elf_traits<Class>;
-            using ehdr   = typename traits::ehdr;
-            using phdr   = typename traits::phdr;
+        const u16 phnum = eh_phnum(v);
 
-            const usz len = bytes.size();
+        program_header ph[max_program_headers]{};
 
-            if (e.map == nullptr || e.unmap == nullptr)
-                return false;
+        for (u16 i = 0; i < phnum; ++i) {
+            ph[i] = read_phdr(v, bytes.data() + eh_phoff(v) + i * phent);
+        }
 
-            u16 type = 0;
+        // --- Pass 1: collect PT_LOAD segments and the total span they cover.
+        // Mapped as one contiguous reservation so relative vaddr layout is
+        // preserved; the load bias shifts the whole set at once.
+        u64 min_vaddr     = ~u64{0};
+        u64 max_end       = 0;
+        u64 map_alignment = page_size;
+        usz nsegs         = 0;
 
-            if (!ident_type<Class>(bytes, type) || (type != et_exec && type != et_dyn))
-                return false;
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_load)
+                continue;
 
-            const auto* eh         = reinterpret_cast<const ehdr*>(bytes.data());
-            const u8*   base_bytes = bytes.data();
-
-            if (eh->e_ehsize != sizeof(ehdr) || eh->e_phnum == 0 ||
-                eh->e_phnum > max_program_headers || eh->e_phentsize != sizeof(phdr))
-                return false;
-
-            if (!in_bounds(eh->e_phoff, static_cast<u64>(eh->e_phnum) * sizeof(phdr),
-                           bytes.size()))
-                return false;
-
-            const auto* ph = reinterpret_cast<const phdr*>(base_bytes + eh->e_phoff);
-
-            u16 phnum = eh->e_phnum;
-
-            // --- Pass 1: collect PT_LOAD segments and the total span they cover.
-            // Mapped as one contiguous reservation so relative vaddr layout is
-            // preserved; the load bias shifts the whole set at once.
-            u64 min_vaddr     = ~u64{0};
-            u64 max_end       = 0;
-            u64 map_alignment = page_size;
-            usz nsegs         = 0;
-
-            for (u16 i = 0; i < phnum; ++i) {
-                if (ph[i].p_type != pt_load)
-                    continue;
-
-                if (nsegs >= max_segments) {
-                    return false; // too many segments for our fixed cap
-                }
-
-                if (!validate_load_phdr<Class>(ph[i], len, map_alignment))
-                    return false;
-
-                if ((ph[i].p_vaddr) < min_vaddr)
-                    min_vaddr = ph[i].p_vaddr;
-
-                const u64 end = ph[i].p_vaddr + ph[i].p_memsz;
-                if (end > max_end)
-                    max_end = end;
-
-                ++nsegs;
+            if (nsegs >= max_segments) {
+                return false; // too many segments for our fixed cap
             }
 
-            if (nsegs == 0 || min_vaddr == ~u64{0} || max_end <= min_vaddr)
+            if (!validate_load_phdr(ph[i], len, map_alignment))
                 return false;
 
-            if (max_end > ~u64{0} - (page_size - 1))
-                return false;
+            if (ph[i].p_vaddr < min_vaddr)
+                min_vaddr = ph[i].p_vaddr;
 
-            u64 span_start = align_down(min_vaddr);
-            u64 span_end   = align_up(max_end);
+            const u64 end = ph[i].p_vaddr + ph[i].p_memsz;
+            if (end > max_end)
+                max_end = end;
 
-            if (span_end <= span_start ||
-                span_end - span_start > static_cast<u64>(~usz{0}))
-                return false;
+            ++nsegs;
+        }
 
-            u64 span = span_end - span_start;
+        if (nsegs == 0 || min_vaddr == ~u64{0} || max_end <= min_vaddr)
+            return false;
 
-            // --- Reserve the span. ET_EXEC is linked at fixed addresses and must
-            // land exactly there; ET_DYN is position-independent, so the allocator
-            // picks the base and we derive the bias from it.
-            bool fixed = (type == et_exec);
+        if (max_end > ~u64{0} - (page_size - 1))
+            return false;
 
-            void* mapped =
-                e.map(e.ctx, span_start, static_cast<usz>(span),
-                      static_cast<usz>(fixed ? page_size : map_alignment), fixed);
-            if (mapped == nullptr)
-                return false;
+        u64 span_start = align_down(min_vaddr);
+        u64 span_end   = align_up(max_end);
 
-            struct mapped_block {
-                const env& environment;
-                void*      address;
-                usz        size;
+        if (span_end <= span_start || span_end - span_start > static_cast<u64>(~usz{0}))
+            return false;
 
-                ~mapped_block() {
-                    if (address != nullptr)
-                        environment.unmap(environment.ctx, address, size);
-                }
+        u64 span = span_end - span_start;
 
-                void keep() {
-                    address = nullptr;
-                }
-            } mapping{e, mapped, static_cast<usz>(span)};
+        // --- Reserve the span. ET_EXEC is linked at fixed addresses and must
+        // land exactly there; ET_DYN is position-independent, so the allocator
+        // picks the base and we derive the bias from it.
+        bool fixed = (type == et_exec);
 
-            u64 mapped_addr = reinterpret_cast<u64>(mapped);
+        void* mapped = e.map(e.ctx, span_start, static_cast<usz>(span),
+                             static_cast<usz>(fixed ? page_size : map_alignment), fixed);
+        if (mapped == nullptr)
+            return false;
 
-            if (fixed && mapped_addr != span_start) {
-                return false; // fixed-address map ignored the requested address
+        struct mapped_block {
+            const env& environment;
+            void*      address;
+            usz        size;
+
+            ~mapped_block() {
+                if (address != nullptr)
+                    environment.unmap(environment.ctx, address, size);
             }
 
-            if (!load_bias_alignment_ok<Class>(ph, phnum, mapped_addr, span_start))
+            void keep() {
+                address = nullptr;
+            }
+        } mapping{e, mapped, static_cast<usz>(span)};
+
+        u64 mapped_addr = reinterpret_cast<u64>(mapped);
+
+        if (fixed && mapped_addr != span_start) {
+            return false; // fixed-address map ignored the requested address
+        }
+
+        if (!load_bias_alignment_ok(ph, phnum, mapped_addr, span_start))
+            return false;
+
+        if (span > ~u64{0} - mapped_addr)
+            return false;
+
+        u64 load_bias = mapped_addr - span_start;
+
+        if (e.copy == nullptr) {
+            auto* zero = static_cast<u8*>(mapped);
+
+            for (u64 i = 0; i < span; ++i) {
+                zero[i] = 0;
+            }
+        }
+        else {
+            u8  zero[4096] = {};
+            u64 cleared    = 0;
+
+            while (cleared < span) {
+                const usz length = span - cleared < sizeof(zero)
+                                       ? static_cast<usz>(span - cleared)
+                                       : sizeof(zero);
+
+                if (!e.copy(e.ctx, mapped_addr + cleared,
+                            astia::span<const u8>(zero, length)))
+                    return false;
+
+                cleared += length;
+            }
+        }
+
+        // --- Pass 2: copy each segment's file bytes into place.
+        usz seg_i = 0;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_load)
+                continue;
+
+            if (!in_bounds(ph[i].p_offset, ph[i].p_filesz, len))
                 return false;
 
-            if (span > ~u64{0} - mapped_addr)
+            if (ph[i].p_vaddr < span_start ||
+                ph[i].p_vaddr - span_start > span - ph[i].p_memsz ||
+                ph[i].p_vaddr - span_start > ~u64{0} - mapped_addr)
                 return false;
 
-            u64 load_bias = mapped_addr - span_start;
+            u64 dest = mapped_addr + (ph[i].p_vaddr - span_start);
 
-            if (e.copy == nullptr) {
-                auto* zero = static_cast<u8*>(mapped);
+            const u8* src = bytes.data() + ph[i].p_offset;
+            u8*       d   = nullptr;
 
-                for (u64 i = 0; i < span; ++i) {
-                    zero[i] = 0;
-                }
-            }
-            else {
-                u8  zero[4096] = {};
-                u64 cleared    = 0;
+            for (usz mapped_i = 0; mapped_i < seg_i; ++mapped_i) {
+                const segment& mapped_seg = out.segs[mapped_i];
 
-                while (cleared < span) {
-                    const usz length = span - cleared < sizeof(zero)
-                                           ? static_cast<usz>(span - cleared)
-                                           : sizeof(zero);
+                if (dest >= reinterpret_cast<u64>(mapped_seg.loc) &&
+                    dest < reinterpret_cast<u64>(mapped_seg.loc) + mapped_seg.memsz) {
+                    d = static_cast<u8*>(mapped_seg.loc) +
+                        (dest - reinterpret_cast<u64>(mapped_seg.loc));
 
-                    if (!e.copy(e.ctx, mapped_addr + cleared,
-                                astia::span<const u8>(zero, length)))
-                        return false;
-
-                    cleared += length;
+                    break;
                 }
             }
 
-            // --- Pass 2: copy each segment's file bytes into place.
-            usz seg_i = 0;
-
-            for (u16 i = 0; i < phnum; ++i) {
-                if (ph[i].p_type != pt_load)
-                    continue;
-
-                if (!in_bounds(ph[i].p_offset, ph[i].p_filesz, len))
-                    return false;
-
-                if ((ph[i].p_vaddr) < span_start ||
-                    ph[i].p_vaddr - span_start > span - ph[i].p_memsz ||
-                    ph[i].p_vaddr - span_start > ~u64{0} - mapped_addr)
-                    return false;
-
-                u64 dest = mapped_addr + (ph[i].p_vaddr - span_start);
-
-                if (!fits_pointer(dest))
-                    return false;
-
-                const u8* src = base_bytes + ph[i].p_offset;
-                u8*       d   = nullptr;
-
-                for (usz mapped_i = 0; mapped_i < seg_i; ++mapped_i) {
-                    const segment& mapped_seg = out.segs[mapped_i];
-
-                    if (dest >= reinterpret_cast<u64>(mapped_seg.loc) &&
-                        dest < reinterpret_cast<u64>(mapped_seg.loc) + mapped_seg.memsz) {
-                        d = static_cast<u8*>(mapped_seg.loc) +
-                            (dest - reinterpret_cast<u64>(mapped_seg.loc));
-
-                        break;
-                    }
-                }
-
-                if (e.copy != nullptr) {
-                    if (!e.copy(
-                            e.ctx, dest,
+            if (e.copy != nullptr) {
+                if (!e.copy(e.ctx, dest,
                             astia::span<const u8>(src, static_cast<usz>(ph[i].p_filesz))))
-                        return false;
-                }
-                else if (d == nullptr) {
-                    d = reinterpret_cast<u8*>(static_cast<usz>(dest));
-                }
-
-                if (e.copy == nullptr)
-                    for (u64 k = 0; k < ph[i].p_filesz; ++k) {
-                        d[k] = src[k];
-                    }
-
-                segment& seg = out.segs[seg_i++];
-
-                seg.vaddr  = ph[i].p_vaddr;
-                seg.filesz = ph[i].p_filesz;
-                seg.memsz  = ph[i].p_memsz;
-                seg.flags  = ph[i].p_flags;
-                seg.loc    = reinterpret_cast<void*>(static_cast<usz>(dest));
+                    return false;
+            }
+            else if (d == nullptr) {
+                d = reinterpret_cast<u8*>(dest);
             }
 
-            // --- Apply RELATIVE dynamic relocations (a PIE needs them to make
-            // its internal pointers valid at the run address).
-            if (!apply_relative_relocs<Class>(bytes, ph, phnum, mapped_addr, span_start,
-                                              span_end))
-                return false;
-
-            // --- Static TLS: record the PT_TLS template for whoever
-            // materializes it per thread (the userspace loader).
-            bool tls_seen = false;
-
-            for (u16 i = 0; i < phnum; ++i) {
-                if (ph[i].p_type != pt_tls)
-                    continue;
-
-                if (tls_seen)
-                    return false;
-
-                tls_seen = true;
-
-                if (ph[i].p_filesz > ph[i].p_memsz ||
-                    !in_bounds(ph[i].p_offset, ph[i].p_filesz, len) ||
-                    (ph[i].p_align != 0 && !is_power_of_two(ph[i].p_align)) ||
-                    ph[i].p_memsz > static_cast<u64>(~usz{0}))
-                    return false;
-
-                if (ph[i].p_memsz != 0) {
-                    const u64 align    = ph[i].p_align == 0 ? 1 : ph[i].p_align;
-                    u64       tls_span = 0;
-
-                    if (!checked_align_up(ph[i].p_memsz, align, tls_span) ||
-                        tls_span > static_cast<u64>(~usz{0}) - page_size)
-                        return false;
-
-                    out.tls_offset = ph[i].p_offset;
-                    out.tls_filesz = ph[i].p_filesz;
-                    out.tls_memsz  = ph[i].p_memsz;
-                    out.tls_align  = ph[i].p_align;
+            if (e.copy == nullptr)
+                for (u64 k = 0; k < ph[i].p_filesz; ++k) {
+                    d[k] = src[k];
                 }
 
-                break;
-            }
+            segment& seg = out.segs[seg_i++];
 
-            if ((eh->e_entry) < span_start || eh->e_entry >= span_end ||
-                !vaddr_range_in_load<Class>(ph, phnum, eh->e_entry, 1) ||
-                eh->e_entry - span_start > ~u64{0} - mapped_addr ||
-                !fits_pointer(mapped_addr + (eh->e_entry - span_start)))
-                return false;
-
-            if (!fill_image_tables<Class>(ph, phnum, eh->e_phoff,
-                                          static_cast<u64>(phnum) * sizeof(phdr),
-                                          static_cast<u64>(len), load_bias, out))
-                return false;
-
-            out.entry = reinterpret_cast<void*>(
-                static_cast<usz>(mapped_addr + (eh->e_entry - span_start)));
-            out.base      = mapped;
-            out.size      = static_cast<usz>(span);
-            out.loaded    = (type == et_dyn) ? kind::dyn : kind::executable;
-            out.load_bias = load_bias;
-            out.nsegs     = seg_i;
-
-            mapping.keep();
-
-            return true;
+            seg.vaddr  = ph[i].p_vaddr;
+            seg.filesz = ph[i].p_filesz;
+            seg.memsz  = ph[i].p_memsz;
+            seg.flags  = ph[i].p_flags;
+            seg.loc    = reinterpret_cast<void*>(dest);
         }
 
-        template <u8 Class>
-        core::task<image> load_executable_stream_impl(async_env e, usz file_size,
-                                                      const u8* header_data) {
-            using traits = elf_traits<Class>;
-            using ehdr   = typename traits::ehdr;
-            using phdr   = typename traits::phdr;
-            using dyn    = typename traits::dyn;
-
-            image                       result{};
-            loader_scratch_owner<Class> scratch{new (std::nothrow)
-                                                    loader_scratch<Class>{}};
-
-            if (e.map == nullptr || e.unmap == nullptr || e.read == nullptr ||
-                file_size < sizeof(ehdr))
-                co_return error_t::einval;
-
-            if (scratch.value == nullptr)
-                co_return error_t::enomem;
-
-            auto& ph = scratch.value->ph;
-
-            // The dispatcher already read the identification header once, so
-            // the read sequence the async environment observes is unchanged
-            // from the single-class loader.
-            ehdr header{};
-
-            for (usz i = 0; i < sizeof header; ++i) {
-                reinterpret_cast<u8*>(&header)[i] = header_data[i];
-            }
-
-            u16 type = 0;
-
-            if (!ident_type<Class>(
-                    span<const u8>(reinterpret_cast<const u8*>(&header), sizeof header),
-                    type) ||
-                header.e_ehsize != sizeof(ehdr) || (type != et_exec && type != et_dyn) ||
-                header.e_phnum == 0 || header.e_phentsize != sizeof(phdr) ||
-                header.e_phnum > max_program_headers ||
-                !in_bounds(header.e_phoff,
-                           static_cast<u64>(header.e_phnum) * sizeof(phdr), file_size))
-                co_return error_t::einval;
-
-            const usz ph_bytes = static_cast<usz>(header.e_phnum) * sizeof(phdr);
-
-            auto ph_read = co_await e.read(
-                e.ctx, span<u8>(reinterpret_cast<u8*>(ph), ph_bytes), header.e_phoff);
-            if (!ph_read)
-                co_return ph_read.error == error_t::enone ? error_t::eio : ph_read.error;
-
-            if (ph_read.value != static_cast<i64>(ph_bytes))
-                co_return error_t::eio;
-
-            u64 min_vaddr     = ~u64{0};
-            u64 max_end       = 0;
-            u64 map_alignment = page_size;
-            usz nsegs         = 0;
-
-            for (u16 i = 0; i < header.e_phnum; ++i) {
-                if (ph[i].p_type != pt_load)
-                    continue;
-
-                if (nsegs >= max_segments ||
-                    !validate_load_phdr<Class>(ph[i], file_size, map_alignment))
-                    co_return error_t::einval;
-
-                min_vaddr = (ph[i].p_vaddr) < min_vaddr ? ph[i].p_vaddr : min_vaddr;
-
-                const u64 end = ph[i].p_vaddr + ph[i].p_memsz;
-
-                max_end = end > max_end ? end : max_end;
-
-                ++nsegs;
-            }
-
-            if (nsegs == 0 || min_vaddr == ~u64{0} || max_end <= min_vaddr ||
-                max_end > ~u64{0} - (page_size - 1))
-                co_return error_t::einval;
-
-            const u64 span_start = align_down(min_vaddr);
-            const u64 span_end   = align_up(max_end);
-            if (span_end <= span_start)
-                co_return error_t::einval;
-
-            const u64 image_span = span_end - span_start;
-
-            if (image_span > static_cast<u64>(~usz{0}))
-                co_return error_t::einval;
-
-            u64  rel_vaddr   = 0;
-            u64  rel_size    = 0;
-            bool rel_tag     = false;
-            bool relsz_tag   = false;
-            bool rel_is_rela = false;
-
-            for (u16 i = 0; i < header.e_phnum; ++i) {
-                if (ph[i].p_type != pt_dynamic)
-                    continue;
-
-                if (ph[i].p_filesz == 0 || ph[i].p_filesz % sizeof(dyn) != 0 ||
-                    !in_bounds(ph[i].p_offset, ph[i].p_filesz, file_size))
-                    co_return error_t::einval;
-
-                u64  offset     = 0;
-                bool terminated = false;
-
-                while (offset < ph[i].p_filesz) {
-                    const u64 remaining = ph[i].p_filesz - offset;
-                    const usz length    = remaining < stream_read_chunk_size
-                                              ? static_cast<usz>(remaining)
-                                              : stream_read_chunk_size;
-
-                    auto read =
-                        co_await e.read(e.ctx, span<u8>(scratch.value->buffer, length),
-                                        ph[i].p_offset + offset);
-                    if (!read)
-                        co_return read.error == error_t::enone ? error_t::eio
-                                                               : read.error;
-
-                    if (read.value != static_cast<i64>(length))
-                        co_return error_t::eio;
-
-                    const usz count = length / sizeof(dyn);
-
-                    for (usz k = 0; k < count; ++k) {
-                        const u8* entry = scratch.value->buffer + k * sizeof(dyn);
-
-                        i64 tag   = 0;
-                        u64 value = 0;
-
-                        if constexpr (Class == elfclass64) {
-                            tag   = static_cast<i64>(read_u64_bytes(entry));
-                            value = read_u64_bytes(entry + 8);
-                        }
-                        else {
-                            tag   = static_cast<i32>(read_u32_bytes(entry));
-                            value = read_u32_bytes(entry + 4);
-                        }
-
-                        if (tag == dt_null) {
-                            terminated = true;
-
-                            break;
-                        }
-
-                        if (tag == dt_rela) {
-                            rel_vaddr   = value;
-                            rel_tag     = true;
-                            rel_is_rela = true;
-                        }
-                        else if (tag == dt_relasz) {
-                            rel_size  = value;
-                            relsz_tag = true;
-                        }
-                        else if (tag == dt_relaent) {
-                            if (value != sizeof(typename traits::rela))
-                                co_return error_t::einval;
-                        }
-                        else if (tag == dt_rel) {
-                            rel_vaddr   = value;
-                            rel_tag     = true;
-                            rel_is_rela = false;
-                        }
-                        else if (tag == dt_relsz) {
-                            rel_size  = value;
-                            relsz_tag = true;
-                        }
-                        else if (tag == dt_relent) {
-                            if (value != sizeof(typename traits::rel))
-                                co_return error_t::einval;
-                        }
-                    }
-
-                    offset += length;
-
-                    if (terminated)
-                        break;
-                }
-
-                if (!terminated)
-                    co_return error_t::einval;
-
-                break;
-            }
-
-            const usz rel_entry_size = rel_is_rela ? sizeof(typename traits::rela)
-                                                   : sizeof(typename traits::rel);
-
-            if (rel_tag != relsz_tag || rel_size % rel_entry_size != 0 ||
-                (rel_size != 0 && rel_vaddr == 0) || (rel_size == 0 && rel_vaddr != 0))
-                co_return error_t::einval;
-
-            u64 rel_offset = 0;
-
-            if (rel_vaddr != 0 && rel_size != 0) {
-                if (!vaddr_range_to_off<Class>(ph, header.e_phnum, rel_vaddr, rel_size,
-                                               file_size, rel_offset) ||
-                    !in_bounds(rel_offset, rel_size, file_size))
-                    co_return error_t::einval;
-            }
-
-            const bool fixed = type == et_exec;
-
-            void* mapped =
-                e.map(e.ctx, span_start, static_cast<usz>(image_span),
-                      static_cast<usz>(fixed ? page_size : map_alignment), fixed);
-            if (mapped == nullptr)
-                co_return error_t::enomem;
-
-            async_mapping mapping{e, mapped, static_cast<usz>(image_span)};
-            auto          fail = [&mapping](error_t error) {
-                mapping.reset();
-
-                return error;
-            };
-
-            const u64 mapped_addr = reinterpret_cast<u64>(mapped);
-
-            if ((fixed && mapped_addr != span_start) ||
-                !load_bias_alignment_ok<Class>(ph, header.e_phnum, mapped_addr,
-                                               span_start) ||
-                image_span > ~u64{0} - mapped_addr)
-                co_return fail(error_t::einval);
-
-            const u64 bias = mapped_addr - span_start;
-
-            if (e.copy == nullptr) {
-                auto* zero = static_cast<u8*>(mapped);
-
-                for (u64 i = 0; i < image_span; ++i) {
-                    zero[i] = 0;
-                }
-            }
-            else {
-                u64 cleared = 0;
-
-                while (cleared < image_span) {
-                    const u64 remaining = image_span - cleared;
-                    const usz length    = remaining < stream_read_chunk_size
-                                              ? static_cast<usz>(remaining)
-                                              : stream_read_chunk_size;
-
-                    if (!e.copy(e.ctx, mapped_addr + cleared,
-                                span<const u8>(scratch.value->zero, length)))
-                        co_return fail(error_t::eio);
-
-                    cleared += length;
-                }
-            }
-
-            bool has_interp = false;
-
-            for (u16 i = 0; i < header.e_phnum; ++i) {
-                if (ph[i].p_type == pt_interp)
-                    has_interp = true;
-            }
-
-            const bool defer_symbols = has_interp || e.defer_symbol_relocs;
-
-            usz segment_count = 0;
-
-            for (u16 i = 0; i < header.e_phnum; ++i) {
-                if (ph[i].p_type != pt_load)
-                    continue;
-
-                if ((ph[i].p_vaddr) < span_start ||
-                    ph[i].p_vaddr - span_start > image_span - ph[i].p_memsz)
-                    co_return fail(error_t::einval);
-
-                const u64 destination = mapped_addr + (ph[i].p_vaddr - span_start);
-
-                if (!fits_pointer(destination))
-                    co_return fail(error_t::einval);
-
-                u64 copied = 0;
-
-                while (copied < ph[i].p_filesz) {
-                    const u64 remaining  = ph[i].p_filesz - copied;
-                    const usz length     = remaining < stream_read_chunk_size
-                                               ? static_cast<usz>(remaining)
-                                               : stream_read_chunk_size;
-                    i64       read_value = 0;
-
-                    if (e.read_to != nullptr) {
-                        auto read = co_await e.read_to(e.ctx, destination + copied,
-                                                       length, ph[i].p_offset + copied);
-                        if (!read)
-                            co_return fail(read.error == error_t::enone ? error_t::eio
-                                                                        : read.error);
-
-                        read_value = read.value;
-                    }
-                    else {
-                        u8* destination_buffer =
-                            e.copy != nullptr ? scratch.value->buffer
-                                              : reinterpret_cast<u8*>(static_cast<usz>(
-                                                    destination + copied));
-                        auto read =
-                            co_await e.read(e.ctx, span<u8>(destination_buffer, length),
-                                            ph[i].p_offset + copied);
-                        if (!read)
-                            co_return fail(read.error == error_t::enone ? error_t::eio
-                                                                        : read.error);
-
-                        read_value = read.value;
-                    }
-
-                    if (read_value != static_cast<i64>(length))
-                        co_return fail(error_t::eio);
-
-                    if (e.read_to == nullptr && e.copy != nullptr &&
-                        !e.copy(e.ctx, destination + copied,
-                                span<const u8>(scratch.value->buffer, length)))
-                        co_return fail(error_t::eio);
-
-                    copied += length;
-                }
-
-                result.segs[segment_count++] = {
-                    ph[i].p_vaddr, ph[i].p_filesz, ph[i].p_memsz, ph[i].p_flags,
-                    reinterpret_cast<void*>(static_cast<usz>(destination))};
-            }
-
-            if (rel_vaddr != 0 && rel_size != 0) {
-                u64 offset = 0;
-
-                while (offset < rel_size) {
-                    const u64 remaining = rel_size - offset;
-                    const usz length    = remaining < stream_reloc_buffer_size
-                                              ? static_cast<usz>(remaining)
-                                              : stream_reloc_buffer_size;
-
-                    auto read = co_await e.read(
-                        e.ctx, span<u8>(scratch.value->reloc_buffer, length),
-                        rel_offset + offset);
-                    if (!read)
-                        co_return fail(read.error == error_t::enone ? error_t::eio
-                                                                    : read.error);
-
-                    if (read.value != static_cast<i64>(length))
-                        co_return fail(error_t::eio);
-
-                    const usz count = length / rel_entry_size;
-
-                    if (count * rel_entry_size != length)
-                        co_return fail(error_t::einval);
-
-                    for (usz k = 0; k < count; ++k) {
-                        const u8* entry =
-                            scratch.value->reloc_buffer + k * rel_entry_size;
-
-                        u64  location_vaddr = 0;
-                        u64  r_info         = 0;
-                        i64  addend         = 0;
-                        bool have_addend    = false;
-
-                        if constexpr (Class == elfclass64) {
-                            location_vaddr = read_u64_bytes(entry);
-                            r_info         = read_u64_bytes(entry + 8);
-                            addend         = static_cast<i64>(read_u64_bytes(entry + 16));
-                            have_addend    = true;
-                        }
-                        else {
-                            location_vaddr = read_u32_bytes(entry);
-                            r_info         = read_u32_bytes(entry + 4);
-
-                            if (rel_is_rela) {
-                                addend      = static_cast<i32>(read_u32_bytes(entry + 8));
-                                have_addend = true;
-                            }
-                        }
-
-                        const u32 relocation_type = r_type(r_info);
-
-                        if (relocation_type ==
-                            (Class == elfclass64 ? r_native_none : r_native32_none))
-                            continue;
-
-                        if constexpr (Class == elfclass64) {
-                            if (relocation_type != r_native_relative) {
-                                if (defer_symbols)
-                                    continue;
-
-                                co_return fail(error_t::einval);
-                            }
-                        }
-                        else {
-                            if (relocation_type != r_native32_relative ||
-                                r_sym(static_cast<u32>(r_info)) != 0) {
-                                if (defer_symbols)
-                                    continue;
-
-                                co_return fail(error_t::einval);
-                            }
-                        }
-
-                        const u64 width = Class == elfclass64 ? sizeof(u64) : sizeof(u32);
-
-                        if (location_vaddr < span_start || location_vaddr > span_end ||
-                            width > span_end - location_vaddr ||
-                            !vaddr_range_in_load<Class>(ph, header.e_phnum,
-                                                        location_vaddr, width) ||
-                            location_vaddr - span_start > ~u64{0} - mapped_addr)
-                            co_return fail(error_t::einval);
-
-                        const u64 location = mapped_addr + (location_vaddr - span_start);
-
-                        if (!fits_pointer(location))
-                            co_return fail(error_t::einval);
-
-                        u8* const slot =
-                            reinterpret_cast<u8*>(static_cast<usz>(location));
-
-                        if constexpr (Class == elfclass32) {
-                            if (!have_addend)
-                                addend = static_cast<i64>(read_u32_bytes(slot));
-                        }
-
-                        u64 value = 0;
-
-                        if (!checked_biased_value(mapped_addr, span_start, addend, value))
-                            co_return fail(error_t::einval);
-
-                        if constexpr (Class == elfclass64) {
-                            if (e.copy != nullptr) {
-                                u8 value_bytes[sizeof(value)];
-
-                                for (usz byte = 0; byte < sizeof(value); ++byte) {
-                                    value_bytes[byte] =
-                                        static_cast<u8>(value >> (byte * 8));
-                                }
-
-                                if (!e.copy(
-                                        e.ctx, location,
-                                        span<const u8>(value_bytes, sizeof value_bytes)))
-                                    co_return fail(error_t::eio);
-                            }
-                            else {
-                                write_u64(slot, value);
-                            }
-                        }
-                        else {
-                            if (value > 0xffffffffull)
-                                co_return fail(error_t::einval);
-
-                            const u32 narrowed = static_cast<u32>(value);
-
-                            if (e.copy != nullptr) {
-                                u8 value_bytes[sizeof(narrowed)];
-
-                                for (usz byte = 0; byte < sizeof(narrowed); ++byte) {
-                                    value_bytes[byte] =
-                                        static_cast<u8>(narrowed >> (byte * 8));
-                                }
-
-                                if (!e.copy(
-                                        e.ctx, location,
-                                        span<const u8>(value_bytes, sizeof value_bytes)))
-                                    co_return fail(error_t::eio);
-                            }
-                            else {
-                                write_u32(slot, narrowed);
-                            }
-                        }
-                    }
-
-                    offset += length;
-                }
-            }
-
-            bool tls_seen = false;
-
-            for (u16 i = 0; i < header.e_phnum; ++i) {
-                if (ph[i].p_type != pt_tls)
-                    continue;
-
-                if (ph[i].p_filesz > ph[i].p_memsz ||
-                    !in_bounds(ph[i].p_offset, ph[i].p_filesz, file_size) ||
-                    (ph[i].p_align != 0 && !is_power_of_two(ph[i].p_align)) ||
-                    ph[i].p_memsz > static_cast<u64>(~usz{0}))
-                    co_return fail(error_t::einval);
-
-                if (tls_seen)
-                    co_return fail(error_t::einval);
-
-                tls_seen = true;
-
-                if (ph[i].p_memsz == 0)
-                    continue;
-
+        // --- Apply R_X86_64_RELATIVE dynamic relocations (a PIE needs them to
+        // make its internal pointers valid at the run address).
+        if (!apply_relative_relocs(bytes, v, ph, phnum, mapped_addr, span_start,
+                                   span_end))
+            return false;
+
+        // --- Static TLS: record the PT_TLS template for whoever
+        // materializes it per thread (the userspace loader).
+        bool tls_seen = false;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_tls)
+                continue;
+
+            if (tls_seen)
+                return false;
+
+            tls_seen = true;
+
+            if (ph[i].p_filesz > ph[i].p_memsz ||
+                !in_bounds(ph[i].p_offset, ph[i].p_filesz, len) ||
+                (ph[i].p_align != 0 && !is_power_of_two(ph[i].p_align)) ||
+                ph[i].p_memsz > static_cast<u64>(~usz{0}))
+                return false;
+
+            if (ph[i].p_memsz != 0) {
                 const u64 align    = ph[i].p_align == 0 ? 1 : ph[i].p_align;
                 u64       tls_span = 0;
 
                 if (!checked_align_up(ph[i].p_memsz, align, tls_span) ||
                     tls_span > static_cast<u64>(~usz{0}) - page_size)
-                    co_return fail(error_t::einval);
+                    return false;
 
-                result.tls_offset = ph[i].p_offset;
-                result.tls_filesz = ph[i].p_filesz;
-                result.tls_memsz  = ph[i].p_memsz;
-                result.tls_align  = ph[i].p_align;
+                out.tls_offset = ph[i].p_offset;
+                out.tls_filesz = ph[i].p_filesz;
+                out.tls_memsz  = ph[i].p_memsz;
+                out.tls_align  = ph[i].p_align;
             }
 
-            if ((header.e_entry) < span_start || header.e_entry >= span_end ||
-                !vaddr_range_in_load<Class>(ph, header.e_phnum, header.e_entry, 1) ||
-                header.e_entry - span_start > ~u64{0} - mapped_addr ||
-                !fits_pointer(mapped_addr + (header.e_entry - span_start)))
-                co_return fail(error_t::einval);
-
-            if (!fill_image_tables<Class>(ph, header.e_phnum, header.e_phoff, ph_bytes,
-                                          static_cast<u64>(file_size), bias, result))
-                co_return fail(error_t::einval);
-
-            result.entry = reinterpret_cast<void*>(
-                static_cast<usz>(mapped_addr + (header.e_entry - span_start)));
-            result.base      = mapped;
-            result.size      = static_cast<usz>(image_span);
-            result.loaded    = type == et_dyn ? kind::dyn : kind::executable;
-            result.load_bias = bias;
-            result.nsegs     = segment_count;
-
-            mapping.dismiss();
-
-            co_return result;
+            break;
         }
-    } // namespace
 
-    bool load_executable(span<const u8> bytes, const env& e, image& out) {
-        u8 class_tag = 0;
+        const u64 entry = eh_entry(v);
 
-        if (!ident_class(bytes, class_tag))
+        if (entry < span_start || entry >= span_end ||
+            !vaddr_range_in_load(ph, phnum, entry, 1) ||
+            entry - span_start > ~u64{0} - mapped_addr)
             return false;
 
-        if (class_tag == elfclass32)
-            return load_executable_impl<elfclass32>(bytes, e, out);
+        if (!fill_image_tables(ph, phnum, eh_phoff(v), static_cast<u64>(phnum) * phent,
+                               phent, static_cast<u64>(len), load_bias, out))
+            return false;
 
-        return load_executable_impl<elfclass64>(bytes, e, out);
+        out.entry     = reinterpret_cast<void*>(mapped_addr + (entry - span_start));
+        out.base      = mapped;
+        out.size      = static_cast<usz>(span);
+        out.loaded    = (type == et_dyn) ? kind::dyn : kind::executable;
+        out.load_bias = load_bias;
+        out.nsegs     = seg_i;
+
+        mapping.keep();
+
+        return true;
     }
 
     core::task<image> load_executable_stream(async_env e, usz file_size) {
-        if (e.read == nullptr || file_size < sizeof(elf32_ehdr))
+        image                result{};
+        loader_scratch_owner scratch{new (std::nothrow) loader_scratch{}};
+
+        if (e.map == nullptr || e.unmap == nullptr || e.read == nullptr ||
+            file_size < sizeof(elf64_ehdr))
             co_return error_t::einval;
 
-        // Read the largest header once; a class-32 image only occupies the
-        // first 52 bytes, so a short file is read to its own length.
-        u8 header[sizeof(elf64_ehdr)] = {};
+        if (scratch.value == nullptr)
+            co_return error_t::enomem;
 
-        const usz header_bytes =
-            file_size < sizeof header ? static_cast<usz>(file_size) : sizeof header;
+        auto& ph = scratch.value->ph;
 
-        auto read = co_await e.read(e.ctx, span<u8>(header, header_bytes), 0);
-        if (!read)
-            co_return read.error == error_t::enone ? error_t::eio : read.error;
+        // The header is at most an ELF64 one (64 bytes); an ELF32 file only
+        // has 52, and the tail is never read through the view accessors.
+        u8        header_bytes[sizeof(elf64_ehdr)]{};
+        const usz header_capacity =
+            file_size < sizeof header_bytes ? file_size : sizeof header_bytes;
 
-        if (read.value != static_cast<i64>(header_bytes))
+        auto header_read =
+            co_await e.read(e.ctx, span<u8>(header_bytes, header_capacity), 0);
+        if (!header_read)
+            co_return header_read.error == error_t::enone ? error_t::eio
+                                                          : header_read.error;
+
+        if (header_read.value != static_cast<i64>(header_capacity))
             co_return error_t::eio;
 
-        u8 class_tag = 0;
+        view v{};
 
-        if (!ident_class(span<const u8>(header, header_bytes), class_tag))
+        if (!ident_executable(span<const u8>(header_bytes, header_capacity), v) ||
+            file_size < ehdr_native_size(v))
             co_return error_t::einval;
 
-        optional<image> loaded;
+        const u16 type       = eh_type(v);
+        const usz phent      = phdr_native_size(v);
+        const usz dyn_entry  = dyn_entsize(v);
+        const usz rela_entry = rela_entsize(v);
 
-        if (class_tag == elfclass32) {
-            if (file_size < sizeof(elf32_ehdr))
+        if ((type != et_exec && type != et_dyn) || eh_ehsize(v) != ehdr_native_size(v) ||
+            eh_phnum(v) == 0 || eh_phnum(v) > max_program_headers ||
+            eh_phentsize(v) != phent ||
+            !in_bounds(eh_phoff(v), static_cast<u64>(eh_phnum(v)) * phent, file_size))
+            co_return error_t::einval;
+
+        if (!v.is64 && eh_machine(v) == em_ppc) {
+            constexpr u32 ef_ppc_relocatable     = 0x00010000;
+            constexpr u32 ef_ppc_relocatable_lib = 0x00008000;
+
+            if ((eh_flags(v) & (ef_ppc_relocatable | ef_ppc_relocatable_lib)) != 0)
+                co_return error_t::einval;
+        }
+
+        const u16 phnum    = eh_phnum(v);
+        const usz ph_bytes = static_cast<usz>(phnum) * phent;
+
+        if (ph_bytes > stream_read_chunk_size)
+            co_return error_t::einval;
+
+        auto ph_read = co_await e.read(e.ctx, span<u8>(scratch.value->buffer, ph_bytes),
+                                       eh_phoff(v));
+        if (!ph_read)
+            co_return ph_read.error == error_t::enone ? error_t::eio : ph_read.error;
+
+        if (ph_read.value != static_cast<i64>(ph_bytes))
+            co_return error_t::eio;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            ph[i] = read_phdr(v, scratch.value->buffer + i * phent);
+        }
+
+        u64 min_vaddr     = ~u64{0};
+        u64 max_end       = 0;
+        u64 map_alignment = page_size;
+        usz nsegs         = 0;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_load)
+                continue;
+
+            if (nsegs >= max_segments ||
+                !validate_load_phdr(ph[i], file_size, map_alignment))
                 co_return error_t::einval;
 
-            loaded =
-                co_await load_executable_stream_impl<elfclass32>(e, file_size, header);
+            min_vaddr = ph[i].p_vaddr < min_vaddr ? ph[i].p_vaddr : min_vaddr;
+
+            const u64 end = ph[i].p_vaddr + ph[i].p_memsz;
+
+            max_end = end > max_end ? end : max_end;
+
+            ++nsegs;
+        }
+
+        if (nsegs == 0 || min_vaddr == ~u64{0} || max_end <= min_vaddr ||
+            max_end > ~u64{0} - (page_size - 1))
+            co_return error_t::einval;
+
+        const u64 span_start = align_down(min_vaddr);
+        const u64 span_end   = align_up(max_end);
+        if (span_end <= span_start)
+            co_return error_t::einval;
+
+        const u64 image_span = span_end - span_start;
+
+        if (image_span > static_cast<u64>(~usz{0}))
+            co_return error_t::einval;
+
+        u64  rela_vaddr = 0;
+        u64  rela_size  = 0;
+        bool rela_tag   = false;
+        bool relasz_tag = false;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_dynamic)
+                continue;
+
+            if (ph[i].p_filesz == 0 || ph[i].p_filesz % dyn_entry != 0 ||
+                !in_bounds(ph[i].p_offset, ph[i].p_filesz, file_size))
+                co_return error_t::einval;
+
+            u64  offset     = 0;
+            bool terminated = false;
+
+            while (offset < ph[i].p_filesz) {
+                const u64 remaining = ph[i].p_filesz - offset;
+                const usz length    = remaining < stream_read_chunk_size
+                                          ? static_cast<usz>(remaining)
+                                          : stream_read_chunk_size;
+
+                auto read =
+                    co_await e.read(e.ctx, span<u8>(scratch.value->buffer, length),
+                                    ph[i].p_offset + offset);
+                if (!read)
+                    co_return read.error == error_t::enone ? error_t::eio : read.error;
+
+                if (read.value != static_cast<i64>(length))
+                    co_return error_t::eio;
+
+                const usz count = length / dyn_entry;
+
+                for (usz k = 0; k < count; ++k) {
+                    const u8* entry = scratch.value->buffer + k * dyn_entry;
+
+                    const i64 tag   = dyn_tag(v, entry);
+                    const u64 value = dyn_val(v, entry);
+
+                    if (tag == dt_null) {
+                        terminated = true;
+
+                        break;
+                    }
+
+                    if (tag == dt_rela) {
+                        rela_vaddr = value;
+                        rela_tag   = true;
+                    }
+                    else if (tag == dt_relasz) {
+                        rela_size  = value;
+                        relasz_tag = true;
+                    }
+                    else if (tag == dt_relaent) {
+                        if (value != rela_entry)
+                            co_return error_t::einval;
+                    }
+                }
+
+                offset += length;
+
+                if (terminated)
+                    break;
+            }
+
+            if (!terminated)
+                co_return error_t::einval;
+
+            break;
+        }
+
+        if (rela_tag != relasz_tag || rela_size % rela_entry != 0 ||
+            (rela_size != 0 && rela_vaddr == 0) || (rela_size == 0 && rela_vaddr != 0))
+            co_return error_t::einval;
+
+        u64 rela_file_offset = 0;
+
+        if (rela_vaddr != 0 && rela_size != 0) {
+            if (!vaddr_range_to_off(ph, phnum, rela_vaddr, rela_size, file_size,
+                                    rela_file_offset) ||
+                !in_bounds(rela_file_offset, rela_size, file_size))
+                co_return error_t::einval;
+        }
+
+        const bool fixed = type == et_exec;
+
+        void* mapped = e.map(e.ctx, span_start, static_cast<usz>(image_span),
+                             static_cast<usz>(fixed ? page_size : map_alignment), fixed);
+        if (mapped == nullptr)
+            co_return error_t::enomem;
+
+        async_mapping mapping{e, mapped, static_cast<usz>(image_span)};
+        auto          fail = [&mapping](error_t error) {
+            mapping.reset();
+
+            return error;
+        };
+
+        const u64 mapped_addr = reinterpret_cast<u64>(mapped);
+
+        if ((fixed && mapped_addr != span_start) ||
+            !load_bias_alignment_ok(ph, phnum, mapped_addr, span_start) ||
+            image_span > ~u64{0} - mapped_addr)
+            co_return fail(error_t::einval);
+
+        const u64 bias = mapped_addr - span_start;
+
+        if (e.copy == nullptr) {
+            auto* zero = static_cast<u8*>(mapped);
+
+            for (u64 i = 0; i < image_span; ++i) {
+                zero[i] = 0;
+            }
         }
         else {
-            if (file_size < sizeof(elf64_ehdr))
-                co_return error_t::einval;
+            u64 cleared = 0;
 
-            loaded =
-                co_await load_executable_stream_impl<elfclass64>(e, file_size, header);
+            while (cleared < image_span) {
+                const u64 remaining = image_span - cleared;
+                const usz length    = remaining < stream_read_chunk_size
+                                          ? static_cast<usz>(remaining)
+                                          : stream_read_chunk_size;
+
+                if (!e.copy(e.ctx, mapped_addr + cleared,
+                            span<const u8>(scratch.value->zero, length)))
+                    co_return fail(error_t::eio);
+
+                cleared += length;
+            }
         }
 
-        if (!loaded)
-            co_return loaded.error;
+        bool has_interp = false;
 
-        co_return loaded.value;
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type == pt_interp)
+                has_interp = true;
+        }
+
+        const bool defer_symbols = has_interp || e.defer_symbol_relocs;
+
+        usz segment_count = 0;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_load)
+                continue;
+
+            if (ph[i].p_vaddr < span_start ||
+                ph[i].p_vaddr - span_start > image_span - ph[i].p_memsz)
+                co_return fail(error_t::einval);
+
+            const u64 destination = mapped_addr + (ph[i].p_vaddr - span_start);
+            u64       copied      = 0;
+
+            while (copied < ph[i].p_filesz) {
+                const u64 remaining  = ph[i].p_filesz - copied;
+                const usz length     = remaining < stream_read_chunk_size
+                                           ? static_cast<usz>(remaining)
+                                           : stream_read_chunk_size;
+                i64       read_value = 0;
+
+                if (e.read_to != nullptr) {
+                    auto read = co_await e.read_to(e.ctx, destination + copied, length,
+                                                   ph[i].p_offset + copied);
+                    if (!read)
+                        co_return fail(read.error == error_t::enone ? error_t::eio
+                                                                    : read.error);
+
+                    read_value = read.value;
+                }
+                else {
+                    u8* destination_buffer =
+                        e.copy != nullptr ? scratch.value->buffer
+                                          : reinterpret_cast<u8*>(destination + copied);
+                    auto read =
+                        co_await e.read(e.ctx, span<u8>(destination_buffer, length),
+                                        ph[i].p_offset + copied);
+                    if (!read)
+                        co_return fail(read.error == error_t::enone ? error_t::eio
+                                                                    : read.error);
+
+                    read_value = read.value;
+                }
+
+                if (read_value != static_cast<i64>(length))
+                    co_return fail(error_t::eio);
+
+                if (e.read_to == nullptr && e.copy != nullptr &&
+                    !e.copy(e.ctx, destination + copied,
+                            span<const u8>(scratch.value->buffer, length)))
+                    co_return fail(error_t::eio);
+
+                copied += length;
+            }
+
+            result.segs[segment_count++] = {ph[i].p_vaddr, ph[i].p_filesz, ph[i].p_memsz,
+                                            ph[i].p_flags,
+                                            reinterpret_cast<void*>(destination)};
+        }
+
+        if (rela_vaddr != 0 && rela_size != 0) {
+            u64 offset = 0;
+
+            while (offset < rela_size) {
+                const u64 remaining = rela_size - offset;
+                const usz length    = remaining < stream_rela_chunk_size
+                                          ? static_cast<usz>(remaining)
+                                          : stream_rela_chunk_size;
+
+                auto read =
+                    co_await e.read(e.ctx, span<u8>(scratch.value->rela_buffer, length),
+                                    rela_file_offset + offset);
+                if (!read)
+                    co_return fail(read.error == error_t::enone ? error_t::eio
+                                                                : read.error);
+
+                if (read.value != static_cast<i64>(length))
+                    co_return fail(error_t::eio);
+
+                const usz count = length / rela_entry;
+
+                for (usz k = 0; k < count; ++k) {
+                    const u8* entry = scratch.value->rela_buffer + k * rela_entry;
+
+                    const u32 relocation_type = rela_type(v, entry);
+                    if (relocation_type == r_native_none)
+                        continue;
+
+                    if (relocation_type != r_native_relative) {
+                        if (defer_symbols)
+                            continue;
+
+                        co_return fail(error_t::einval);
+                    }
+
+                    const u64 location_vaddr = rela_offset(v, entry);
+                    const usz ptr_size       = pointer_size(v);
+
+                    if (location_vaddr < span_start || location_vaddr > span_end ||
+                        ptr_size > span_end - location_vaddr ||
+                        !vaddr_range_in_load(ph, phnum, location_vaddr, ptr_size) ||
+                        location_vaddr - span_start > ~u64{0} - mapped_addr)
+                        co_return fail(error_t::einval);
+
+                    const u64 location = mapped_addr + (location_vaddr - span_start);
+                    const i64 addend   = rela_addend(v, entry);
+                    u64       value    = 0;
+
+                    if (!checked_biased_value(mapped_addr, span_start, addend, value) ||
+                        !pointer_fits(v, value))
+                        co_return fail(error_t::einval);
+
+                    if (e.copy != nullptr) {
+                        u8 value_bytes[sizeof(u64)]{};
+
+                        write_pointer(v, value_bytes, value);
+
+                        if (!e.copy(e.ctx, location,
+                                    span<const u8>(value_bytes, ptr_size)))
+                            co_return fail(error_t::eio);
+                    }
+                    else {
+                        write_pointer(v, reinterpret_cast<u8*>(location), value);
+                    }
+                }
+
+                offset += length;
+            }
+        }
+
+        bool tls_seen = false;
+
+        for (u16 i = 0; i < phnum; ++i) {
+            if (ph[i].p_type != pt_tls)
+                continue;
+
+            if (ph[i].p_filesz > ph[i].p_memsz ||
+                !in_bounds(ph[i].p_offset, ph[i].p_filesz, file_size) ||
+                (ph[i].p_align != 0 && !is_power_of_two(ph[i].p_align)) ||
+                ph[i].p_memsz > static_cast<u64>(~usz{0}))
+                co_return fail(error_t::einval);
+
+            if (tls_seen)
+                co_return fail(error_t::einval);
+
+            tls_seen = true;
+
+            if (ph[i].p_memsz == 0)
+                continue;
+
+            const u64 align    = ph[i].p_align == 0 ? 1 : ph[i].p_align;
+            u64       tls_span = 0;
+
+            if (!checked_align_up(ph[i].p_memsz, align, tls_span) ||
+                tls_span > static_cast<u64>(~usz{0}) - page_size)
+                co_return fail(error_t::einval);
+
+            result.tls_offset = ph[i].p_offset;
+            result.tls_filesz = ph[i].p_filesz;
+            result.tls_memsz  = ph[i].p_memsz;
+            result.tls_align  = ph[i].p_align;
+        }
+
+        const u64 entry = eh_entry(v);
+
+        if (entry < span_start || entry >= span_end ||
+            !vaddr_range_in_load(ph, phnum, entry, 1) ||
+            entry - span_start > ~u64{0} - mapped_addr)
+            co_return fail(error_t::einval);
+
+        if (!fill_image_tables(ph, phnum, eh_phoff(v), ph_bytes, phent, file_size, bias,
+                               result))
+            co_return fail(error_t::einval);
+
+        result.entry     = reinterpret_cast<void*>(mapped_addr + (entry - span_start));
+        result.base      = mapped;
+        result.size      = static_cast<usz>(image_span);
+        result.loaded    = type == et_dyn ? kind::dyn : kind::executable;
+        result.load_bias = bias;
+        result.nsegs     = segment_count;
+
+        mapping.dismiss();
+
+        co_return result;
     }
 } // namespace astia::elf::loader
