@@ -167,6 +167,7 @@ extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* f
                 user_sp = bank_sp;
                 user_lr = bank_lr;
             }
+
             console.write(" usp=0x");
             console.write_hex(user_sp, 8);
             console.write(" ulr=0x");
