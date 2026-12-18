@@ -14,14 +14,26 @@ namespace astia::proc::syscalls::detail {
         // kernel_base: ports with a unified address space (ppc32, riscv32)
         // place the kernel at effective address 0 and have no split to
         // compare against.
-        return entry != 0 && stack_top != 0 && stack_top >= stack_alignment_bytes &&
-               is_user_address_range(entry) &&
-               is_user_address_range(stack_top - stack_alignment_bytes,
-                                     stack_alignment_bytes) &&
-               (stack_top & stack_alignment_mask) == 0 &&
-               sys::user_ptr<u8>(entry).validate() &&
-               sys::user_ptr<u8>(stack_top - stack_alignment_bytes)
-                   .validate(stack_alignment_bytes);
+        if (entry == 0 || stack_top == 0 || stack_top < stack_alignment_bytes ||
+            !is_user_address_range(entry) ||
+            !is_user_address_range(stack_top - stack_alignment_bytes,
+                                   stack_alignment_bytes) ||
+            (stack_top & stack_alignment_mask) != 0 ||
+            !sys::user_ptr<u8>(entry).validate())
+            return false;
+
+        // The 16 bytes below the top are the entry linkage area, and the
+        // kernel itself writes them in the entry bootstrap before it rfi's
+        // to user mode (ppc32 astia_ppc_user_bootstrap terminates the back
+        // chain and LR slot there).  A read-only top page - CoW from the
+        // image, or a lazy page never touched by the creator - made that
+        // kernel-mode store a fault with no user fault handler behind it,
+        // halting the kernel in the entry path.  Asking for write access
+        // both rejects a stack no thread could run on and performs the CoW
+        // break / materialisation the bootstrap store needs.
+        return sys::user_span_writable_ok_for(
+            proc::current_process(), sys::user_ptr<u8>(stack_top - stack_alignment_bytes)
+                                         .bytes(stack_alignment_bytes));
     }
 
     /* A thread stack is normally a lazy VMA: the entry reserves the whole

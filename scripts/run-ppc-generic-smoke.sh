@@ -790,6 +790,121 @@ static void thread_mmap_cprologue_check(void) {
         astia_exit(0x4c);
 }
 
+/* The #584 shape, pushed: two C-prologue threads share one lazy MAP_STACK
+ * mapping and each first-touches its pages through a deep recursive chain.
+ * Every level's frame is over a page, so a chain crosses a dozen pages, each
+ * one a Data TLB fault handled on the thread's kernel stack; the spin loops
+ * between chains keep the decrementer preempting the threads while those
+ * faults are in flight, so the entry path is exercised with the timer
+ * pending and with a switch possible inside a fault.  A wrong result means
+ * a lost or foreign context, a hang means the entry re-entered on an invalid
+ * stack (bounded by the QEMU timeout), and a panic names the fault. */
+static volatile unsigned long stress_burn;
+
+__attribute__((noinline)) static unsigned long stress_deep(unsigned long depth,
+                                                          unsigned long seed) {
+    volatile unsigned long frame[640]; /* 2560 bytes: a page and a half */
+
+    for (unsigned long i = 0; i < 640; ++i)
+        frame[i] = seed + depth * 7 + i;
+
+    unsigned long sum = 0;
+
+    for (unsigned long i = 0; i < 640; ++i)
+        sum += frame[i];
+
+    if (depth != 0)
+        sum += stress_deep(depth - 1, seed ^ (depth << 4));
+
+    return sum;
+}
+
+static void stress_spin(unsigned long rounds) {
+    for (unsigned long i = 0; i < rounds; ++i)
+        stress_burn += i;
+}
+
+static void stress_thread_main(void* argument) {
+    /* The prologue's own frame is bigger than a page too, so the first
+     * touch of this stack after entry is already two pages down. */
+    volatile unsigned long entry_frame[1200];
+
+    entry_frame[0]    = 1;
+    entry_frame[1199] = 2;
+
+    const unsigned long base = (unsigned long) argument;
+
+    for (unsigned long round = 0; round < 32; ++round) {
+        stress_spin(200000);
+
+        const unsigned long value = stress_deep(12, base + round);
+
+        if (value != stress_deep(12, base + round))
+            astia_thread_exit((void*) 0xdead0001UL);
+
+        stress_spin(200000);
+    }
+
+    astia_thread_exit((void*) 0x584UL);
+}
+
+/* One pair of stress threads on [base, base + bytes): the upper half for the
+ * second thread, the lower half for the first.  Returns 0 on success or the
+ * fixture status to exit with. */
+static int stress_pair(char* base, unsigned long bytes) {
+    const long first = astia_thread_create(stress_thread_main, base + bytes / 2,
+                                           (void*) 0x5a5aUL);
+    if (first <= 0)
+        return 0x56;
+
+    const long second = astia_thread_create(stress_thread_main, base + bytes,
+                                            (void*) 0xa5a5UL);
+    if (second <= 0)
+        return 0x57;
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) first, &joined) < 0)
+        return 0x5d;
+
+    if ((unsigned long) joined != 0x584UL)
+        return 0x5e;
+
+    joined = 0;
+    if (astia_thread_join((uint32_t) second, &joined) < 0)
+        return 0x5f;
+
+    if ((unsigned long) joined != 0x584UL)
+        return 0x59;
+
+    return 0;
+}
+
+static void thread_stress_check(void) {
+    /* The .bss stack is the shape the issue reported as reproducible too:
+     * image-backed pages, materialised on first touch instead of grown. */
+    static char bss_stack[131072] __attribute__((aligned(16)));
+
+    int status = stress_pair(bss_stack, sizeof bss_stack);
+
+    if (status != 0)
+        astia_exit((unsigned long) status);
+
+    const unsigned long bytes = 131072;
+
+    const long stack = astia_mmap(0, bytes, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (stack <= 0)
+        astia_exit(0x55);
+
+    status = stress_pair((char*) stack, bytes);
+
+    if (status != 0)
+        astia_exit((unsigned long) status);
+
+    if (astia_munmap((char*) stack, bytes) < 0)
+        astia_exit(0x5b);
+}
+
 /* A second thread whose stack is an mmap'd page range instead of .bss: the
  * libc pthreads shape, and the mapping must be a VMA the thread can use.
  * The entry is naked: a C prologue would itself use the fresh stack, muddying
@@ -1340,7 +1455,16 @@ void init_main(unsigned long* initial_stack) {
     mmap_check();
     sign_extension_check(ring);
 
-#if WITH_SIGRETURN_ATTACK
+#if WITH_THREAD_STRESS
+    thread_stress_check();
+
+    static const char stress_line[] = "ppc32: thread stress ok\n";
+
+    if (say(stress_line, sizeof stress_line - 1) < 0)
+        astia_exit(0x5c);
+
+    astia_exit(0x58);
+#elif WITH_SIGRETURN_ATTACK
     sigreturn_attack_check();
 #elif WITH_SIGNAL_HANDLER
     syscall_signal_check();
@@ -1402,7 +1526,7 @@ run_case() {
     local name="$1" mode="$2" expected="$3" extra_count="${4:-0}"
     shift 4
     local case_dir="$work/case-$name"
-    local handler=0 recursive=0 attack=0 nodefer=0 nested_signal=0 forged=0
+    local handler=0 recursive=0 attack=0 nodefer=0 nested_signal=0 forged=0 stress=0
 
     case "$mode" in
         handler) handler=1 ;;
@@ -1411,6 +1535,7 @@ run_case() {
         nested) handler=1; recursive=1; nodefer=1; nested_signal=1 ;;
         forged) handler=1; recursive=1; nodefer=1; forged=1 ;;
         attack) attack=1 ;;
+        stress) stress=1 ;;
         none) ;;
         *) port_die "unknown signal mode: $mode" ;;
     esac
@@ -1420,7 +1545,7 @@ run_case() {
     clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \
         -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_NODEFER="$nodefer" \
         -DWITH_NESTED_SIGNAL="$nested_signal" -DWITH_FORGED_SIGRETURN="$forged" \
-        -DWITH_SIGRETURN_ATTACK="$attack" \
+        -DWITH_SIGRETURN_ATTACK="$attack" -DWITH_THREAD_STRESS="$stress" \
         -c "$work/init.c" -o "$case_dir/init.o"
     clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
         -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
@@ -1542,5 +1667,13 @@ run_case forged forged 'init exited pid=1 status=11' 3 \
 # (the handler keeps running and exits 0xa4), never restored.
 run_case attack attack 'init exited pid=1 status=41984' 0 \
     'ppc32: forged sigreturn refused'
+
+# Case 8: the #584 stress: two C-prologue threads on one lazy MAP_STACK
+# mapping, each faulting a dozen pages in through a deep chain while the
+# decrementer preempts them.  A hang here is bounded by the QEMU timeout and
+# then fails on the missing exit line, so the case reports a regression
+# instead of wedging the smoke.  Exit 0x58 is the stress-only status.
+run_case stress stress 'init exited pid=1 status=22528' 0 \
+    'ppc32: thread stress ok'
 
 port_pass
