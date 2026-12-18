@@ -4,15 +4,16 @@
  * Each probe primes one save/restore pair (CSRR or MCSRR) and enters a vector
  * stub directly, exactly as the matching interrupt class would.  The stub
  * builds its frame, dispatches to the registered C handler, and returns
- * through rfci/rfmci; the continuation address installed in the pair returns
- * here, and the probe then returns to C.
+ * through rfci - or, for machine check, through rfmci when the CPU has it and
+ * otherwise through SRR with rfi.  The continuation address installed in the
+ * pair returns here, and the probe then returns to C.
  *
  * The interrupted LR is parked in a global: the return from the continuation
  * arrives with LR still holding the post-bctrl address, so the probe cannot
  * recover its own caller from LR.
  */
 
-.section .text
+.section .bss
 .p2align 2
 
 /* Enter the vector with MSR[CE] and MSR[DE] set.  A branch into the stub is
@@ -29,15 +30,20 @@
     isync
 .endm
 
+
+/* Parked by the probes: see above.  Not .text - these are writable state. */
 .global astia_ppc_probe_lr
 astia_ppc_probe_lr:
-    .long 0
+    .space 4
 
 /* r1 at the bctrl into the vector: what the frame records as the
  * interrupted stack. */
 .global astia_ppc_probe_sp
 astia_ppc_probe_sp:
-    .long 0
+    .space 4
+
+.section .text
+.p2align 2
 
 /* void astia_ppc_probe_csrr(void (*vector)(), u32 return_address, u32 msr) */
 .global astia_ppc_probe_csrr
