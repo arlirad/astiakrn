@@ -52,11 +52,14 @@ namespace astia::arch {
         return "sparc";
     }
 
-    // The SPARC thread pointer lives in %g7 (see the roadmap).  The 32-bit
-    // TLS variant/offset is still an open coordination item with the 32-bit
-    // group, so the port reports variant II (TCB after the image).
+    // The SPARC thread pointer lives in %g7 and the SPARC ABI places it just
+    // past the static TLS image: the TCB follows the image and every TLS
+    // access is a negative offset from %g7 (the compiler emits
+    // `%g7 + offset - tls_size`).  The shared TLS hook models that as a zero
+    // lead, so the weak default delta puts the thread pointer at the image
+    // end (variant II shape) instead of at the image start.
     u64 tls_thread_pointer_offset() {
-        return 16;
+        return 0;
     }
 
     // Identity-mapped 32-bit address space: the direct map starts at zero and
