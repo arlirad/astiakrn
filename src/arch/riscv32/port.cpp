@@ -469,4 +469,10 @@ namespace astia::arch {
     u64 tls_thread_pointer_offset() {
         return 16;
     }
+
+    // AT_ASTIA_TLS_TP publishes the architectural register value.  The
+    // process still stores the TCB base for cloning and context conversion.
+    u64 tls_auxv_thread_pointer(u64 loader_tp) {
+        return loader_tp + tls_thread_pointer_offset();
+    }
 } // namespace astia::arch
