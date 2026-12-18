@@ -3,6 +3,7 @@
 #include <astia/dev/irq.hpp>
 #include <astia/dev/polled_irq.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/mm/shptr.hpp>
 
 namespace astia::dev {
     /// Interrupt source of one PCI function: the legacy INTx line when the
@@ -22,8 +23,12 @@ namespace astia::dev {
         pci_irq(const pci_irq&)            = delete;
         pci_irq& operator=(const pci_irq&) = delete;
 
-        void reset(astia::hw::pci_device& device) {
-            _device = &device;
+        /// Bind the slot to a device and keep it alive: the registry may be
+        /// cleared before the source is torn down, and releasing an MSI-X
+        /// route still needs the device's config space and BAR state.
+        void reset(const astia::mm::shptr<astia::hw::pci_device_info>& device) {
+            _device_ref = device;
+            _device     = device ? &device->mutable_device() : nullptr;
         }
 
         bool attach(irqable& listener) override;
@@ -67,21 +72,28 @@ namespace astia::dev {
         /// Point a spent slot at the device now occupying its registry
         /// index.  Refused while a listener or an in-flight dispatch still
         /// owns the old source, so the caller never tears down live state.
-        bool rebind(astia::hw::pci_device& device);
+        bool rebind(const astia::mm::shptr<astia::hw::pci_device_info>& device);
 
         friend irq* pci_irq_for(astia::hw::pci_device& device);
 
-        astia::hw::pci_device*    _device = nullptr;
-        astia::hw::pci_msix_route _route{};
-        astia::arch::irq_callback _callback{};
-        polled_irq                _polled{};
-        irqable*                  _listeners[max_listeners]{};
-        u32                       _listener_count = 0;
-        u32                       _line           = 0;
-        bool                      _legacy         = false;
-        bool                      _polled_mode    = false;
-        bool                      _prefer_polled  = false;
-        bool                      _active         = false;
+        /// Strong reference to the device the slot is bound to.  It keeps
+        /// _device valid across a registry clear: teardown of the old source
+        /// runs against the live object, and only then is the reference
+        /// dropped for the new one.
+        astia::mm::shptr<astia::hw::pci_device_info> _device_ref{};
+        astia::hw::pci_device*                       _device = nullptr;
+        astia::hw::pci_msix_route                    _route{};
+        astia::arch::irq_callback                    _callback{};
+        polled_irq                                   _polled{};
+        irqable*                                     _listeners[max_listeners]{};
+        u32                                          _listener_count = 0;
+        u32                                          _line           = 0;
+        u32                                          _intid          = 0;
+        bool                                         _legacy         = false;
+        bool                                         _platform_line  = false;
+        bool                                         _polled_mode    = false;
+        bool                                         _prefer_polled  = false;
+        bool                                         _active         = false;
     };
 
     /// The shared interrupt handle of a PCI function, owned by the layer that

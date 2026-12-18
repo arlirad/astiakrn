@@ -1072,8 +1072,17 @@ namespace astia::hw {
             for (u8 bar = 0;
                  bar < device.bar_count && bar < resource_limits::abi::pci_bar_count;
                  ++bar) {
-                if (device.bars[bar].mapped_valid && unmap != nullptr)
-                    unmap(device.bars[bar].mapped, device.bars[bar].size);
+                if (device.bars[bar].mapped_valid) {
+                    if (unmap != nullptr)
+                        unmap(device.bars[bar].mapped, device.bars[bar].size);
+
+                    // A holder (the IRQ slot table) may keep the device
+                    // object alive past clear(); its BAR state must match the
+                    // mapping this loop just dropped or a later unmap would
+                    // release the same address twice.
+                    device.bars[bar].mapped       = 0;
+                    device.bars[bar].mapped_valid = false;
+                }
 
                 // Assigned BARs hold a reservation even before a driver maps
                 // them; the next enumeration must be able to allocate them
@@ -1164,6 +1173,12 @@ namespace astia::hw {
         core::spinlock_guard guard(_lock);
 
         return index < max_devices && devices_[index] ? devices_[index].get() : nullptr;
+    }
+
+    mm::shptr<pci_device_info> pci_registry::shared_at(u32 index) {
+        core::spinlock_guard guard(_lock);
+
+        return index < max_devices ? devices_[index] : mm::shptr<pci_device_info>{};
     }
 
     pci_device* pci_registry::at(u32 index) {

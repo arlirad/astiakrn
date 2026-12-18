@@ -36,6 +36,15 @@ namespace astia::hw {
             return reinterpret_cast<volatile u32*>(address);
         }
 
+        /// True when the route's MSI-X table BAR is still mapped.  A
+        /// registry clear may drop the mapping while the IRQ slot keeps the
+        /// device alive, and disable() must then not map it again.
+        bool table_bar_mapped(const pci_msix_route& route) {
+            return route._device != nullptr &&
+                   route._table_bar < route._device->bar_count &&
+                   route._device->bars[route._table_bar].mapped_valid;
+        }
+
         void mask_table(volatile u32* entry, bool masked) {
             if (entry == nullptr)
                 return;
@@ -223,11 +232,16 @@ namespace astia::hw {
                 _vector_masked   = true;
             }
 
-            volatile u32* entry = table_entry(*this);
-            if (entry == nullptr)
-                result = false;
-            else
-                mask_table(entry, true);
+            // Skip the table when its BAR is already unmapped: the global
+            // MSI-X enable below still stops the vector, and mapping it
+            // again would resurrect a torn-down device window.
+            if (table_bar_mapped(*this)) {
+                volatile u32* entry = table_entry(*this);
+                if (entry == nullptr)
+                    result = false;
+                else
+                    mask_table(entry, true);
+            }
         }
 
         if (_disable_pending) {
@@ -263,7 +277,11 @@ namespace astia::hw {
             return false;
 
         if (_device != nullptr && _mapped_by_route) {
-            if (!pci_unmap_bar(*_device, _table_bar))
+            // The registry may have dropped the mapping already; only
+            // unmap what this route still owns.
+            if (_table_bar < _device->bar_count &&
+                _device->bars[_table_bar].mapped_valid &&
+                !pci_unmap_bar(*_device, _table_bar))
                 return false;
 
             _mapped_by_route = false;
