@@ -1035,7 +1035,10 @@ namespace astia::elf::loader {
                         u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
 
                         instr &= 0xfc000003u;
-                        instr |= static_cast<u32>(words) & 0x03fffffcu;
+                        // The LI field is a byte displacement with the low
+                        // two bits zero (unlike AArch64/ARM, whose branch
+                        // fields count words): encode delta, not delta >> 2.
+                        instr |= static_cast<u32>(delta) & 0x03fffffcu;
 
                         write_u32(reinterpret_cast<u8*>(p), instr, v.big);
                         break;
