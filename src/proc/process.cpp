@@ -2017,7 +2017,7 @@ namespace astia::proc {
             if (value) {
                 value->signal_stack(0, 0, ASTIA_SS_DISABLE);
                 value->signal_stack_on_alt(false);
-                value->reset_fault_handler_depth();
+                value->signal_frames().reset();
             }
         }
     }

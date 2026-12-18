@@ -40,8 +40,7 @@ typedef struct astia_siginfo {
  * re-enter itself.  The kernel bounds the nesting to
  * ASTIA_MAX_NESTED_FAULTS fault handler frames per thread; the next fault
  * takes the default action.  The bound is a safety net, not a contract:
- * programs must not rely on how many re-entries they get.  A successful
- * sigreturn releases the frame's slot. */
+ * programs must not rely on how many re-entries they get. */
 #define ASTIA_MAX_NESTED_FAULTS 3
 
 #define ASTIA_SA_ONSTACK 1

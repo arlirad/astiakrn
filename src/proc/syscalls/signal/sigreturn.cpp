@@ -27,9 +27,15 @@ namespace astia::proc::syscalls {
 
             arch::signal_restore_state state{};
 
+            u64 restored_context = 0;
+
             if (!context.null() &&
-                sys::copy_in(storage, span<u8>::bytes(context.address(), bytes)))
+                sys::copy_in(storage, span<u8>::bytes(context.address(), bytes))) {
                 state = arch::validate_signal_context(storage);
+
+                if (state.valid)
+                    restored_context = context.address();
+            }
 
             // The restorer frame is authoritative: a restorer entered from
             // the handler's return address finds the saved context at a fixed
@@ -42,8 +48,12 @@ namespace astia::proc::syscalls {
                 const u64 slot  = stack + arch::signal_context_stack_offset;
 
                 if (stack != 0 && slot > stack &&
-                    sys::copy_in(storage, span<u8>::bytes(slot, bytes)))
+                    sys::copy_in(storage, span<u8>::bytes(slot, bytes))) {
                     state = arch::validate_signal_context(storage);
+
+                    if (state.valid)
+                        restored_context = slot;
+                }
             }
 
             if (!state.valid)
@@ -68,7 +78,12 @@ namespace astia::proc::syscalls {
                 self->signals().set_blocked(state.blocked);
                 self->clear_signal_restore_mask();
                 self->signal_stack_on_alt(state.alt_stack);
-                self->leave_fault_handler();
+                // Restore the depth recorded for the exact frame resumed.  A
+                // nested ordinary handler restores the fault depth it was
+                // entered at (the fault frame below stays counted), and a
+                // fault frame restores its post-delivery depth (it can never
+                // release itself, even with a rewritten fault marker).
+                self->signal_frames().leave(restored_context);
             }
 
             return resumed;

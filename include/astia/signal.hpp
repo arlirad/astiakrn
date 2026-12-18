@@ -135,6 +135,74 @@ namespace astia {
                nested_deliveries >= max_nested_fault_deliveries;
     }
 
+    /// Kernel-side record of the handler frames a thread entered and has not
+    /// left through sigreturn yet, each with the fault-nesting depth the
+    /// kernel knew when it pushed the frame.  The saved context lives in user
+    /// memory and its fault marker is user-writable, so sigreturn must not
+    /// decide from that marker whether to release a fault slot: it restores
+    /// the depth recorded here for the exact frame being resumed.  A fault
+    /// frame records the depth *after* its own delivery, so resuming it can
+    /// never undo the bound it was entered under; an ordinary frame records
+    /// the depth it was entered at, so returning from it leaves the fault
+    /// frames below untouched.
+    class signal_frame_records {
+        public:
+        /// Deep enough for the bounded fault chain plus ordinary signals
+        /// nested inside it.  On overflow the record stops updating the
+        /// depth: that can only keep fault frames counted longer, never
+        /// release one early.
+        static constexpr u32 capacity = 8;
+
+        u32 fault_depth() const {
+            return _fault_depth;
+        }
+
+        void enter(u64 context, bool fault) {
+            if (fault)
+                ++_fault_depth;
+
+            if (_count == capacity) {
+                _overflow = true;
+
+                return;
+            }
+
+            _frames[_count++] = {context, _fault_depth};
+        }
+
+        void leave(u64 context) {
+            if (_overflow)
+                return;
+
+            for (u32 index = _count; index > 0; --index) {
+                if (_frames[index - 1].context != context)
+                    continue;
+
+                _fault_depth = _frames[index - 1].saved_fault_depth;
+                _count       = index - 1;
+
+                return;
+            }
+        }
+
+        void reset() {
+            _fault_depth = 0;
+            _count       = 0;
+            _overflow    = false;
+        }
+
+        private:
+        struct frame {
+            u64 context           = 0;
+            u32 saved_fault_depth = 0;
+        };
+
+        frame _frames[capacity]{};
+        u32   _count       = 0;
+        u32   _fault_depth = 0;
+        bool  _overflow    = false;
+    };
+
     constexpr signal_default default_action(signal_number signal) {
         switch (signal) {
         case signal_number::chld:
