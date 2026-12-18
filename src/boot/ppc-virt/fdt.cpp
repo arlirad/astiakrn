@@ -43,6 +43,7 @@ namespace astia::boot::ppc::fdt {
             bool          is_uart                 = false;
             bool          is_pci_host             = false;
             bool          is_interrupt_controller = false;
+            bool          is_mpic                 = false;
             u32           interrupt_cells         = 0;
             u32           phandle                 = 0;
             u32           reg_count               = 0;
@@ -201,6 +202,14 @@ namespace astia::boot::ppc::fdt {
                     if (astia::boot::fdt::compatible_contains(value, "ns16550") ||
                         astia::boot::fdt::compatible_contains(value, "ns16550a"))
                         frame->is_uart = true;
+
+                    // The first interrupt-controller under /soc is only the
+                    // MPIC when the firmware says so; a board may describe
+                    // another controller there.
+                    if (astia::boot::fdt::compatible_contains(value, "fsl,mpic") ||
+                        astia::boot::fdt::compatible_contains(value, "open-pic") ||
+                        astia::boot::fdt::compatible_contains(value, "chrp,open-pic"))
+                        frame->is_mpic = true;
                 }
                 else if (text_equals(value.name, "device_type")) {
                     if (property_equals(value, "memory"))
@@ -297,8 +306,8 @@ namespace astia::boot::ppc::fdt {
                             info_.ccsr.size = frame->ranges[0].size;
                         }
 
-                        if (frame->is_interrupt_controller && frame->reg_count > 0 &&
-                            info_.pci.mpic.size == 0) {
+                        if (frame->is_interrupt_controller && frame->is_mpic &&
+                            frame->reg_count > 0 && info_.pci.mpic.size == 0) {
                             info_.pci.mpic = {translate_to_root(frame->reg[0].base),
                                               frame->reg[0].size};
                             info_.pci.mpic_address_cells = frame->declared_address_cells;
@@ -405,6 +414,10 @@ namespace astia::boot::ppc::fdt {
                 if (child_cells == 0 || child_cells > 3)
                     return;
 
+                // IEEE 1275 ranges tuples are (child address, parent
+                // address, length): the child address uses this node's
+                // #address-cells, the parent address the parent's, and the
+                // length this node's #size-cells (the child address space).
                 const u64 entry_cells = static_cast<u64>(child_cells) +
                                         frame.inherited_address_cells +
                                         frame.own_size_cells;
@@ -487,7 +500,9 @@ namespace astia::boot::ppc::fdt {
 
                 const u32 stride = static_cast<u32>(entry_cells);
 
-                astia::arch::pci_intx_table& table = info_.pci.intx;
+                // Build the table locally: a malformed later entry must not
+                // leave a partial map installed in the boot info.
+                astia::arch::pci_intx_table table{};
 
                 for (u32& mask : table.address_mask) {
                     mask = ~u32{0};
@@ -545,6 +560,8 @@ namespace astia::boot::ppc::fdt {
 
                     table.entries[table.count++] = out;
                 }
+
+                info_.pci.intx = table;
 
                 return virt::error::none;
             }
@@ -642,6 +659,19 @@ namespace astia::boot::ppc::fdt {
 } // namespace astia::boot::ppc::fdt
 
 namespace astia::boot::ppc::virt {
+    const pci_range* memory_range(const pci_host& host) {
+        for (usz index = 0; index < host.range_count && index < max_pci_ranges; ++index) {
+            // Space code bit 30 marks a prefetchable window; both plain and
+            // prefetchable memory ranges are usable BAR space.
+            const u32 space = host.ranges[index].space & ~0x40000000u;
+
+            if (space == 0x02000000u || space == 0x03000000u)
+                return &host.ranges[index];
+        }
+
+        return nullptr;
+    }
+
     const char* describe(error value) {
         switch (value) {
         case error::none:

@@ -32,7 +32,9 @@ namespace astia::proc {
 
 namespace astia::arch {
     namespace {
-        constexpr usz max_irq_routes = 64;
+        // The full u8 line namespace: MPIC sources reach 195, so a 64-line
+        // table would silently refuse every source above it.
+        constexpr usz max_irq_routes = 256;
 
         /// One interrupt line's claim plus its shared callback list.  The
         /// fields are protected by irq_lock; the callback links are walked
@@ -57,7 +59,9 @@ namespace astia::arch {
         core::spinlock irq_lock;
 
         irq_route* route_for(u8 irq) {
-            return irq < max_irq_routes ? &irq_routes[irq] : nullptr;
+            const usz index = irq;
+
+            return index < max_irq_routes ? &irq_routes[index] : nullptr;
         }
 
         // Saved signal context handed to a handler and back through
@@ -210,8 +214,10 @@ namespace astia::arch {
 
         // Quiet the controller on the first mask only: a still-asserted
         // level line must stop reaching the CPU while its listeners go away.
+        // A controller that cannot mask the source is a real failure: the
+        // caller must not believe the line is quiet.
         if (disable)
-            (void) ppc::mpic::set_enabled(irq, false);
+            return ppc::mpic::set_enabled(irq, false);
 
         return true;
     }
@@ -236,9 +242,11 @@ namespace astia::arch {
         }
 
         // The last unmask reopens the line; a level line that stayed
-        // asserted fires again once its listeners are reachable.
+        // asserted fires again once its listeners are reachable.  Report the
+        // controller's answer so attach can unwind instead of pretending the
+        // source is open.
         if (enable)
-            (void) ppc::mpic::set_enabled(irq, true);
+            return ppc::mpic::set_enabled(irq, true);
 
         return true;
     }

@@ -2,6 +2,8 @@
 
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/pci_config.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/log.hpp>
 
 #include "mpic.hpp"
@@ -16,10 +18,15 @@
 // CPU a plain 32-bit load/store moves the byte-swapped dword; the generic PCI
 // core in src/hw/pci.cpp performs the PCI-space byte swap on top.  Keeping the
 // raw value here is what makes that single conversion correct.
-namespace astia {
+namespace astia::arch::ppc::pci {
     namespace {
         u64 config_address = 0;
         u64 config_data    = 0;
+
+        /// Serialises the CFGADDR/CFGDATA pair: the address register is
+        /// shared by every access, so a preempted reader could otherwise
+        /// select another function's address before its data access.
+        core::spinlock config_lock;
 
         /// The e500 host bridge exposes the classic 256-byte configuration
         /// space through CF8/CFC; extended configuration space needs ECAM,
@@ -54,7 +61,8 @@ namespace astia {
             asm volatile("eieio" ::: "memory");
         }
 
-        u32 read_config_dword(astia::arch::pci_bdf device, u16 offset) {
+        /// The raw accessors assume config_lock is held.
+        u32 read_config_dword_locked(astia::arch::pci_bdf device, u16 offset) {
             if (!device.valid() || offset >= config_space_limit || config_address == 0 ||
                 config_data == 0)
                 return ~u32{0};
@@ -64,7 +72,8 @@ namespace astia {
             return *reinterpret_cast<volatile const u32*>(static_cast<usz>(config_data));
         }
 
-        void write_config_dword(astia::arch::pci_bdf device, u16 offset, u32 value) {
+        void write_config_dword_locked(astia::arch::pci_bdf device, u16 offset,
+                                       u32 value) {
             if (!device.valid() || offset >= config_space_limit || config_address == 0 ||
                 config_data == 0)
                 return;
@@ -100,24 +109,39 @@ namespace astia {
             return true;
         }
 
-        bool intx_route(u8 line, u32 intid, u32) {
+        bool intx_route(u8 line, u32 intid, u32 trigger) {
             if (!intx_installed || line != intid || intid > 0xffu)
                 return false;
 
-            if (line_users[line] == 0 &&
-                !astia::arch::register_irq_handler(line, line_entry))
+            // Program the controller first: if that fails nothing has been
+            // claimed.  The line owner is registered only afterwards, so a
+            // failure here cannot leave a stale owner that blocks the line
+            // forever (unregister_irq_handler refuses while callbacks exist).
+            if (!astia::arch::ppc::mpic::route(intid, trigger))
                 return false;
 
-            if (!astia::arch::ppc::mpic::route(intid)) {
-                if (line_users[line] == 0)
-                    (void) astia::arch::unregister_irq_handler(line);
+            if (line_users[line] == 0) {
+                if (!astia::arch::register_irq_handler(line, line_entry)) {
+                    u32 remaining = 0;
 
-                return false;
+                    (void) astia::arch::ppc::mpic::release(intid, remaining);
+
+                    return false;
+                }
             }
 
             ++line_users[line];
 
-            intx_logs::info("source=%u line=%u", intid, line);
+            // Read the programmed source back: the smoke asserts these bits
+            // so a wrong offset or missing sense/polarity shows up even
+            // without a device asserting the line.
+            astia::arch::ppc::mpic::source_state state{};
+
+            if (astia::arch::ppc::mpic::read_source(intid, state))
+                intx_logs::info("source=%u line=%u ivpr=0x%x idr=0x%x ilr=0x%x", intid,
+                                line, state.ivpr, state.idr, state.ilr);
+            else
+                intx_logs::info("source=%u line=%u", intid, line);
 
             return true;
         }
@@ -128,10 +152,12 @@ namespace astia {
             if (line != intid || line_users[line] == 0)
                 return true;
 
-            --line_users[line];
-
+            // Drop the controller claim before the bookkeeping: a refused
+            // release must leave the owner counted so teardown can retry.
             if (!astia::arch::ppc::mpic::release(intid, remaining))
                 return false;
+
+            --line_users[line];
 
             if (remaining == 0)
                 (void) astia::arch::unregister_irq_handler(line);
@@ -139,10 +165,37 @@ namespace astia {
             return true;
         }
     } // namespace
-} // namespace astia
 
-namespace astia::arch::ppc::pci {
+    u32 config_read32(astia::arch::pci_bdf device, u16 offset) {
+        astia::arch::interrupt_spinlock_guard guard(config_lock);
+
+        return read_config_dword_locked(device, offset);
+    }
+
+    void config_write32(astia::arch::pci_bdf device, u16 offset, u32 value) {
+        astia::arch::interrupt_spinlock_guard guard(config_lock);
+
+        write_config_dword_locked(device, offset, value);
+    }
+
+    void config_write8(astia::arch::pci_bdf device, u16 offset, u8 value) {
+        // The raw dword is byte-swapped relative to PCI order, so PCI byte
+        // `offset & 3` sits at (3 - (offset & 3)) in the register value.
+        // The pair stays under one lock: a byte write is a read-modify-write
+        // of the same dword the address register selects.
+        astia::arch::interrupt_spinlock_guard guard(config_lock);
+
+        const u32 shift = (3u - (offset & 3u)) * 8u;
+        u32       word = read_config_dword_locked(device, static_cast<u16>(offset & ~3u));
+
+        word = (word & ~(0xffu << shift)) | (static_cast<u32>(value) << shift);
+
+        write_config_dword_locked(device, static_cast<u16>(offset & ~3u), word);
+    }
+
     void set_config_window(u64 address, u64 data) {
+        astia::arch::interrupt_spinlock_guard guard(config_lock);
+
         config_address = address;
         config_data    = data;
     }
@@ -157,21 +210,14 @@ namespace astia::arch::ppc::pci {
 
 namespace astia::arch {
     u32 pci_config_read32(pci_bdf address, u16 offset) {
-        return read_config_dword(address, offset);
+        return ppc::pci::config_read32(address, offset);
     }
 
     void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
-        write_config_dword(address, offset, value);
+        ppc::pci::config_write32(address, offset, value);
     }
 
     void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
-        // The raw dword is byte-swapped relative to PCI order, so PCI byte
-        // `offset & 3` sits at (3 - (offset & 3)) in the register value.
-        const u32 shift = (3u - (offset & 3u)) * 8u;
-        u32       word  = read_config_dword(address, static_cast<u16>(offset & ~3u));
-
-        word = (word & ~(0xffu << shift)) | (static_cast<u32>(value) << shift);
-
-        write_config_dword(address, static_cast<u16>(offset & ~3u), word);
+        ppc::pci::config_write8(address, offset, value);
     }
 } // namespace astia::arch

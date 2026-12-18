@@ -54,12 +54,16 @@ namespace astia::boot::ppc::virt {
         u64           initrd_end   = 0; ///< /chosen/linux,initrd-end (or initrd-end).
         /// /chosen/rng-seed raw bytes (QEMU injects one per boot), 0 length
         /// when the loader provided none.
-        u8   rng_seed[32]{};
-        u32  rng_seed_length = 0;
-        pci_host      pci{};
-        char model[model_capacity]{};
-        char stdout_path[path_capacity]{};
+        u8       rng_seed[32]{};
+        u32      rng_seed_length = 0;
+        pci_host pci{};
+        char     model[model_capacity]{};
+        char     stdout_path[path_capacity]{};
     };
+
+    /// First usable BAR memory range of the host bridge: plain or
+    /// prefetchable, 32- or 64-bit.  Null when the bridge only describes I/O.
+    const pci_range* memory_range(const pci_host& host);
 
     enum class error : u8 {
         none,
