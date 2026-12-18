@@ -119,6 +119,25 @@ namespace astia::arch {
         context context_pool[context_pool_size]{};
         bool    context_pool_used[context_pool_size]{};
 
+        /// Every live heap context, exactly.  A heap address is not a context
+        /// just because it lies in the heap window.
+        astia::arch::sparc::context_registry heap_contexts;
+
+        /// Registry transitions are short critical sections on the single
+        /// CPU.  Mask interrupts instead of adding a lock: thread destruction
+        /// already holds arch::interrupt_guard, and a nested guard is a no-op.
+        void register_heap_context(context* value) {
+            astia::arch::interrupt_guard gate;
+
+            heap_contexts.push(value, value->registry);
+        }
+
+        void unregister_heap_context(context* value) {
+            astia::arch::interrupt_guard gate;
+
+            heap_contexts.remove(value->registry);
+        }
+
         /// Zero a context in place.  Never assign a `context{}` temporary:
         /// the context carries a whole register ring plus the spill area, and
         /// a temporary of that size overflows the boot stack (it is only
@@ -172,20 +191,14 @@ namespace astia::arch {
         }
 
         /// Whether `value` is a live context this port owns: a used slot of
-        /// the static pool, or an address inside the heap that context_create
-        /// allocates from.  The pointer is classified by address before any
-        /// of its fields are read, so a stale or wild value is rejected
-        /// instead of dereferenced.
+        /// the static pool, or a heap context present in the registry.  The
+        /// pointer is classified by address before any of its fields are
+        /// read, so a stale or wild value is rejected instead of
+        /// dereferenced.  An arbitrary address inside the heap window is not
+        /// a context.
         bool context_is_owned(context* value) {
-            if (value == nullptr)
-                return false;
-
-            for (u32 index = 0; index < context_pool_size; ++index) {
-                if (&context_pool[index] == value)
-                    return context_pool_used[index];
-            }
-
-            return mm::heap::contains(value);
+            return astia::arch::sparc::context_is_owned(
+                value, context_pool, context_pool_used, context_pool_size, heap_contexts);
         }
     } // namespace
 
@@ -233,6 +246,8 @@ namespace astia::arch {
                         trap_stack_top_for(value->trap_stack_base, value->trap_depth);
                     value->trap_stack_owned = 0;
 
+                    register_heap_context(value);
+
                     return value;
                 }
 
@@ -248,6 +263,8 @@ namespace astia::arch {
                 value->trap_stack_top =
                     trap_stack_top_for(value->trap_stack_base, value->trap_depth);
                 value->trap_stack_owned = 1;
+
+                register_heap_context(value);
 
                 return value;
             }
@@ -284,11 +301,15 @@ namespace astia::arch {
         const u32 trap_stack_owned = value->trap_stack_owned;
         const u32 trap_stack_base  = value->trap_stack_base;
 
+        // A live heap context stays registered across the reset below.
+        const astia::arch::sparc::context_registry_link registry = value->registry;
+
         clear_context(value);
 
         value->trap_stack_owned = trap_stack_owned;
         value->trap_stack_base  = trap_stack_base;
         value->trap_stack_top   = trap_stack_top_for(trap_stack_base, 0);
+        value->registry         = registry;
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
 
@@ -323,11 +344,15 @@ namespace astia::arch {
         const u32 trap_stack_owned = value->trap_stack_owned;
         const u32 trap_stack_base  = value->trap_stack_base;
 
+        // A live heap context stays registered across the reset below.
+        const astia::arch::sparc::context_registry_link registry = value->registry;
+
         clear_context(value);
 
         value->trap_stack_owned = trap_stack_owned;
         value->trap_stack_base  = trap_stack_base;
         value->trap_stack_top   = trap_stack_top_for(trap_stack_base, 0);
+        value->registry         = registry;
 
         // The user window is two above the invalid one, so RETT into it is
         // always a valid restore.
@@ -419,6 +444,11 @@ namespace astia::arch {
                 return;
             }
         }
+
+        // Leave the registry before the storage goes away: ownership is
+        // membership, so the address must stop being a context exactly when
+        // it stops being live.
+        unregister_heap_context(value);
 
         // Only the recorded allocation may be released: a context that ran on
         // the boot thread's static stack has trap_stack_owned clear, and its

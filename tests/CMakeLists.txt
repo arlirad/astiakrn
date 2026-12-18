@@ -380,6 +380,10 @@ astia_add_host_test(astia_sparc_timer_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
 target_include_directories(astia_sparc_timer_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
+astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_test.cpp)
+target_include_directories(astia_sparc_context_registry_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
+astia_add_test_label(astia_sparc_context_registry_test "sparc;deterministic;host")
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
