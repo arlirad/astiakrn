@@ -1496,6 +1496,9 @@ namespace {
         ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
                     fdt::error::none);
         ASTIA_CHECK(info.pci.present);
+        ASTIA_CHECK(info.pci.range_count == 2);
+        ASTIA_CHECK(!info.pci.ranges[0].is_64bit);
+        ASTIA_CHECK(info.pci.ranges[1].is_64bit);
         ASTIA_CHECK(info.pci.mmio_count == 2);
         ASTIA_CHECK(info.pci.mmio[0].base == 0x10000000ULL);
         ASTIA_CHECK(info.pci.mmio[0].size == 0x2eff0000ULL);

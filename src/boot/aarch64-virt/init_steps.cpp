@@ -86,9 +86,9 @@ namespace astia::boot::aarch64::virt::early {
     core::task<void> step_pci_window(init::context&) {
         const astia::boot::aarch64::virt::boot_info& platform = platform_info();
 
-        for (astia::u32 index = 0; index < platform.pci.mmio_count; ++index) {
-            const astia::boot::aarch64::virt::pci_mmio_window& range =
-                platform.pci.mmio[index];
+        for (astia::u32 index = 0; index < platform.pci.range_count; ++index) {
+            const astia::boot::aarch64::virt::pci_range_info& range =
+                platform.pci.ranges[index];
 
             if (range.size == 0 || range.base > ~astia::u64{0} - range.size)
                 continue;
@@ -97,7 +97,7 @@ namespace astia::boot::aarch64::virt::early {
 
             window.base     = range.base;
             window.limit    = range.base + range.size;
-            window.is_64bit = range.base >= 0x1'0000'0000ULL;
+            window.is_64bit = range.is_64bit;
 
             // A malformed or surplus range must not fail the whole boot:
             // PCI just keeps the BARs it could not place unassigned.

@@ -50,7 +50,16 @@ namespace astia::boot::aarch64::virt {
         u32 size = 0;
     };
 
-    inline constexpr u32 max_pci_mmio_windows = 4;
+    inline constexpr u32 max_pci_mmio_windows = max_pci_ranges;
+
+    /// One entry of the PCI host bridge `ranges` property, already
+    /// translated to the CPU address space. Only memory ranges are kept.
+    struct pci_range_info {
+        u64  base         = 0;
+        u64  size         = 0;
+        bool is_64bit     = false;
+        bool prefetchable = false;
+    };
 
     /// One CPU-address MMIO window from the PCI host bridge `ranges`.
     using pci_mmio_window = astia::arch::pci_mmio_window;
@@ -60,11 +69,14 @@ namespace astia::boot::aarch64::virt {
         u64  size      = 0;
         u8   bus_start = 0;
         u8   bus_end   = 0;
-        bool present = false;
+        bool present   = false;
         /// Legacy INTx pin routing from the host bridge interrupt-map.
         astia::arch::pci_intx_table intx;
-        /// Memory-space windows (32-bit and 64-bit, prefetchable or not).
-        /// BARs are only valid inside one of these.
+        /// Canonical `ranges` parse: CPU-address memory windows with the
+        /// DTB space code's 64-bit and prefetchable bits.
+        pci_range_info ranges[max_pci_ranges];
+        u32            range_count = 0;
+        /// Simpler view derived from ranges[] for the MMIO mapper.
         pci_mmio_window mmio[max_pci_mmio_windows]{};
         u32             mmio_count = 0;
     };
