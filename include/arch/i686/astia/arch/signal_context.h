@@ -12,7 +12,7 @@
  *                   [esp+4]   signo
  *                   [esp+8]   info    (0 unless ASTIA_SA_SIGINFO)
  *                   [esp+12]  context (always: the restorer needs it)
- *                   [esp+16]  this structure
+ *                   [esp+20]  this structure
  *
  * The handler enters at esp % 16 == 12, the i386 SysV state at a function
  * entry (a call pushed the 4-byte return address), so an SSE-using handler

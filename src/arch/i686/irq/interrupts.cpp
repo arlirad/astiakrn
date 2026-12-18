@@ -335,8 +335,12 @@ namespace astia::arch {
         if (frame == nullptr)
             return;
 
-        frame->eip    = static_cast<u32>(handler);
-        frame->eflags = (frame->eflags & ~(u32{0x100} | u32{0x400})) | u32{0x200};
+        frame->eip = static_cast<u32>(handler);
+        // iret loads EFLAGS straight from the frame: drop every privileged
+        // bit (IOPL, NT, VM, RF) and enable interrupts for the handler.
+        frame->eflags = (frame->eflags & ~(u32{0x3000} | u32{0x4000} | u32{0x10000} |
+                                           u32{0x20000} | u32{0x100} | u32{0x400})) |
+                        u32{0x200};
 
         // A kernel-mode trap has no SS:ESP pair to resume the handler on;
         // keep the old pushal-slot behavior and skip the cdecl block.

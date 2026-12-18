@@ -123,8 +123,10 @@ namespace astia::proc {
                 arch::capture_signal_context(storage, image, result, restore_mask,
                                              self->signal_stack_on_alt());
 
+                // Pointer-width restorer slot (see the fault path below).
                 if (!sys::copy_out(span<u8>::bytes(context, saved_bytes), storage) ||
-                    !sys::copy_out(span<u8>::bytes(retaddr, 8), &disposition.restorer))
+                    !sys::copy_out(span<u8>::bytes(retaddr, sizeof(usz)),
+                                   &disposition.restorer))
                     goto fatal_signal;
 
                 if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
@@ -134,12 +136,13 @@ namespace astia::proc {
                     (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
                 self->signals().block(automatic_mask | disposition.mask);
+                // The context slot is always the saved context: the
+                // restorer locates it from there even for a plain handler.
                 image.enter_signal(
                     reinterpret_cast<u64>(disposition.handler), retaddr,
                     static_cast<u64>(signal),
                     (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                    (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
-                    disposition.restorer);
+                    context, disposition.restorer);
 
                 if (use_alt_stack)
                     self->signal_stack_on_alt(true);
