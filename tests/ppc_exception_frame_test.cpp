@@ -27,6 +27,14 @@ ASTIA_TEST(ppc_exception_frame_layout) {
     ASTIA_CHECK(offsetof(exception_frame, xer) == 28);
     ASTIA_CHECK(offsetof(exception_frame, gpr2) == 32);
     ASTIA_CHECK(offsetof(exception_frame, gpr3) == 36);
+    ASTIA_CHECK(offsetof(exception_frame, gpr4) == 40);
+    ASTIA_CHECK(offsetof(exception_frame, gpr5) == 44);
+    ASTIA_CHECK(offsetof(exception_frame, gpr6) == 48);
+    ASTIA_CHECK(offsetof(exception_frame, gpr7) == 52);
+    ASTIA_CHECK(offsetof(exception_frame, gpr8) == 56);
+    ASTIA_CHECK(offsetof(exception_frame, gpr9) == 60);
+    ASTIA_CHECK(offsetof(exception_frame, gpr10) == 64);
+    ASTIA_CHECK(offsetof(exception_frame, gpr11) == 68);
     ASTIA_CHECK(offsetof(exception_frame, gpr12) == 72);
     ASTIA_CHECK(offsetof(exception_frame, srr0) == 76);
     ASTIA_CHECK(offsetof(exception_frame, srr1) == 80);

@@ -104,6 +104,9 @@ port_require_ordered \
 # CSRR0/CSRR1, and the synthetic entries prove the CSRR/MCSRR frame capture
 # including the user-mode stack switch.  entry= is the MSR[CE,DE,EE] the
 # handler saw (must be 0: masked on entry), ce=/de= is whether the return
+# CSRR0/CSRR1, and the synthetic entries prove the CSRR/MCSRR frame capture -
+# every interrupt-class vector - including the user-mode stack switch.  IVOR12
+# is synthetic only: QEMU's Book E watchdog model never raises TSR[WIS].
 # instruction restored the enable bit from the saved pair (#655).
 port_require_marker 'ASTIA PPC BOOT: NONCRITICAL MASK OK'
 port_require_pattern '^noncritical: count=0x01 entry=0x00 ce=0x1$'
@@ -112,7 +115,7 @@ port_require_pattern '^critical: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8
 port_require_marker 'ASTIA PPC BOOT: DEBUG INTERRUPT OK'
 port_require_pattern '^debug: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8} entry=0x00 de=0x1$'
 port_require_marker 'ASTIA PPC BOOT: RETURN PAIR CAPTURE OK'
-port_require_pattern '^return-pair: csrr=0x1 user=0x1 mcsrr=0x1$'
+port_require_pattern '^return-pair: csrr=0x1 user=0x1 wdt=0x1 dbg=0x1 mcsrr=0x1 rfmci=0x0$'
 
 ! grep -Fq 'fault: exception=' "$PORT_LOG" || port_die "guest reported an exception"
 

@@ -260,14 +260,17 @@ namespace {
     // tables): SRR0/SRR1 for noncritical interrupts, CSRR0/CSRR1 for critical
     // ones (critical input, watchdog and - on the e500 - debug), and
     // MCSRR0/MCSRR1 for machine check.  The vector must detect user mode from
-    // that pair, keep it in the frame and return through it.
+    // that pair, keep it in the frame and return through it (rfmci, or the
+    // SRR copy with rfi when the CPU lacks rfmci).
     //
     // Checked here:
     //   - a live critical input from the MPIC (IVOR0, CSRR pair);
     //   - a live single-step debug interrupt (IVOR15, CSRR pair on the e500);
-    //   - synthetic entries of the CSRR and MCSRR stubs, including a
-    //     user-mode image, for what cannot be triggered safely (machine
-    //     check has no source on this machine).
+    //   - synthetic entries of every CSRR-class stub (IVOR0/12/15) and of
+    //     the MCSRR stub (IVOR1), including a user-mode image, for what
+    //     cannot be triggered safely: machine check has no source on this
+    //     machine, and QEMU's Book E watchdog model never raises TSR[WIS]
+    //     (hw/ppc/ppc_booke.c), so IVOR12 is entered synthetically too.
 
     constexpr astia::u32 msr_critical_interrupt = 0x00020000; // MSR[CE]
     constexpr astia::u32 msr_debug_interrupt    = 0x00000200; // MSR[DE]
@@ -300,6 +303,8 @@ namespace {
 
     extern "C" void ppc_vector_0();
     extern "C" void ppc_vector_1();
+    extern "C" void ppc_vector_12();
+    extern "C" void ppc_vector_15();
     extern "C" void astia_ppc_probe_csrr(void (*vector)(), astia::u32 return_address,
                                          astia::u32 msr);
     extern "C" void astia_ppc_probe_mcsrr(void (*vector)(), astia::u32 return_address,
@@ -463,6 +468,7 @@ namespace {
         debug_exception = frame.exception;
         debug_srr0      = frame.srr0;
         debug_srr1      = frame.srr1;
+        debug_entry_msr = astia::arch::ppc::read_msr();
 
         // Acknowledge the single-step event and stop stepping before the
         // return re-enables MSR[DE].
@@ -499,11 +505,17 @@ namespace {
         ppc::write_msr(seen_msr & ~msr_debug_interrupt);
         ppc::write_spr<spr_dbcr0>(saved_dbcr0);
 
+        // A debug interrupt is critical-class: hardware entry clears CE, DE
+        // and EE (e500 manual, Section 5.6 step 4), which the CE/DE masking
+        // work must not regress.  The rfci restores CSRR from the frame, so
+        // the pair still holds the interrupted image afterwards.
         const bool ok = debug_count == 1 && debug_exception == 15 &&
                         (debug_srr1 & msr_problem_state) == 0 &&
+                        (debug_srr1 & msr_debug_interrupt) != 0 &&
                         (debug_entry_msr & mask_critical_debug_external) == 0 &&
-                        (seen_msr & msr_debug_interrupt) != 0 &&
-                        in_kernel_text(debug_srr0);
+                        in_kernel_text(debug_srr0) &&
+                        astia::arch::ppc::read_spr<spr_csrr0>() == debug_srr0 &&
+                        astia::arch::ppc::read_spr<spr_csrr1>() == debug_srr1;
 
         uart.write("debug: count=0x");
         uart.write_hex(debug_count, 2);
@@ -606,6 +618,7 @@ namespace {
     volatile astia::u32 probe_exception         = 0;
     volatile astia::u32 probe_srr0              = 0;
     volatile astia::u32 probe_srr1              = 0;
+    volatile astia::u32 probe_return_kind       = 0;
     volatile astia::u32 probe_interrupted_stack = 0;
     volatile astia::u32 probe_handler_sp        = 0;
     volatile astia::u32 probe_entry_msr         = 0;
@@ -618,6 +631,7 @@ namespace {
         probe_exception         = frame.exception;
         probe_srr0              = frame.srr0;
         probe_srr1              = frame.srr1;
+        probe_return_kind       = frame.return_kind;
         probe_interrupted_stack = frame.interrupted_stack;
         probe_handler_sp        = read_stack_pointer();
         probe_count             = probe_count + 1;
@@ -642,10 +656,12 @@ namespace {
                msr_critical_interrupt | msr_debug_interrupt;
     }
 
-    /// Enter the CSRR vector stub synthetically, as a critical interrupt
-    /// would, and return through rfci.  With `user` the primed CSRR1 has
-    /// MSR[PR], which must select the SPRG3 kernel stack for the frame.
-    bool probe_csrr(bool user, astia::hw::uart16550& uart) {
+    /// Enter the CSRR vector stub for `exception` synthetically, as a
+    /// critical interrupt would, and return through rfci.  With `user` the
+    /// primed CSRR1 has MSR[PR], which must select the SPRG3 kernel stack for
+    /// the frame.
+    bool probe_csrr(astia::u32 exception, void (*vector)(), bool user,
+                    astia::hw::uart16550& uart) {
         namespace ppc = astia::arch::ppc;
 
         const astia::u32 saved_srr0  = ppc::read_spr<spr_srr0>();
@@ -664,8 +680,10 @@ namespace {
 
         const astia::u32 call_sp = read_stack_pointer();
 
-        astia_ppc_probe_csrr(ppc_vector_0, reinterpret_cast<astia::u32>(&probe_continue),
+        astia_ppc_probe_csrr(vector, reinterpret_cast<astia::u32>(&probe_continue),
                              image_msr);
+
+        const astia::u32 csrr_kind = static_cast<astia::u32>(ppc::return_register::csrr);
 
         // rfci restored the image: CE/DE are live again.  Check that, then
         // close them before the next probe.
@@ -674,7 +692,8 @@ namespace {
         ppc::write_msr(returned_msr & ~(msr_critical_interrupt | msr_debug_interrupt));
 
         bool ok =
-            probe_count == 1 && probe_exception == 0 &&
+            probe_count == 1 && probe_exception == exception &&
+            probe_return_kind == csrr_kind &&
             probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
             probe_srr1 == image_msr && probe_continued != 0 &&
             (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
@@ -694,12 +713,16 @@ namespace {
         }
 
         if (!ok) {
-            uart.write("probe-csrr: user=0x");
+            uart.write("probe-csrr: exc=0x");
+            uart.write_hex(exception, 2);
+            uart.write(" user=0x");
             uart.write_hex(user ? 1 : 0, 1);
             uart.write(" count=0x");
             uart.write_hex(probe_count, 1);
             uart.write(" exc=0x");
             uart.write_hex(probe_exception, 2);
+            uart.write(" ret=0x");
+            uart.write_hex(probe_return_kind, 1);
             uart.write(" srr0=0x");
             uart.write_hex(probe_srr0, 8);
             uart.write(" srr1=0x");
@@ -733,12 +756,20 @@ namespace {
     }
 
     /// Enter the MCSRR vector stub synthetically and return through the
-    /// machine-check image.  The e500 has no safely triggerable machine check,
-    /// so this is the only way to exercise the MCSRR capture on QEMU.
+    /// machine-check pair - rfmci when the CPU has it, otherwise the SRR copy
+    /// with rfi.  The e500 has no safely triggerable machine check, so this is
+    /// the only way to exercise the MCSRR capture on QEMU.
     bool probe_mcsrr() {
         namespace ppc = astia::arch::ppc;
 
         const astia::u32 msr = probe_msr();
+
+        // The probe image is left in MCSRR by both return paths and, on the
+        // rfi fallback, in SRR too: save every pair and put it back after.
+        const astia::u32 saved_srr0   = ppc::read_spr<spr_srr0>();
+        const astia::u32 saved_srr1   = ppc::read_spr<spr_srr1>();
+        const astia::u32 saved_mcsrr0 = ppc::read_spr<spr_mcsrr0>();
+        const astia::u32 saved_mcsrr1 = ppc::read_spr<spr_mcsrr1>();
 
         probe_stage     = probe_stage_mcsrr;
         probe_count     = 0;
@@ -747,20 +778,39 @@ namespace {
         astia_ppc_probe_mcsrr(ppc_vector_1, reinterpret_cast<astia::u32>(&probe_continue),
                               msr);
 
+        const astia::u32 mcsrr_kind =
+            static_cast<astia::u32>(ppc::return_register::mcsrr);
+
         const astia::u32 returned_msr = ppc::read_msr();
 
         ppc::write_msr(returned_msr & ~(msr_critical_interrupt | msr_debug_interrupt));
 
-        return probe_count == 1 && probe_exception == 1 &&
-               probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
-               probe_srr1 == msr && probe_continued != 0 &&
-               (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
-               (returned_msr & (msr_critical_interrupt | msr_debug_interrupt)) ==
-                   (msr & (msr_critical_interrupt | msr_debug_interrupt)) &&
-               ppc::read_spr<spr_mcsrr0>() == probe_srr0 &&
-               ppc::read_spr<spr_mcsrr1>() == msr &&
-               ppc::read_spr<spr_srr0>() == probe_srr0 &&
-               ppc::read_spr<spr_srr1>() == msr;
+        bool ok =
+            probe_count == 1 && probe_exception == 1 && probe_return_kind == mcsrr_kind &&
+            probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
+            probe_srr1 == msr && probe_continued != 0 &&
+            (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
+            (returned_msr & (msr_critical_interrupt | msr_debug_interrupt)) ==
+                (msr & (msr_critical_interrupt | msr_debug_interrupt)) &&
+            ppc::read_spr<spr_mcsrr0>() == probe_srr0 &&
+            ppc::read_spr<spr_mcsrr1>() == msr;
+
+        // rfmci leaves SRR alone; the documented rfi fallback overwrites it
+        // with the machine-check image, so only the rfmci path can assert
+        // preservation, while the fallback must have copied the image.
+        if (ppc::rfmci_available())
+            ok = ok && ppc::read_spr<spr_srr0>() == saved_srr0 &&
+                 ppc::read_spr<spr_srr1>() == saved_srr1;
+        else
+            ok = ok && ppc::read_spr<spr_srr0>() == probe_srr0 &&
+                 ppc::read_spr<spr_srr1>() == msr;
+
+        ppc::write_spr<spr_srr0>(saved_srr0);
+        ppc::write_spr<spr_srr1>(saved_srr1);
+        ppc::write_spr<spr_mcsrr0>(saved_mcsrr0);
+        ppc::write_spr<spr_mcsrr1>(saved_mcsrr1);
+
+        return ok;
     }
 
     void return_pair_check(astia::hw::uart16550& uart) {
@@ -770,22 +820,34 @@ namespace {
 
         ppc::set_handler(static_cast<astia::u32>(ppc::exception_number::critical_input),
                          probe_handler);
+        ppc::set_handler(static_cast<astia::u32>(ppc::exception_number::watchdog),
+                         probe_handler);
+        ppc::set_handler(static_cast<astia::u32>(ppc::exception_number::debug),
+                         probe_handler);
         ppc::set_handler(static_cast<astia::u32>(ppc::exception_number::machine_check),
                          probe_handler);
 
-        const bool csrr      = probe_csrr(false, uart);
-        const bool csrr_user = probe_csrr(true, uart);
+        const bool csrr      = probe_csrr(0, ppc_vector_0, false, uart);
+        const bool csrr_user = probe_csrr(0, ppc_vector_0, true, uart);
+        const bool wdt       = probe_csrr(12, ppc_vector_12, false, uart);
+        const bool dbg       = probe_csrr(15, ppc_vector_15, false, uart);
         const bool mcsrr     = probe_mcsrr();
 
         uart.write("return-pair: csrr=0x");
         uart.write_hex(csrr ? 1 : 0, 1);
         uart.write(" user=0x");
         uart.write_hex(csrr_user ? 1 : 0, 1);
+        uart.write(" wdt=0x");
+        uart.write_hex(wdt ? 1 : 0, 1);
+        uart.write(" dbg=0x");
+        uart.write_hex(dbg ? 1 : 0, 1);
         uart.write(" mcsrr=0x");
         uart.write_hex(mcsrr ? 1 : 0, 1);
+        uart.write(" rfmci=0x");
+        uart.write_hex(ppc::rfmci_available() ? 1 : 0, 1);
         uart.write_line("");
 
-        if (!csrr || !csrr_user || !mcsrr) {
+        if (!csrr || !csrr_user || !wdt || !dbg || !mcsrr) {
             uart.write_line("ASTIA PPC BOOT: RETURN PAIR CAPTURE FAILED");
 
             ppc::halt();
@@ -1028,6 +1090,11 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
 
     uart.write_line("ASTIA PPC BOOT: EARLY STAGE");
     uart.write_line("ASTIA PPC BOOT: MMU ON");
+
+    // Ask the CPU whether it implements rfmci (machine-check return) and
+    // publish the answer for the vector restore path.  Translation is on and
+    // the vectors are installed, so the recovery path can run.
+    astia::arch::ppc::detect_rfmci();
 
     uart.write("dtb: address=0x");
     uart.write_hex(dtb_hint, 8);
