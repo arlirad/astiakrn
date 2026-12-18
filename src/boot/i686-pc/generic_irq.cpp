@@ -159,28 +159,21 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
 
         // The return image starts as the interrupted caller: fork copies it
         // into the child, and execve redirects it to the new image.
-        image.capture(frame->eip, from_user ? frame->esp_user : frame->esp,
-                      frame->eflags);
+        image.capture(frame->eip, from_user ? frame->esp_user : frame->esp, frame->eflags,
+                      frame->ebx, frame->ecx, frame->edx, frame->esi, frame->edi,
+                      frame->ebp);
 
         const astia::i64 result =
             astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,
                                    frame->esi, frame->edi, frame->ebp, &image);
 
-        // Ordinary returns may have been redirected (execve's resume point).
-        // iret takes the ring-3 stack pointer from the SS:ESP pair, not from
-        // the pushal slot, so a redirected stack must land in esp_user.
-        // The signal and sigreturn frames are the M5 signal work (#407).
-        if (image.mode() == astia::arch::return_mode::ordinary) {
-            frame->eip    = static_cast<astia::u32>(image.instruction_pointer());
-            frame->eflags = static_cast<astia::u32>(image.flags());
-
-            if (from_user)
-                frame->esp_user = static_cast<astia::u32>(image.stack_pointer());
-            else
-                frame->esp = static_cast<astia::u32>(image.stack_pointer());
-        }
-
-        frame->eax = static_cast<astia::u32>(result);
+        // Apply the return image: an ordinary return may have been
+        // redirected (execve's resume point), signal entry switches the
+        // frame to the handler with its cdecl arguments in place, and
+        // sigreturn restores the interrupted context (M5, #407).  iret
+        // takes the ring-3 stack pointer from the SS:ESP pair, not from
+        // the pushal slot, so a redirected stack lands in esp_user.
+        image.apply_to(*frame, result);
 
         return;
     }

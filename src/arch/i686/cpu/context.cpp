@@ -2,6 +2,7 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/hw/uart16550.hpp>
 
 #include "gdt.hpp"
@@ -56,9 +57,30 @@ namespace astia::arch {
         };
 
         static_assert(sizeof(saved_user_image) <= max_user_context_bytes);
+        static_assert(sizeof(astia_i686_signal_context_t) <= max_signal_context_bytes);
 
         const u32 user_code_selector = 0x23; // ring-3 code (0x20 + RPL 3)
         const u32 user_data_selector = 0x1B; // ring-3 data (0x18 + RPL 3)
+
+        // iret runs at ring 0 and loads these EFLAGS bits straight from the
+        // return image: IOPL would hand a ring-3 process the I/O bitmap and
+        // cli/sti, NT would start a task switch, VM would enter VM86 and RF
+        // resumes a debugged instruction.  A user-supplied signal context
+        // must never restore them.
+        constexpr u32 privileged_eflags =
+            (3u << 12) | (1u << 14) | (1u << 16) | (1u << 17);
+
+        /// Flags a signal handler starts with: no privileged bits, no
+        /// single-step or direction flag, interrupts enabled.
+        constexpr u32 handler_entry_flags(u32 saved) {
+            return (saved & ~(privileged_eflags | 0x100u | 0x400u)) | 0x200u;
+        }
+
+        /// Flags a sigreturn context resumes with: the user's own state,
+        /// minus the privileged bits, with interrupts enabled.
+        constexpr u32 restored_user_flags(u32 saved) {
+            return (saved & ~privileged_eflags) | 0x200u;
+        }
     } // namespace
 
     void context_switch(context* old_context, const context* next_context) {
@@ -255,14 +277,19 @@ namespace astia::arch {
 
         auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
 
-        saved         = {};
-        saved.eax     = static_cast<u32>(result);
-        saved.eip     = 0;
-        saved.esp     = static_cast<u32>(image.stack_pointer());
-        saved.blocked = blocked;
-        saved.eflags  = static_cast<u32>(user_resume_flags());
-
-        (void) alt_stack;
+        saved           = {};
+        saved.eax       = static_cast<u32>(result);
+        saved.ebx       = image.raw_.ebx;
+        saved.ecx       = image.raw_.ecx;
+        saved.edx       = image.raw_.edx;
+        saved.esi       = image.raw_.esi;
+        saved.edi       = image.raw_.edi;
+        saved.ebp       = image.raw_.ebp;
+        saved.eip       = image.raw_.eip;
+        saved.esp       = image.raw_.esp;
+        saved.eflags    = image.raw_.eflags;
+        saved.blocked   = blocked;
+        saved.alt_stack = alt_stack ? 1u : 0u;
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -272,21 +299,24 @@ namespace astia::arch {
 
         auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
 
-        saved           = {};
-        saved.eax       = frame.eax;
-        saved.ebx       = frame.ebx;
-        saved.ecx       = frame.ecx;
-        saved.edx       = frame.edx;
-        saved.esi       = frame.esi;
-        saved.edi       = frame.edi;
-        saved.ebp       = frame.ebp;
-        saved.eip       = frame.eip;
-        saved.esp       = frame.esp;
-        saved.eflags    = frame.eflags;
-        saved.blocked   = blocked;
-        saved.fault_eip = frame.eip;
+        const bool from_user = (frame.cs & 3u) != 0;
 
-        (void) alt_stack;
+        saved     = {};
+        saved.eax = frame.eax;
+        saved.ebx = frame.ebx;
+        saved.ecx = frame.ecx;
+        saved.edx = frame.edx;
+        saved.esi = frame.esi;
+        saved.edi = frame.edi;
+        saved.ebp = frame.ebp;
+        saved.eip = frame.eip;
+        saved.esp = from_user ? frame.esp_user : frame.esp;
+        // iret loads EFLAGS straight from the return image: never carry
+        // privileged bits back out, even from a real fault frame.
+        saved.eflags    = frame.eflags & ~privileged_eflags;
+        saved.blocked   = blocked;
+        saved.alt_stack = alt_stack ? 1u : 0u;
+        saved.fault_eip = frame.eip;
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
@@ -297,9 +327,72 @@ namespace astia::arch {
 
         const auto& saved = *static_cast<const astia_i686_signal_context_t*>(storage);
 
-        state.valid   = saved.eip != 0;
-        state.blocked = saved.blocked;
+        if (saved.eip == 0 || saved.esp == 0 ||
+            saved.eip >= user_layout_policy::address_limit ||
+            saved.esp >= user_layout_policy::address_limit)
+            return state;
+
+        state.valid = true;
+        // A fault image that still resumes at the faulting instruction has
+        // not been handled: sigreturn must take the default action instead
+        // of re-executing it forever (compare the armv7/x86_64 ports).
+        state.faults    = saved.fault_eip != 0 && saved.eip == saved.fault_eip;
+        state.blocked   = saved.blocked;
+        state.alt_stack = saved.alt_stack != 0;
 
         return state;
+    }
+
+    void syscall_return::apply_to(interrupt_frame& frame, i64 result) noexcept {
+        const bool from_user = (frame.cs & 3u) != 0;
+
+        if (raw_.mode == static_cast<u32>(return_mode::ordinary)) {
+            frame.eip    = raw_.eip;
+            frame.eflags = raw_.eflags;
+
+            if (from_user)
+                frame.esp_user = raw_.esp;
+            else
+                frame.esp = raw_.esp;
+
+            frame.eax = static_cast<u32>(result);
+
+            return;
+        }
+
+        // Signal entry and sigreturn replace the interrupted register image.
+        frame.eax = raw_.eax;
+        frame.ebx = raw_.ebx;
+        frame.ecx = raw_.ecx;
+        frame.edx = raw_.edx;
+        frame.esi = raw_.esi;
+        frame.edi = raw_.edi;
+        frame.ebp = raw_.ebp;
+        frame.eip = raw_.eip;
+
+        if (from_user)
+            frame.esp_user = raw_.esp;
+        else
+            frame.esp = raw_.esp;
+
+        if (raw_.mode == static_cast<u32>(return_mode::signal)) {
+            frame.eflags = handler_entry_flags(raw_.eflags);
+
+            if (!from_user || raw_.esp == 0)
+                return;
+
+            // i386 cdecl handler entry, at the delivered stack:
+            //   [esp] restorer, [esp+4] signo, [esp+8] info, [esp+12] context.
+            auto* slots = reinterpret_cast<volatile u32*>(static_cast<usz>(raw_.esp));
+
+            slots[0] = raw_.restorer;
+            slots[1] = raw_.signo;
+            slots[2] = raw_.info;
+            slots[3] = raw_.context;
+
+            return;
+        }
+
+        frame.eflags = restored_user_flags(raw_.eflags);
     }
 } // namespace astia::arch
