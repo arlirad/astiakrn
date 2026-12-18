@@ -75,7 +75,8 @@ namespace astia::proc {
                 suspended ? self->signal_restore_mask() : self->signals().blocked();
 
             if (disposition.action == signal_action::handler) {
-                const usz bytes = saved_bytes + sizeof(astia_siginfo_t) + 8;
+                const usz bytes =
+                    saved_bytes + sizeof(astia_siginfo_t) + arch::signal_frame_reserve;
                 const u64 stack = image.stack_pointer();
 
                 if (stack < bytes || disposition.restorer == 0)
@@ -99,7 +100,7 @@ namespace astia::proc {
                 }
 
                 const u64 info_address = context + saved_bytes;
-                const u64 retaddr      = context - 8;
+                const u64 retaddr      = context - arch::signal_frame_reserve;
 
                 if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
                     !sys::user_span_ok(
@@ -122,8 +123,10 @@ namespace astia::proc {
                 arch::capture_signal_context(storage, image, result, restore_mask,
                                              self->signal_stack_on_alt());
 
+                // Pointer-width restorer slot (see the fault path below).
                 if (!sys::copy_out(span<u8>::bytes(context, saved_bytes), storage) ||
-                    !sys::copy_out(span<u8>::bytes(retaddr, 8), &disposition.restorer))
+                    !sys::copy_out(span<u8>::bytes(retaddr, sizeof(usz)),
+                                   &disposition.restorer))
                     goto fatal_signal;
 
                 if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
@@ -133,12 +136,13 @@ namespace astia::proc {
                     (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
                 self->signals().block(automatic_mask | disposition.mask);
+                // The context slot is always the saved context: the
+                // restorer locates it from there even for a plain handler.
                 image.enter_signal(
                     reinterpret_cast<u64>(disposition.handler), retaddr,
                     static_cast<u64>(signal),
                     (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                    (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
-                    disposition.restorer);
+                    context, disposition.restorer);
 
                 if (use_alt_stack)
                     self->signal_stack_on_alt(true);
@@ -266,7 +270,8 @@ namespace astia::proc {
 
             alignas(16) u8 storage[capacity]{};
 
-            const usz bytes = saved_bytes + sizeof(astia_siginfo_t) + 8;
+            const usz bytes =
+                saved_bytes + sizeof(astia_siginfo_t) + arch::signal_frame_reserve;
             const u64 stack = arch::interrupt_stack_pointer(raw_frame);
 
             if (stack < bytes || disposition.restorer == 0)
@@ -290,7 +295,7 @@ namespace astia::proc {
             }
 
             const u64 info_address = context + saved_bytes;
-            const u64 retaddr      = context - 8;
+            const u64 retaddr      = context - arch::signal_frame_reserve;
 
             if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
                 !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)))
@@ -310,8 +315,12 @@ namespace astia::proc {
                                                self->signals().blocked(),
                                                self->signal_stack_on_alt());
 
+            // The restorer slot is pointer-width: copying sizeof(u64) here
+            // would write the upper half of a 32-bit pointer into the first
+            // argument slot on ILP32.
             if (!sys::copy_out(span<u8>::bytes(context, saved_bytes), storage) ||
-                !sys::copy_out(span<u8>::bytes(retaddr, 8), &disposition.restorer))
+                !sys::copy_out(span<u8>::bytes(retaddr, sizeof(usz)),
+                               &disposition.restorer))
                 return fatal_signal();
 
             if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
@@ -321,11 +330,12 @@ namespace astia::proc {
                 (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
             self->signals().block(automatic_mask | disposition.mask);
+            // The context slot is always the saved context: the restorer
+            // locates it from there even for a plain handler.
             arch::interrupt_enter_signal(
                 raw_frame, reinterpret_cast<u64>(disposition.handler), retaddr,
                 static_cast<u64>(signal),
-                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
+                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0, context,
                 disposition.restorer);
 
             if (use_alt_stack)
