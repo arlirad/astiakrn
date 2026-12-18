@@ -23,6 +23,14 @@ namespace astia::arch::riscv32::plic {
     /// context threshold.
     void initialize(u32 base, u32 context);
 
+    /// Coordinates claimed source lines are routed through (the boot stage
+    /// initialized them).
+    void set_route(u32 base, u32 context);
+
+    /// Route a claimed line: priority plus enable for the S-mode context.
+    /// Without this a registered handler is never delivered.
+    void route_irq(u32 irq);
+
     void set_priority(u32 base, u32 irq, u32 priority);
     void enable(u32 base, u32 context, u32 irq);
     void set_threshold(u32 base, u32 context, u32 threshold);
