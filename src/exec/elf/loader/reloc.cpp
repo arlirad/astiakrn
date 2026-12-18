@@ -965,6 +965,9 @@ namespace astia::elf::loader {
                             if (target < 0 || target > 0xffffffffLL)
                                 return false;
 
+                            if (next_stub >= external_rel24_count)
+                                return false;
+
                             u8* stub =
                                 static_cast<u8*>(block) + stub_offset + next_stub * 16;
 
@@ -1051,6 +1054,9 @@ namespace astia::elf::loader {
 
                         if (cross_toc) {
                             if (s > 0xffffffffull)
+                                return false;
+
+                            if (next_stub >= external_rel24_count)
                                 return false;
 
                             u8* stub =
