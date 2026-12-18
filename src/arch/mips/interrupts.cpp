@@ -7,6 +7,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/mips/cp0.hpp>
 #include <astia/arch/platform.hpp>
 
 #include "cpu.hpp"
@@ -27,6 +28,9 @@ namespace astia::arch {
             /// Set by mask_irq_handler: a dispatch must skip the line while
             /// it is set (see the contract in astia/arch/interrupts.hpp).
             bool masked = false;
+            /// Set while a dispatch runs: unregistering the handler or a
+            /// callback is refused instead of freeing the running one.
+            bool in_flight = false;
         };
 
         irq_route irq_routes[max_irq_routes]{};
@@ -36,6 +40,42 @@ namespace astia::arch {
 
         u64 breakpoint_count = 0;
     } // namespace
+
+    void dispatch_irq(u8 irq) {
+        // max_irq_routes is 256, so every u8 indexes the table.
+        irq_route& route = irq_routes[irq];
+
+        if (!route.used)
+            return;
+
+        // A masked line keeps its claim but must not run its handlers.
+        if (route.masked)
+            return;
+
+        route.in_flight = true;
+
+        // The documented contract runs the handler table entry once and then
+        // every registered callback in order; enter/leave guard the handler
+        // only (x86_64's reference runs callbacks instead of the handler).
+        if (route.handler != nullptr) {
+            const bool accepted = route.enter == nullptr || route.enter(route.context);
+
+            if (accepted) {
+                route.handler();
+
+                if (route.leave != nullptr)
+                    route.leave(route.context);
+            }
+        }
+
+        for (irq_callback* callback = route.callbacks; callback != nullptr;
+             callback               = callback->next) {
+            if (callback->handler != nullptr)
+                callback->handler(callback->context);
+        }
+
+        route.in_flight = false;
+    }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
         return frame == nullptr ? 0 : frame->sp;
@@ -139,7 +179,7 @@ namespace astia::arch {
         if (handler == nullptr || irq_routes[irq].used)
             return false;
 
-        irq_routes[irq] = {handler, nullptr, enter, leave, context, true, false};
+        irq_routes[irq] = {handler, nullptr, enter, leave, context, true, false, false};
 
         return true;
     }
@@ -170,6 +210,9 @@ namespace astia::arch {
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq_routes[irq].in_flight)
+            return false;
+
         irq_callback** link = &irq_routes[irq].callbacks;
 
         while (*link != nullptr) {
@@ -190,10 +233,15 @@ namespace astia::arch {
         if (!irq_routes[irq].used)
             return false;
 
-        // The Malta MIPS32 port has no device-IRQ dispatch and no PIC line to
-        // gate, so the mask is only recorded: any dispatch added here must
-        // check irq_routes[irq].masked before running handlers or callbacks.
         irq_routes[irq].masked = true;
+
+        // The CP0 interrupt mask is the only hardware gate on this port: a
+        // pending line left enabled would re-enter the vector forever while
+        // dispatch skips it.  The exception vector also clears the bit in
+        // the saved frame status, so a mask taken inside a handler survives
+        // the eret that restores status.
+        astia::arch::mips::cp0::write_status(astia::arch::mips::cp0::read_status() &
+                                             ~astia::arch::mips::cp0::status_im(irq));
 
         return true;
     }
@@ -204,11 +252,23 @@ namespace astia::arch {
 
         irq_routes[irq].masked = false;
 
+        astia::arch::mips::cp0::write_status(astia::arch::mips::cp0::read_status() |
+                                             astia::arch::mips::cp0::status_im(irq));
+
         return true;
     }
 
+    bool irq_line_masked(u8 irq) {
+        return irq_routes[irq].masked;
+    }
+
     bool unregister_irq_handler(u8 irq) {
-        if (!irq_routes[irq].used)
+        // The caller must have masked or otherwise disabled the line first
+        // (astia/arch/interrupts.hpp); refusing while in flight only closes
+        // the window on a dispatch already running.  in_flight is a plain
+        // flag: EXL blocks reentrancy on this uniprocessor port, and SMP
+        // needs a counted atomic set.
+        if (irq_routes[irq].in_flight || !irq_routes[irq].used)
             return false;
 
         irq_routes[irq] = {};

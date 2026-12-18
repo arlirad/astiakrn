@@ -16,3 +16,12 @@ namespace astia::boot::mips::malta {
     /// the kernel.
     const astia::boot::boot_info& info();
 } // namespace astia::boot::mips::malta
+
+namespace astia::arch {
+    /// Run the handler (and callbacks) registered for one IRQ line.  Skips a
+    /// line whose masked flag is set.
+    void dispatch_irq(u8 irq);
+
+    /// Whether mask_irq_handler marked the line masked.
+    bool irq_line_masked(u8 irq);
+} // namespace astia::arch
