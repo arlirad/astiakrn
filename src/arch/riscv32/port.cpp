@@ -15,6 +15,7 @@
 
 #include "csr.hpp"
 #include "pci_ecam.hpp"
+#include "plic.hpp"
 #include "sbi.hpp"
 
 // Architecture port glue for the generic RISC-V 32-bit kernel.  The QEMU
@@ -328,6 +329,8 @@ namespace astia::arch {
         slot.handler = handler;
         slot.claimed = true;
 
+        riscv32::plic::route_irq(irq);
+
         return true;
     }
 
@@ -347,6 +350,8 @@ namespace astia::arch {
         slot.leave   = leave;
         slot.context = context;
         slot.claimed = true;
+
+        riscv32::plic::route_irq(irq);
 
         return true;
     }
