@@ -181,6 +181,7 @@ namespace astia::boot::armv7::fdt {
         /// depth; the walker hands the path and bus cells back at end_node.
         struct node_state {
             bool      is_pl011          = false;
+            bool      is_pl031          = false;
             bool      is_gic            = false;
             bool      is_chosen         = false;
             bool      is_cpu            = false;
@@ -326,6 +327,9 @@ namespace astia::boot::armv7::fdt {
                     if (astia::boot::fdt::compatible_contains(compatible, "arm,pl011"))
                         state.is_pl011 = true;
 
+                    if (astia::boot::fdt::compatible_contains(compatible, "arm,pl031"))
+                        state.is_pl031 = true;
+
                     if (astia::boot::fdt::compatible_contains(compatible,
                                                               "arm,cortex-a15-gic") ||
                         astia::boot::fdt::compatible_contains(compatible,
@@ -427,6 +431,21 @@ namespace astia::boot::armv7::fdt {
                     return true;
                 }
 
+                if (state.is_chosen && equal_text(value.name, "rng-seed")) {
+                    // Loader entropy: keep the whole property, bounded.
+                    const u32 count = value.length < sizeof info_.rng_seed
+                                          ? static_cast<u32>(value.length)
+                                          : static_cast<u32>(sizeof info_.rng_seed);
+
+                    for (u32 index = 0; index < count; ++index) {
+                        info_.rng_seed[index] = value.value[index];
+                    }
+
+                    info_.rng_seed_length = count;
+
+                    return true;
+                }
+
                 if (state.is_chosen && equal_text(value.name, "linux,initrd-start")) {
                     if (!read_be_value(value.value, value.length, state.initrd_start)) {
                         status_ = error::bad_cells;
@@ -518,6 +537,9 @@ namespace astia::boot::armv7::fdt {
                 if (state.is_pl011)
                     return finish_pl011(state, value);
 
+                if (state.is_pl031)
+                    return finish_rtc(state, value);
+
                 if (state.is_gic)
                     return finish_gic(state, value);
 
@@ -566,6 +588,33 @@ namespace astia::boot::armv7::fdt {
                     status_ = error::bad_pci;
 
                     return false;
+                }
+
+                // The RTC is writable through set_wall_clock(), so it must
+                // not alias any other device or RAM the kernel owns.
+                if (info_.rtc.base != 0) {
+                    const u64 base = info_.rtc.base;
+                    const u64 size = info_.rtc.size;
+
+                    bool clash =
+                        overlaps(base, size, info_.console.base, info_.console.size) ||
+                        overlaps(base, size, info_.gic_distributor.base,
+                                 info_.gic_distributor.size) ||
+                        overlaps(base, size, info_.gic_cpu_interface.base,
+                                 info_.gic_cpu_interface.size) ||
+                        overlaps(base, size, info_.pci_ecam.base, info_.pci_ecam.size) ||
+                        overlaps(base, size, info_.pci_mmio.base, info_.pci_mmio.size);
+
+                    for (u32 index = 0; index < info_.memory_count && !clash; ++index) {
+                        clash = overlaps(base, size, info_.memory[index].base,
+                                         info_.memory[index].size);
+                    }
+
+                    if (clash) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
                 }
 
                 return true;
@@ -675,6 +724,37 @@ namespace astia::boot::armv7::fdt {
 
                 info_.console  = {ranges[0].base, ranges[0].size};
                 found_console_ = true;
+
+                return true;
+            }
+
+            /// The PL031 real-time clock is optional, but set_wall_clock()
+            /// writes through its data register, so a node that claims one
+            /// must decode to a full 32-bit register inside the identity
+            /// device window below RAM.  Overlap is checked in finish(),
+            /// once the whole tree is known, so node order cannot decide
+            /// validity.
+            bool finish_rtc(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                constexpr u64 window_base =
+                    astia::arch::user_layout_policy::kernel_window_base;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 1 || ranges[0].size < sizeof(u32) ||
+                    ranges[0].base < window_base ||
+                    ranges[0].base > astia::plat::armv7_virt::ram_base ||
+                    ranges[0].size > astia::plat::armv7_virt::ram_base - ranges[0].base ||
+                    info_.rtc.base != 0) {
+                    status_ = error::bad_cells;
+
+                    return false;
+                }
+
+                info_.rtc = {ranges[0].base, ranges[0].size};
 
                 return true;
             }
