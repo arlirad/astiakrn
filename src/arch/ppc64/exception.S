@@ -45,8 +45,11 @@
  * lives on the static exception stack; the interrupted volatile GPRs, LR,
  * CTR, XER and CR are saved because the C handler may clobber them.
  *
- * Frame (u64 slots): 0 r0, 8..80 r3..r12, 88 LR, 96 CTR, 104 interrupted r1,
- * 112 XER, 120 CR, 128 repair result, 136 interrupted r2.
+ * The saved state starts at 96, above the ELFv2 linkage area (0..31) and
+ * parameter save area (32..95) that the C callee owns.
+ *
+ * Frame (u64 slots): 96 r0, 104..176 r3..r12, 184 LR, 192 CTR,
+ * 200 interrupted r1, 208 XER, 216 CR, 224 repair result, 232 interrupted r2.
  */
     .globl __ppc64_vector_data_storage
     .type __ppc64_vector_data_storage, @function
@@ -54,29 +57,29 @@ __ppc64_vector_data_storage:
     mtsprg 1, 12
     lis 12, __ppc64_exception_stack_end@h
     ori 12, 12, __ppc64_exception_stack_end@l
-    stdu 12, -144(12)
-    std 1, 104(12)
-    std 2, 136(12)
-    std 0, 0(12)
-    std 3, 8(12)
-    std 4, 16(12)
-    std 5, 24(12)
-    std 6, 32(12)
-    std 7, 40(12)
-    std 8, 48(12)
-    std 9, 56(12)
-    std 10, 64(12)
-    std 11, 72(12)
-    mfsprg 0, 1
-    std 0, 80(12)
-    mflr 0
-    std 0, 88(12)
-    mfctr 0
+    stdu 12, -256(12)
+    std 1, 200(12)
+    std 2, 232(12)
     std 0, 96(12)
+    std 3, 104(12)
+    std 4, 112(12)
+    std 5, 120(12)
+    std 6, 128(12)
+    std 7, 136(12)
+    std 8, 144(12)
+    std 9, 152(12)
+    std 10, 160(12)
+    std 11, 168(12)
+    mfsprg 0, 1
+    std 0, 176(12)
+    mflr 0
+    std 0, 184(12)
+    mfctr 0
+    std 0, 192(12)
     mfxer 0
-    std 0, 112(12)
+    std 0, 208(12)
     mfcr 0
-    std 0, 120(12)
+    std 0, 216(12)
 
     mr 1, 12
     /* Only problem-state faults are repairable; a kernel fault keeps its own
@@ -95,32 +98,32 @@ __ppc64_vector_data_storage:
     mfspr 3, 19 /* DAR */
     mfspr 4, 18 /* DSISR */
     bl astia_ppc64_data_fault
-    std 3, 128(1)
+    std 3, 224(1)
 
-    ld 0, 120(1)
+    ld 0, 216(1)
     mtcrf 0xff, 0
-    ld 0, 112(1)
+    ld 0, 208(1)
     mtxer 0
-    ld 0, 96(1)
+    ld 0, 192(1)
     mtctr 0
-    ld 0, 88(1)
+    ld 0, 184(1)
     mtlr 0
-    ld 3, 8(1)
-    ld 4, 16(1)
-    ld 5, 24(1)
-    ld 6, 32(1)
-    ld 7, 40(1)
-    ld 8, 48(1)
-    ld 9, 56(1)
-    ld 10, 64(1)
-    ld 11, 72(1)
-    ld 12, 80(1)
-    ld 0, 128(1)
+    ld 3, 104(1)
+    ld 4, 112(1)
+    ld 5, 120(1)
+    ld 6, 128(1)
+    ld 7, 136(1)
+    ld 8, 144(1)
+    ld 9, 152(1)
+    ld 10, 160(1)
+    ld 11, 168(1)
+    ld 12, 176(1)
+    ld 0, 224(1)
     cmpdi 0, 0
-    ld 0, 0(1)
+    ld 0, 96(1)
     beq 3f
-    ld 2, 136(1)
-    ld 1, 104(1)
+    ld 2, 232(1)
+    ld 1, 200(1)
     rfid
 3:
     lis 1, __ppc64_exception_stack_end@h
