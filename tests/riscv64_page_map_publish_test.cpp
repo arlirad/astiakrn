@@ -71,6 +71,8 @@ ASTIA_TEST(riscv64_page_map_unmap_reaches_children) {
 
     ASTIA_CHECK(parent.map_4k(virt, phys, rw));
     ASTIA_CHECK(child.translate(virt) == phys);
+    ASTIA_CHECK(!child.unmap(virt));
+    ASTIA_CHECK(child.translate(virt) == phys);
     ASTIA_CHECK(parent.unmap(virt));
     ASTIA_CHECK(parent.translate(virt) == page_map::invalid);
     ASTIA_CHECK(child.translate(virt) == page_map::invalid);
@@ -84,14 +86,15 @@ ASTIA_TEST(riscv64_page_map_never_publishes_private_half) {
 
     ASTIA_CHECK(parent.valid() && child.valid());
 
-    const astia::vaddr_t user_virt   = private_window + 0x1000;
-    const astia::vaddr_t kernel_virt = kernel_window;
-    const astia::paddr_t user_phys   = 0x400000;
-    const astia::paddr_t kernel_phys = 0x500000;
+    const astia::vaddr_t user_virt    = private_window + 0x1000;
+    const astia::vaddr_t private_virt = private_window + 0x2000;
+    const astia::paddr_t user_phys    = 0x400000;
+    const astia::paddr_t private_phys = 0x500000;
+
+    ASTIA_CHECK(parent.map_4k(private_virt, private_phys, rw));
+    ASTIA_CHECK(root_entries(child)[256] == 0);
+    ASTIA_CHECK(child.translate(private_virt) == page_map::invalid);
 
     ASTIA_CHECK(child.map_4k(user_virt, user_phys, rw | page_flags::user));
     ASTIA_CHECK(child.translate(user_virt) == user_phys);
-    ASTIA_CHECK(parent.map_4k(kernel_virt, kernel_phys, rw));
-    ASTIA_CHECK(child.translate(user_virt) == user_phys);
-    ASTIA_CHECK(child.translate(kernel_virt) == kernel_phys);
 }
