@@ -639,8 +639,16 @@ namespace astia::mod {
             constexpr u64 image_page = 4096;
 
             for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
+#if defined(__mips__)
+                // MIPS reaches RAM through the KSEG0 direct window: an
+                // identity mapping is outside it and fails in the page table.
+                const u64 virt =
+                    reinterpret_cast<u64>(mm::kernel_frames().to_virt(phys + offset));
+#else
+                const u64 virt = phys + offset;
+#endif
                 if (!astia::arch::kernel_page_map()->map_4k(
-                        phys + offset, phys + offset,
+                        virt, phys + offset,
                         astia::arch::page_flags::present |
                             astia::arch::page_flags::writable)) {
                     mm::kernel_frames().release(phys, frames);
