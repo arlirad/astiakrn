@@ -381,6 +381,28 @@ fill_handler:
     ldxa  [%g1] 0x15, %g2
     add   %g2, 1, %g2
     stxa  %g2, [%g1] 0x15
+
+    /* Record (cwp, %i7) of every filled window in a ring, so the monitor can
+       check whether a fill ever restores registers into a different window
+       than they were saved from.  Bypass ASI only. */
+    sethi %hi(fill_log_count), %g1
+    or    %g1, %lo(fill_log_count), %g1
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    ldxa  [%g1] 0x15, %g3
+    add   %g3, 1, %g3
+    stxa  %g3, [%g1] 0x15
+    and   %g3, 0x3f, %g3
+    sllx  %g3, 4, %g3
+    sethi %hi(fill_log), %g1
+    or    %g1, %lo(fill_log), %g1
+    sub   %g1, %g2, %g1
+    add   %g1, %g3, %g1
+    rdpr  %cwp, %g4
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %i7, [%g1] 0x15
     restored
     retry
 
@@ -1121,6 +1143,13 @@ syscall_image_storage:
 seed_stack:
     .space 0x1000
 seed_stack_top:
+
+    /* (cwp, %i7) of the last 64 window fills. */
+    .balign 8
+fill_log_count:
+    .space 8
+fill_log:
+    .space 0x400
 
     .globl miss_debug
 miss_debug:
