@@ -268,6 +268,13 @@ namespace astia::mm::heap::detail {
 
             u8* const address = reinterpret_cast<u8*>(b) + sizeof(block);
 
+#if defined(ASTIA_HEAP_DEBUG)
+            // The grant must stay inside the heap window: a crossing block is
+            // handed to the caller and faults later, far from the allocator.
+            if (reinterpret_cast<usz>(address) + need > w.end())
+                corrupt(guard, "alloc", b, "granted block crosses the window");
+#endif
+
             if (bytes >= 0x10000) {
                 const u32 index = record_count;
 
