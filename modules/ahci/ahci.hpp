@@ -57,6 +57,12 @@ class ahci_controller final {
         return _serial;
     }
 
+    const char* path() const {
+        return _path;
+    }
+
+    void set_path(const char* path);
+
     astia::mm::shptr<astia::dev::device> product() const {
         return _product;
     }
@@ -108,6 +114,7 @@ class ahci_controller final {
     astia::u64                                _sectors     = 0;
     astia::u32                                _sector_size = 0;
     char                                      _serial[21]{};
+    char                                      _path[32]{};
     bool                                      _dma_64     = false;
     bool                                      _bus_master = false;
     bool                                      _failed     = false;
