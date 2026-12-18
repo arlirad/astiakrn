@@ -103,8 +103,8 @@ namespace astia::proc {
                 const u64 retaddr      = context - arch::signal_frame_reserve;
 
                 if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
-                    !sys::user_span_ok(
-                        span<u8>::bytes(reinterpret_cast<u64>(disposition.handler), 1)))
+                    !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)) ||
+                    !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.restorer)))
                     goto fatal_signal;
 
                 const astia_siginfo_t user_info =
@@ -298,7 +298,8 @@ namespace astia::proc {
             const u64 retaddr      = context - arch::signal_frame_reserve;
 
             if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
-                !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)))
+                !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)) ||
+                !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.restorer)))
                 return fatal_signal();
 
             const i32 code = (error & 1) != 0 ? ASTIA_SEGV_ACCERR : ASTIA_SEGV_MAPERR;

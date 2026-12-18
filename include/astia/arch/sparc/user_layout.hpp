@@ -1,0 +1,29 @@
+#pragma once
+
+#include <astia/common.hpp>
+
+// SPARC V8 is a 32-bit address space (ILP32).  The kernel identity-maps low
+// RAM and the on-board I/O window at 0x71000000, so user mappings are kept
+// below the device window; the top of the space is kernel/device territory.
+namespace astia::arch::sparc {
+    struct user_layout_policy {
+        inline static constexpr u32 virtual_address_bits = 32;
+
+        // Above the kernel heap window (32 MiB..64 MiB) so a static userspace
+        // image cannot land on kernel pages.
+        inline static constexpr u64 image_base         = 0x40000000ull;
+        inline static constexpr u64 address_limit      = 0x70000000ull;
+        inline static constexpr u64 mmap_top           = 0x6fff0000ull;
+        inline static constexpr u64 stack_top          = 0x6ff00000ull;
+        inline static constexpr u64 tls_base           = 0x6e000000ull;
+        inline static constexpr u64 process_tls_first  = 0x6d000000ull;
+        inline static constexpr u64 process_tls_stride = 0x00100000ull;
+        inline static constexpr u64 ring_base          = 0x60000000ull;
+        inline static constexpr u64 ring_slot_span     = 0x00010000ull;
+        inline static constexpr u64 tls_tcb_headroom   = 256;
+
+        static constexpr bool is_canonical(u64 address) {
+            return address < (u64{1} << virtual_address_bits);
+        }
+    };
+} // namespace astia::arch::sparc
