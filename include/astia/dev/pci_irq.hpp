@@ -10,6 +10,12 @@ namespace astia::dev {
     /// platform routed one, otherwise an MSI-X vector.  The handle is shared
     /// by every listener of the source; the source is claimed while at least
     /// one listener is attached.
+    ///
+    /// INTx lines are shared between functions too.  The controller mask is
+    /// line-wide (the arch layer's mask/unmask gates every user), while the
+    /// per-function mask is the PCI command register's INTx-disable bit,
+    /// which this class clears on claim and sets on release.  A release
+    /// re-enables the line whenever another claim remains.
     class pci_irq final : public irq {
         public:
         static constexpr u32 max_listeners = 4;

@@ -191,7 +191,9 @@ namespace astia::arch::armv7 {
             return false;
         }
 
-        bool release(u8 line, u32 intid) {
+        bool release(u8 line, u32 intid, u32& remaining) {
+            remaining = 0;
+
             astia::arch::interrupt_spinlock_guard guard(route_lock);
 
             spi_route* entry = route_of(intid);
@@ -205,7 +207,11 @@ namespace astia::arch::armv7 {
             if (entry->users != 0)
                 --entry->users;
 
-            if (entry->users != 0)
+            remaining = entry->users;
+
+            // Other claims keep the SPI: the caller re-enables the line for
+            // them after the callback is unlinked.
+            if (remaining != 0)
                 return true;
 
             // Last user: a still-asserted level line must stop reaching the
