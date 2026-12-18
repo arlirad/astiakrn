@@ -7,6 +7,13 @@
 // its backend with set_pci_intx_ops(); pci_irq consults the wrappers when no
 // ACPI _PRT is available.  The table is a plain value type so boot code,
 // tests, and the arch layer can share it without linking anything.
+//
+// Shared lines: several PCI functions may resolve to one platform line, so a
+// backend counts route() claims and must keep the line enabled while any
+// claim remains; only the last release() may mask and tear it down.  The
+// controller mask is per line, not per claim - mask/unmask gate every user of
+// that line.  Per-function isolation comes from the function's own PCI
+// INTx-disable bit, which pci_irq clears on claim and sets on release.
 namespace astia::arch {
     /// PCI child unit address cells (`#address-cells = <3>` on the host
     /// bridge: phys.hi, phys.mid, phys.low).
@@ -69,9 +76,11 @@ namespace astia::arch {
         /// programmed but left masked; the IRQ layer's unmask opens it once
         /// its listeners are linked.
         bool (*route)(u8 line, u32 intid, u32 trigger) = nullptr;
-        /// Drop one route() claim.  The last claim masks the controller line,
-        /// clears its pending state and disconnects the line handler.
-        bool (*release)(u8 line, u32 intid) = nullptr;
+        /// Drop one route() claim.  `remaining` reports the claims still on
+        /// the line: when nonzero the caller must re-enable it for the other
+        /// users.  The last claim masks the controller line, clears its
+        /// pending state and disconnects the line handler.
+        bool (*release)(u8 line, u32 intid, u32& remaining) = nullptr;
     };
 
     inline pci_intx_ops pci_intx_platform{};
@@ -94,8 +103,10 @@ namespace astia::arch {
 
     /// A backend without the optional release hook has nothing to drop, so
     /// the operation succeeds trivially.
-    inline bool release_pci_intx(u8 line, u32 intid) {
+    inline bool release_pci_intx(u8 line, u32 intid, u32& remaining) {
+        remaining = 0;
+
         return pci_intx_platform.release == nullptr ||
-               pci_intx_platform.release(line, intid);
+               pci_intx_platform.release(line, intid, remaining);
     }
 } // namespace astia::arch
