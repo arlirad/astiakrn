@@ -1,8 +1,15 @@
 #include "large.hpp"
 
+#include <astia/mm/heap.hpp>
+
 #include <astia/memory.hpp>
 
 namespace astia::mm::heap::detail {
+    namespace {
+        large_alloc_record records[large_alloc_log_capacity];
+        volatile u32        record_count = 0;
+    } // namespace
+
     [[noreturn]] __attribute__((weak)) void
     report_fatal(const char* where, const char* reason, u64 block, u64 base, usz bytes) {
         (void) where;
@@ -259,7 +266,19 @@ namespace astia::mm::heap::detail {
             b->free = false;
             _used += b->size;
 
-            return reinterpret_cast<u8*>(b) + sizeof(block);
+            u8* const address = reinterpret_cast<u8*>(b) + sizeof(block);
+
+            if (bytes >= 0x10000) {
+                const u32 index = record_count;
+
+                records[index % large_alloc_log_capacity] = large_alloc_record{
+                    static_cast<u64>(reinterpret_cast<usz>(address)),
+                    static_cast<u64>(bytes), static_cast<u64>(b->size),
+                    static_cast<u64>(w.end())};
+                record_count = index + 1;
+            }
+
+            return address;
         }
 
         return error_t::enomem;
@@ -320,3 +339,11 @@ namespace astia::mm::heap::detail {
         return _bytes >= sizeof(block) + alignment ? _bytes - sizeof(block) : 0;
     }
 } // namespace astia::mm::heap::detail
+
+namespace astia::mm::heap {
+    const large_alloc_record* large_alloc_log(u32& count) {
+        count = detail::record_count;
+
+        return detail::records;
+    }
+} // namespace astia::mm::heap

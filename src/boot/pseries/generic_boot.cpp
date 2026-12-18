@@ -1,3 +1,4 @@
+#include <astia/mm/heap.hpp>
 #include <astia/arch/ppc64/exception.hpp>
 #include <astia/arch/ppc64/mmu.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
@@ -62,6 +63,29 @@ namespace {
         output.write(" msr=0x");
         output.write_hex(state.msr, 16);
         output.write_line("");
+
+        u32 count = 0;
+
+        const auto* records = astia::mm::heap::large_alloc_log(count);
+        const u32   shown =
+            count < astia::mm::heap::large_alloc_log_capacity
+                ? count
+                : astia::mm::heap::large_alloc_log_capacity;
+
+        for (astia::u32 i = 0; i < shown; ++i) {
+            const auto& record =
+                records[(count - shown + i) % astia::mm::heap::large_alloc_log_capacity];
+
+            output.write("heap alloc: addr=0x");
+            output.write_hex(record.address, 16);
+            output.write(" need=0x");
+            output.write_hex(record.requested, 8);
+            output.write(" block=0x");
+            output.write_hex(record.block_size, 8);
+            output.write(" end=0x");
+            output.write_hex(record.window_end, 16);
+            output.write_line("");
+        }
     }
 
     [[noreturn]] void fail(const console& output, const char* reason) {

@@ -89,4 +89,18 @@ namespace astia::mm::heap {
 
     /// Payload bytes the region can ever hand out (excludes one header).
     usz capacity();
+
+    /// One large-path allocation, kept for fault diagnostics.
+    struct large_alloc_record {
+        u64 address    = 0; ///< Payload address handed to the caller.
+        u64 requested  = 0; ///< Bytes the caller asked for.
+        u64 block_size = 0; ///< Payload bytes of the block after splitting.
+        u64 window_end = 0; ///< End of the allocator's heap window.
+    };
+
+    inline constexpr u32 large_alloc_log_capacity = 48;
+
+    /// The most recent large allocations, oldest first; `count` is the total
+    /// ever recorded (the buffer keeps the last capacity entries).
+    const large_alloc_record* large_alloc_log(u32& count);
 } // namespace astia::mm::heap
