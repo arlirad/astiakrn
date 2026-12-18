@@ -1118,6 +1118,15 @@ syscall_entry:
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x28], %o5
     ldx   [%g2 + SYSCALL_IMAGE_SP], %o6
     ldx   [%g2 + SYSCALL_IMAGE_O7], %o7
+    /* Apply the resume image: for an ordinary syscall these are the values
+       the hardware saved at the ta, for execve/signal delivery the C door
+       replaced them.  TSTATE goes last because `done` consumes it. */
+    ldx   [%g2 + SYSCALL_IMAGE_TPC], %g3
+    wrpr  %g3, %g0, %tpc
+    ldx   [%g2 + SYSCALL_IMAGE_TNPC], %g3
+    wrpr  %g3, %g0, %tnpc
+    ldx   [%g2 + SYSCALL_IMAGE_TSTATE], %g3
+    wrpr  %g3, %g0, %tstate
     done
 #endif
 

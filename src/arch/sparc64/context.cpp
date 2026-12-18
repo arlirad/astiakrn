@@ -117,7 +117,14 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        return 0;
+        // The TSTATE of the user frame the syscall interrupted: `done` restores
+        // CWP/PSTATE/ASI from it, so a resume image must carry the same value
+        // (with PRIV clear) rather than a zero that would rotate CWP to zero.
+        u64 tstate = 0;
+
+        __asm__ volatile("rdpr %%tstate, %0" : "=r"(tstate));
+
+        return tstate & ~u64{0x4};
     }
 
     // The generic syscall door (src/sys/arch_syscall.cpp).  Declared here with
