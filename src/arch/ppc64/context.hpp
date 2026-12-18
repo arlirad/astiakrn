@@ -33,6 +33,9 @@ namespace astia::arch {
     static_assert(context::fpscr_offset == 184);
     static_assert(context::vscr_offset == 192);
     static_assert(context::vsx_offset == 208);
+    static_assert(context::vsx_offset + context::vsx_bytes == 1232);
+    static_assert(sizeof(context) == 1248);
+    static_assert(alignof(context) == 16);
 
     extern "C" void astia_ppc64_context_start();
     extern "C" void astia_ppc64_user_bootstrap();
