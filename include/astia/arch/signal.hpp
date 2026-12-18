@@ -12,6 +12,17 @@
 #define ASTIA_SIGNAL_FRAME_RESERVE 8
 #endif
 
+// A restorer entered from the handler's return address finds the saved
+// context at a fixed offset above its stack pointer: the slot below it holds
+// the restorer address, the context starts after the port's reserve.  Ports
+// whose restorer ABI is stack-based declare the offset; sigreturn falls back
+// to that slot when the context argument it was handed is unusable (a
+// caller-saved register forwarded by a trampoline may not survive the
+// handler).  0 disables the fallback.
+#ifndef ASTIA_SIGNAL_CONTEXT_STACK_OFFSET
+#define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 0
+#endif
+
 namespace astia::arch {
     class syscall_return;
     struct interrupt_frame;
@@ -25,6 +36,10 @@ namespace astia::arch {
     /// restorer address and any handler argument slots the port's entry ABI
     /// takes on the stack (i686 cdecl: restorer, signo, info, context).
     inline constexpr usz signal_frame_reserve = ASTIA_SIGNAL_FRAME_RESERVE;
+
+    /// Offset from the restorer's stack pointer to the saved context, or 0
+    /// when the port's restorer ABI does not place it on the stack.
+    inline constexpr u64 signal_context_stack_offset = ASTIA_SIGNAL_CONTEXT_STACK_OFFSET;
 
     /// Exact size of the port's user signal-context ABI.
     usz signal_context_bytes();

@@ -22,13 +22,29 @@ namespace astia::proc::syscalls {
 
             const usz bytes = arch::signal_context_bytes();
 
-            if (bytes == 0 || bytes > capacity || context.null())
+            if (bytes == 0 || bytes > capacity)
                 return -EFAULT;
 
-            if (!sys::copy_in(storage, span<u8>::bytes(context.address(), bytes)))
-                return -EFAULT;
+            arch::signal_restore_state state{};
 
-            const auto state = arch::validate_signal_context(storage);
+            if (!context.null() &&
+                sys::copy_in(storage, span<u8>::bytes(context.address(), bytes)))
+                state = arch::validate_signal_context(storage);
+
+            // The restorer frame is authoritative: a restorer entered from
+            // the handler's return address finds the saved context at a fixed
+            // offset above its stack pointer.  Fall back to that slot when the
+            // argument is missing or unusable: the trampoline forwards a
+            // caller-saved register that the handler may have clobbered, and
+            // the port has no other way for the restorer to name the context.
+            if (!state.valid && arch::signal_context_stack_offset != 0) {
+                const u64 stack = trap.image.stack_pointer();
+                const u64 slot  = stack + arch::signal_context_stack_offset;
+
+                if (stack != 0 && slot > stack &&
+                    sys::copy_in(storage, span<u8>::bytes(slot, bytes)))
+                    state = arch::validate_signal_context(storage);
+            }
 
             if (!state.valid)
                 return -EFAULT;
