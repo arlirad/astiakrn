@@ -11,9 +11,8 @@ namespace astia::arch::sparc64::mmu {
         constexpr astia::u32 dmmu_demap = 0x5f;
         constexpr astia::u32 immu_demap = 0x57;
 
-        constexpr astia::u64 tag_access_address      = 0x30;
-        constexpr astia::u64 tsb_register_address    = 0x28;
-        constexpr astia::u64 primary_context_address = 0x8;
+        constexpr astia::u64 tag_access_address   = 0x30;
+        constexpr astia::u64 tsb_register_address = 0x28;
 
         // TTE data fields (section 15.2).
         constexpr astia::u64 tte_valid          = 1ull << 63;
@@ -35,8 +34,6 @@ namespace astia::arch::sparc64::mmu {
         constexpr astia::u64 tsb_way_bytes  = TSB_WAY_BYTES;
         constexpr astia::u64 tsb_bytes      = tsb_way_bytes * tsb_ways;
         constexpr astia::u64 tsb_size_field = TSB_SIZE_FIELD;
-        constexpr astia::u64 context_shift  = 48;
-        constexpr astia::u64 context_mask   = 0x1fff;
 
         struct tsb_storage {
             alignas(tsb_bytes) astia::u64 words[tsb_entries * tsb_ways * 2];
@@ -115,13 +112,19 @@ namespace astia::arch::sparc64::mmu {
         }
 
         [[nodiscard]] [[gnu::always_inline]] inline astia::u64
-        make_tte(astia::u64 physical_address, astia::u64 page_size, page_kind kind) {
+        make_tte(astia::u64 physical_address, astia::u64 page_size, page_kind kind,
+                 bool user) {
             const astia::u64 page_mask     = page_size - 1;
             const astia::u64 page_physical = physical_address & ~page_mask;
 
+            // A user page must not carry the privileged bit: the hardware
+            // raises an access fault when ring 3 fetches a supervisor page.
             astia::u64 tte = tte_valid | (size_field(page_size) << 61) |
                              (page_physical & tte_physical_mask) | tte_lock |
-                             tte_privileged | tte_writable;
+                             tte_writable;
+
+            if (!user)
+                tte |= tte_privileged;
 
             if (kind == page_kind::device)
                 tte |= tte_side_effect;
@@ -189,8 +192,8 @@ namespace astia::arch::sparc64::mmu {
         }
     } // namespace
 
-    bool initialize_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
-                        astia::u64 load_delta) {
+    bool prepare_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
+                     astia::u64 load_delta) {
         const astia::u64 page_mask = page_size_8k - 1;
 
         for (astia::u64 address = virtual_start & ~page_mask; address < virtual_end;
@@ -209,22 +212,22 @@ namespace astia::arch::sparc64::mmu {
                 return false;
         }
 
-        const astia::u64 tsb_register = (tsb_start & ~page_mask) | tsb_size_field;
-
-        asi_store<dmmu>(tsb_register_address, tsb_register);
-        asi_store<immu>(tsb_register_address, tsb_register);
-        __asm__ volatile("membar #Sync" : : : "memory");
-
         return true;
     }
 
+    astia::u64 tsb_register_value() {
+        return (tsb_address() & ~(page_size_8k - 1)) | tsb_size_field;
+    }
+
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
-                         page_kind kind, astia::u64 load_delta) {
+                         page_kind kind, astia::u64 load_delta, bool user) {
         // TTE tag: context<12:0> at 60:48, VA<63:22> at 41:0 (the Tag Target
         // register has the same shape, so the miss handler can XOR them).
-        const astia::u64 tag = ((primary_context() & context_mask) << context_shift) |
-                               (virtual_address >> 22);
-        const astia::u64 tte = make_tte(physical_address, page_size_8k, kind);
+        // Kernel accesses run in the firmware's context, which Tag Access
+        // reports as 0 (the nucleus context); the primary-context register
+        // reads 0x1fff on this firmware and is not what the MMU compares.
+        const astia::u64 tag = virtual_address >> 22;
+        const astia::u64 tte = make_tte(physical_address, page_size_8k, kind, user);
 
         for (astia::u32 way = 0; way < tsb_ways; ++way) {
             const astia::u64 slot =
@@ -258,8 +261,22 @@ namespace astia::arch::sparc64::mmu {
         __asm__ volatile("membar #Sync" : : : "memory");
     }
 
-    astia::u64 primary_context() {
-        return asi_load<dmmu>(primary_context_address) & context_mask;
+    void demap(astia::u64 virtual_address) {
+        asi_store<dmmu_demap>(virtual_address, 0);
+        asi_store<immu_demap>(virtual_address, 0);
+        __asm__ volatile("membar #Sync" : : : "memory");
+    }
+
+    void tsb_remove_mapping(astia::u64 virtual_address, astia::u64 load_delta) {
+        for (astia::u32 way = 0; way < tsb_ways; ++way) {
+            const astia::u64 slot =
+                tsb_address() + tsb_word_index(virtual_address, way) * 8;
+
+            bypass_store(slot, load_delta, 0);
+            bypass_store(slot + 8, load_delta, 0);
+        }
+
+        demap(virtual_address);
     }
 
     astia::u64 tsb_address() {
@@ -281,7 +298,7 @@ namespace astia::arch::sparc64::mmu {
 
         const astia::u64 page_virtual  = virtual_address & ~page_mask;
         const astia::u64 page_physical = physical_address & ~page_mask;
-        const astia::u64 tte           = make_tte(page_physical, page_size, kind);
+        const astia::u64 tte           = make_tte(page_physical, page_size, kind, false);
         const astia::u64 index_address = static_cast<astia::u64>(index) << 3;
 
         asi_store<dmmu_demap>(page_virtual, 0);
@@ -351,8 +368,8 @@ namespace astia::arch::sparc64::mmu {
                 if (index >= tlb_entries)
                     return false;
 
-                const astia::u64 tte =
-                    make_tte(address - load_delta, page_size_8k, page_kind::normal);
+                const astia::u64 tte = make_tte(address - load_delta, page_size_8k,
+                                                page_kind::normal, false);
 
                 if (mmu_index == 0) {
                     asi_store<dmmu>(tag_access_address, address);

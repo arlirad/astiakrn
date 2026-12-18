@@ -10,6 +10,11 @@ namespace astia::arch {
 namespace astia::arch {
     using user_layout_policy = aarch64::user_layout_policy;
 }
+#elif defined(__sparc64__)
+#include <astia/arch/sparc64/user_layout.hpp>
+namespace astia::arch {
+    using user_layout_policy = sparc64::user_layout_policy;
+}
 #elif defined(__sparc__)
 #include <astia/arch/sparc/user_layout.hpp>
 namespace astia::arch {

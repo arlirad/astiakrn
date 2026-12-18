@@ -9,6 +9,7 @@
 #include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
@@ -639,8 +640,13 @@ namespace astia::mod {
             constexpr u64 image_page = 4096;
 
             for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
+                // where the frame allocator hands the frame out as a pointer
+                const u64 virt = astia::arch::direct_map_limit == 0
+                                     ? phys + offset
+                                     : astia::arch::kernel_base + phys + offset;
+
                 if (!astia::arch::kernel_page_map()->map_4k(
-                        phys + offset, phys + offset,
+                        virt, phys + offset,
                         astia::arch::page_flags::present |
                             astia::arch::page_flags::writable)) {
                     mm::kernel_frames().release(phys, frames);

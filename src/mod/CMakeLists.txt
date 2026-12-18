@@ -64,6 +64,8 @@ endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 
+separate_arguments(_astia_mod_cxx_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+
 # The resident devfs is a module from the integration tree.  A bare kernel
 # checkout has no modules/, so link an empty image instead and let the
 # integration build provide the real one.
