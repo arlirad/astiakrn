@@ -13,11 +13,11 @@
 // dispatcher falls back to the ring-3 proof when they are absent.
 namespace astia::arch {
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
-                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7)
+                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7, u64 y)
         __attribute__((weak));
-    void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& psr,
-                              u64& sp, u64* callee, u64& fp, u64& lr, u64& o7, i64 result)
-        __attribute__((weak));
+    void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& npc,
+                              u64& psr, u64& sp, u64* callee, u64& fp, u64& lr, u64& o7,
+                              u64& y, i64 result) __attribute__((weak));
     bool offer_user_fault(u64 addr, bool write) __attribute__((weak));
     bool offer_user_fault_signal(interrupt_frame* frame, u64 addr, u64 error)
         __attribute__((weak));
@@ -72,25 +72,29 @@ namespace {
         astia::u64 sp         = frame.sp;
 
         astia::u64       resume_pc  = frame.pc;
+        astia::u64       resume_npc = frame.npc;
         astia::u64       resume_psr = frame.psr;
+        astia::u64       resume_y   = frame.y;
         const astia::u64 trap_pc    = frame.pc;
 
         astia::arch::syscall_return image{};
 
         astia::arch::syscall_entry_capture(image, args, resume_pc, resume_psr, sp, callee,
-                                           fp, lr, o7);
+                                           fp, lr, o7, resume_y);
 
         const astia::i64 result = astia_syscall_dispatch(
             number, args[0], args[1], args[2], args[3], args[4], args[5], &image);
 
-        astia::arch::syscall_entry_return(image, args, resume_pc, resume_psr, sp, callee,
-                                          fp, lr, o7, result);
+        astia::arch::syscall_entry_return(image, args, resume_pc, resume_npc, resume_psr,
+                                          sp, callee, fp, lr, o7, resume_y, result);
 
         // An ordinary return resumes after the TA, unless the dispatcher moved
         // the resume point (execve).  Signal and sigreturn images already
         // carry the complete position.
-        if (image.mode() == astia::arch::return_mode::ordinary && resume_pc == trap_pc)
+        if (image.mode() == astia::arch::return_mode::ordinary && resume_pc == trap_pc) {
             resume_pc += 4;
+            resume_npc += 4;
+        }
 
         for (astia::u32 index = 0; index < 6; ++index) {
             frame.o[index] = static_cast<astia::u32>(args[index]);
@@ -98,8 +102,9 @@ namespace {
 
         frame.sp  = static_cast<astia::u32>(sp);
         frame.pc  = static_cast<astia::u32>(resume_pc);
-        frame.npc = static_cast<astia::u32>(resume_pc) + 4;
+        frame.npc = static_cast<astia::u32>(resume_npc);
         frame.psr = static_cast<astia::u32>(resume_psr);
+        frame.y   = static_cast<astia::u32>(resume_y);
 
         frame.user_o7 = static_cast<astia::u32>(o7);
 
@@ -131,9 +136,8 @@ namespace astia::boot::sparc::sun4m::exception {
 // fatal for the stage.  The fatal path is deliberately leaf-only so it fits
 // in the remaining register windows.
 //
-// The generic kernel graph provides astia_sparc_timer_tick() to account a
-// Slavio timer interrupt; the bring-up image leaves the weak reference null
-// and keeps its proof-only behaviour.
+// The generic kernel graph accounts Slavio timer interrupts in its tick
+// counter; the bring-up image leaves the weak reference null.
 extern "C" void astia_sparc_timer_tick(void) __attribute__((weak));
 
 extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::u32 psr,
@@ -188,10 +192,10 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
     // Only the MMU data faults carry SFSR/SFAR state.  Trap 0x07 (memory
     // address not aligned) is raised by the alignment check before the MMU is
     // consulted and leaves both registers stale: classify it by PC/TBR.
-    const bool       is_data = type == 0x09 || type == 0x29;
+    const bool is_data = type == 0x09 || type == 0x29;
 
-    const astia::u32 sfsr    = is_data ? read_mmu_register(0x300) : 0;
-    const astia::u32 sfar    = is_data ? read_mmu_register(0x400) : 0;
+    const astia::u32 sfsr = is_data ? read_mmu_register(0x300) : 0;
+    const astia::u32 sfar = is_data ? read_mmu_register(0x400) : 0;
 
     // Ring-3 synchronous fault: give the process layer its repair and
     // signal offers before declaring the fault fatal.  The saved PSR has

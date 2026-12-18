@@ -24,6 +24,8 @@
 #include "intc.hpp"
 #include "mmu.hpp"
 #include "power.hpp"
+
+extern "C" char trap_stack_top[];
 #include "timer.hpp"
 
 namespace astia::arch {
@@ -177,8 +179,20 @@ namespace astia::arch {
     context* context_create() {
         // The static pool serves early boot, before the heap exists.
         if (mm::heap::ready()) {
-            if (context* value = new context) {
+            context* value = new context;
+            if (value != nullptr) {
                 clear_context(value);
+
+                auto stack = mm::heap::alloc(trap_slice_bytes * trap_max_nest);
+                if (!stack) {
+                    delete value;
+
+                    return nullptr;
+                }
+
+                value->trap_stack_top =
+                    static_cast<u32>(reinterpret_cast<usz>(stack.value) +
+                                     trap_slice_bytes * trap_max_nest);
 
                 return value;
             }
@@ -189,6 +203,12 @@ namespace astia::arch {
                 context_pool_used[index] = true;
 
                 clear_context(&context_pool[index]);
+
+                // Pre-heap contexts run one at a time and share the boot
+                // trap stack; context.S migrates the live state into the
+                // first switched-out context.
+                context_pool[index].trap_stack_top =
+                    static_cast<u32>(reinterpret_cast<usz>(trap_stack_top));
 
                 return &context_pool[index];
             }
@@ -202,7 +222,11 @@ namespace astia::arch {
         if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
             return false;
 
+        const u32 trap_stack_top = value->trap_stack_top;
+
         clear_context(value);
+
+        value->trap_stack_top = trap_stack_top;
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
 
@@ -234,7 +258,11 @@ namespace astia::arch {
             entry == 0 || (user_stack_top & 7u) != 0)
             return false;
 
+        const u32 trap_stack_top = value->trap_stack_top;
+
         clear_context(value);
+
+        value->trap_stack_top = trap_stack_top;
 
         // The user window is two above the invalid one, so RETT into it is
         // always a valid restore.
@@ -254,8 +282,9 @@ namespace astia::arch {
         u32 psr = sparc_cpu::read_psr();
 
         psr &= ~sparc_cpu::psr_pil_mask;
-        psr &= ~0x40u; // PS = 0: RETT returns to user mode.
-        psr &= ~0x20u; // ET = 0: the user trampoline RETTs with traps off.
+        psr &= ~0x40u;   // PS = 0: RETT returns to user mode.
+        psr &= ~0x20u;   // ET = 0: the user trampoline RETTs with traps off.
+        psr &= ~0x1000u; // EF = 0: no FPU context ownership yet.
         psr = (psr & ~0x1fu) | ((user_window + 7) & 7u);
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_user_entry);
@@ -294,8 +323,12 @@ namespace astia::arch {
             }
         }
 
-        if (mm::heap::ready())
-            delete value;
+        if (value == nullptr || !mm::heap::ready())
+            return;
+
+        mm::heap::free(reinterpret_cast<void*>(static_cast<usz>(value->trap_stack_top) -
+                                               trap_slice_bytes * trap_max_nest));
+        delete value;
     }
 
     void cpu::halt() {
