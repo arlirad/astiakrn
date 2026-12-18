@@ -18,4 +18,9 @@ namespace astia::arch {
     /// end-of-image layout (`tls_span`); ppc64 overrides it because the
     /// PowerPC ABI puts TP a fixed 0x7000 bytes into the block.
     i64 tls_thread_pointer_delta(u64 lead, u64 tls_span);
+
+    /// Convert the loader's stored TLS pointer into the value published as
+    /// AT_ASTIA_TLS_TP.  Ports with a distinct architectural TP may override
+    /// this while retaining the TCB base internally.
+    u64 tls_auxv_thread_pointer(u64 loader_tp);
 } // namespace astia::arch
