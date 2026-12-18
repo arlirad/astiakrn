@@ -205,7 +205,7 @@ namespace astia::arch {
         // context's own EE/IS/DS.  A syscall-exit delivery has no such frame,
         // so enter_signal() composes the equivalent image there.
         frame->srr0              = static_cast<u32>(handler);
-        frame->interrupted_stack = static_cast<u32>(stack);
+        frame->interrupted_stack = ppc::signal_entry_stack(static_cast<u32>(stack));
         frame->gpr[0]            = static_cast<u32>(signo);
         frame->gpr[1]            = static_cast<u32>(info);
         frame->gpr[2]            = static_cast<u32>(context);
