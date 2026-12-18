@@ -19,6 +19,7 @@
 #include <astia/dev/uart_platform.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../core/panic.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
@@ -26,13 +27,23 @@
 #include "mmu.hpp"
 #include "power.hpp"
 
+extern "C" char         trap_stack[];
 extern "C" char         trap_stack_top[];
 extern "C" unsigned int astia_sparc_trap_stack_top;
+extern "C" unsigned int trap_nest_depth;
 
 namespace {
     /// The static boot trap stack can be claimed once: the context running on
     /// it must never release it through the heap.
     bool boot_trap_stack_claimed = false;
+
+    /// Top of the slice the trap path starts at for a given nesting depth.
+    /// context.S derives the same value in assembly; the field stored in the
+    /// context is only a diagnostic snapshot.
+    astia::u32 trap_stack_top_for(astia::u32 base, astia::u32 depth) {
+        return base +
+               (astia::arch::trap_max_nest - depth) * astia::arch::trap_slice_bytes;
+    }
 } // namespace
 #include "timer.hpp"
 
@@ -197,9 +208,14 @@ namespace astia::arch {
                 if (!boot_trap_stack_claimed &&
                     astia_sparc_trap_stack_top == static_top) {
                     // The boot thread is running on the static stack right
-                    // now: it keeps it, and no context may free it.
+                    // now: it keeps it, and no context may free it.  The base
+                    // is the .bss allocation, never derived from the live top.
                     boot_trap_stack_claimed = true;
-                    value->trap_stack_top   = static_top;
+                    value->trap_stack_base =
+                        static_cast<u32>(reinterpret_cast<usz>(trap_stack));
+                    value->trap_stack_top =
+                        trap_stack_top_for(value->trap_stack_base, value->trap_depth);
+                    value->trap_stack_owned = 0;
 
                     return value;
                 }
@@ -214,7 +230,7 @@ namespace astia::arch {
                 value->trap_stack_base =
                     static_cast<u32>(reinterpret_cast<usz>(stack.value));
                 value->trap_stack_top =
-                    value->trap_stack_base + trap_slice_bytes * trap_max_nest;
+                    trap_stack_top_for(value->trap_stack_base, value->trap_depth);
                 value->trap_stack_owned = 1;
 
                 return value;
@@ -231,8 +247,11 @@ namespace astia::arch {
                 // trap stack; context.S migrates the live state into the
                 // first switched-out context.  It is never heap-owned.
                 boot_trap_stack_claimed = true;
-                context_pool[index].trap_stack_top =
-                    static_cast<u32>(reinterpret_cast<usz>(trap_stack_top));
+                context_pool[index].trap_stack_base =
+                    static_cast<u32>(reinterpret_cast<usz>(trap_stack));
+                context_pool[index].trap_stack_top = trap_stack_top_for(
+                    context_pool[index].trap_stack_base, context_pool[index].trap_depth);
+                context_pool[index].trap_stack_owned = 0;
 
                 return &context_pool[index];
             }
@@ -246,15 +265,14 @@ namespace astia::arch {
         if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
             return false;
 
-        const u32 trap_stack_top   = value->trap_stack_top;
         const u32 trap_stack_owned = value->trap_stack_owned;
         const u32 trap_stack_base  = value->trap_stack_base;
 
         clear_context(value);
 
-        value->trap_stack_top   = trap_stack_top;
         value->trap_stack_owned = trap_stack_owned;
         value->trap_stack_base  = trap_stack_base;
+        value->trap_stack_top   = trap_stack_top_for(trap_stack_base, 0);
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
 
@@ -286,15 +304,14 @@ namespace astia::arch {
             entry == 0 || (user_stack_top & 7u) != 0)
             return false;
 
-        const u32 trap_stack_top   = value->trap_stack_top;
         const u32 trap_stack_owned = value->trap_stack_owned;
         const u32 trap_stack_base  = value->trap_stack_base;
 
         clear_context(value);
 
-        value->trap_stack_top   = trap_stack_top;
         value->trap_stack_owned = trap_stack_owned;
         value->trap_stack_base  = trap_stack_base;
+        value->trap_stack_top   = trap_stack_top_for(trap_stack_base, 0);
 
         // The user window is two above the invalid one, so RETT into it is
         // always a valid restore.
@@ -355,7 +372,25 @@ namespace astia::arch {
         image.raw_.tp = value->tp;
     }
 
+    void context_abandon(context* value) {
+        if (value == nullptr)
+            return;
+
+        // The thread will never resume its trap: drop the depth it would
+        // restore on resume, and the running depth this switch is about to
+        // park into the abandoned context.
+        value->trap_depth = 0;
+        trap_nest_depth   = 0;
+    }
+
     void context_destroy(context* value) {
+        // Stack-lifetime invariant: a suspended trap frame points into the
+        // context's trap stack, so a context that may still resume a trap
+        // must not be destroyed (and its stack must not be freed).
+        if (value != nullptr && value->trap_depth != 0)
+            core::kpanic("sparc: context_destroy with trap_depth=%u",
+                         static_cast<unsigned>(value->trap_depth));
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (&context_pool[index] == value) {
                 context_pool_used[index] = false;
@@ -369,9 +404,9 @@ namespace astia::arch {
         if (value == nullptr || !mm::heap::ready())
             return;
 
-        // Only the recorded allocation may be released: trap_stack_top can
-        // have been replaced by the boot thread's static stack on the first
-        // switch.
+        // Only the recorded allocation may be released: a context that ran on
+        // the boot thread's static stack has trap_stack_owned clear, and its
+        // base points into .bss.
         if (value->trap_stack_owned)
             mm::heap::free(
                 reinterpret_cast<void*>(static_cast<usz>(value->trap_stack_base)));
