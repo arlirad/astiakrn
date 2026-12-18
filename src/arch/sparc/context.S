@@ -41,6 +41,7 @@
 .equ CTX_TRAP_STACK_TOP, (600 + 8 * 8192)
 .equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
 .equ CTX_TRAP_STACK_BASE, (600 + 8 * 8192 + 12)
+.equ CTX_TRAP_ABANDON,   (600 + 8 * 8192 + 16)
 /* Same geometry as context.hpp and trap.S. */
 .equ TRAP_SLICE_SHIFT,  15
 .equ TRAP_MAX_NEST,     3
@@ -62,9 +63,23 @@ context_switch:
         sethi   %hi(CTX_TRAP_DEPTH), %g5
         or      %g5, %lo(CTX_TRAP_DEPTH), %g5
         add     %g1, %g5, %g6
+        /*
+         * An abandoned context never resumes its trap, so record depth 0 for
+         * it - but leave the live trap_nest_depth alone: it still describes
+         * this trap until the incoming context is loaded below.
+         */
+        ld      [%g6 + (CTX_TRAP_ABANDON - CTX_TRAP_DEPTH)], %g3
+        cmp     %g3, 0
+        bne     1f
+        nop
         sethi   %hi(trap_nest_depth), %g3
         ld      [%g3 + %lo(trap_nest_depth)], %g4
         st      %g4, [%g6]
+        ba      2f
+        nop
+1:
+        st      %g0, [%g6]
+2:
         sethi   %hi(astia_sparc_trap_stack_top), %g3
         ld      [%g3 + %lo(astia_sparc_trap_stack_top)], %g4
         /* Diagnostic only: nothing restores the live path from this field. */

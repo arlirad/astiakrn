@@ -30,7 +30,6 @@
 extern "C" char         trap_stack[];
 extern "C" char         trap_stack_top[];
 extern "C" unsigned int astia_sparc_trap_stack_top;
-extern "C" unsigned int trap_nest_depth;
 
 namespace {
     /// The static boot trap stack can be claimed once: the context running on
@@ -170,6 +169,23 @@ namespace astia::arch {
 
             sparc_cpu::write_psr((psr & ~sparc_cpu::psr_pil_mask) |
                                  (pil & sparc_cpu::psr_pil_mask));
+        }
+
+        /// Whether `value` is a live context this port owns: a used slot of
+        /// the static pool, or an address inside the heap that context_create
+        /// allocates from.  The pointer is classified by address before any
+        /// of its fields are read, so a stale or wild value is rejected
+        /// instead of dereferenced.
+        bool context_is_owned(context* value) {
+            if (value == nullptr)
+                return false;
+
+            for (u32 index = 0; index < context_pool_size; ++index) {
+                if (&context_pool[index] == value)
+                    return context_pool_used[index];
+            }
+
+            return mm::heap::contains(value);
         }
     } // namespace
 
@@ -373,21 +389,24 @@ namespace astia::arch {
     }
 
     void context_abandon(context* value) {
-        if (value == nullptr)
+        if (!context_is_owned(value))
             return;
 
-        // The thread will never resume its trap: drop the depth it would
-        // restore on resume, and the running depth this switch is about to
-        // park into the abandoned context.
-        value->trap_depth = 0;
-        trap_nest_depth   = 0;
+        // The thread will never resume its trap.  context.S honours this flag
+        // at switch-out: it records depth 0 for this context without clearing
+        // the live trap_nest_depth, which still describes the running trap
+        // until the incoming context is loaded.
+        value->trap_abandon = 1;
     }
 
     void context_destroy(context* value) {
+        if (!context_is_owned(value))
+            return;
+
         // Stack-lifetime invariant: a suspended trap frame points into the
         // context's trap stack, so a context that may still resume a trap
         // must not be destroyed (and its stack must not be freed).
-        if (value != nullptr && value->trap_depth != 0)
+        if (value->trap_depth != 0)
             core::kpanic("sparc: context_destroy with trap_depth=%u",
                          static_cast<unsigned>(value->trap_depth));
 
@@ -400,9 +419,6 @@ namespace astia::arch {
                 return;
             }
         }
-
-        if (value == nullptr || !mm::heap::ready())
-            return;
 
         // Only the recorded allocation may be released: a context that ran on
         // the boot thread's static stack has trap_stack_owned clear, and its
