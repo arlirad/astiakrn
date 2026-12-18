@@ -54,6 +54,8 @@ namespace astia::ahci {
     constexpr u32 sata_device_signature = 0x00000101;
     constexpr u8  fis_type_reg_h2d      = 0x27;
     constexpr u8  ata_identify_device   = 0xec;
+    constexpr u8  ata_read_dma_ext      = 0x25;
+    constexpr u8  fis_device_lba        = 0x40;
 
     struct alignas(32) command_header {
         u32 flags               = 0;
