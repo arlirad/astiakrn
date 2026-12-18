@@ -3,6 +3,7 @@
 
 #include "../../proc.hpp"
 #include "../../rlimit_policy.hpp"
+#include "memory_advice.hpp"
 #include "memory_range.hpp"
 #include "user_mem.hpp"
 
