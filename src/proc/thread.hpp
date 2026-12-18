@@ -441,15 +441,15 @@ namespace astia::proc {
         bool allocate_kernel_stack();
         void release_kernel_stack();
 
-        process*                _owner;
-        tid_t                   _tid;
-        mutable thread_state    _state                         = thread_state::fresh;
-        scheduling_class        _sched_class                   = scheduling_class::normal;
-        i32                     _nice                          = 0;
-        u8                      _rt_priority                   = 0;
-        u64                     _vruntime                      = 0;
-        mutable u64             _user_ticks                    = 0;
-        mutable u64             _system_ticks                  = 0;
+        process*             _owner;
+        tid_t                _tid;
+        mutable thread_state _state                            = thread_state::fresh;
+        scheduling_class     _sched_class                      = scheduling_class::normal;
+        i32                  _nice                             = 0;
+        u8                   _rt_priority                      = 0;
+        u64                  _vruntime                         = 0;
+        alignas(8) mutable u64 _user_ticks                     = 0;
+        alignas(8) mutable u64 _system_ticks                   = 0;
         u64                     _entry                         = 0;
         u64                     _kernel_stack_top              = 0;
         u64                     _user_stack_top                = 0;
