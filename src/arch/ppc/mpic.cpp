@@ -44,8 +44,11 @@ namespace astia::arch::ppc::mpic {
 
         constexpr u32 ivpr_mask     = 1u << 31;
         constexpr u32 ivpr_priority = 8u << 16;
-        constexpr u32 ivpr_polarity = 1u << 23; // active low.
-        constexpr u32 ivpr_sense    = 1u << 22; // level triggered.
+        // Linux's MPIC definitions: bit 23 is POLARITY_POSITIVE (set =
+        // positive, clear = negative) and bit 22 is SENSE_LEVEL (set = level,
+        // clear = edge).
+        constexpr u32 ivpr_positive = 1u << 23;
+        constexpr u32 ivpr_level    = 1u << 22;
         constexpr u32 vector_mask   = 0xffff;
 
         /// The OpenPIC interrupt specifier's second cell selects the source
@@ -54,14 +57,14 @@ namespace astia::arch::ppc::mpic {
         /// 3 edge falling.
         u32 ivpr_trigger_bits(u32 trigger) {
             switch (trigger & 3u) {
-            case 1:
-                return ivpr_polarity | ivpr_sense;
-            case 2:
-                return ivpr_sense;
-            case 3:
-                return ivpr_polarity;
-            default:
+            case 1: // level active low
+                return ivpr_level;
+            case 2: // level active high
+                return ivpr_positive | ivpr_level;
+            case 3: // edge falling
                 return 0;
+            default: // edge rising
+                return ivpr_positive;
             }
         }
 

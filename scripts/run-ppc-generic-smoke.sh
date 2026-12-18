@@ -1658,15 +1658,18 @@ run_case() {
         # The e500 host bridge and the RTL8139 are the two functions the
         # kernel must find through the indirect CF8/CFC pair in CCSR.
         port_require_pattern 'hw::pci: enumerated 2 function\(s\)'
-        # 01:00.0 INTA# resolves through the FDT interrupt-map to MPIC source
-        # 2 and is routed as a real INTx line (not the polled fallback).
+        # 00:01.0 INTA# (slot 1 on the root bus) resolves through the FDT
+        # interrupt-map to MPIC source 2 and is routed as a real INTx line
+        # (not the polled fallback).
         port_require_pattern 'pci::intx: source=2 line=2'
         # The boot-time MPIC probe raised a software IPI, took IVOR4, read the
         # vector from IACK, dispatched the line and cleared it with EOI; the
         # post-EOI IACK read is the spurious vector.  The source register
         # readback (enabled/masked IVPR) is on the same line.
         port_require_pattern 'mpic: probe=1 ack=0x0032 spurious=0xffff'
-        port_require_pattern 'enabled=0x00880032 masked=0x80880032'
+        # QEMU keeps the polarity bit but consumes the sense bit on write,
+        # so the readback carries priority+vector only.
+        port_require_pattern 'enabled=0x00080032 masked=0x80080032'
         # The driver matched vendor 0x10ec/device 0x8139, mapped its BAR and
         # claimed the interrupt.
         port_require_pattern 'rtl8139: probe ok'
