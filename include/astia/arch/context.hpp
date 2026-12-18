@@ -88,5 +88,19 @@ namespace astia::arch {
     /// need it, and only called from those ports.
     void context_abandon(context*);
 
+    /// Whether finish() must abandon the exiting context before its final
+    /// switch.  True on ports that keep the trap nesting depth in the context
+    /// (SPARC V8, MIPS): the thread exits from inside its trap, so its last
+    /// switch-out would otherwise park a non-zero depth in a context that
+    /// never resumes.  Ports whose trap state is not in the context leave it
+    /// false and never call context_abandon.
+    inline constexpr bool context_abandon_needed =
+#if defined(__mips__) || \
+    (defined(__sparc__) && !defined(__sparc_v9__) && !defined(__arch64__))
+        true;
+#else
+        false;
+#endif
+
     extern "C" void context_switch(context* old_context, const context* next_context);
 } // namespace astia::arch

@@ -275,13 +275,13 @@ namespace astia::proc {
         // this dead context before wake(_joiner) and lose the wakeup forever.
         arch::cpu::nointerrupts();
 
-#if defined(__mips__) || \
-    (defined(__sparc__) && !defined(__sparc_v9__) && !defined(__arch64__))
-        // This thread exits from inside its trap, so its last switch-out saved
-        // a non-zero depth.  It will never resume: abandon the saved value so
-        // the stack-lifetime assertion in context_destroy remains valid.
-        arch::context_abandon(_context);
-#endif
+        if constexpr (arch::context_abandon_needed) {
+            // This thread exits from inside its trap, so its last switch-out
+            // saved a non-zero depth.  It will never resume: abandon the saved
+            // value so the stack-lifetime assertion in context_destroy remains
+            // valid.
+            arch::context_abandon(_context);
+        }
 
         state(thread_state::dead);
 

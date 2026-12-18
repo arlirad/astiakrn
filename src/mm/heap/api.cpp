@@ -183,6 +183,19 @@ namespace astia::mm::heap {
                !_initializing.load(astia::memory_order::acquire);
     }
 
+    bool contains(const void* ptr) {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        if (ptr == nullptr || _base == nullptr ||
+            !_ready.load(astia::memory_order::acquire))
+            return false;
+
+        const usz address = reinterpret_cast<usz>(ptr);
+        const usz begin   = reinterpret_cast<usz>(_base);
+
+        return address >= begin && address - begin < _bytes;
+    }
+
     optional<u8*> alloc(usz bytes) {
         if (bytes == 0)
             return error_t::einval;
