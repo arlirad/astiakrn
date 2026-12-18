@@ -51,6 +51,13 @@ namespace astia::plat::sparc_sun4m {
     inline constexpr u32 lance_irq_source      = 16;
     inline constexpr u32 lance_irq_level       = 6;
 
+    /// Mostek M48T08 timekeeper/NVRAM (IDPROM and time-of-day clock).
+    /// The clock registers are the last eight bytes of the 8 KiB part.
+    inline constexpr u32 nvram_base       = 0x71200000;
+    inline constexpr u32 nvram_tod_offset = 0x1ff8;
+    /// Sun timekeepers count their two BCD year digits from 1968.
+    inline constexpr i32 nvram_base_year = 1968;
+
     /// System timer interrupt bit in the Slavio master interrupt register.
     inline constexpr u32 timer_irq_bit = 19;
     /// CPU interrupt level the timer bit is routed to.
