@@ -26,8 +26,12 @@ namespace astia::boot::ppc::virt {
         u32           timebase_hz   = 0;
         u64           initrd_start = 0; ///< /chosen/linux,initrd-start (or initrd-start).
         u64           initrd_end   = 0; ///< /chosen/linux,initrd-end (or initrd-end).
-        char          model[model_capacity]{};
-        char          stdout_path[path_capacity]{};
+        /// /chosen/rng-seed raw bytes (QEMU injects one per boot), 0 length
+        /// when the loader provided none.
+        u8   rng_seed[32]{};
+        u32  rng_seed_length = 0;
+        char model[model_capacity]{};
+        char stdout_path[path_capacity]{};
     };
 
     enum class error : u8 {

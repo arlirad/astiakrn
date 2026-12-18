@@ -11,6 +11,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/io.hpp>
 #include <astia/arch/pci_config.hpp>
+#include <astia/arch/ppc/entropy.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
@@ -550,10 +551,55 @@ namespace astia::arch {
 
     // ---- Entropy ---------------------------------------------------------
 
-    u32 hardware_random(u64*, u32) {
-        // ppce500 exposes no hardware RNG; the CSPRNG stays unseeded rather
-        // than treating the timebase as entropy.
-        return 0;
+    namespace {
+        // The FDT /chosen/rng-seed, handed over once by the boot stage.
+        // Entropy gathering runs on first use, after the install; without a
+        // seed the CSPRNG stays unseeded and callers get EAGAIN rather than
+        // predictable bytes.
+        constexpr u32 boot_seed_words = 8;
+
+        u64 boot_seed[boot_seed_words]{};
+        u32 boot_seed_count = 0;
+
+        /// Wipe seed slots through a volatile pointer so the stores are not
+        /// dead-store eliminated.
+        void wipe_seed(u32 from) {
+            for (u32 index = from; index < boot_seed_words; ++index) {
+                volatile u64* slot = &boot_seed[index];
+
+                *slot = 0;
+            }
+        }
+    } // namespace
+
+    u32 hardware_random(u64* words, u32 capacity) {
+        if (words == nullptr || capacity == 0)
+            return 0;
+
+        const u32 count = boot_seed_count < capacity ? boot_seed_count : capacity;
+
+        for (u32 index = 0; index < count; ++index) {
+            words[index] = boot_seed[index];
+        }
+
+        // Keep the seed words the caller had no room for: they are still
+        // unguessable, so only the consumed ones leave the buffer.
+        const u32 remaining = boot_seed_count - count;
+
+        for (u32 index = 0; index < remaining; ++index) {
+            boot_seed[index] = boot_seed[index + count];
+        }
+
+        wipe_seed(remaining);
+
+        boot_seed_count = remaining;
+
+        // Without a loader seed the port has no unmodellable source: the
+        // timebase and timer ticks are already mixed as weak material by
+        // crypto::gather(), and the entropy contract forbids promoting
+        // jitter to strong.  Reporting nothing keeps the pool unseeded
+        // (EAGAIN) instead of minting predictable keys.
+        return count;
     }
 
     u64 cycle_counter() {
@@ -685,3 +731,32 @@ namespace astia::arch {
         registers.emit(sink, context);
     }
 } // namespace astia::arch
+
+namespace astia::arch::ppc {
+    void install_boot_random_seed(const u8* bytes, usz length) {
+        if (bytes == nullptr || length == 0)
+            return;
+
+        constexpr usz bytes_per_word = sizeof(u64);
+
+        wipe_seed(0);
+
+        boot_seed_count = 0;
+
+        // A trailing partial word is kept too: it is zero-padded, not
+        // dropped.
+        for (usz offset = 0; offset < length && boot_seed_count < boot_seed_words;) {
+            const usz available = length - offset;
+            const usz take      = available < bytes_per_word ? available : bytes_per_word;
+
+            u64 word = 0;
+
+            for (usz byte = 0; byte < take; ++byte) {
+                word |= static_cast<u64>(bytes[offset + byte]) << (8 * byte);
+            }
+
+            boot_seed[boot_seed_count++] = word;
+            offset += take;
+        }
+    }
+} // namespace astia::arch::ppc
