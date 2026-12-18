@@ -1,4 +1,5 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/timer.hpp>
@@ -85,9 +86,9 @@ namespace astia::boot::aarch64::virt::early {
     core::task<void> step_pci_window(init::context&) {
         const astia::boot::aarch64::virt::boot_info& platform = platform_info();
 
-        for (astia::u32 index = 0; index < platform.pci.range_count; ++index) {
-            const astia::boot::aarch64::virt::pci_range_info& range =
-                platform.pci.ranges[index];
+        for (astia::u32 index = 0; index < platform.pci.mmio_count; ++index) {
+            const astia::boot::aarch64::virt::pci_mmio_window& range =
+                platform.pci.mmio[index];
 
             if (range.size == 0 || range.base > ~astia::u64{0} - range.size)
                 continue;
@@ -96,7 +97,7 @@ namespace astia::boot::aarch64::virt::early {
 
             window.base     = range.base;
             window.limit    = range.base + range.size;
-            window.is_64bit = range.is_64bit;
+            window.is_64bit = range.base >= 0x1'0000'0000ULL;
 
             // A malformed or surplus range must not fail the whole boot:
             // PCI just keeps the BARs it could not place unassigned.
@@ -116,6 +117,15 @@ namespace astia::boot::aarch64::virt::early {
                                    heap_map, astia::mm::heap::unmap_kernel_page);
 
         co_return astia::error_t::enone;
+    }
+
+    /// Publish the AArch64 PCI BAR mapper before the late PCI enumeration
+    /// binds drivers: a driver's BAR acquire goes through this hook.
+    core::task<void> step_pci_mmio(init::context&) {
+        const bool registered = astia::hw::pci_set_mmio_mapper(
+            astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
+
+        co_return registered ? astia::error_t::enone : astia::error_t::eio;
     }
 
     /// Bring up GICv3, route the EL1 physical timer PPI, and start the
@@ -225,6 +235,8 @@ ASTIA_INIT_STEP(early, boot_info, astia::boot::aarch64::virt::early::step_boot)
 ASTIA_INIT_STEP(devices, pci_window, astia::boot::aarch64::virt::early::step_pci_window,
                 "boot_info")
 ASTIA_INIT_STEP(memory, paging, astia::boot::aarch64::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(memory, pci_mmio, astia::boot::aarch64::virt::early::step_pci_mmio,
+                "paging")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::aarch64::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, console_tty, astia::boot::aarch64::virt::early::step_console,

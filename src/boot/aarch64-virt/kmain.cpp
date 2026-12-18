@@ -10,6 +10,7 @@
 #include "page_map_policy.hpp"
 #include "pci_config.hpp"
 #include "pci_intx.hpp"
+#include "pci_mmio.hpp"
 #include "port.hpp"
 #include "psci.hpp"
 #include "scheduler.hpp"
@@ -1236,6 +1237,7 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     if (info.pci.present) {
         astia::arch::aarch64::set_pci_ecam(info.pci.base, info.pci.size,
                                            info.pci.bus_start, info.pci.bus_end);
+        astia::arch::aarch64::set_pci_mmio_windows(info.pci.mmio, info.pci.mmio_count);
 
         write_field(console, "pci: ecam=", info.pci.base, 16);
         write_field(console, " size=", info.pci.size, 8);
@@ -1243,6 +1245,7 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         write_line_field(console, "pci: intx-entries=", info.pci.intx.count, 8);
         write_field(console, "pci: intx-mask=", info.pci.intx.address_mask[0], 8);
         write_line_field(console, " pin-mask=", info.pci.intx.pin_mask, 8);
+        write_line_field(console, "pci: mmio-windows=", info.pci.mmio_count, 8);
 
         astia::u32 devices        = 0;
         astia::u32 virtio_devices = 0;

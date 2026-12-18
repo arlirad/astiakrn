@@ -9,6 +9,13 @@ namespace astia::arch {
         vaddr_t limit;
     };
 
+    /// One CPU-address MMIO window of a PCI host bridge, as described by
+    /// firmware (device-tree `ranges` or equivalent).
+    struct pci_mmio_window {
+        u64 base = 0;
+        u64 size = 0;
+    };
+
     mmio_window_bounds mmio_window();
 
     /// Virtual window for PCI BARs whose physical address cannot use the
