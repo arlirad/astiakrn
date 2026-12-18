@@ -141,8 +141,8 @@ namespace astia::proc {
         /// the final detach only touch their own nodes: a concurrent unmap
         /// must not steal another call's reservation mid-teardown and leave
         /// its pages mapped.
-        u32 unload_owner = 0;
-        bool stack     = false;
+        u32  unload_owner = 0;
+        bool stack        = false;
         /// A lazy region whose untouched pages fault in zeroed on first
         /// access; kept on the VMA so clones inherit the same behaviour.
         bool demand_zero = false;
