@@ -9,9 +9,14 @@
 #include <signal.h>
 #include <unistd.h>
 
-// Host-side tests of the 32-bit x86 page_map.  The arena backs "physical"
-// memory (see tests/support/arena.hpp); ASTIA_HOST_TEST compiles out the
-// privileged CR3/invlpg instructions.
+// Host-side tests of the 32-bit x86 PAE page_map.  The arena backs
+// "physical" memory (see tests/support/arena.hpp); ASTIA_HOST_TEST compiles
+// out the privileged CR3/invlpg instructions and the CR4/EFER writes.
+//
+// PAE entries are 64 bits and the walk is three levels deep:
+//   PDPT[virt >> 30] -> PD[(virt >> 21) & 0x1ff] -> PT[(virt >> 12) & 0x1ff]
+// Tables are reached at kernel_base + physical; the i686 host layout has
+// kernel_base = 0, so a root frame's address is also its host pointer.
 
 namespace astia::arch {
 #ifdef ASTIA_HOST_TEST
@@ -25,6 +30,15 @@ namespace {
     using astia::arch::page_map;
 
     constexpr page_flags rw = page_flags::present | page_flags::writable;
+
+    /// One 64-bit top-level entry of `map`, reached through the direct map
+    /// (kernel_base + physical; zero offset in the i686 host layout).
+    astia::u64 root_entry(const page_map& map, astia::usz slot) {
+        const auto* root = reinterpret_cast<const astia::u64*>(
+            static_cast<astia::usz>(astia::arch::kernel_base + map.root()));
+
+        return root[slot];
+    }
 
     page_map make_map(const page_map* parent = nullptr) {
         astia_test::map_arena();
@@ -66,22 +80,16 @@ ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_grandchildren) {
     ASTIA_CHECK(grandchild.valid());
 
     constexpr astia::u64 virt = 0xD9000000;
-    constexpr astia::usz slot = virt >> 22;
+    constexpr astia::usz slot = virt >> 30;
     const astia::u64     phys = astia_test::arena_base + 0x600000;
 
-    const auto* grand_root =
-        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(grandchild.root()));
-
-    ASTIA_CHECK(grand_root[slot] == 0);
+    ASTIA_CHECK(root_entry(grandchild, slot) == 0);
 
     ASTIA_CHECK(root.map_4k(virt, phys, rw));
 
-    const auto* root_root =
-        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(root.root()));
-
     // The publish walk reaches every level that still inherits the slot.
-    ASTIA_CHECK(root_root[slot] != 0);
-    ASTIA_CHECK(grand_root[slot] == root_root[slot]);
+    ASTIA_CHECK(root_entry(root, slot) != 0);
+    ASTIA_CHECK(root_entry(grandchild, slot) == root_entry(root, slot));
 }
 
 ASTIA_TEST(i686_page_map_publish_stops_at_private_child_table) {
@@ -89,16 +97,14 @@ ASTIA_TEST(i686_page_map_publish_stops_at_private_child_table) {
     page_map child = make_map(&root);
 
     constexpr astia::u64 virt       = 0xD9000000;
-    constexpr astia::usz slot       = virt >> 22;
+    constexpr astia::usz slot       = virt >> 30;
     const astia::u64     child_phys = astia_test::arena_base + 0x700000;
     const astia::u64     root_phys  = astia_test::arena_base + 0x800000;
 
     // The child clones the slot for its own mapping first.
     ASTIA_CHECK(child.map_4k(virt, child_phys, rw));
 
-    const auto* child_root =
-        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(child.root()));
-    const astia::u32 private_entry = child_root[slot];
+    const astia::u64 private_entry = root_entry(child, slot);
 
     ASTIA_CHECK(private_entry != 0);
 
@@ -106,16 +112,17 @@ ASTIA_TEST(i686_page_map_publish_stops_at_private_child_table) {
 
     // The publish walk stops at the child's private table instead of
     // overwriting its mapping.
-    ASTIA_CHECK(child_root[slot] == private_entry);
+    ASTIA_CHECK(root_entry(child, slot) == private_entry);
     ASTIA_CHECK(child.translate(virt) == child_phys);
 }
 
 ASTIA_TEST(i686_page_map_new_user_slot_is_user_accessible) {
     page_map map = make_map();
 
-    // A fresh top-level slot: the PDE itself must carry the user bit, not
-    // only the PTE - the CPU checks both, so a supervisor PDE faults the
-    // first ring-3 access even though the PTE is user.
+    // A fresh top-level slot: the PDPT (and PD) entries themselves must
+    // carry the user bit, not only the PTE - the CPU checks U/S at every
+    // level, so a supervisor upper entry faults the first ring-3 access even
+    // though the PTE is user.
     ASTIA_CHECK(
         map.map_4k(0x10000000, 0x00200000,
                    page_flags::present | page_flags::writable | page_flags::user));
@@ -125,12 +132,13 @@ ASTIA_TEST(i686_page_map_new_user_slot_is_user_accessible) {
 ASTIA_TEST(i686_page_map_protect_upgrades_user_pde) {
     page_map map = make_map();
 
-    // A supervisor mapping first: the fresh PDE carries no user bit.
+    // A supervisor mapping first: the fresh upper entries carry no user bit.
     ASTIA_CHECK(
         map.map_4k(0x10000000, 0x00200000, page_flags::present | page_flags::writable));
     ASTIA_CHECK(!map.user_accessible(0x10000000));
 
-    // Making the page user must upgrade the PDE too, or ring 3 still faults.
+    // Making the page user must upgrade every level too, or ring 3 still
+    // faults.
     ASTIA_CHECK(map.protect_4k(0x10000000, page_flags::present | page_flags::writable |
                                                page_flags::user));
     ASTIA_CHECK(map.user_accessible(0x10000000));
@@ -143,26 +151,20 @@ ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_existing_children) {
     ASTIA_CHECK(parent.valid());
     ASTIA_CHECK(child.valid());
 
-    // A kernel-half address (slot >= 0x300) whose top-level entry is still
-    // empty when the child copies the parent's half.
+    // A kernel-half address whose top-level entry is still empty when the
+    // child copies the parent's half.
     constexpr astia::u64 virt = 0xD9000000;
-    constexpr astia::usz slot = virt >> 22;
+    constexpr astia::usz slot = virt >> 30;
     const astia::u64     phys = astia_test::arena_base + 0x500000;
 
-    const auto* child_root =
-        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(child.root()));
-
-    ASTIA_CHECK(child_root[slot] == 0);
+    ASTIA_CHECK(root_entry(child, slot) == 0);
 
     ASTIA_CHECK(parent.map_4k(virt, phys, rw));
 
-    const auto* parent_root =
-        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(parent.root()));
-
     // The child's own root points at the new table: the hardware walk, not
     // just translate()'s parent fallback, resolves the mapping.
-    ASTIA_CHECK(parent_root[slot] != 0);
-    ASTIA_CHECK(child_root[slot] == parent_root[slot]);
+    ASTIA_CHECK(root_entry(parent, slot) != 0);
+    ASTIA_CHECK(root_entry(child, slot) == root_entry(parent, slot));
     ASTIA_CHECK(child.translate(virt) == phys);
 }
 
@@ -177,6 +179,47 @@ ASTIA_TEST(i686_page_map_write_clones) {
 
     ASTIA_CHECK(child.translate(0x00100000) == 0x00300000);
     ASTIA_CHECK(parent.translate(0x00100000) == 0x00200000);
+}
+
+ASTIA_TEST(i686_page_map_pdpt_clone_isolates_sibling_slot) {
+    page_map parent = make_map();
+
+    // Two mappings in one 1 GiB PDPT slot but different PD indices.
+    ASTIA_CHECK(parent.map_4k(0x40100000, 0x00200000, rw));
+
+    page_map child = make_map(&parent);
+
+    const astia::u64 parent_pdpt = root_entry(parent, 1);
+
+    ASTIA_CHECK(parent_pdpt != 0);
+    ASTIA_CHECK(root_entry(child, 1) == parent_pdpt);
+
+    // The child writes elsewhere in the same PDPT slot: it must clone the
+    // page directory (and the page table on its path), never edit the
+    // parent's.
+    ASTIA_CHECK(child.map_4k(0x40200000, 0x00300000, rw));
+
+    ASTIA_CHECK(root_entry(child, 1) != root_entry(parent, 1));
+    ASTIA_CHECK(parent.translate(0x40100000) == 0x00200000);
+    ASTIA_CHECK(parent.translate(0x40200000) == page_map::invalid);
+    ASTIA_CHECK(child.translate(0x40100000) == 0x00200000);
+    ASTIA_CHECK(child.translate(0x40200000) == 0x00300000);
+}
+
+ASTIA_TEST(i686_page_map_split_2m) {
+    page_map map = make_map();
+
+    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, rw));
+    ASTIA_CHECK(map.translate(0x40000000) == 0x01000000);
+    ASTIA_CHECK(map.translate(0x40100000) == 0x01100000);
+
+    // A 4 KiB mapping inside the block splits it and keeps the rest.
+    ASTIA_CHECK(map.map_4k(0x40100000, 0x02000000, rw));
+
+    ASTIA_CHECK(map.translate(0x40000000) == 0x01000000);
+    ASTIA_CHECK(map.translate(0x40100000) == 0x02000000);
+    ASTIA_CHECK(map.translate(0x400FF000) == 0x010FF000);
+    ASTIA_CHECK(map.translate(0x401FF000) == 0x011FF000);
 }
 
 ASTIA_TEST(i686_page_map_child_outlives_parent) {
