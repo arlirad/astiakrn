@@ -17,6 +17,14 @@
 #endif
 
 // Weak: the self-contained bring-up image links no syscall layer.
+// Weak: the self-contained bring-up image links no scheduler.
+// Weak: the self-contained bring-up image links no process layer.
+namespace astia::proc {
+    void terminate_current_if_killed() __attribute__((weak));
+} // namespace astia::proc
+
+extern "C" void astia_reschedule_if_needed() __attribute__((weak));
+
 extern "C" astia::i64 astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia::u64 a1,
                                              astia::u64 a2, astia::u64 a3, astia::u64 a4,
                                              astia::u64                   a5,
@@ -153,6 +161,15 @@ namespace {
 
         if (!astia::arch::offer_user_fault_signal(&signal_frame, address, error))
             return false;
+
+        // The handler may have marked this thread for termination: act on the
+        // kill request at the trap-exit boundary, otherwise a fatal fault
+        // would retry its instruction forever.
+        if (astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
+
+        if (astia_reschedule_if_needed != nullptr)
+            astia_reschedule_if_needed();
 
         frame.v0     = signal_frame.v0;
         frame.v1     = signal_frame.v1;
