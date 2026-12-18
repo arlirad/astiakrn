@@ -390,6 +390,12 @@ namespace astia::arch {
             slots[2] = raw_.info;
             slots[3] = raw_.context;
 
+            // The current libc signal trampoline passes the context to
+            // SYS_SIGRETURN in %ebx (callee-saved across the handler), so
+            // enter with it there too; the saved context restores the
+            // interrupted %ebx on sigreturn.
+            frame.ebx = static_cast<u32>(raw_.context);
+
             return;
         }
 
