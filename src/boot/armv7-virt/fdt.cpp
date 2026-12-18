@@ -437,8 +437,9 @@ namespace astia::boot::armv7::fdt {
                                           ? static_cast<u32>(value.length)
                                           : static_cast<u32>(sizeof info_.rng_seed);
 
-                    for (u32 index = 0; index < count; ++index)
+                    for (u32 index = 0; index < count; ++index) {
                         info_.rng_seed[index] = value.value[index];
+                    }
 
                     info_.rng_seed_length = count;
 
