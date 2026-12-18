@@ -124,8 +124,10 @@ with `WRPSR`, which does not consult `WIM`, and the loops keep all state in
 `%o6` of window `w` is `%i6` of window `w-1`, the per-window stack pointer
 is part of the saved image.  Freshly prepared contexts (first kernel entry,
 first user entry) have no captured ring and keep the single-window path.
-The counter of nested trap levels and the per-level trap stacks are not
-part of the context yet; a thread abandoned inside a trap keeps its slice.
+The counter of nested trap levels and the trap stack top are now part of the
+context: context.S carries them across a switch, and each heap context owns
+its trap stack, so a thread abandoned inside a trap keeps its levels to
+itself and they die with it.
 The spill LIFO above is part of the context, so a switched-out ring keeps
 its memory-resident windows.
 

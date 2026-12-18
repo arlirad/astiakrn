@@ -229,10 +229,9 @@ Open issues, in order:
    docs/sparc-v8-window-protocol.md section 5).  Verified: the illegal
    instruction in the current init is delivered as SIGSEGV and init exits
    with status 11 into the deliberate `init terminated` panic, 30/30 boots,
-   no `EXCEPTION` report.  Remaining: the trap-stack depth counter is not
-   part of the thread context, so a thread abandoned in a trap keeps its
-   slice and two threads suspended in traps share slices (deferred, see the
-   review-fix notes below).
+   no `EXCEPTION` report.  Closed in the third review round: the trap stack
+   top and depth are part of the thread context, and each heap context owns
+   its trap stack, so suspended threads no longer share slices.
 5. The spill handler trusted `%sp`.  Closed by the kernel-owned spill
    area (per-window LIFO with incarnation tracking, see
    docs/sparc-v8-window-protocol.md): a spill never stores through `%sp`
@@ -279,6 +278,61 @@ carries no functional change.  The remaining findings are the five blockers
 timer source, fill-side checks) plus the signal-ABI supplement (fault-window
 install, stale callee snapshot, sigreturn TA re-execution, context lower
 bound, restored PIL, FPU enable, `%y`/nPC/restorer).
+
+### Third review round (branch sparc-review-fixes-3)
+
+Fixed and verified:
+
+- Per-thread trap state (blocker 2): `context` carries the trap stack top and
+  the nesting depth; `context_create` gives every heap context a 3 x 64 KiB
+  trap stack (freed by `context_destroy`) and context.S carries the live
+  values across a switch.  The C dispatch runs on slices of the thread's own
+  stack, never on the interrupted stack, so a thread that exits inside a trap
+  takes its levels with it: the next thread starts at depth zero instead of
+  hitting TRAP_MAX_NEST after three in-trap exits.  Pre-heap contexts share
+  the boot trap stack; they run one at a time.
+- Fault-delivered handler window (blocker 3 / supplement 1): the entry
+  snapshots the interrupted window for every ring-3 trap, and the return path
+  installs the frame's `%o0-%o5`, `%o6`, `%o7` and callee image for every
+  ring-3 return, not only for TA 0x90.  The #518 signal harness now runs its
+  SIGSEGV handler with `%o0=signo`, `%o1=siginfo`, `%o2=context`,
+  `%o7=restorer-8` and all its checks pass.  Its own post-fault path exits
+  0x11 by construction (that is the instruction after the fault); an
+  auxiliary image that exits 42 after the resume passes 3/3.
+- Stale callee image (supplement 2): the frame's callee snapshot is cleared
+  on entry and filled only for a ring-3 trap.
+- sigreturn TA re-execution (supplement 3): a syscall-delivered context keeps
+  the interrupted TA in the high half of `mode`; `restore_signal` resumes
+  after the TA when the handler left the PC unchanged, and honours a moved PC
+  (execve) verbatim.
+- Context lower bound (supplement 4): validation requires PC and SP in
+  `[image_base, address_limit)`.
+- PSR.PIL / PSR.EF (supplements 5 and 6): a user return masks both; signal
+  entry and the user-start context clear EF too (no FPU ownership yet).
+- `%y` / nPC / restorer (supplement 7): `%y` rides in the syscall image's
+  unused thread-pointer slot and returns to the trap frame; the return path
+  installs the frame's nPC instead of forcing `pc+4`; delivery validates the
+  handler and restorer as user code pointers.
+- Trap return: faults resume at the saved PC (the faulted instruction
+  re-executes), a ring-3 TA uses the dispatcher's exact frame, interrupts
+  keep the port's existing convention.
+- Fill-side checks (blocker 5): fills read only the kernel-owned spill LIFO,
+  so the old user-`%sp` base/alignment validation is moot; what remains is the
+  LIFO index (CWP, 0-7) and the bounded depth (`window_spill_capacity`).
+
+Deferred:
+
+- Timer source (blocker 4).  The source keeps the previous proof behaviour:
+  after the first 10 ms interrupt the proof path disables the INTC timer bit
+  (`wanted` is 0 because the generic kernel never calls `irq::start_timer`),
+  `timer_ns()` is ticks times the programmed interval, and `arm_next_event`
+  can still write 0 to the limit.  Starting the periodic source in the
+  generic path was implemented and exercised, but with the tick running
+  continuously the boot intermittently hangs or errors in nested timer
+  dispatches (4/20 to 12/20 depending on limit handling, against 20/20 with
+  the source effectively stopped).  The nested-trap path needs more work
+  before the source can run; the per-thread trap state above is its
+  foundation.
 
 What was learned while attempting them:
 
