@@ -47,6 +47,12 @@ namespace astia::arch {
             (slot - base) % sizeof(context) != 0)
             return;
 
+        // Stack-lifetime invariant: a thread's kernel stack is released only
+        // after its context is destroyed, and no suspended trap frame may
+        // still point into it.
+        if (value->trap_depth != 0)
+            __builtin_trap();
+
         context_used[(slot - base) / sizeof(context)] = false;
     }
 

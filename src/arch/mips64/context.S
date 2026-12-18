@@ -35,6 +35,8 @@
     .equ CONTEXT_CAUSE,     0x80
     .equ CONTEXT_ERROREPC,  0x88
     .equ CONTEXT_GP,        0x90
+    .equ CONTEXT_TRAP_DEPTH, 0x98
+    .equ CONTEXT_TRAP_STACK, 0xa0
 
     .text
     .balign 16
@@ -69,6 +71,14 @@ context_switch:
     sd      $8, CONTEXT_ERROREPC($4)
     sd      $28, CONTEXT_GP($4)
 
+    /* Trap depth travels with the thread; the stack top is diagnostic. */
+    dla     $8, astia_mips64_trap_depth
+    ld      $9, 0($8)
+    sd      $9, CONTEXT_TRAP_DEPTH($4)
+    dla     $8, astia_mips64_kernel_stack_top
+    ld      $9, 0($8)
+    sd      $9, CONTEXT_TRAP_STACK($4)
+
     ld      $16, CONTEXT_S0($5)
     ld      $17, CONTEXT_S1($5)
     ld      $18, CONTEXT_S2($5)
@@ -96,6 +106,10 @@ context_switch:
     ld      $8, CONTEXT_ERROREPC($5)
     dmtc0   $8, $30
     ld      $28, CONTEXT_GP($5)
+
+    ld      $9, CONTEXT_TRAP_DEPTH($5)
+    dla     $8, astia_mips64_trap_depth
+    sd      $9, 0($8)
 
     jr      $31
     nop

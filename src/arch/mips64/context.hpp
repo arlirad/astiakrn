@@ -24,14 +24,19 @@ namespace astia::arch {
         u64 status;
         u64 hi;
         u64 lo;
-        u64 userlocal; ///< CP0 UserLocal (the TLS thread pointer).
-        u64 epc;       ///< CP0 EPC of the suspended exception context.
-        u64 cause;     ///< CP0 Cause (software bits and pending snapshot).
-        u64 errorepc;  ///< CP0 ErrorEPC.
-        u64 gp;        ///< Global pointer (callee-saved, constant in this kernel).
+        u64 userlocal;  ///< CP0 UserLocal (the TLS thread pointer).
+        u64 epc;        ///< CP0 EPC of the suspended exception context.
+        u64 cause;      ///< CP0 Cause (software bits and pending snapshot).
+        u64 errorepc;   ///< CP0 ErrorEPC.
+        u64 gp;         ///< Global pointer (callee-saved, constant in this kernel).
+        u32 trap_depth; ///< Trap nesting this thread is suspended in.
+        u32 reserved;
+        /// Diagnostic only: the stack top when the trap was entered.  Never
+        /// used to restore the trap path (the scheduler publishes the stack).
+        u64 trap_stack;
     };
 
-    static_assert(sizeof(context) == 152);
+    static_assert(sizeof(context) == 168);
     static_assert(__builtin_offsetof(context, fp) == 64);
     static_assert(__builtin_offsetof(context, ra) == 72);
     static_assert(__builtin_offsetof(context, sp) == 80);
@@ -43,6 +48,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, cause) == 128);
     static_assert(__builtin_offsetof(context, errorepc) == 136);
     static_assert(__builtin_offsetof(context, gp) == 144);
+    static_assert(__builtin_offsetof(context, trap_depth) == 152);
+    static_assert(__builtin_offsetof(context, trap_stack) == 160);
 
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);

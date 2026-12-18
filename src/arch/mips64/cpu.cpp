@@ -10,18 +10,13 @@ namespace astia::arch {
     // running thread, published by the scheduler on every switch.
     extern "C" u64 astia_mips64_kernel_stack_top = 0;
 
-    namespace {
-        constexpr u32 per_cpu_slots = 64;
+    // Current thread's trap nesting; context.S moves it in and out of the
+    // thread context on every switch.
+    extern "C" u64 astia_mips64_trap_depth = 0;
 
-        volatile u32  interrupt_depth[per_cpu_slots]{};
+    namespace {
         volatile bool local_reschedule = false;
         volatile bool yielded          = false;
-
-        u32 local_slot() {
-            const u32 index = cpu::current_index();
-
-            return index < per_cpu_slots ? index : 0;
-        }
     } // namespace
 
     void cpu::halt() {
@@ -63,20 +58,16 @@ namespace astia::arch {
     }
 
     void cpu::interrupt_enter() {
-        const u32 slot = local_slot();
-
-        interrupt_depth[slot] = interrupt_depth[slot] + 1;
+        astia_mips64_trap_depth = astia_mips64_trap_depth + 1;
     }
 
     void cpu::interrupt_exit() {
-        const u32 slot = local_slot();
-
-        if (interrupt_depth[slot] != 0)
-            interrupt_depth[slot] = interrupt_depth[slot] - 1;
+        if (astia_mips64_trap_depth != 0)
+            astia_mips64_trap_depth = astia_mips64_trap_depth - 1;
     }
 
     bool cpu::in_interrupt() {
-        return interrupt_depth[local_slot()] != 0;
+        return astia_mips64_trap_depth != 0;
     }
 
     bool cpu::consume_should_yield() {
@@ -112,12 +103,9 @@ namespace astia::arch {
     }
 
     bool init_scheduler() {
-        for (u32 index = 0; index < per_cpu_slots; ++index) {
-            interrupt_depth[index] = 0;
-        }
-
-        local_reschedule = false;
-        yielded          = false;
+        astia_mips64_trap_depth = 0;
+        local_reschedule        = false;
+        yielded                 = false;
 
         return true;
     }
