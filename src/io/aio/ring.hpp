@@ -41,6 +41,8 @@ namespace astia::io::aio::ring {
         align_up(mapping_bytes, mm::page_size) / mm::page_size;
     inline constexpr u32 user_mapping_pages = static_cast<u32>(mapping_pages);
 
+    /// Per-ring recursive lock (one depth per CPU).  Lock order: a slot lock
+    /// may be held while taking g_ring_pool_lock, never the other way round.
     struct ring_lock {
         core::spinlock       lock;
         static constexpr u32 cpu_slots = arch::platform::max_cpu_count;
