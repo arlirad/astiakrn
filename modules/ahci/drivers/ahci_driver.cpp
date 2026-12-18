@@ -33,17 +33,15 @@ namespace {
             if (pci == nullptr)
                 co_return -ENODEV;
 
-            auto* controller = new ahci_controller;
-            if (controller == nullptr || !controller->probe(*pci)) {
-                delete controller;
-
+            auto controller = astia::mm::share<ahci_controller>();
+            if (!controller || !controller->probe(*pci)) {
                 co_return -ENODEV;
             }
 
-            auto block = astia::mm::share<ahci_block>(*controller, controller->sectors(),
+            auto block = astia::mm::share<ahci_block>(controller, controller->sectors(),
                                                       controller->sector_size());
             if (!block) {
-                delete controller;
+                (void) controller->detach();
 
                 co_return -ENOMEM;
             }
@@ -51,7 +49,7 @@ namespace {
             astia::mm::shptr<astia::dev::device> device = block;
             auto file = astia::dev::make_device_file(device, owner());
             if (!file) {
-                delete controller;
+                (void) controller->detach();
 
                 co_return -ENOMEM;
             }
@@ -59,7 +57,7 @@ namespace {
             char path[32]{};
             if (!astia::core::name::name_number_increment(path, sizeof path,
                                                           "/dev/ahci%")) {
-                delete controller;
+                (void) controller->detach();
 
                 co_return -ENOMEM;
             }
@@ -72,7 +70,7 @@ namespace {
 
             astia::fs::device_node_handle handle{};
             if (astia::fs::register_device_node(node, handle) < 0) {
-                delete controller;
+                (void) controller->detach();
 
                 co_return -ENODEV;
             }
@@ -80,7 +78,7 @@ namespace {
             controller->set_product(device);
             controller->set_file(file);
             controller->set_node(handle);
-            pci_info->set_driver_data(controller);
+            pci_info->set_driver_data(controller.get());
 
             ahci_logs::info("%s=%u", "port", controller->port());
             ahci_logs::info("%s=%s", "serial", controller->serial());
@@ -102,10 +100,10 @@ namespace {
         }
 
         astia::hw::product_handle publish(const astia::hw::device_info& info) override {
-            const auto* pci        = astia::hw::pci_device_info::get(info);
-            auto*       controller = pci == nullptr
-                                         ? nullptr
-                                         : static_cast<ahci_controller*>(pci->driver_data());
+            const auto* pci  = astia::hw::pci_device_info::get(info);
+            auto* controller = pci == nullptr || !astia::ahci::pci_match(&pci->device())
+                                   ? nullptr
+                                   : static_cast<ahci_controller*>(pci->driver_data());
             if (controller == nullptr)
                 return {};
 
@@ -116,6 +114,9 @@ namespace {
         astia::core::task<void> remove(const astia::hw::device_info& info) override {
             const auto* pci = astia::hw::pci_device_info::get(info);
             if (pci == nullptr)
+                co_return astia::error_t::enodev;
+
+            if (!astia::ahci::pci_match(&pci->device()))
                 co_return astia::error_t::enodev;
 
             auto* controller = static_cast<ahci_controller*>(pci->driver_data());
@@ -130,7 +131,6 @@ namespace {
             controller->set_file({});
             controller->set_product({});
             pci->set_driver_data(nullptr);
-            delete controller;
             co_return astia::error_t::enone;
         }
 
@@ -138,9 +138,12 @@ namespace {
             for (astia::u32 index = 0; index < astia::hw::pci_devices().count();
                  ++index) {
                 const auto* info = astia::hw::pci_devices().at_info(index);
-                auto*       controller =
-                    info == nullptr ? nullptr
-                                          : static_cast<ahci_controller*>(info->driver_data());
+                const auto* pci =
+                    info == nullptr ? nullptr : astia::hw::pci_device_info::get(*info);
+                auto* controller =
+                    pci == nullptr || !astia::ahci::pci_match(&pci->device())
+                        ? nullptr
+                        : static_cast<ahci_controller*>(pci->driver_data());
                 if (controller != nullptr) {
                     const bool passed = controller->selftest();
                     if (passed)

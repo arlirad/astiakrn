@@ -14,14 +14,16 @@ class ahci_controller;
 
 class ahci_block final : public astia::dev::blk::blkdev {
     public:
-    ahci_block(ahci_controller& owner, astia::u64 sectors, astia::u32 sector_size);
+    ahci_block(const astia::mm::shptr<ahci_controller>& owner, astia::u64 sectors,
+               astia::u32 sector_size);
 
     protected:
     long read_blocks(void*, astia::u32, astia::u64) override;
     long write_blocks(const void*, astia::u32, astia::u64) override;
+    long submit(astia::io::request& request) override;
 
     private:
-    ahci_controller& _owner;
+    astia::mm::shptr<ahci_controller> _owner;
 };
 
 class ahci_controller final {
@@ -108,6 +110,7 @@ class ahci_controller final {
     char                                      _serial[21]{};
     bool                                      _dma_64     = false;
     bool                                      _bus_master = false;
+    bool                                      _failed     = false;
     astia::core::spinlock                     _io_lock;
     astia::mm::dma_buffer                     _data;
 };

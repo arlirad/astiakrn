@@ -8,15 +8,30 @@ namespace {
     using ahci_logs = astia::log::context<"ahci">;
 }
 
-ahci_block::ahci_block(ahci_controller& owner, astia::u64 sectors, astia::u32 sector_size)
+ahci_block::ahci_block(const astia::mm::shptr<ahci_controller>& owner, astia::u64 sectors,
+                       astia::u32 sector_size)
     : blkdev("ahci", sectors * sector_size, sector_size), _owner(owner) {}
 
 long ahci_block::read_blocks(void* buffer, astia::u32 length, astia::u64 offset) {
-    return _owner.read_blocks(buffer, length, offset);
+    return _owner ? _owner->read_blocks(buffer, length, offset) : -ENODEV;
 }
 
 long ahci_block::write_blocks(const void*, astia::u32, astia::u64) {
     return -EROFS;
+}
+
+long ahci_block::submit(astia::io::request& request) {
+    if (!request.uncached())
+        return blkdev::submit(request);
+
+    const long result =
+        request.direction() == astia::io::direction::input
+            ? read_blocks(request.buffer(), request.length(), request.offset())
+            : write_blocks(request.buffer(), request.length(), request.offset());
+    if (result >= 0)
+        request.complete(true);
+
+    return result;
 }
 
 volatile astia::core::le<astia::u32>* ahci_controller::reg(astia::u32 offset) const {
@@ -206,8 +221,9 @@ bool ahci_controller::identify_device(astia::u8 port) {
 }
 
 long ahci_controller::read_blocks(void* buffer, astia::u32 length, astia::u64 offset) {
-    if (buffer == nullptr || length == 0 || length > astia::mm::page_size ||
-        _sector_size == 0 || offset % _sector_size != 0 || length % _sector_size != 0 ||
+    if (!_bar || _failed || buffer == nullptr || length == 0 ||
+        length > astia::mm::page_size || _sector_size == 0 ||
+        offset % _sector_size != 0 || length % _sector_size != 0 ||
         offset > capacity_bytes() || length > capacity_bytes() - offset)
         return -EINVAL;
 
@@ -268,6 +284,8 @@ long ahci_controller::read_blocks(void* buffer, astia::u32 length, astia::u64 of
         if ((port_status & (astia::ahci::port_is_hbfs | astia::ahci::port_is_hbds |
                             astia::ahci::port_is_ifs | astia::ahci::port_is_tfes)) != 0 ||
             (*tfd & astia::ahci::port_tfd_err) != 0) {
+            _failed = true;
+
             ahci_logs::warning("read error is=%x tfd=%x ci=%x", port_status,
                                static_cast<astia::u32>(*tfd),
                                static_cast<astia::u32>(*ci));
@@ -277,6 +295,8 @@ long ahci_controller::read_blocks(void* buffer, astia::u32 length, astia::u64 of
 
         if ((*ci & 1u) == 0) {
             if (header[0].byte_count != length) {
+                _failed = true;
+
                 ahci_logs::warning("read byte_count=%u expected=%u", header[0].byte_count,
                                    length);
 
@@ -297,6 +317,8 @@ long ahci_controller::read_blocks(void* buffer, astia::u32 length, astia::u64 of
 
         asm volatile("pause");
     }
+
+    _failed = true;
 
     return -ETIMEDOUT;
 }
@@ -362,6 +384,8 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
 }
 
 bool ahci_controller::detach() {
+    astia::arch::interrupt_spinlock_guard io_guard(_io_lock);
+
     bool result = true;
 
     if (_port != 0xff && _bar) {
