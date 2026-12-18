@@ -1044,12 +1044,11 @@ namespace astia::elf::loader {
                     case r_ppc64_rel16_lo: {
                         // r_offset names the halfword field: P is that field
                         // address (ELFv2 ABI 3.5, and the assembler's +2/+6
-                        // addends cancel it), while the instruction word
-                        // carrying the field starts two bytes earlier.
+                        // addends cancel it).  The instruction word carrying
+                        // the field starts at the aligned address.
                         const u64 place = p & ~u64{3};
 
-                        const i64 delta =
-                            static_cast<i64>(s) + a - static_cast<i64>(p);
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
 
                         u32 instr =
                             read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
