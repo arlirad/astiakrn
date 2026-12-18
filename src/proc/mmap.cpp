@@ -2083,8 +2083,7 @@ namespace astia::proc {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         arch::interrupt_spinlock_guard guard(_mmap_lock);
-        mmap_region*                   vma  = nullptr;
-        mmap_region*                   prev = nullptr; // heir search needs the left
+        mmap_region*                   vma = nullptr;
 
         for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
             if (!it->pending && it->covers(addr)) {
@@ -2092,8 +2091,6 @@ namespace astia::proc {
 
                 break;
             }
-
-            prev = it;
         }
 
         if (vma == nullptr) {
@@ -2273,14 +2270,19 @@ namespace astia::proc {
                 // with this node's coverage of `back`.
                 mmap_region* heir = nullptr;
 
-                if (right != nullptr && right->backing == back)
-                    heir = right;
-                else if (prev != nullptr && prev->backing == back)
-                    heir = prev;
-                else if (old_next != nullptr && old_next->backing == back)
-                    heir = old_next;
+                // Every survivor, not just the neighbours: a split
+                // separates the flanks of one backing with the copied
+                // page's node (see drop_backing).
+                for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+                    if (it->backing != back || it->holds_ref)
+                        continue;
 
-                if (heir != nullptr && !heir->holds_ref)
+                    heir = it;
+
+                    break;
+                }
+
+                if (heir != nullptr)
                     heir->holds_ref = true;
                 else
                     back->release_ref();
