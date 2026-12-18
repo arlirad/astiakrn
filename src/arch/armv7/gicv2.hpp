@@ -50,9 +50,14 @@ namespace astia::arch::armv7::gicv2 {
 
     /// True when the distributor implements the Security extensions
     /// (GICD_TYPER.SecurityExtn).  The port then runs Non-secure and uses
-    /// Group 1 SGIs; without them there is a single security state and the
-    /// Group 0 path is the working one.
+    /// Group 1 for private interrupts; without them there is a single
+    /// security state and the Group 0 path is the working one.
     bool security_extensions();
+
+    /// Number of CPU interfaces the distributor implements
+    /// (GICD_TYPER.CPUNumber + 1): the width of the target-list bitmask.
+    /// 0 before initialize_distributor() latched the distributor.
+    u32 cpu_interface_count();
 
     /// Send SGI `irq` to every CPU interface selected by `targets` (bit n is
     /// CPU interface n).  Uses the target-list form of GICD_SGIR, with NSATT
