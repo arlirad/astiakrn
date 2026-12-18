@@ -282,6 +282,15 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
 
     astia::arch::riscv32::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
 
+    // The seed now belongs to the port: do not keep a second copy in the
+    // boot info.
+    for (astia::u32 index = 0;
+         index < info.rng_seed_length && index < sizeof(info.rng_seed); ++index) {
+        info.rng_seed[index] = 0;
+    }
+
+    info.rng_seed_length = 0;
+
     astia::arch::riscv32::csr::write_stvec(
         static_cast<astia::u32>(reinterpret_cast<astia::usz>(&__trap_vector)));
 
