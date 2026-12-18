@@ -62,12 +62,13 @@ namespace astia::arch {
         /// Dedicated trap C stack and its nesting depth.  The dispatch never
         /// runs on the interrupted stack, so a thread that exits inside a
         /// trap keeps its levels to itself: the stack belongs to this
-        /// context and dies with it.  context.S saves and loads only the
-        /// live `trap_stack_top` and `trap_depth` with the running thread.
-        /// `trap_stack_base` is the heap allocation the context owns (never
-        /// derived from the live top, which the first switch may replace
-        /// with the boot thread's static stack) and `trap_stack_owned` says
-        /// whether `context_destroy` may release it.
+        /// context and dies with it.  `trap_stack_base` and `trap_depth` are
+        /// authoritative: context.S saves the depth and derives the live top
+        /// as `base + (trap_max_nest - depth) * trap_slice_bytes` on every
+        /// switch.  `trap_stack_top` is a diagnostic snapshot only and is
+        /// never used to restore the trap path.  `trap_stack_owned` says
+        /// whether `context_destroy` may release `trap_stack_base` (the boot
+        /// context's base is the static .bss stack and is never owned).
         u32 trap_stack_top;
         u32 trap_depth;
         u32 trap_stack_owned;
