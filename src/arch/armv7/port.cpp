@@ -721,23 +721,7 @@ namespace astia::arch {
         }
     } // namespace armv7::timer
 
-    u32 hardware_random(u64*, u32) {
-        // No entropy source on the port yet (the DTB rng-seed is the next
-        // candidate).
-        return 0;
-    }
-
     u64 cycle_counter() {
         return astia::arch::armv7::timer::count();
-    }
-
-    bool wall_clock(u64& stamp) {
-        stamp = 0;
-
-        return false;
-    }
-
-    bool set_wall_clock(u64) {
-        return false;
     }
 } // namespace astia::arch
