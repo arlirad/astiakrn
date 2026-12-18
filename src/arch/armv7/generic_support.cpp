@@ -94,8 +94,9 @@ namespace astia::arch {
         if (handler == nullptr || routes[irq].used)
             return false;
 
-        routes[irq] = irq_route{};
-
+        // Claiming the line installs the handler; callbacks may already be
+        // linked to it (a PCI INTx bridge registers its callback before it
+        // routes the line), so the list must survive the claim.
         routes[irq].used    = true;
         routes[irq].handler = handler;
         routes[irq].enter   = enter;

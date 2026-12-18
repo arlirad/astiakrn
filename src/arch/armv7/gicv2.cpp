@@ -8,8 +8,10 @@ namespace astia::arch::armv7::gicv2 {
         constexpr u32 distributor_type     = 0x004;
         constexpr u32 distributor_group    = 0x080;
         constexpr u32 distributor_enable   = 0x100;
+        constexpr u32 distributor_pending  = 0x200;
         constexpr u32 distributor_priority = 0x400;
         constexpr u32 distributor_target   = 0x800;
+        constexpr u32 distributor_config   = 0xc00;
         constexpr u32 distributor_sgi      = 0xf00;
 
         constexpr u32 cpu_control      = 0x0000;
@@ -106,6 +108,15 @@ namespace astia::arch::armv7::gicv2 {
         word(base, distributor_enable + 0x80 + (irq / 32) * 4) = 1u << (irq % 32);
     }
 
+    void clear_pending(u32 irq) {
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
+            return;
+
+        word(base, distributor_pending + (irq / 32) * 4) = 1u << (irq % 32);
+    }
+
     void set_priority(u32 irq, u8 priority) {
         const u32 base = distributor.load(astia::memory_order::acquire);
 
@@ -128,6 +139,25 @@ namespace astia::arch::armv7::gicv2 {
             reinterpret_cast<volatile u8*>(static_cast<usz>(base) + distributor_target);
 
         bytes[irq] = targets;
+    }
+
+    void set_config(u32 irq, bool edge) {
+        const u32 base = distributor.load(astia::memory_order::acquire);
+
+        if (base == 0 || irq >= 1020)
+            return;
+
+        // Two bits per interrupt; bit 1 selects edge-sensitive and bit 0 is
+        // reserved (GICv2 architecture, GICD_ICFGR).
+        const u32 shift = (irq % 16) * 2 + 1;
+        const u32 bit   = 1u << shift;
+
+        volatile u32& config = word(base, distributor_config + (irq / 16) * 4);
+
+        if (edge)
+            config |= bit;
+        else
+            config &= ~bit;
     }
 
     void set_group(u32 irq, bool group_one) {

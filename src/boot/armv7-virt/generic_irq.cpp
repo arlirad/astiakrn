@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/common.hpp>
 
+#include "../../arch/armv7/pci_intx.hpp"
 #include "../../proc/proc.hpp"
 #include "context.hpp"
 #include "gicv2.hpp"
@@ -25,7 +26,10 @@ extern "C" void armv7_irq_dispatch(astia::u32* frame) {
         // The timer tick splits CPU accounting on the interrupted context.
         astia::arch::armv7::smp::note_irq_context(from_user);
 
-        (void) astia::arch::dispatch_irq_handler(static_cast<astia::u8>(interrupt));
+        // A PCI INTx SPI has its own line namespace; everything else is
+        // dispatched by the INTID the line table is keyed by.
+        if (!astia::arch::armv7::dispatch_pci_intx(interrupt))
+            (void) astia::arch::dispatch_irq_handler(static_cast<astia::u8>(interrupt));
 
         astia::arch::armv7::gicv2::end(iar);
     }
