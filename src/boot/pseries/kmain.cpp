@@ -124,8 +124,16 @@ namespace {
             output.write_hex(record.requested, 8);
             output.write(" block=0x");
             output.write_hex(record.block_size, 8);
+            output.write(" begin=0x");
+            output.write_hex(record.window_begin, 16);
             output.write(" end=0x");
             output.write_hex(record.window_end, 16);
+            output.write(" hdr=0x");
+            output.write_hex(record.header, 16);
+            output.write(" next=0x");
+            output.write_hex(record.next, 16);
+            output.write(" prev=0x");
+            output.write_hex(record.prev, 16);
             output.write_line("");
         }
     }

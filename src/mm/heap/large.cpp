@@ -273,8 +273,13 @@ namespace astia::mm::heap::detail {
 
                 records[index % large_alloc_log_capacity] = large_alloc_record{
                     static_cast<u64>(reinterpret_cast<usz>(address)),
-                    static_cast<u64>(bytes), static_cast<u64>(b->size),
-                    static_cast<u64>(w.end())};
+                    static_cast<u64>(bytes),
+                    static_cast<u64>(b->size),
+                    static_cast<u64>(w.begin()),
+                    static_cast<u64>(w.end()),
+                    static_cast<u64>(reinterpret_cast<usz>(b)),
+                    static_cast<u64>(reinterpret_cast<usz>(b->next)),
+                    static_cast<u64>(reinterpret_cast<usz>(b->prev))};
                 record_count = index + 1;
             }
 

@@ -92,10 +92,14 @@ namespace astia::mm::heap {
 
     /// One large-path allocation, kept for fault diagnostics.
     struct large_alloc_record {
-        u64 address    = 0; ///< Payload address handed to the caller.
-        u64 requested  = 0; ///< Bytes the caller asked for.
-        u64 block_size = 0; ///< Payload bytes of the block after splitting.
-        u64 window_end = 0; ///< End of the allocator's heap window.
+        u64 address      = 0; ///< Payload address handed to the caller.
+        u64 requested    = 0; ///< Bytes the caller asked for.
+        u64 block_size   = 0; ///< Payload bytes of the block after splitting.
+        u64 window_begin = 0; ///< Start of the allocator's heap window.
+        u64 window_end   = 0; ///< End of the allocator's heap window.
+        u64 header       = 0; ///< Address of the block header.
+        u64 next         = 0; ///< Block header's next link at allocation.
+        u64 prev         = 0; ///< Block header's prev link at allocation.
     };
 
     inline constexpr u32 large_alloc_log_capacity = 48;
