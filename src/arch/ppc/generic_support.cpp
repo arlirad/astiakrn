@@ -14,6 +14,7 @@
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 #include "cpu.hpp"
@@ -310,8 +311,48 @@ namespace astia::arch {
             return state;
 
         const auto& saved = *static_cast<const signal_context*>(storage);
+        const auto& image = saved.image;
 
-        if (saved.image.mode > static_cast<u32>(return_mode::sigreturn))
+        // The mode word describes the image the handler was entered from,
+        // not the operation being performed: a syscall-exit delivery saves
+        // the interrupted syscall image (ordinary), a fault saves ordinary,
+        // and a signal delivered on top of a restored image saves sigreturn.
+        // restore_signal() overwrites it with sigreturn before the return
+        // path reads it, so this only rejects values no capture produces.
+        if (image.mode > static_cast<u32>(return_mode::sigreturn))
+            return state;
+
+        // srr1 is the MSR the rfi loads wholesale.  It must describe a
+        // problem-state image in the user translation space: any bit the
+        // kernel's own user-MSR policy does not set (MSR[IP], [WE], [DE],
+        // [CE], little-endian, reserved bits, ...) would change the
+        // execution environment behind the kernel's back, and PR=0 alone
+        // would resume in supervisor state.
+        //
+        // RI is allowed but not required: it is part of the entry policy,
+        // yet the e500 target does not keep it across a trap (a real image
+        // reads back as 0xc030), and it grants nothing - the rfi sets it.
+        const u32 allowed = ppc::user_msr(ppc::read_msr());
+
+        constexpr u32 restore_required = ppc::user_msr_required & ~ppc::msr_recoverable;
+
+        if ((image.srr1 & ~allowed) != 0 ||
+            (image.srr1 & restore_required) != restore_required)
+            return state;
+
+        // srr0 and sp are the resumed NIP and stack pointer.  The ppc32
+        // effective-address space is unified, so the layout policy window
+        // [image_base, address_limit) is what separates user mappings from
+        // the kernel identity window at low addresses and CCSR at the top.
+        // A NIP the cpu cannot fetch from is refused as well.
+        if (image.srr0 < user_layout_policy::image_base ||
+            image.srr0 >= user_layout_policy::address_limit ||
+            (image.srr0 & (sizeof(u32) - 1)) != 0)
+            return state;
+
+        if (image.sp < user_layout_policy::image_base ||
+            image.sp >= user_layout_policy::address_limit ||
+            (image.sp & (sizeof(u32) - 1)) != 0)
             return state;
 
         state.valid     = true;
