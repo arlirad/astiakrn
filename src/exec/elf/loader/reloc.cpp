@@ -337,7 +337,7 @@ namespace astia::elf::loader {
             sec_base_storage[i] = nullptr;
         }
 
-#if defined(__powerpc64__) || defined(__powerpc__)
+#if defined(ASTIA_ELF_PPC)
         // An external call needs a cross-TOC (ppc64) or out-of-range branch
         // (ppc32) stub in executable memory: the callee's entry sequence is
         // absolute, and a direct REL24 leaves no room for a distant kernel
@@ -429,7 +429,7 @@ namespace astia::elf::loader {
                 if (!checked_align_up(offset, 16, offset))
                     return false;
 
-#if defined(__powerpc64__) || defined(__powerpc__)
+#if defined(ASTIA_ELF_PPC)
                 stub_offset = offset;
 
                 if (!checked_add(offset, external_rel24_count * 16, offset))
@@ -947,6 +947,7 @@ namespace astia::elf::loader {
                     case r_ppc_rel24:
                     case r_ppc_pltrel24: {
                         u64 branch_target = s;
+                        i64 branch_addend = a;
 
                         // An external call may be farther than the 24-bit
                         // branch field reaches: bounce through the reserved
@@ -980,10 +981,11 @@ namespace astia::elf::loader {
                             write_u32(stub + 12, 0x4e800420u, v.big); // bctr
 
                             branch_target = reinterpret_cast<u64>(stub);
+                            branch_addend = 0; // already in the stub
                         }
 
-                        const i64 delta =
-                            static_cast<i64>(branch_target) + a - static_cast<i64>(p);
+                        const i64 delta = static_cast<i64>(branch_target) +
+                                          branch_addend - static_cast<i64>(p);
 
                         if (delta < -0x02000000LL || delta > 0x01fffffcLL ||
                             (delta & 3) != 0)

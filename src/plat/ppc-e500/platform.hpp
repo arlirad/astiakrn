@@ -14,12 +14,14 @@ namespace astia::plat::ppc_e500 {
     struct pci_host_parameters {
         u64 ccsr_effective_base = 0;
         u64 ccsr_physical_base  = 0;
+        u64 ccsr_size           = 0;
         u64 reg_physical_base   = 0; ///< /pci register window.
         u64 reg_size            = 0;
         u64 mmio_child_base     = 0; ///< PCI address window.
         u64 mmio_parent_base    = 0; ///< CPU physical window it forwards to.
         u64 mmio_size           = 0;
         u64 mpic_physical_base  = 0;
+        u64 mpic_size           = 0;
         u64 ram_base            = 0;
         u64 ram_size            = 0;
         const astia::arch::pci_intx_table* intx = nullptr;
