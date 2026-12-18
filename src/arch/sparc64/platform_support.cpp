@@ -7,6 +7,8 @@
 #include <astia/dbg/panic_report.hpp>
 #include <astia/log.hpp>
 
+#include "board.hpp"
+
 namespace astia::arch {
     namespace {
         struct line {
@@ -89,25 +91,69 @@ namespace astia::arch {
         }
     } // namespace platform
 
-    // The Sabre config space is not mapped yet: an absent function reads as
-    // all ones and writes are dropped.  PCI enumeration fails closed until
-    // the host bridge driver lands.
-    u32 pci_config_read32(pci_bdf address, u16 offset) {
-        (void) address;
-        (void) offset;
+    // The Sabre config space is a direct memory-mapped window at
+    // sabre_pci_config_base: offset = (bus << 16) | (devfn << 8) | register,
+    // with no enable bit.  The window is little-endian PCI data on a
+    // big-endian CPU, so dword accesses are byte-swapped and byte accesses
+    // are not.  Reach it through the physical bypass ASI, like the ebus UART:
+    // no MMU mapping is needed for config space.
+    namespace {
+        constexpr u32 pci_bypass_asi = 0x15;
 
-        return 0xffffffffu;
+        u32 pci_read32(u64 address) {
+            u32 value = 0;
+
+            __asm__ volatile("lduwa [%1] %2, %0"
+                             : "=r"(value)
+                             : "r"(address), "i"(pci_bypass_asi)
+                             : "memory");
+
+            return value;
+        }
+
+        void pci_write32(u64 address, u32 value) {
+            __asm__ volatile("stwa %0, [%1] %2"
+                             :
+                             : "r"(value), "r"(address), "i"(pci_bypass_asi)
+                             : "memory");
+        }
+
+        void pci_write8(u64 address, u8 value) {
+            __asm__ volatile("stba %0, [%1] %2"
+                             :
+                             : "r"(value), "r"(address), "i"(pci_bypass_asi)
+                             : "memory");
+        }
+
+        u64 pci_config_address(pci_bdf address, u16 offset) {
+            return astia::plat::sparc64_sun4u::sabre_pci_config_base |
+                   (static_cast<u64>(address.bus) << 16) |
+                   (static_cast<u64>(address.device) << 11) |
+                   (static_cast<u64>(address.function) << 8) |
+                   (static_cast<u64>(offset) & 0xffu);
+        }
+    } // namespace
+
+    u32 pci_config_read32(pci_bdf address, u16 offset) {
+        // Sabre has no PCIe extended configuration space: one 256-byte header
+        // per function.  Aliasing offset 0x100 to 0 would return garbage.
+        if (!address.valid() || offset >= 0x100)
+            return 0xffffffffu;
+
+        return __builtin_bswap32(pci_read32(pci_config_address(address, offset)));
     }
 
     void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
-        (void) address;
-        (void) offset;
-        (void) value;
+        if (!address.valid() || offset >= 0x100)
+            return;
+
+        pci_write32(pci_config_address(address, offset), __builtin_bswap32(value));
     }
 
     void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
-        (void) address;
-        (void) offset;
-        (void) value;
+        if (!address.valid() || offset >= 0x100)
+            return;
+
+        pci_write8(pci_config_address(address, offset), value);
     }
 } // namespace astia::arch
