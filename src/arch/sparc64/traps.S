@@ -579,15 +579,22 @@ fast_instruction_miss:
     SET_NESTED_SCRATCH
     ldxa  [%g0] 0x51, %g2        ! I-TSB 8K pointer (virtual address)
     ldxa  [%g0] 0x50, %g3        ! I Tag Target
-    /* Probe: miss_debug = {%tpc, raw Tag Target}.  The dispatcher prints them
-       and they survive in memory when the handler loops forever. */
-    rdpr  %tpc, %g1
-    sethi %hi(miss_debug), %g4
-    or    %g4, %lo(miss_debug), %g4
-    sub   %g4, %g6, %g4
-    stxa  %g1, [%g4] 0x15
-    add   %g4, 8, %g4
-    stxa  %g3, [%g4] 0x15
+    /* Probe: miss_debug = {%tpc, raw Tag Target, %tl, TT}.  The dispatcher
+       prints them and they survive in memory when the handler loops forever;
+       TL and TT keep nested entries from being confused with the outer one. */
+    rdpr  %tpc, %g4
+    rdpr  %tl, %g5
+    sethi %hi(miss_debug), %g1
+    or    %g1, %lo(miss_debug), %g1
+    sub   %g1, %g6, %g1
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g3, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g5, [%g1] 0x15
+    add   %g1, 8, %g1
+    rdpr  %tt, %g4
+    stxa  %g4, [%g1] 0x15
     sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
     or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
     sub   %g2, %g4, %g2         ! physical address of the tag
