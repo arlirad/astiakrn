@@ -248,6 +248,41 @@ ASTIA_TEST(pty_slave_tcflush_discards_selected_queues) {
     ASTIA_CHECK(memcmp(buffer, "ok", 2) == 0);
 }
 
+ASTIA_TEST(pty_vintr_discards_the_abandoned_line_unless_noflsh) {
+    astia::dev::pty terminal(16);
+
+    int lock = 0;
+
+    ASTIA_CHECK(terminal.master_ioctl(TIOCSPTLCK, &lock, sizeof lock) == 0);
+    ASTIA_CHECK(terminal.open_slave());
+
+    // Canonical mode with ISIG: Ctrl-C abandons the half typed line, so the
+    // next command must not inherit its bytes.
+    ASTIA_CHECK(terminal.master_write("l", 1) == 1);
+    ASTIA_CHECK(terminal.master_write("\x03", 1) == 1);
+    ASTIA_CHECK(terminal.master_write("exit\n", 5) == 5);
+
+    char buffer[8]{};
+
+    ASTIA_CHECK(terminal.read(buffer, sizeof buffer, 0) == 5);
+    ASTIA_CHECK(memcmp(buffer, "exit\n", 5) == 0);
+
+    // NOFLSH suppresses the flush: the abandoned byte stays in the queue.
+    struct termios value {};
+
+    ASTIA_CHECK(terminal.ioctl(TCGETS, &value, sizeof value) == 0);
+
+    value.c_lflag |= NOFLSH;
+
+    ASTIA_CHECK(terminal.ioctl(TCSETS, &value, sizeof value) == 0);
+    ASTIA_CHECK(terminal.master_write("l", 1) == 1);
+    ASTIA_CHECK(terminal.master_write("\x03", 1) == 1);
+    ASTIA_CHECK(terminal.master_write("exit\n", 5) == 5);
+
+    ASTIA_CHECK(terminal.read(buffer, sizeof buffer, 0) == 6);
+    ASTIA_CHECK(memcmp(buffer, "lexit\n", 6) == 0);
+}
+
 ASTIA_TEST(pty_onlcr_partial_write_emits_single_cr) {
     astia::dev::pty terminal(8);
 
