@@ -181,6 +181,7 @@ namespace astia::boot::armv7::fdt {
         /// depth; the walker hands the path and bus cells back at end_node.
         struct node_state {
             bool      is_pl011          = false;
+            bool      is_pl031          = false;
             bool      is_gic            = false;
             bool      is_chosen         = false;
             bool      is_cpu            = false;
@@ -230,10 +231,10 @@ namespace astia::boot::armv7::fdt {
                 states_[value.depth]           = node_state{};
                 states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
                 states_[value.depth].is_cpu    = value.depth != 0 &&
-                                              path_is_cpu_child(value.path) &&
-                                              base_name_is(value.name, "cpu");
-                states_[value.depth].is_psci = equal_text(value.path, "/psci");
-                current_depth_               = value.depth;
+                                                 path_is_cpu_child(value.path) &&
+                                                 base_name_is(value.name, "cpu");
+                states_[value.depth].is_psci   = equal_text(value.path, "/psci");
+                current_depth_                 = value.depth;
 
                 return true;
             }
@@ -325,6 +326,9 @@ namespace astia::boot::armv7::fdt {
 
                     if (astia::boot::fdt::compatible_contains(compatible, "arm,pl011"))
                         state.is_pl011 = true;
+
+                    if (astia::boot::fdt::compatible_contains(compatible, "arm,pl031"))
+                        state.is_pl031 = true;
 
                     if (astia::boot::fdt::compatible_contains(compatible,
                                                               "arm,cortex-a15-gic") ||
@@ -427,6 +431,20 @@ namespace astia::boot::armv7::fdt {
                     return true;
                 }
 
+                if (state.is_chosen && equal_text(value.name, "rng-seed")) {
+                    // Loader entropy: keep the whole property, bounded.
+                    const u32 count = value.length < sizeof info_.rng_seed
+                                          ? static_cast<u32>(value.length)
+                                          : static_cast<u32>(sizeof info_.rng_seed);
+
+                    for (u32 index = 0; index < count; ++index)
+                        info_.rng_seed[index] = value.value[index];
+
+                    info_.rng_seed_length = count;
+
+                    return true;
+                }
+
                 if (state.is_chosen && equal_text(value.name, "linux,initrd-start")) {
                     if (!read_be_value(value.value, value.length, state.initrd_start)) {
                         status_ = error::bad_cells;
@@ -517,6 +535,9 @@ namespace astia::boot::armv7::fdt {
 
                 if (state.is_pl011)
                     return finish_pl011(state, value);
+
+                if (state.is_pl031)
+                    return finish_rtc(state, value);
 
                 if (state.is_gic)
                     return finish_gic(state, value);
@@ -675,6 +696,27 @@ namespace astia::boot::armv7::fdt {
 
                 info_.console  = {ranges[0].base, ranges[0].size};
                 found_console_ = true;
+
+                return true;
+            }
+
+            /// The PL031 real-time clock is optional: it feeds the wall
+            /// clock and the entropy pool, but a machine without one still
+            /// boots.
+            bool finish_rtc(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 1 || ranges[0].base == 0 || ranges[0].size == 0) {
+                    status_ = error::bad_cells;
+
+                    return false;
+                }
+
+                info_.rtc = {ranges[0].base, ranges[0].size};
 
                 return true;
             }

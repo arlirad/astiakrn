@@ -5,6 +5,7 @@ add_library(arch_armv7 STATIC
         context.S
         cache.cpp
         context.cpp
+        entropy.cpp
         freestanding.cpp
         generic_support.cpp
         gicv2.cpp
