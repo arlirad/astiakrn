@@ -163,12 +163,20 @@ namespace astia::proc {
         /// room.  Thread stacks are ordinary mmap regions too: the area
         /// above user_mmap_top holds the process TLS blocks, so a stack
         /// placed there would overwrite them.
+        ///
+        /// The floor never drops below the layout policy's user window:
+        /// a caller passing 0 (the stack, to escape the mmap arena floor)
+        /// must still not place a mapping under image_base, where the
+        /// kernel's own identity window lives on unified-address-space
+        /// ports and where the range-taking syscalls would refuse to
+        /// touch the mapping afterwards.
         u64 place(mmap_region* list, u64 hint, u64 want,
                   const mm::address_space* space = nullptr, u64 floor = 0) {
-            const u64 page_bytes = mm::phys_region::frame_size;
+            const u64 page_bytes  = mm::phys_region::frame_size;
+            const u64 arena_floor = floor > user_image_base ? floor : user_image_base;
 
             return place_mapping(
-                list, hint, want, user_mmap_top, floor, page_bytes,
+                list, hint, want, user_mmap_top, arena_floor, page_bytes,
                 [&](u64 at) -> bool {
                     for (mmap_region* it = list; it != nullptr; it = it->next) {
                         if (at < it->end() && it->base < at + want)
@@ -183,7 +191,7 @@ namespace astia::proc {
                      * free even though no region describes it.  The VMA list
                      * and the page tables can disagree (a range may be
                      * reserved without an entry, or entries may outlive the
-                     * node): never hand out a span whose ends are present. */
+                     * node): never hand out a span with a translated page. */
                     if (at == 0)
                         return false;
 
@@ -193,9 +201,9 @@ namespace astia::proc {
                     if (space == nullptr)
                         return true;
 
-                    return space->translate(at) == mm::address_space::invalid &&
-                           space->translate(at + want - page_bytes) ==
-                               mm::address_space::invalid;
+                    return pages_absent(at, want, page_bytes, [&](u64 page) {
+                        return space->translate(page) != mm::address_space::invalid;
+                    });
                 });
         }
 

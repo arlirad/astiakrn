@@ -8,6 +8,7 @@
 namespace {
     using namespace astia;
     using astia::proc::mmap_region;
+    using astia::proc::pages_absent;
     using astia::proc::place_mapping;
 
     using policy = arch::riscv32::user_layout_policy;
@@ -80,5 +81,19 @@ namespace {
             [&](u64 at) { return overlaps(&busy, at, want); }, available);
 
         ASTIA_CHECK(placed == 0);
+    }
+
+    ASTIA_TEST(mmap_place_checks_every_page_of_a_range) {
+        // Exactly one page in the middle of the span is mapped: the ends are
+        // free, so an ends-only check would hand the range out.
+        constexpr u64 base = 0x40000000;
+        constexpr u64 hole = base + page;
+
+        const auto mapped = [](u64 at) { return at == hole; };
+
+        ASTIA_CHECK(!pages_absent(base, 3 * page, page, mapped));
+        ASTIA_CHECK(pages_absent(base, page, page, mapped));
+        ASTIA_CHECK(pages_absent(hole + page, page, page, mapped));
+        ASTIA_CHECK(pages_absent(base, 3 * page, page, [](u64) { return false; }));
     }
 } // namespace

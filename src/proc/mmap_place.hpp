@@ -47,4 +47,19 @@ namespace astia::proc {
 
         return best;
     }
+
+    /// True when no page of [at, at + want) is reported mapped by
+    /// `mapped(page)`.  Placement must inspect the whole span: a range whose
+    /// first and last pages are free can still straddle one mapped page, and
+    /// handing it out would make the mapping fail halfway (or, for a lazy
+    /// region, reserve a page another owner already translates).
+    template <typename Mapped>
+    bool pages_absent(u64 at, u64 want, u64 page_bytes, Mapped&& mapped) {
+        for (u64 offset = 0; offset < want; offset += page_bytes) {
+            if (mapped(at + offset))
+                return false;
+        }
+
+        return true;
+    }
 } // namespace astia::proc

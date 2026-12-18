@@ -818,6 +818,49 @@ static void mmap_check(void) {
     if (astia_munmap(0, page) >= 0)
         astia_exit(0x3a);
 
+    /* Below the user window: ppc32's user arena starts at image_base
+     * (0x20000000) while the kernel identity window lives below it.  A free
+     * address there is not a userspace address, so every range-taking
+     * memory syscall must refuse it - never map it and then refuse to
+     * munmap it. */
+    if (astia_mmap((void*) 0x10000000ul, page, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) >= 0)
+        astia_exit(0x3d);
+
+    if (astia_mprotect((void*) 0x10000000ul, page, PROT_READ) >= 0)
+        astia_exit(0x3e);
+
+    if (astia_msync((void*) 0x10000000ul, page, MS_SYNC) >= 0)
+        astia_exit(0x3f);
+
+    if (astia_munmap((void*) 0x10000000ul, page) >= 0)
+        astia_exit(0x40);
+
+    /* The limit/wrap validation guards the other three calls too, not just
+     * mmap's hint: a range running past address_limit is refused even when
+     * its first page is mapped. */
+    mapped = astia_mmap((void*) 0x7ffff000ul, page, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (mapped != 0x7ffff000l)
+        astia_exit(0x41);
+
+    if (astia_mprotect((void*) 0x7ffff000ul, 2 * page, PROT_READ) >= 0)
+        astia_exit(0x43);
+
+    if (astia_msync((void*) 0x7ffff000ul, 2 * page, MS_SYNC) >= 0)
+        astia_exit(0x44);
+
+    if (astia_munmap((void*) 0x7ffff000ul, 2 * page) >= 0)
+        astia_exit(0x45);
+
+    if (astia_munmap((void*) 0x7ffff000ul, page) < 0)
+        astia_exit(0x46);
+
+    /* A negative length sign-extends into the 64-bit handler parameter and
+     * hits the same len check as mmap's. */
+    if (astia_mprotect((void*) data, (uint64_t) -4096, PROT_READ) >= 0)
+        astia_exit(0x50);
+
     if (astia_munmap((void*) fixed, page) < 0)
         astia_exit(0x3b);
 
