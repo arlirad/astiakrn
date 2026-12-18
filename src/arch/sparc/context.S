@@ -34,9 +34,16 @@
 .equ CTX_SPILL,      600
 /* One window spill_slot is 8192 bytes; eight of them per context. */
 .equ SPILL_STATE_WORDS, 16384
-/* The per-thread trap stack, depth and trap-stack ownership follow. */
+/*
+ * The per-thread trap stack, depth and trap-stack ownership follow.  The top
+ * is diagnostic only: the live top is derived from the base and depth.
+ */
 .equ CTX_TRAP_STACK_TOP, (600 + 8 * 8192)
 .equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
+.equ CTX_TRAP_STACK_BASE, (600 + 8 * 8192 + 12)
+/* Same geometry as context.hpp and trap.S. */
+.equ TRAP_SLICE_SHIFT,  15
+.equ TRAP_MAX_NEST,     3
 
         .section .text, "ax"
         .align 4
@@ -52,21 +59,32 @@ context_switch:
          * trap this switch runs inside belong to the outgoing context, and
          * the incoming context resumes with its own.
          */
-        sethi   %hi(CTX_TRAP_STACK_TOP), %g5
-        or      %g5, %lo(CTX_TRAP_STACK_TOP), %g5
+        sethi   %hi(CTX_TRAP_DEPTH), %g5
+        or      %g5, %lo(CTX_TRAP_DEPTH), %g5
         add     %g1, %g5, %g6
         sethi   %hi(trap_nest_depth), %g3
         ld      [%g3 + %lo(trap_nest_depth)], %g4
-        st      %g4, [%g6 + 4]
+        st      %g4, [%g6]
         sethi   %hi(astia_sparc_trap_stack_top), %g3
         ld      [%g3 + %lo(astia_sparc_trap_stack_top)], %g4
-        st      %g4, [%g6]
+        /* Diagnostic only: nothing restores the live path from this field. */
+        st      %g4, [%g6 + (CTX_TRAP_STACK_TOP - CTX_TRAP_DEPTH)]
+
+        /*
+         * Derive the incoming thread's top from its authoritative base and
+         * depth: top = base + (TRAP_MAX_NEST - depth) * slice.
+         */
         add     %g2, %g5, %g6
         ld      [%g6], %g4
-        st      %g4, [%g3 + %lo(astia_sparc_trap_stack_top)]
-        ld      [%g6 + 4], %g4
         sethi   %hi(trap_nest_depth), %g3
         st      %g4, [%g3 + %lo(trap_nest_depth)]
+        ld      [%g6 + (CTX_TRAP_STACK_BASE - CTX_TRAP_DEPTH)], %g5
+        mov     TRAP_MAX_NEST, %g3
+        sub     %g3, %g4, %g3
+        sll     %g3, TRAP_SLICE_SHIFT, %g3
+        add     %g5, %g3, %g5
+        sethi   %hi(astia_sparc_trap_stack_top), %g3
+        st      %g5, [%g3 + %lo(astia_sparc_trap_stack_top)]
 
         st      %o6, [%g1 + CTX_SP]
         st      %o7, [%g1 + CTX_O7]
