@@ -262,6 +262,14 @@ namespace astia::proc {
         // final scheduler switch is committed; otherwise a timer can park
         // this dead context before wake(_joiner) and lose the wakeup forever.
         arch::cpu::nointerrupts();
+
+#if defined(__mips__)
+        // This thread exits from inside its trap, so its last switch-out saved
+        // a non-zero depth.  It will never resume: abandon the saved value so
+        // the stack-lifetime assertion in context_destroy remains valid.
+        arch::context_abandon(_context);
+#endif
+
         state(thread_state::dead);
 
         {

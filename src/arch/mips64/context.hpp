@@ -59,4 +59,9 @@ namespace astia::arch {
     /// when it is ready.
     bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
                                       u64 argument);
+
+    /// Mark a context that will never resume (a thread that finished inside a
+    /// trap): its saved trap depth is abandoned, so the stack-lifetime assert
+    /// in context_destroy stays meaningful for resumable contexts.
+    void context_abandon(context* value);
 } // namespace astia::arch
