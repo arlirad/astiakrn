@@ -272,14 +272,49 @@ namespace astia::arch {
             return value;
         }
 
-        bool enter_hpte(const segment& value, u64 virt, u64 phys, page_flags flags) {
+        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r,
+                       u64* hpte_index);
+
+        /// H_PROTECT carries the protection bits of the HPTE R word in R4.
+        u64 protect_flags_for(u64 hpte_r) {
+            return (hpte_r & 0xf) | ((hpte_r & hpte_r_key_hi) >> 48) |
+                   ((hpte_r & hpte_r_pp0) >> 55);
+        }
+
+        bool enter_hpte(const root_table& root, const segment& value, u64 virt, u64 phys,
+                        page_flags flags) {
             const u64 vpn    = (value.vsid << 16) | ((virt >> 12) & 0xffff);
             u64       hpte_v = hpte_v_for(vpn);
             const u64 hpte_r = hpte_r_for(phys, flags);
             const u64 hash   = ((vpn >> 16) ^ (vpn & 0xffff)) & hash_mask;
             u64       group  = hash * 8;
-            u64       status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+            u64       status = 0;
 
+            // An entry for this AVPN may already exist (protection change,
+            // CoW upgrade): entering a second one wastes a slot and a full
+            // PTEG rejects it.  Update it in place instead.
+            u64 existing_v     = 0;
+            u64 existing_r     = 0;
+            u64 existing_index = 0;
+
+            if (find_hpte(root, virt, existing_v, existing_r, &existing_index)) {
+                if ((existing_r & hpte_r_rpn_mask) == (hpte_r & hpte_r_rpn_mask)) {
+                    if (existing_r == hpte_r)
+                        return true;
+
+                    status = ppc64::hypercall(h_protect, protect_flags_for(hpte_r),
+                                              existing_index, 0, 0);
+                    if (status != h_success)
+                        last_hash_status = status;
+
+                    return status == h_success;
+                }
+
+                // Different frame: drop the stale entry so the slot is free.
+                (void) ppc64::hypercall(h_remove, 0, existing_index, 0, 0);
+            }
+
+            status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
             if (status == h_pteg_full) {
                 hpte_v |= hpte_v_secondary;
                 group  = (~hash & hash_mask) * 8;
@@ -539,7 +574,7 @@ namespace astia::arch {
             return false;
         }
 
-        return enter_hpte(*value, virt, phys, flags);
+        return enter_hpte(root, *value, virt, phys, flags);
     }
 
     bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
@@ -596,9 +631,8 @@ namespace astia::arch {
 
         // PAPR H_PROTECT: R4 carries the new protection bits (its layout
         // mirrors the HPTE R word at documented positions), R5 = HPTE index.
-        const u64 protect_flags = (new_r & 0xf) | ((new_r & hpte_r_key_hi) >> 48) |
-                                  ((new_r & hpte_r_pp0) >> 55);
-        const u64 status = ppc64::hypercall(h_protect, protect_flags, hpte_index, 0, 0);
+        const u64 status =
+            ppc64::hypercall(h_protect, protect_flags_for(new_r), hpte_index, 0, 0);
 
         if (status != h_success)
             last_hash_status = status;
