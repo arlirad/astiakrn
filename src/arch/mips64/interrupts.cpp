@@ -27,7 +27,10 @@ namespace astia::arch {
     } // namespace
 
     void dispatch_irq(u8 irq) {
-        if (irq >= irq_lines)
+        // A masked line is skipped whole - handler, callbacks and guard alike -
+        // so a controller that cannot mask in hardware still gates dispatch
+        // (the contract in <astia/arch/interrupts.hpp>).
+        if (irq >= irq_lines || lines[irq].masked)
             return;
 
         lines[irq].in_flight = true;
