@@ -18,7 +18,7 @@ namespace astia::arch::sparc64 {
         inline static constexpr u64 tls_base           = 0x00007ffff0000000ull;
         inline static constexpr u64 process_tls_first  = 0x00007fffef000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0x0000700000000000ull;
+        inline static constexpr u64 ring_base          = 0x000070000c000000ull;
         inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
