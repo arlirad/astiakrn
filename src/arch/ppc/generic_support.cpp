@@ -739,6 +739,12 @@ namespace astia::arch::ppc {
 
         constexpr usz bytes_per_word = sizeof(u64);
 
+        // Every stored word is reported as a whole strong word later, so a
+        // seed that does not even fill one would be credited with entropy
+        // that zero padding does not add.
+        if (length < bytes_per_word)
+            return;
+
         wipe_seed(0);
 
         boot_seed_count = 0;
