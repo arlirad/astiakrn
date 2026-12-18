@@ -32,9 +32,14 @@ namespace astia::arch {
         /// CP0 UserLocal (the TLS thread pointer).  Not part of the switched
         /// set yet; it is the value execve installs before resuming.
         u32 userlocal;
+        /// Exception nesting the thread is suspended in.  Saved and
+        /// restored by context_switch so the exception vector knows a
+        /// nested handler frame from a first-level user entry even across
+        /// a switch inside a handler.
+        u32 trap_depth;
     };
 
-    static_assert(sizeof(context) == 60);
+    static_assert(sizeof(context) == 64);
     static_assert(__builtin_offsetof(context, s0) == 0x00);
     static_assert(__builtin_offsetof(context, s1) == 0x04);
     static_assert(__builtin_offsetof(context, s2) == 0x08);
@@ -50,6 +55,7 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, hi) == 0x30);
     static_assert(__builtin_offsetof(context, lo) == 0x34);
     static_assert(__builtin_offsetof(context, userlocal) == 0x38);
+    static_assert(__builtin_offsetof(context, trap_depth) == 0x3c);
 
     /// Switch from `old_context` to `next_context`.  Declared here instead of
     /// pulling in <astia/arch/context.hpp>: the generic header adds the
