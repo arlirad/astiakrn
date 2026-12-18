@@ -1,9 +1,26 @@
 #include "timer.hpp"
 
+#include <astia/arch/timer.hpp>
+
 #include "csr.hpp"
 #include "sbi.hpp"
 
 namespace astia::arch::riscv64::timer {
+    namespace {
+        u64 source_counter(void*) {
+            return read_time();
+        }
+
+        void source_arm(void*, u64 relative_ticks) {
+            sbi::set_timer(read_time() + relative_ticks);
+        }
+    } // namespace
+
+    astia::arch::timers::timer_source boot_timer{
+        0, ~u64{0}, (u64{1} << 63) - 1, nullptr, source_counter, source_arm, nullptr};
+
+    u64 boot_start = 0;
+
     u64 read_time() {
         u64 value = 0;
 
@@ -25,4 +42,105 @@ namespace astia::arch::riscv64::timer {
         csr::clear_sie(supervisor_timer_interrupt);
         csr::disable_interrupts();
     }
+
+    void set_frequency(u32 frequency_hz) {
+        boot_timer.frequency_hz = frequency_hz;
+        boot_start              = read_time();
+    }
 } // namespace astia::arch::riscv64::timer
+
+namespace astia::arch {
+    namespace {
+        timer_hook periodic_hook = nullptr;
+    } // namespace
+
+    u64 timer_ticks() {
+        const astia::arch::timers::timer_source& source =
+            astia::arch::riscv64::timer::boot_timer;
+
+        return source.counter(source.context) - astia::arch::riscv64::timer::boot_start;
+    }
+
+    u32 timer_hz() {
+        return astia::arch::riscv64::timer::boot_timer.frequency_hz;
+    }
+
+    u64 timer_ns() {
+        u64 ns = 0;
+
+        if (!timer_ticks_to_ns(timer_ticks(), timer_hz(), ns))
+            return 0;
+
+        return ns;
+    }
+
+    u32 timer_resolution_ns() {
+        const u32 frequency = timer_hz();
+        if (frequency == 0)
+            return 0;
+
+        return static_cast<u32>((nanoseconds_per_second + frequency - 1) / frequency);
+    }
+
+    u64 cycle_counter() {
+        u64 value = 0;
+
+        __asm__ volatile("rdcycle %0" : "=r"(value));
+
+        return value;
+    }
+
+    void arm_next_event(u64 deadline_ns) {
+        astia::arch::timers::timer_source& source =
+            astia::arch::riscv64::timer::boot_timer;
+
+        if (source.arm == nullptr || source.frequency_hz == 0)
+            return;
+
+        const u64 now_ns      = timer_ns();
+        u64       relative_ns = 1;
+
+        if (deadline_ns > now_ns)
+            relative_ns = deadline_ns - now_ns;
+
+        u64 ticks = 0;
+
+        if (!timer_ns_to_ticks(relative_ns, source.frequency_hz, ticks))
+            return;
+
+        const u64 longest = timer_max_interval(source);
+
+        if (ticks == 0)
+            ticks = 1;
+
+        if (longest != 0 && ticks > longest)
+            ticks = longest;
+
+        source.arm(source.context, ticks);
+    }
+
+    timer_source current_timer_source() {
+        return timer_source::generic;
+    }
+
+    bool register_timer_hook(timer_hook hook) {
+        if (periodic_hook != nullptr)
+            return false;
+
+        periodic_hook = hook;
+
+        return true;
+    }
+
+    void timer_dispatch() {
+        constexpr u64 tick_interval_ns = 10'000'000;
+        constexpr u64 sstatus_spp      = u64{1} << 8;
+
+        const bool from_user = (riscv64::csr::read_sstatus() & sstatus_spp) == 0;
+
+        if (periodic_hook != nullptr)
+            periodic_hook(from_user);
+
+        arm_next_event(timer_ns() + tick_interval_ns);
+    }
+} // namespace astia::arch

@@ -8,6 +8,8 @@ extern "C" char __kernel_end[];
 
 namespace astia::mm {
     namespace {
+        using word_t = allocator::word_t;
+
         void* identity_access(u64 physical) {
             return reinterpret_cast<void*>(static_cast<usz>(physical));
         }
@@ -52,7 +54,9 @@ namespace astia::mm {
             }
 
             private:
-            static constexpr usz max_ranges = memory_map::max_regions + 2;
+            // A full reservation map plus the low 1 MiB, the kernel image
+            // and the allocator's own metadata span.
+            static constexpr usz max_ranges = memory_map::max_regions + 3;
 
             occupied_range _ranges[max_ranges]{};
             usz            _count = 0;
@@ -207,11 +211,11 @@ namespace astia::mm {
         for (unsigned order = 0; order <= max_order; ++order) {
             const usz blocks = (frame_count + (usz{1} << order) - 1) >> order;
 
-            words[order] = (blocks + 63) / 64;
-            bitmap_bytes += words[order] * sizeof(u64);
+            words[order] = (blocks + word_bits - 1) / word_bits;
+            bitmap_bytes += words[order] * sizeof(word_t);
         }
 
-        const usz hints_bytes    = zone_count * (max_order + 1) * sizeof(u64);
+        const usz hints_bytes    = zone_count * (max_order + 1) * sizeof(word_t);
         const usz metadata_bytes = hints_bytes + bitmap_bytes;
 
         result.metadata_bytes = metadata_bytes;
@@ -254,7 +258,7 @@ namespace astia::mm {
         if (_physical == nullptr)
             _physical = identity_physical;
 
-        _metadata = static_cast<u64*>(_access(metadata_base));
+        _metadata = static_cast<word_t*>(_access(metadata_base));
         _hints    = _metadata;
 
         usz offset = hints_bytes;
@@ -262,15 +266,19 @@ namespace astia::mm {
         for (unsigned order = 0; order <= max_order; ++order) {
             _words[order] = words[order];
             _bits[order] =
-                reinterpret_cast<u64*>(reinterpret_cast<u8*>(_metadata) + offset);
-            offset += words[order] * sizeof(u64);
+                reinterpret_cast<word_t*>(reinterpret_cast<u8*>(_metadata) + offset);
+            offset += words[order] * sizeof(word_t);
         }
 
-        for (usz i = 0; i < metadata_bytes / sizeof(u64); ++i) {
+        for (usz i = 0; i < metadata_bytes / sizeof(word_t); ++i) {
             _metadata[i] = 0;
         }
 
         _free_count.store(0, memory_order::relaxed);
+
+        for (unsigned order = 0; order < max_orders; ++order) {
+            _order_free[order].store(0, memory_order::relaxed);
+        }
 
         occupied.add(metadata_base, metadata_bytes);
 
@@ -326,15 +334,15 @@ namespace astia::mm {
         if (_metadata_physical == 0)
             return;
 
-        _metadata = static_cast<u64*>(_access(_metadata_physical));
+        _metadata = static_cast<word_t*>(_access(_metadata_physical));
         _hints    = _metadata;
 
-        usz offset = _zone_count * (_max_order + 1) * sizeof(u64);
+        usz offset = _zone_count * (_max_order + 1) * sizeof(word_t);
 
         for (unsigned order = 0; order <= _max_order; ++order) {
             _bits[order] =
-                reinterpret_cast<u64*>(reinterpret_cast<u8*>(_metadata) + offset);
-            offset += _words[order] * sizeof(u64);
+                reinterpret_cast<word_t*>(reinterpret_cast<u8*>(_metadata) + offset);
+            offset += _words[order] * sizeof(word_t);
         }
     }
 
@@ -346,39 +354,49 @@ namespace astia::mm {
         return (_frame_count + (usz{1} << order) - 1) >> order;
     }
 
-    u64& allocator::hint_cell(usz zone, unsigned order) const {
+    word_t& allocator::hint_cell(usz zone, unsigned order) const {
         return _hints[zone * (_max_order + 1) + order];
     }
 
-    u64& allocator::bit_word(unsigned order, u64 block_index) const {
-        return _bits[order][block_index / 64];
+    word_t& allocator::bit_word(unsigned order, u64 block_index) const {
+        return _bits[order][block_index / word_bits];
     }
 
-    u64 allocator::bit_mask(u64 block_index) const {
-        return u64{1} << (block_index % 64);
+    allocator::word_t allocator::bit_mask(u64 block_index) const {
+        return word_t{1} << (block_index % word_bits);
     }
 
     bool allocator::claim_block(unsigned order, u64 block) {
-        u64& word = bit_word(order, block);
+        word_t& word = bit_word(order, block);
 
-        const u64 mask = bit_mask(block);
-        const u64 old  = atomic_ref<u64>(word).fetch_and(~mask, memory_order::acq_rel);
+        const word_t mask = bit_mask(block);
+        const word_t old  = atomic_ref<word_t>(word).fetch_and(static_cast<word_t>(~mask),
+                                                               memory_order::acq_rel);
 
         if ((old & mask) == 0)
             return false;
 
-        _free_count.fetch_sub(u64{1} << order, memory_order::relaxed);
+        _free_count.fetch_sub(static_cast<word_t>(word_t{1} << order),
+                              memory_order::relaxed);
+        _order_free[order].fetch_sub(1, memory_order::relaxed);
 
         return true;
     }
 
     void allocator::publish_block(unsigned order, u64 block) {
-        atomic_ref<u64>(bit_word(order, block))
+        atomic_ref<word_t>(bit_word(order, block))
             .fetch_or(bit_mask(block), memory_order::release);
-        _free_count.fetch_add(u64{1} << order, memory_order::relaxed);
+        _free_count.fetch_add(static_cast<word_t>(word_t{1} << order),
+                              memory_order::relaxed);
+        _order_free[order].fetch_add(1, memory_order::relaxed);
     }
 
     u64 allocator::scan_claim(unsigned order, usz zone, u64 frame_limit) {
+        // Nothing free at this order: a scan would walk the whole bitmap
+        // before alloc_order falls through to a split.
+        if (_order_free[order].load(memory_order::relaxed) == 0)
+            return invalid_frame;
+
         const u64 blocks = block_count(order);
         const u64 span   = u64{1} << (zone_order - order);
         const u64 first  = static_cast<u64>(zone) * span;
@@ -396,31 +414,33 @@ namespace astia::mm {
         if (first >= last)
             return invalid_frame;
 
-        u64& hint = hint_cell(zone, order);
+        word_t& hint = hint_cell(zone, order);
 
-        const u64 hint_value = atomic_ref<u64>(hint).load(memory_order::relaxed);
+        const u64 hint_value = atomic_ref<word_t>(hint).load(memory_order::relaxed);
         const u64 start = hint_value >= first && hint_value < last ? hint_value : first;
 
-        u64* const words = _bits[order];
+        word_t* const words = _bits[order];
 
         for (unsigned pass = 0; pass < 2; ++pass) {
             const u64 begin = pass == 0 ? start : first;
             const u64 end   = pass == 0 ? last : start;
 
             for (u64 index = begin; index < end;) {
-                const u64 word_index = index / 64;
+                const u64 word_index = index / word_bits;
 
-                u64 word = atomic_ref<u64>(words[word_index]).load(memory_order::relaxed);
+                word_t word =
+                    atomic_ref<word_t>(words[word_index]).load(memory_order::relaxed);
 
-                word &= ~u64{0} << (index % 64);
+                word &= static_cast<word_t>(~word_t{0}) << (index % word_bits);
 
                 if (word == 0) {
-                    index = (word_index + 1) * 64;
+                    index = (word_index + 1) * word_bits;
 
                     continue;
                 }
 
-                const u64 candidate = word_index * 64 + astia::bit::countr_zero(word);
+                const u64 candidate =
+                    word_index * word_bits + astia::bit::countr_zero(word);
                 if (candidate >= last)
                     break;
 
@@ -428,7 +448,8 @@ namespace astia::mm {
                     // Leave the hint on the block just taken: after it is
                     // released the next scan starts on it instead of
                     // wrapping the whole bitmap.
-                    atomic_ref<u64>(hint).store(candidate, memory_order::relaxed);
+                    atomic_ref<word_t>(hint).store(static_cast<word_t>(candidate),
+                                                   memory_order::relaxed);
 
                     return candidate << order;
                 }
@@ -499,21 +520,25 @@ namespace astia::mm {
         if (first >= last)
             return false;
 
-        u64* const words = _bits[order];
+        word_t* const words = _bits[order];
 
         bool merged = false;
 
-        for (u64 word_index = first / 64; word_index * 64 < last; ++word_index) {
-            u64 word = atomic_ref<u64>(words[word_index]).load(memory_order::acquire);
+        for (u64 word_index = first / word_bits; word_index * word_bits < last;
+             ++word_index) {
+            word_t word =
+                atomic_ref<word_t>(words[word_index]).load(memory_order::acquire);
 
-            if (word_index * 64 < first)
-                word &= ~u64{0} << (first % 64);
+            if (word_index * word_bits < first)
+                word &= static_cast<word_t>(~word_t{0}) << (first % word_bits);
 
             // Even-positioned blocks whose odd buddy is also free.
-            u64 pairs = word & (word >> 1) & 0x5555'5555'5555'5555ull;
+            // 0x5555... for any word width: all-ones / 3.
+            constexpr word_t even_bits = static_cast<word_t>(~word_t{0} / 3);
+            word_t           pairs     = word & (word >> 1) & even_bits;
 
             while (pairs != 0) {
-                const u64 block = word_index * 64 + astia::bit::countr_zero(pairs);
+                const u64 block = word_index * word_bits + astia::bit::countr_zero(pairs);
 
                 if (block + 1 >= last)
                     break;

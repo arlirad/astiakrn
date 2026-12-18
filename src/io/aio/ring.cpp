@@ -23,8 +23,15 @@ namespace astia::io::aio::ring {
         /// Ring registry: id -> slot.  Ids are the index into the per-ring
         /// bitmaps, so a slot keeps its id for the rest of the boot and is
         /// reused once it is free.  The tree gives lock-free readers.
-        rcu::tree<u32, mm::shptr<ring_slot>> g_rings;
-        atomic<u64>                          g_ring_ids{0};
+        using ring_tree = rcu::tree<u32, mm::shptr<ring_slot>>;
+
+        ring_tree& ring_registry() {
+            static ring_tree value;
+
+            return value;
+        }
+
+        alignas(8) atomic<u64> g_ring_ids{0};
 
         constexpr u32 waiter_index_buckets = resource_limits::queue::aio_waiter_buckets;
         constexpr u16 waiter_index_none    = 0xffff;
@@ -45,7 +52,7 @@ namespace astia::io::aio::ring {
             waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
             waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none};
         waiter_index_entry g_waiter_index[slot_count * parked_slot_count];
-        atomic<u64>        g_ready_generation{0};
+        atomic<u32>        g_ready_generation{0};
 
         u32 waiter_index_hash(const fs::file* key) {
             return (static_cast<u32>(reinterpret_cast<u64>(key) >> 4) &
@@ -234,7 +241,7 @@ namespace astia::io::aio::ring {
         g_waiter_bucket_locks[bucket].unlock();
     }
 
-    u64 ready_generation() {
+    u32 ready_generation() {
         return g_ready_generation.load(memory_order::acquire);
     }
 
@@ -278,7 +285,7 @@ namespace astia::io::aio::ring {
         if (index >= slot_count)
             return {};
 
-        const optional<mm::shptr<ring_slot>> found = g_rings.retain(index);
+        const optional<mm::shptr<ring_slot>> found = ring_registry().retain(index);
 
         return found ? found.value : mm::shptr<ring_slot>{};
     }
@@ -290,7 +297,7 @@ namespace astia::io::aio::ring {
 
         mm::shptr<ring_slot> found;
 
-        g_rings.for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
+        ring_registry().for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
             if (found || !slot || !slot->used)
                 return;
 
@@ -472,7 +479,7 @@ namespace astia::io::aio::ring {
     bool cq_post(astia_rings* ring, u64 user_data, i32 result) {
         mm::shptr<ring_slot> storage;
 
-        g_rings.for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
+        ring_registry().for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
             if (!storage && slot && slot->used && rings_of(*slot) == ring)
                 storage = slot;
         });
@@ -501,7 +508,7 @@ namespace astia::io::aio::ring {
     void retire(u32 index) {
         mm::shptr<ring_slot> removed;
 
-        if (g_rings.remove(index, removed))
+        if (ring_registry().remove(index, removed))
             g_ring_ids.fetch_and(~(u64{1} << index), memory_order::acq_rel);
     }
 
@@ -524,16 +531,17 @@ namespace astia::io::aio::ring {
 
         u32 index = 0;
 
-        g_rings.for_each([&](u32 key, u32, mm::shptr<ring_slot> const& candidate) {
-            if (slot_ptr || !candidate)
-                return;
+        ring_registry().for_each(
+            [&](u32 key, u32, mm::shptr<ring_slot> const& candidate) {
+                if (slot_ptr || !candidate)
+                    return;
 
-            if (candidate->used || candidate->reclaiming.load(memory_order::acquire))
-                return;
+                if (candidate->used || candidate->reclaiming.load(memory_order::acquire))
+                    return;
 
-            slot_ptr = candidate;
-            index    = key;
-        });
+                slot_ptr = candidate;
+                index    = key;
+            });
 
         if (!slot_ptr) {
             // No reusable ring: claim the next id and allocate one.  A ring
@@ -557,7 +565,7 @@ namespace astia::io::aio::ring {
             if (!slot_ptr)
                 return -ENOMEM;
 
-            if (!g_rings.insert(index, 0, slot_ptr))
+            if (!ring_registry().insert(index, 0, slot_ptr))
                 return -ENOMEM;
 
             g_ring_ids.fetch_or(ring_bit, memory_order::acq_rel);

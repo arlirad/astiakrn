@@ -12,7 +12,17 @@ namespace astia::arch::ppc::timer {
         // pending decrementer interrupt and is cleared by writing one.
         constexpr u32 tcr_decrementer_interrupt = 0x04000000;
         constexpr u32 tsr_decrementer_pending   = 0x08000000;
+
+        u32 timebase_frequency = 0;
     } // namespace
+
+    void set_frequency(u32 hz) {
+        timebase_frequency = hz;
+    }
+
+    u32 frequency() {
+        return timebase_frequency;
+    }
 
     u64 timebase() {
         u32 upper = 0;

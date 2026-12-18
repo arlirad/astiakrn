@@ -71,10 +71,11 @@ namespace astia::io::aio {
                 if (!ready[i])
                     continue;
 
+                // A queue that still has pending work is not re-noted here:
+                // the device notes the file again when it becomes ready, so
+                // an idle system does not poll every device on every
+                // scheduler yield.
                 ready[i]->service_ready();
-
-                if (!ready[i]->pending().empty())
-                    note(ready[i]);
             }
         }
 

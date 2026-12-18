@@ -1,3 +1,4 @@
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
@@ -17,9 +18,10 @@ namespace astia::mm::heap {
     namespace {
         core::spinlock _lock{};
 
-        u8*    _base   = nullptr;
-        usz    _bytes  = 0;
-        map_fn _mapper = nullptr;
+        u8*      _base     = nullptr;
+        usz      _bytes    = 0;
+        map_fn   _mapper   = nullptr;
+        unmap_fn _unmapper = nullptr;
 
         // Published to interrupt context: acquire on the reader side pairs
         // with the release stores below, so an IRQ never sees a partially
@@ -33,22 +35,41 @@ namespace astia::mm::heap {
         /// Wire the whole region into the page map, one frame at a time. A
         /// failure here means the machine is out of memory; the caller fails
         /// the boot (the already-mapped frames are not worth unwinding).
-        bool map_backing(u8* base, usz bytes, map_fn mapper) {
+        bool map_backing(u8* base, usz bytes, map_fn mapper, unmap_fn unmapper) {
+            usz mapped = 0;
+
             for (usz off = 0; off < bytes; off += page_bytes) {
                 const u64 frame = kernel_frames().alloc(1, frame_flags::zeroed);
 
                 if (frame == allocator::invalid_frame)
-                    return false;
+                    break;
 
-                if (!mapper(reinterpret_cast<u64>(base) + off, frame))
-                    return false;
+                if (!mapper(reinterpret_cast<u64>(base) + off, frame)) {
+                    kernel_frames().release(frame, 1);
+
+                    break;
+                }
+
+                mapped += page_bytes;
             }
 
-            return true;
+            if (mapped == bytes)
+                return true;
+
+            // Unwind what this call installed: a failed boot must not leak
+            // the frames it mapped.  Without a hook the heap simply stays
+            // unpublished (configure() cleared _ready).
+            if (unmapper != nullptr) {
+                for (usz off = 0; off < mapped; off += page_bytes) {
+                    unmapper(reinterpret_cast<u64>(base) + off);
+                }
+            }
+
+            return false;
         }
     } // namespace
 
-    void configure(void* base, usz bytes, map_fn map) {
+    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap) {
         arch::interrupt_spinlock_guard guard(_lock);
 
         if (_initializing.load(astia::memory_order::acquire))
@@ -58,9 +79,10 @@ namespace astia::mm::heap {
         // interrupt handler must see ENOMEM, not a half-reset free list.
         _ready.store(false, astia::memory_order::release);
 
-        _base   = static_cast<u8*>(base);
-        _bytes  = bytes;
-        _mapper = map;
+        _base     = static_cast<u8*>(base);
+        _bytes    = bytes;
+        _mapper   = map;
+        _unmapper = unmap;
 
         _large.reset();
         _slabs.reset();
@@ -68,6 +90,12 @@ namespace astia::mm::heap {
 
     bool init() {
         arch::interrupt_spinlock_guard guard(_lock);
+
+        // Idempotent after a successful init: a port may map the whole window
+        // eagerly and the generic heap step then runs afterwards.  configure()
+        // clears _ready first, so a reconfigured heap is mapped again.
+        if (_ready.load(astia::memory_order::acquire))
+            return true;
 
         if (_base == nullptr || _mapper == nullptr ||
             _bytes < sizeof(detail::block) + detail::alignment)
@@ -85,11 +113,12 @@ namespace astia::mm::heap {
 
         const usz bytes = _bytes;
 
-        const map_fn mapper = _mapper;
+        const map_fn   mapper   = _mapper;
+        const unmap_fn unmapper = _unmapper;
 
         guard.unlock();
 
-        const bool mapped = map_backing(base, bytes, mapper);
+        const bool mapped = map_backing(base, bytes, mapper, unmapper);
 
         arch::interrupt_spinlock_guard publish(_lock);
 
@@ -133,6 +162,18 @@ namespace astia::mm::heap {
         _ready.store(true, astia::memory_order::release);
 
         return true;
+    }
+
+    void debug_audit(const char* where) {
+#if defined(ASTIA_HEAP_DEBUG)
+        // Serialise with alloc/free: the audit walks the same block list.
+        // Callers must not already hold the heap lock.
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        _large.audit(where);
+#else
+        (void) where;
+#endif
     }
 
     bool ready() {

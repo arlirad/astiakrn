@@ -233,9 +233,10 @@ namespace astia::fs {
                         co_return error_t::ebusy;
                     }
 
-                    // A poll-driven backend needs the queue re-driven even
-                    // when it cannot raise an interrupt; keep the file in the
-                    // deferred-ready set until the queue drains.
+                    // One service pass after parking: the ready list does not
+                    // re-note pending work, so this cannot turn into polling,
+                    // but a device whose completion races the park still gets
+                    // its request re-driven.
                     sys::io_device_ready_context(node);
 
                     auto result = co_await *request.completion();
@@ -394,9 +395,10 @@ namespace astia::fs {
                             break;
                         }
 
-                        sys::io_device_ready_context(node);
-
                         state[i].parked = true;
+
+                        // Same single service pass as the request path.
+                        sys::io_device_ready_context(node);
                     }
                     else {
                         request.acknowledge();

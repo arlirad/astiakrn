@@ -19,8 +19,25 @@ namespace astia::dev {
         virtual bool unmask()                  = 0;
         virtual bool active() const            = 0;
 
+        /// True when the claimed source delivers message-signaled interrupts
+        /// (MSI/MSI-X) rather than a legacy line or the timer fallback.
+        virtual bool message_signaled() const {
+            return false;
+        }
+
+        /// True when the source is the timer-backed fallback rather than a
+        /// hardware interrupt.
+        virtual bool polled() const {
+            return false;
+        }
+
         /// Legacy line number, or the vector table index for a message.
         virtual u32 line() const = 0;
+
+        /// Ask the source to deliver through its timer-backed fallback even
+        /// when a message vector is available: a device whose driver does not
+        /// configure MSI-X would never be signalled on that vector.
+        virtual void prefer_polled(bool) {}
     };
 
     /// A listener on an interrupt source.  The interrupt dispatch calls irq()

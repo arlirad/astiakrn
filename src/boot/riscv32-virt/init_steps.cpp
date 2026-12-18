@@ -1,0 +1,66 @@
+#include <astia/arch/page_map.hpp>
+#include <astia/init.hpp>
+#include <astia/mm/heap.hpp>
+
+#include "boot_state.hpp"
+
+// Generic init steps the RISC-V 32-bit port must register: the boot
+// information handoff, the heap virtual window on top of the kernel page map,
+// and the interrupt controller the early entry already armed.
+namespace astia::boot::riscv32::virt::early {
+    namespace {
+        /// Heap backing pages are freshly allocated frames mapped into the
+        /// kernel identity map at their physical address.
+        bool heap_map(astia::u64 virt, astia::u64 phys) {
+            return astia::arch::kernel_page_map()->map_4k(
+                virt, phys,
+                astia::arch::page_flags::present | astia::arch::page_flags::writable |
+                    astia::arch::page_flags::no_execute);
+        }
+    } // namespace
+
+    core::task<void> step_boot_info(init::context& ctx) {
+        ctx.info = astia::boot::riscv32::virt::published_boot_info();
+
+        co_return ctx.info != nullptr ? astia::error_t::enone : astia::error_t::eio;
+    }
+
+    core::task<void> step_paging(init::context&) {
+        // Reserved virtual window below the user image base; the physical
+        // frames come from the generic frame allocator.
+        constexpr astia::u64 heap_base  = 0x20000000ULL;
+        constexpr astia::usz heap_bytes = 32_mib;
+
+        astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
+                                   heap_map, astia::mm::heap::unmap_kernel_page);
+
+        // The window sits in the Sv32 low half, where every child keeps a
+        // private copy of the top-level table: a heap page mapped after a
+        // child exists would never reach it, and publishing the slot would
+        // clobber that child's user mappings.  Back the whole window now,
+        // before any address space is created, so children snapshot final
+        // page-table entries.  The generic heap step is a no-op afterwards.
+        if (!astia::mm::heap::init())
+            co_return astia::error_t::eio;
+
+        co_return astia::error_t::enone;
+    }
+
+    core::task<void> step_smp(init::context&) {
+        // Single-hart bring-up: the other harts are parked in the entry stub.
+        co_return astia::error_t::enone;
+    }
+
+    core::task<void> step_interrupts(init::context&) {
+        // stvec, the PLIC and the SBI timer are already armed by the early
+        // entry before kmain_entry.
+        co_return astia::error_t::enone;
+    }
+} // namespace astia::boot::riscv32::virt::early
+
+ASTIA_INIT_STEP(early, boot_info, astia::boot::riscv32::virt::early::step_boot_info)
+ASTIA_INIT_STEP(memory, paging, astia::boot::riscv32::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(devices, interrupts, astia::boot::riscv32::virt::early::step_interrupts,
+                "paging")
+ASTIA_INIT_STEP(devices, smp, astia::boot::riscv32::virt::early::step_smp, "boot_info",
+                "interrupts")

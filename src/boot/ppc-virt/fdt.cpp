@@ -206,6 +206,21 @@ namespace astia::boot::ppc::fdt {
                         copy_property_string(info_.stdout_path, sizeof(info_.stdout_path),
                                              value);
                 }
+                else if (text_equals(value.name, "linux,initrd-start") ||
+                         text_equals(value.name, "initrd-start")) {
+                    // QEMU writes a single 32-bit cell on ppce500; other
+                    // firmwares describe the address with two cells, so accept
+                    // both widths and reject anything else.
+                    if (path_starts_with(path_, "/chosen") &&
+                        (value.length == sizeof(u32) || value.length == sizeof(u64)))
+                        info_.initrd_start = read_cells(value.value, value.length / 4);
+                }
+                else if (text_equals(value.name, "linux,initrd-end") ||
+                         text_equals(value.name, "initrd-end")) {
+                    if (path_starts_with(path_, "/chosen") &&
+                        (value.length == sizeof(u32) || value.length == sizeof(u64)))
+                        info_.initrd_end = read_cells(value.value, value.length / 4);
+                }
 
                 return true;
             }

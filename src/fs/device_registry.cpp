@@ -34,7 +34,14 @@ namespace astia::fs {
             char                 name[max_device_node_name]{};
         };
 
-        node_entry     nodes[max_device_nodes];
+        using node_table = node_entry[max_device_nodes];
+
+        node_table& device_nodes() {
+            static node_table value;
+
+            return value;
+        }
+
         name_entry     names[max_device_names];
         core::spinlock registry_lock;
         u8             ready_flag;
@@ -132,7 +139,7 @@ namespace astia::fs {
             if (slot >= max_device_nodes)
                 return nullptr;
 
-            node_entry& entry = nodes[slot];
+            node_entry& entry = device_nodes()[slot];
 
             if (!entry.used || entry.generation != generation)
                 return nullptr;
@@ -283,7 +290,7 @@ namespace astia::fs {
             if (slot_ >= max_device_nodes)
                 return;
 
-            node_entry& entry = nodes[slot_];
+            node_entry& entry = device_nodes()[slot_];
 
             if (!entry.used || entry.generation != generation_)
                 return;
@@ -358,7 +365,7 @@ namespace astia::fs {
             u32 free_node = max_device_nodes;
 
             for (u32 i = 0; i < max_device_nodes; ++i) {
-                if (!nodes[i].used) {
+                if (!device_nodes()[i].used) {
                     free_node = i;
 
                     break;
@@ -388,7 +395,7 @@ namespace astia::fs {
                         result = -EEXIST;
                     }
                     else {
-                        node_entry& entry = nodes[free_node];
+                        node_entry& entry = device_nodes()[free_node];
 
                         entry.used = true;
                         entry.generation =
@@ -628,15 +635,15 @@ namespace astia::fs {
                 core::spinlock_guard guard(registry_lock);
 
                 for (u32 i = 0; i < max_device_nodes; ++i) {
-                    if (!nodes[i].used)
+                    if (!device_nodes()[i].used)
                         continue;
 
-                    released[i]  = static_cast<mm::shptr<file>&&>(nodes[i].node);
-                    lifetimes[i] = nodes[i].lifetime;
+                    released[i]  = static_cast<mm::shptr<file>&&>(device_nodes()[i].node);
+                    lifetimes[i] = device_nodes()[i].lifetime;
 
                     // Keep the generation monotonic so a handle from before a
                     // reset can never alias the slot's next occupant.
-                    clear_node_locked(nodes[i]);
+                    clear_node_locked(device_nodes()[i]);
                 }
 
                 for (u32 i = 0; i < max_device_names; ++i) {

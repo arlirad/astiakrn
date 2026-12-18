@@ -1,0 +1,118 @@
+#include "mmu.hpp"
+
+namespace astia::arch::armv7::mmu {
+    namespace {
+        constexpr u32 section_size    = 0x100000;
+        constexpr u32 table_entries   = 4096;
+        constexpr u32 table_alignment = table_entries * 4;
+
+        constexpr u32 descriptor_section   = 0x2;
+        constexpr u32 descriptor_b         = 1u << 2;
+        constexpr u32 descriptor_c         = 1u << 3;
+        constexpr u32 descriptor_xn        = 1u << 4;
+        constexpr u32 descriptor_domain    = 0u << 5;
+        constexpr u32 descriptor_ap_full   = 3u << 10;
+        constexpr u32 descriptor_s         = 1u << 16;
+        constexpr u32 descriptor_tex_shift = 12;
+
+        // TEX=001, C=1, B=1: outer and inner write-back write-allocate.
+        constexpr u32 normal_attributes = descriptor_b | descriptor_c |
+                                          (1u << descriptor_tex_shift) |
+                                          descriptor_ap_full | descriptor_s;
+        // TEX=000, C=0, B=1: shareable device.
+        constexpr u32 device_attributes =
+            descriptor_b | descriptor_ap_full | descriptor_s | descriptor_xn;
+
+        alignas(table_alignment) u32 level1_table[table_entries]{};
+
+        [[nodiscard]] u32 section_descriptor(u32 base, u32 attributes) {
+            return (base & ~(section_size - 1)) | attributes | descriptor_section |
+                   descriptor_domain;
+        }
+
+        void invalidate_caches_and_tlb() {
+            __asm__ volatile("mcr p15, 0, %0, c8, c7, 0" : : "r"(0) : "memory");
+            __asm__ volatile("mcr p15, 0, %0, c7, c5, 0" : : "r"(0) : "memory");
+            __asm__ volatile("dsb");
+            __asm__ volatile("isb");
+        }
+    } // namespace
+
+    void map_normal(u32 base) {
+        level1_table[base / section_size] = section_descriptor(base, normal_attributes);
+    }
+
+    void map_device(u32 base) {
+        level1_table[base / section_size] = section_descriptor(base, device_attributes);
+    }
+
+    namespace {
+        bool valid_range(u32 base, u32 limit) {
+            return (base % section_size) == 0 && (limit % section_size) == 0 &&
+                   base <= limit;
+        }
+    } // namespace
+
+    bool map_normal_range(u32 base, u32 limit) {
+        if (!valid_range(base, limit))
+            return false;
+
+        for (u32 address = base; address < limit; address += section_size) {
+            map_normal(address);
+        }
+
+        return true;
+    }
+
+    bool map_device_range(u32 base, u32 limit) {
+        if (!valid_range(base, limit))
+            return false;
+
+        for (u32 address = base; address < limit; address += section_size) {
+            map_device(address);
+        }
+
+        return true;
+    }
+
+    bool enable() {
+        u32 sctlr = 0;
+
+        __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
+
+        // Disable the MMU and the alignment check before changing tables.
+        sctlr &= ~(1u | (1u << 1));
+
+        __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(sctlr) : "memory");
+
+        const u32 table = reinterpret_cast<u32>(level1_table);
+
+        // TTBCR.N = 0: TTBR0 covers the full 32-bit address space.
+        __asm__ volatile("mcr p15, 0, %0, c2, c0, 2" : : "r"(0));
+        __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" : : "r"(table));
+
+        // Domain 0 is a client domain; the descriptors use it.
+        __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" : : "r"(1u));
+
+        invalidate_caches_and_tlb();
+
+        sctlr |= 1u;
+
+        __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(sctlr) : "memory");
+        __asm__ volatile("isb");
+
+        return true;
+    }
+
+    u32* identity_root() {
+        return level1_table;
+    }
+
+    u32 read_sctlr() {
+        u32 value = 0;
+
+        __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(value));
+
+        return value;
+    }
+} // namespace astia::arch::armv7::mmu

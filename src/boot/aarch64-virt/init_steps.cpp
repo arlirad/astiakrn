@@ -2,6 +2,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -10,6 +11,7 @@
 #include "early_boot.hpp"
 #include "gic.hpp"
 #include "irq.hpp"
+#include "pci_intx.hpp"
 #include "port.hpp"
 #include "smp.hpp"
 #include "timer.hpp"
@@ -77,6 +79,33 @@ namespace astia::boot::aarch64::virt::early {
         co_return astia::error_t::enone;
     }
 
+    /// Publish the PCI host bridge memory windows the FDT `ranges` property
+    /// describes, so the generic PCI core can assign BARs on a -kernel boot
+    /// where no firmware programmed them.
+    core::task<void> step_pci_window(init::context&) {
+        const astia::boot::aarch64::virt::boot_info& platform = platform_info();
+
+        for (astia::u32 index = 0; index < platform.pci.range_count; ++index) {
+            const astia::boot::aarch64::virt::pci_range_info& range =
+                platform.pci.ranges[index];
+
+            if (range.size == 0 || range.base > ~astia::u64{0} - range.size)
+                continue;
+
+            astia::hw::pci_bar_window window{};
+
+            window.base     = range.base;
+            window.limit    = range.base + range.size;
+            window.is_64bit = range.is_64bit;
+
+            // A malformed or surplus range must not fail the whole boot:
+            // PCI just keeps the BARs it could not place unassigned.
+            (void) astia::hw::pci_add_bar_window(window);
+        }
+
+        co_return astia::error_t::enone;
+    }
+
     /// The early entry already built and activated the identity map; publish
     /// the heap window so the generic heap step can map its frames.
     core::task<void> step_paging(init::context&) {
@@ -84,7 +113,7 @@ namespace astia::boot::aarch64::virt::early {
         constexpr astia::usz heap_bytes = 32_mib;
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
-                                   heap_map);
+                                   heap_map, astia::mm::heap::unmap_kernel_page);
 
         co_return astia::error_t::enone;
     }
@@ -110,6 +139,14 @@ namespace astia::boot::aarch64::virt::early {
 
         boot_redistributor_base = gic.redistributor_base;
         boot_affinity           = gic.affinity;
+
+        // Publish the host bridge INTx routes now that the GIC is up; a PCI
+        // driver later claims its pin through pci_irq without ACPI.
+        astia::arch::aarch64::install_pci_intx(
+            platform.pci.intx,
+            astia::arch::aarch64::gicv3::region{platform.gic.distributor_base,
+                                                platform.gic.distributor_size},
+            gic.affinity);
 
         if (irq::register_route(timer::ppi_id, timer_ppi, nullptr) !=
             irq::route_error::none)
@@ -185,6 +222,8 @@ namespace astia::boot::aarch64::virt::early {
 } // namespace astia::boot::aarch64::virt::early
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::aarch64::virt::early::step_boot)
+ASTIA_INIT_STEP(devices, pci_window, astia::boot::aarch64::virt::early::step_pci_window,
+                "boot_info")
 ASTIA_INIT_STEP(memory, paging, astia::boot::aarch64::virt::early::step_paging, "frames")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::aarch64::virt::early::step_interrupts,
                 "paging")

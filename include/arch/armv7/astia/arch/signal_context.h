@@ -1,0 +1,36 @@
+#pragma once
+
+#include <stdint.h>
+
+/* ARMv7-A return image of a syscall caller.
+ *
+ * The SVC stub saves r0-r12, the return address and the interrupted CPSR;
+ * r13/r14 are banked and restored by RFEIA.  The image keeps the caller-saved
+ * argument window (r0-r6, the return value lives in r0), the resume point
+ * (pc/cpsr) and the user stack pointer, plus the callee-saved registers the
+ * kernel must preserve across the call.
+ *
+ * The kernel's syscall_return class static_asserts its offsets against this
+ * layout. */
+typedef struct astia_armv7_syscall_image {
+    uint32_t mode;
+    uint32_t r[7];      /* r0-r6: return value and syscall arguments */
+    uint32_t pc;        /* resume address */
+    uint32_t cpsr;      /* resume status */
+    uint32_t sp;        /* user stack pointer */
+    uint32_t callee[7]; /* r4-r10 */
+    uint32_t fp;        /* r11 */
+    uint32_t lr;        /* r14 */
+} astia_armv7_syscall_image_t;
+
+/* The signal bookkeeping the fault path adds on top of the return image. */
+typedef struct astia_armv7_signal_context {
+    astia_armv7_syscall_image_t image;
+    uint32_t                    blocked;
+    uint32_t                    flags; /* bit 0: alt stack, bit 1: fault */
+    /* Resume PC of a fault image.  sigreturn refuses (default SIGSEGV) a
+     * fault image that still resumes here: a handler retries the faulting
+     * instruction by clearing the fault flag after repairing the mapping,
+     * or skips it by rewriting image.pc. */
+    uint32_t fault_pc;
+} astia_armv7_signal_context_t;

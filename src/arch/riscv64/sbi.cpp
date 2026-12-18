@@ -30,6 +30,10 @@ namespace astia::arch::riscv64::sbi {
         return result{static_cast<long>(a0), static_cast<long>(a1)};
     }
 
+    void console_putchar(char value) {
+        call(1, 0, static_cast<u64>(static_cast<u8>(value)));
+    }
+
     void set_timer(u64 deadline) {
         call(extension_time, function_set_timer, deadline);
     }

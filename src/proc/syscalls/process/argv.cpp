@@ -58,19 +58,22 @@ namespace astia::proc::syscalls::detail {
         }
 
         for (usz i = 0; i <= vec_max; ++i) {
-            char* element = nullptr;
+            // The vector element is a pointer: pointer-width on the target
+            // (4 bytes on ILP32), so read it as usz - reading a u64 would
+            // copy 8 bytes into a 4-byte pointer and shift the stride.
+            usz element = 0;
 
             const u64 delta = static_cast<u64>(i) * sizeof(char*);
 
             if (delta > ~u64{0} - user_vector)
                 return -EFAULT;
 
-            const auto slot = sys::user_ptr<const u64>(user_vector + delta).validate();
+            const auto slot = sys::user_ptr<const usz>(user_vector + delta).validate();
 
             if (!slot || !sys::copy_in(&element, slot.value.bytes()))
                 return -EFAULT;
 
-            if (element == nullptr) {
+            if (element == 0) {
                 vec[i] = nullptr;
 
                 return 0;
@@ -97,7 +100,7 @@ namespace astia::proc::syscalls::detail {
 
             auto copied = sys::copy_in_string_ex(
                 span<char>(_chunk + _chunk_used, take),
-                sys::user_ptr<char>(reinterpret_cast<u64>(element)).string(), length);
+                sys::user_ptr<char>(static_cast<u64>(element)).string(), length);
 
             if (copied == sys::string_copy::too_long && take < limit) {
                 if (!add_chunk())
@@ -105,7 +108,7 @@ namespace astia::proc::syscalls::detail {
 
                 copied = sys::copy_in_string_ex(
                     span<char>(_chunk, limit),
-                    sys::user_ptr<char>(reinterpret_cast<u64>(element)).string(), length);
+                    sys::user_ptr<char>(static_cast<u64>(element)).string(), length);
             }
 
             if (copied == sys::string_copy::fault)

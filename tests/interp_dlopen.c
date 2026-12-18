@@ -6,8 +6,32 @@
  */
 #include <astia/api/syscalls.h>
 
-#include <dlfcn.h>
 #include <stddef.h>
+#include <stdint.h>
+
+/* The loader ABI is mirrored here instead of included.  <dlfcn.h> is Astia's
+ * libc shim on the target build, but the host's on a hosted one, where
+ * struct dl_phdr_info only exists in <link.h> behind _GNU_SOURCE; pulling in
+ * either header makes this fixture fight the other.  A private name keeps
+ * both from ever defining the struct.  Keep the layout in sync with
+ * libc/include/dlfcn.h (dl_iterate_phdr_test.cpp mirrors it the same way). */
+#define RTLD_LAZY 0x1
+#define RTLD_NOW 0x2
+#define RTLD_NOLOAD 0x4
+#define RTLD_GLOBAL 0x100
+#define RTLD_NODELETE 0x1000
+#define RTLD_DEFAULT ((void*) 0)
+
+struct interp_dl_phdr_info {
+    uint64_t    dlpi_addr;
+    const char* dlpi_name;
+    const void* dlpi_phdr;
+    uint16_t    dlpi_phnum;
+    uint64_t    dlpi_adds;
+    uint64_t    dlpi_subs;
+    uint64_t    dlpi_tls_modid;
+    void*       dlpi_tls_data;
+};
 
 /* The interpreter provides these; weak declarations let the freestanding
  * link succeed without naming the loader in DT_NEEDED.  The loader resolves
@@ -16,7 +40,7 @@ extern void* dlopen(const char*, int) __attribute__((weak));
 extern int   dlclose(void*) __attribute__((weak));
 extern void* dlsym(void*, const char*) __attribute__((weak));
 extern char* dlerror(void) __attribute__((weak));
-extern int   dl_iterate_phdr(int (*)(struct dl_phdr_info*, size_t, void*), void*)
+extern int   dl_iterate_phdr(int (*)(struct interp_dl_phdr_info*, size_t, void*), void*)
     __attribute__((weak));
 
 __attribute__((visibility("hidden"))) void* memset(void* dest, int value,
@@ -62,7 +86,7 @@ struct iterate_probe {
     int ctor_fini;
 };
 
-static int visit(struct dl_phdr_info* info, size_t size, void* data) {
+static int visit(struct interp_dl_phdr_info* info, size_t size, void* data) {
     struct iterate_probe* probe = (struct iterate_probe*) data;
 
     (void) size;

@@ -26,10 +26,10 @@ namespace astia::net {
         void (*_quiesce)(void*)                 = nullptr;
         void*                  _quiesce_context = nullptr;
         mutable core::spinlock _consumer{};
-        mutable u64            _generation = 1;
-        mutable u32            _accepting  = 1;
-        u32                    _submitters = 0;
-        u32                    _completers = 0;
+        alignas(8) mutable u64 _generation = 1;
+        mutable u32 _accepting             = 1;
+        u32         _submitters            = 0;
+        u32         _completers            = 0;
 
         void reclaim(tx_request& request, int status) {
             if (request.reclaim != nullptr) {

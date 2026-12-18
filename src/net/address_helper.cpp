@@ -13,7 +13,11 @@ namespace astia::net {
 
         using helper_vector = rcu::vector<helper_slot>;
 
-        helper_vector registry;
+        helper_vector& helper_registry() {
+            static helper_vector value;
+
+            return value;
+        }
 
         /// Writers only: serializes check-then-push/erase; readers stay
         /// lock-free on the RCU snapshot.
@@ -41,7 +45,7 @@ namespace astia::net {
         detail::lock_guard guard(publisher_lock);
 
         {
-            const helper_vector::reader view{registry};
+            const helper_vector::reader view{helper_registry()};
 
             if (const helper_slot* found = find_family(view, family); found != nullptr)
                 return found->value.get() == &value;
@@ -52,7 +56,7 @@ namespace astia::net {
         slot.family = family;
         slot.value  = mm::shptr<address_helper>::borrowed(&value);
 
-        helper_vector::writer writer{registry};
+        helper_vector::writer writer{helper_registry()};
 
         return writer.push_back(slot);
     }
@@ -64,7 +68,7 @@ namespace astia::net {
             detail::lock_guard guard(publisher_lock);
 
             {
-                const helper_vector::reader view{registry};
+                const helper_vector::reader view{helper_registry()};
                 const helper_slot*          found = find_value(view, value);
 
                 if (found == nullptr)
@@ -73,7 +77,7 @@ namespace astia::net {
                 retiring = found->value;
             }
 
-            helper_vector::writer writer{registry};
+            helper_vector::writer writer{helper_registry()};
 
             (void) writer.erase(
                 [&value](const helper_slot& slot) { return slot.value.get() == &value; });
@@ -91,7 +95,7 @@ namespace astia::net {
     }
 
     mm::shptr<address_helper> address_helper_for(address_family family) {
-        const helper_vector::reader view{registry};
+        const helper_vector::reader view{helper_registry()};
 
         if (const helper_slot* found = find_family(view, family); found != nullptr)
             return found->value;
@@ -103,7 +107,7 @@ namespace astia::net {
         if (protocol == protocol_id::none)
             return {};
 
-        const helper_vector::reader view{registry};
+        const helper_vector::reader view{helper_registry()};
 
         if (const helper_slot* found = view.find([protocol](const helper_slot& slot) {
                 return slot.value && slot.value->protocol() == protocol;

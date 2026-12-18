@@ -1,0 +1,753 @@
+// ppc64 hash-MMU page map for the generic kernel graph.
+//
+// Under PAPR the hypervisor owns the hash page table.  A page map here is a
+// software identity plus the per-address-space SLB segments: mappings are
+// inserted with H_ENTER, looked up with H_READ, and made reachable by loading
+// the segment SLB entries.  The early identity map (arch/ppc64/mmu.cpp) seeds
+// the ESID-0 segment so both paths share the same VSID.
+#include <astia/arch/page_flags.hpp>
+#include <astia/arch/page_map.hpp>
+#include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/page_map.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 max_roots      = 8;
+        constexpr u32 max_segments   = 64;
+        constexpr u32 slb_index_base = 3; // 0..2 belong to the early stage.
+        // User segments are installed downward from the last entry on
+        // POWER8/POWER9-class CPUs (32 SLB entries); the floor keeps them
+        // clear of the kernel's low indices.
+        constexpr u32 user_slb_top   = 31;
+        constexpr u32 user_slb_floor = 16;
+        // Kernel segments occupy slb_index_base + i and must stay below the
+        // user range (a POWER8/POWER9-class SLB has 32 entries).
+        constexpr u32 max_kernel_segments = user_slb_floor - slb_index_base;
+
+        static_assert(user_slb_top < 32, "user SLB range exceeds a 32-entry SLB");
+        static_assert(max_kernel_segments != 0, "kernel and user SLB ranges collide");
+
+        constexpr u64 segment_size = 0x10000000;
+        constexpr u64 segment_mask = ~(segment_size - 1);
+
+        // PAPR hypercall opcodes (byte offsets into the hcall vector).
+        constexpr u64 h_remove    = 0x04;
+        constexpr u64 h_protect   = 0x18;
+        constexpr u64 h_enter     = 0x08;
+        constexpr u64 h_success   = 0;
+        constexpr u64 h_pteg_full = static_cast<u64>(-6);
+
+        constexpr u64 hpte_v_valid     = 0x0000000000000001;
+        constexpr u64 hpte_v_secondary = 0x0000000000000002;
+        constexpr u64 hpte_v_compare   = 0xffffffffffffff80;
+        constexpr u64 hpte_r_rpn_mask  = 0x0ffffffffffff000;
+        constexpr u64 hpte_r_n         = 0x0000000000000004;
+        constexpr u64 hpte_r_pp        = 0x0000000000000003;
+        constexpr u64 hpte_r_wimg      = 0x0000000000000078;
+
+        constexpr u64 hpte_r_m = 0x0000000000000010;
+        constexpr u64 hpte_r_c = 0x0000000000000080;
+        constexpr u64 hpte_r_r = 0x0000000000000100;
+
+        constexpr u64 hpte_r_key_hi = 0x3000000000000000;
+        constexpr u64 hpte_r_pp0    = 0x4000000000000000;
+
+        constexpr u64 seed_vsid = 0x0000000000001234;
+
+        struct segment {
+            u64  esid          = 0;
+            u64  vsid          = 0;
+            u32  slb_index     = 0;
+            bool used          = false;
+            bool slb_installed = false;
+        };
+
+        struct root_table {
+            bool    used   = false;
+            bool    kernel = false;
+            segment segments[max_segments]{};
+            u32     count         = 0;
+            u32     next_user_slb = user_slb_top;
+        };
+
+        root_table     roots[max_roots]{};
+        page_map       kernel_map_storage;
+        u32            htab_bits        = 0;
+        u64            hash_mask        = 0;
+        u64            next_vsid        = 0x2000;
+        u64            last_hash_status = 0;
+        core::spinlock global_lock{};
+
+        root_table* root_of(const page_map& map) {
+            return reinterpret_cast<root_table*>(static_cast<usz>(map.root()));
+        }
+
+        root_table* root_of(page_map& map) {
+            return reinterpret_cast<root_table*>(static_cast<usz>(map.root()));
+        }
+
+        segment* find_segment(root_table& root, u64 esid) {
+            for (u32 index = 0; index < root.count; ++index) {
+                if (root.segments[index].used && root.segments[index].esid == esid)
+                    return &root.segments[index];
+            }
+
+            return nullptr;
+        }
+
+        const segment* find_segment(const root_table& root, u64 esid) {
+            for (u32 index = 0; index < root.count; ++index) {
+                if (root.segments[index].used && root.segments[index].esid == esid)
+                    return &root.segments[index];
+            }
+
+            return nullptr;
+        }
+
+        segment* add_segment(root_table& root, u64 esid) {
+            segment* existing = find_segment(root, esid);
+            if (existing != nullptr)
+                return existing;
+
+            if (root.count >= max_segments)
+                return nullptr;
+
+            if (root.kernel && root.count >= max_kernel_segments)
+                return nullptr;
+
+            segment& value = root.segments[root.count];
+
+            value      = segment{};
+            value.esid = esid;
+            value.vsid = next_vsid++;
+            value.used = true;
+
+            ++root.count;
+
+            return &value;
+        }
+
+        u32 segment_index(const root_table& root, const segment& value) {
+            for (u32 index = 0; index < root.count; ++index) {
+                if (&root.segments[index] == &value)
+                    return index;
+            }
+
+            return 0;
+        }
+
+        /// True when the hardware SLB entry at `index` is valid and already
+        /// carries `esid`/`vsid`.  Address spaces share SLB slots over time,
+        /// so the software `slb_installed` flag alone is not trustworthy.
+        bool slb_entry_matches(u32 index, u64 esid, u64 vsid) {
+            u64 esid_value = 0;
+            u64 vsid_value = 0;
+
+            asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
+            asm volatile("slbmfev %0, %1" : "=r"(vsid_value) : "r"(index));
+
+            return (esid_value & 0x08000000) != 0 &&
+                   (esid_value & segment_mask) == (esid & segment_mask) &&
+                   (vsid_value >> 12) == vsid;
+        }
+
+        /// Install `value`'s SLB entry; false when no valid index is left, so
+        /// callers that need the mapping now can fail instead of pretending.
+        bool install_slb_entry(root_table& root, segment& value) {
+            bool fresh = false;
+            u32  index = 0;
+
+            if (root.kernel) {
+                index = slb_index_base + segment_index(root, value);
+            }
+            else if (value.slb_index != 0) {
+                index = value.slb_index;
+            }
+            else {
+                if (root.next_user_slb < user_slb_floor)
+                    return false;
+
+                index = root.next_user_slb;
+                fresh = true;
+            }
+
+            // Check the candidate before committing it: a rejected index must
+            // not consume a user slot.
+            if (index >= 64)
+                return false;
+
+            if (!(value.slb_installed &&
+                  slb_entry_matches(index, value.esid, value.vsid))) {
+                // Kernel segments are supervisor-only (Kp is the key the
+                // kernel runs with); user segments must also be reachable
+                // while the kernel copies to/from user memory, so they carry
+                // Ks and Kp.
+                const u64 vsid_data = (value.vsid << 12) | (root.kernel ? 0x400 : 0xC00);
+                const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
+
+                asm volatile("slbmte %0, %1"
+                             :
+                             : "r"(vsid_data), "r"(esid_data)
+                             : "memory");
+                asm volatile("isync" : : : "memory");
+            }
+
+            if (fresh) {
+                value.slb_index = index;
+
+                --root.next_user_slb;
+            }
+
+            value.slb_installed = true;
+
+            return true;
+        }
+
+        /// Drop every user-range SLB entry.  Address spaces reuse the high
+        /// slots, so entries left by the previously active root must not
+        /// survive a switch (the ISA does not define which duplicate wins).
+        void clear_user_slb_entries() {
+            for (u32 index = user_slb_floor; index <= user_slb_top; ++index) {
+                u64 esid_value = 0;
+
+                asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
+
+                if ((esid_value & 0x08000000) == 0)
+                    continue;
+
+                asm volatile("slbie %0" : : "r"(esid_value & segment_mask) : "memory");
+                asm volatile("slbmte %0, %1" : : "r"(u64{0}), "r"(index) : "memory");
+            }
+
+            asm volatile("isync" : : : "memory");
+        }
+
+        /// Install a kernel-owned segment at an explicit SLB index with the
+        /// supervisor key.  Used when a user root activates the kernel half:
+        /// the kernel root owns those segments, so they always live at the
+        /// kernel's low indices even when the root was created earlier.
+        void install_kernel_slb_at(segment& value, u32 index) {
+            if (index >= 64)
+                return;
+
+            if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
+                return;
+
+            const u64 vsid_data = (value.vsid << 12) | 0x400;
+            const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
+
+            asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
+            asm volatile("isync" : : : "memory");
+
+            value.slb_installed = true;
+        }
+
+        u64 hpte_v_for(u64 vpn) {
+            return ((vpn >> 11) << 7) | hpte_v_valid;
+        }
+
+        /// HPTE R protection encoding, checked against PowerISA's key/PP
+        /// matrix: supervisor (Ks) entries are PP=0 writable / PP=3
+        /// read+exec, problem (Kp) entries PP=2 writable / PP=1 read+exec.
+        u64 hpte_r_for(u64 phys, page_flags flags) {
+            u64 value = (phys & hpte_r_rpn_mask) | hpte_r_m | hpte_r_r;
+
+            if (has_flag(flags, page_flags::writable))
+                value |= hpte_r_c;
+
+            u64 pp = 0;
+
+            if (has_flag(flags, page_flags::user))
+                pp = has_flag(flags, page_flags::writable) ? 2 : 1;
+            else if (!has_flag(flags, page_flags::writable))
+                pp = 3;
+
+            value |= pp;
+
+            if (has_flag(flags, page_flags::no_execute))
+                value |= hpte_r_n;
+
+            return value;
+        }
+
+        bool enter_hpte(const segment& value, u64 virt, u64 phys, page_flags flags) {
+            const u64 vpn    = (value.vsid << 16) | ((virt >> 12) & 0xffff);
+            u64       hpte_v = hpte_v_for(vpn);
+            const u64 hpte_r = hpte_r_for(phys, flags);
+            const u64 hash   = ((vpn >> 16) ^ (vpn & 0xffff)) & hash_mask;
+            u64       group  = hash * 8;
+            u64       status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+
+            if (status == h_pteg_full) {
+                hpte_v |= hpte_v_secondary;
+                group  = (~hash & hash_mask) * 8;
+                status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+            }
+
+            if (status != h_success)
+                last_hash_status = status;
+
+            return status == h_success;
+        }
+
+        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r,
+                       u64* hpte_index = nullptr) {
+            const segment* value = find_segment(root, virt & segment_mask);
+
+            if (value == nullptr || htab_bits == 0)
+                return false;
+
+            const u64 vpn    = (value->vsid << 16) | ((virt >> 12) & 0xffff);
+            const u64 want_v = hpte_v_for(vpn) & hpte_v_compare;
+            const u64 hash   = ((vpn >> 16) ^ (vpn & 0xffff)) & hash_mask;
+
+            for (u32 attempt = 0; attempt < 2; ++attempt) {
+                const u64 base_group = (attempt == 0 ? hash : (~hash & hash_mask)) * 8;
+
+                for (u32 chunk = 0; chunk < 2; ++chunk) {
+                    u64 entries[8]{};
+
+                    if (ppc64::hypercall_read4(base_group + chunk * 4, entries) !=
+                        h_success)
+                        continue;
+
+                    for (u32 slot = 0; slot < 4; ++slot) {
+                        const u64 candidate_v = entries[slot * 2];
+                        const u64 candidate_r = entries[slot * 2 + 1];
+
+                        if ((candidate_v & hpte_v_valid) == 0)
+                            continue;
+
+                        if (((candidate_v ^ want_v) & hpte_v_compare) != 0)
+                            continue;
+
+                        hpte_v = candidate_v;
+                        hpte_r = candidate_r;
+
+                        if (hpte_index != nullptr)
+                            *hpte_index = base_group + chunk * 4 + slot;
+
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+    } // namespace
+
+    void ppc64::configure_hash_mmu(u32 htab_shift) {
+        htab_bits = htab_shift;
+        hash_mask = htab_shift == 0 ? 0 : ((1ULL << htab_shift) >> 7) - 1;
+    }
+
+    u32 ppc64::hash_htab_shift() {
+        return htab_bits;
+    }
+
+    u64 ppc64::last_hash_error() {
+        return last_hash_status;
+    }
+
+    bool ppc64::initialize_kernel_page_map() {
+        if (kernel_page_map() != nullptr && kernel_page_map()->valid())
+            return true;
+
+        if (htab_bits < 18 || htab_bits > 46)
+            return false;
+
+        page_map map = page_map::create();
+
+        if (!map.valid())
+            return false;
+
+        // The early identity map installed ESID 0 at SLB index 0 with this
+        // VSID; record the same segment so H_READ and future mappings agree.
+        root_table& root  = *root_of(map);
+        segment&    first = root.segments[root.count];
+
+        first               = segment{};
+        first.esid          = 0;
+        first.vsid          = seed_vsid;
+        first.used          = true;
+        first.slb_installed = true;
+
+        ++root.count;
+
+        root.kernel = true;
+
+        kernel_map_storage = static_cast<page_map&&>(map);
+
+        kernel_map_storage.activate();
+
+        return true;
+    }
+
+    page_map page_map::create(const page_map* parent) {
+        interrupt_spinlock_guard guard(global_lock);
+
+        for (u32 index = 0; index < max_roots; ++index) {
+            root_table& root = roots[index];
+
+            if (root.used)
+                continue;
+
+            root      = root_table{};
+            root.used = true;
+
+            if (parent != nullptr && parent->root() != 0) {
+                const root_table& source = *root_of(*parent);
+
+                root.kernel = false;
+
+                for (u32 entry = 0; entry < source.count; ++entry) {
+                    root.segments[entry] = source.segments[entry];
+                }
+
+                root.count = source.count;
+            }
+
+            return page_map(reinterpret_cast<paddr_t>(&root), parent);
+        }
+
+        return page_map{};
+    }
+
+    page_map::page_map(page_map&& other) noexcept
+        : _root(other._root), _parent(other._parent), _first_child(other._first_child),
+          _next_sibling(other._next_sibling), _lock() {
+        other._root         = 0;
+        other._parent       = nullptr;
+        other._first_child  = nullptr;
+        other._next_sibling = nullptr;
+    }
+
+    page_map& page_map::operator=(page_map&& other) noexcept {
+        if (this == &other)
+            return *this;
+
+        unlink_from_parent();
+
+        _root         = other._root;
+        _parent       = other._parent;
+        _first_child  = other._first_child;
+        _next_sibling = other._next_sibling;
+
+        other._root         = 0;
+        other._parent       = nullptr;
+        other._first_child  = nullptr;
+        other._next_sibling = nullptr;
+
+        return *this;
+    }
+
+    page_map::~page_map() {
+        unlink_from_parent();
+
+        if (_root == 0)
+            return;
+
+        root_table* root = root_of(*this);
+
+        if (root != nullptr && !root->kernel)
+            root->used = false;
+    }
+
+    void page_map::unlink_from_parent() {
+        if (_parent == nullptr || _root == 0)
+            return;
+
+        page_map* child    = const_cast<page_map*>(_parent)->_first_child;
+        page_map* previous = nullptr;
+
+        while (child != nullptr) {
+            if (child == this) {
+                if (previous == nullptr)
+                    const_cast<page_map*>(_parent)->_first_child = _next_sibling;
+                else
+                    previous->_next_sibling = _next_sibling;
+
+                break;
+            }
+
+            previous = child;
+            child    = child->_next_sibling;
+        }
+
+        _parent = nullptr;
+    }
+
+    // ppc64 has no hierarchical top level: the kernel half is the kernel
+    // root's segment table, installed by activate() on every switch.  The
+    // generic publication/registry hooks are therefore intentional no-ops.
+    void page_map::migrate_registry(page_map& source) {
+        (void) source;
+    }
+
+    void page_map::publish_kernel_entry(usz slot, u64 entry) {
+        (void) slot;
+        (void) entry;
+    }
+
+    void page_map::publish_kernel_entry_locked(usz slot, u64 entry) {
+        (void) slot;
+        (void) entry;
+    }
+
+    bool page_map::slot_is_shared(usz slot) const {
+        (void) slot;
+
+        return false;
+    }
+
+    core::spinlock& page_map::table_lock(usz slot) {
+        (void) slot;
+
+        return _lock;
+    }
+
+    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+        if (_root == 0 || htab_bits == 0) {
+            last_hash_status = 0xffff0001;
+
+            return false;
+        }
+
+        if (((virt | phys) & (astia::mm::page_size - 1)) != 0) {
+            last_hash_status = 0xffff0002;
+
+            return false;
+        }
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        root_table& root = *root_of(*this);
+
+        segment* value = add_segment(root, virt & segment_mask);
+
+        if (value == nullptr) {
+            last_hash_status = 0xffff0003;
+
+            return false;
+        }
+
+        if (!install_slb_entry(root, *value)) {
+            last_hash_status = 0xffff0004;
+
+            return false;
+        }
+
+        return enter_hpte(*value, virt, phys, flags);
+    }
+
+    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+        if ((virt & 0x1fffff) != 0 || (phys & 0x1fffff) != 0)
+            return false;
+
+        // The stage inserts 4 KiB HPTEs; a 2 MiB request is 512 of them.
+        for (u64 offset = 0; offset < 0x200000; offset += astia::mm::page_size) {
+            if (!map_4k(virt + offset, phys + offset, flags))
+                return false;
+        }
+
+        return true;
+    }
+
+    bool page_map::unmap(vaddr_t virt) {
+        if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v     = 0;
+        u64 hpte_r     = 0;
+        u64 hpte_index = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
+            return false;
+
+        // PAPR H_REMOVE: R4 = flags (0), R5 = HPTE index.
+        const u64 status = ppc64::hypercall(h_remove, 0, hpte_index, 0, 0);
+        if (status != h_success)
+            last_hash_status = status;
+
+        return status == h_success;
+    }
+
+    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+        if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v     = 0;
+        u64 hpte_r     = 0;
+        u64 hpte_index = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
+            return false;
+
+        // Keep the RPN, M and the referenced/changed bits; replace only the
+        // protection fields (WIMG, N and PP).
+        const u64 new_r = (hpte_r & ~(hpte_r_wimg | hpte_r_n | hpte_r_pp)) |
+                          (hpte_r_for(0, flags) & (hpte_r_wimg | hpte_r_n | hpte_r_pp));
+
+        // PAPR H_PROTECT: R4 carries the new protection bits (its layout
+        // mirrors the HPTE R word at documented positions), R5 = HPTE index.
+        const u64 protect_flags = (new_r & 0xf) | ((new_r & hpte_r_key_hi) >> 48) |
+                                  ((new_r & hpte_r_pp0) >> 55);
+        const u64 status = ppc64::hypercall(h_protect, protect_flags, hpte_index, 0, 0);
+
+        if (status != h_success)
+            last_hash_status = status;
+
+        return status == h_success;
+    }
+
+    paddr_t page_map::translate(vaddr_t virt) const {
+        if (_root == 0)
+            return invalid;
+
+        bool found = false;
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        {
+            interrupt_spinlock_guard guard(global_lock);
+
+            found = find_hpte(*root_of(*this), virt, hpte_v, hpte_r);
+        }
+
+        if (found)
+            return (hpte_r & hpte_r_rpn_mask) | (virt & (astia::mm::page_size - 1));
+
+        // The parent lock must be taken without holding ours: global_lock is
+        // shared and not recursive.
+        if (_parent != nullptr)
+            return _parent->translate(virt);
+
+        return invalid;
+    }
+
+    bool page_map::writable(vaddr_t virt) const {
+        const paddr_t physical = translate(virt);
+        if (physical == invalid)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return false;
+
+        const u64 pp = hpte_r & hpte_r_pp;
+
+        return pp == 0 || pp == 2;
+    }
+
+    bool page_map::user_accessible(vaddr_t virt) const {
+        const paddr_t physical = translate(virt);
+        if (physical == invalid)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return false;
+
+        const u64 pp = hpte_r & hpte_r_pp;
+
+        return pp == 1 || pp == 2 || pp == 3;
+    }
+
+    bool page_map::executable(vaddr_t virt) const {
+        const paddr_t physical = translate(virt);
+        if (physical == invalid)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return false;
+
+        return (hpte_r & hpte_r_n) == 0;
+    }
+
+    void page_map::activate() const {
+        if (_root == 0)
+            return;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        root_table& root = *root_of(*this);
+
+        if (!root.kernel)
+            clear_user_slb_entries();
+
+        root_table* kernel_root = nullptr;
+
+        if (!root.kernel && kernel_map_storage.valid())
+            kernel_root = root_of(kernel_map_storage);
+
+        if (kernel_root != nullptr && kernel_root != &root) {
+            // The kernel root owns the kernel half.  Install its segments at
+            // the kernel's low SLB indices: a segment added after this root
+            // was created must still be reachable, and no ESID may have two
+            // SLB entries.
+            for (u32 index = 0; index < kernel_root->count; ++index) {
+                segment& kernel_value = kernel_root->segments[index];
+
+                if (!kernel_value.used)
+                    continue;
+
+                // The kernel slot belongs to the kernel root: install its
+                // segment even when this root carries a local copy of the
+                // ESID, so the kernel half is never shadowed by a child.
+                install_kernel_slb_at(kernel_value, slb_index_base + index);
+            }
+        }
+
+        for (u32 index = 0; index < root.count; ++index) {
+            segment& value = root.segments[index];
+
+            if (!value.used)
+                continue;
+
+            if (kernel_root != nullptr && kernel_root != &root &&
+                find_segment(*kernel_root, value.esid) != nullptr)
+                continue;
+
+            if (!install_slb_entry(root, value)) {
+                // The segment stays unreachable in this address space; record
+                // it while the failure is still attributable.
+                last_hash_status = 0xffff0005;
+            }
+        }
+
+        asm volatile("isync" : : : "memory");
+    }
+
+    void page_map::invalidate(vaddr_t virt) {
+        const u64 address = virt & segment_mask;
+
+        asm volatile("tlbie %0" : : "r"(address) : "memory");
+        asm volatile("eieio" : : : "memory");
+        asm volatile("tlbsync" : : : "memory");
+        asm volatile("sync" : : : "memory");
+    }
+
+    page_map* kernel_page_map() {
+        return &kernel_map_storage;
+    }
+} // namespace astia::arch

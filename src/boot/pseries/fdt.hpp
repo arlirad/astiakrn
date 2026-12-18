@@ -1,0 +1,70 @@
+#pragma once
+
+#include <astia/boot/fdt.hpp>
+#include <astia/common.hpp>
+
+namespace astia::boot::pseries {
+    constexpr u32 console_path_capacity  = 256;
+    constexpr u32 max_memory_ranges      = 8;
+    constexpr u32 max_console_candidates = 8;
+
+    enum class console_kind : u8 { none, hvterm, uart16550 };
+
+    struct memory_range {
+        u64 base = 0;
+        u64 size = 0;
+    };
+
+    /// A console node found in the device tree.  The pseries default is the
+    /// PAPR virtual terminal (hvterm1); an NS16550-compatible serial node is
+    /// kept as the DTB-driven fallback.
+    struct console_candidate {
+        char         path[console_path_capacity]{};
+        console_kind kind            = console_kind::none;
+        u64          base            = 0; ///< MMIO base, or vty reg for hvterm.
+        u64          size            = 0;
+        u64          termno          = 0; ///< H_PUT_TERM_CHAR first argument.
+        u32          reg_shift       = 0;
+        u32          reg_io_width    = 1;
+        u32          clock_frequency = 0;
+        bool         has_reg         = false;
+    };
+
+    struct boot_info {
+        const u8* dtb      = nullptr;
+        u32       dtb_size = 0;
+
+        char stdout_path[console_path_capacity]{};
+        char cmdline[console_path_capacity]{};
+
+        memory_range memory[max_memory_ranges]{};
+        u32          memory_count = 0;
+
+        console_candidate consoles[max_console_candidates]{};
+        u32               console_count = 0;
+        console_candidate console{};
+
+        u32 htab_shift         = 0; ///< log2 of the hypervisor HPT size.
+        u64 timebase_frequency = 0;
+
+        bool rtas_present = false;
+        u64  rtas_base    = 0;
+        u32  rtas_size    = 0;
+
+        // SLOF hands the initrd over in r3/r4; generic boot fills these.
+        u64 initrd_start = 0;
+        u64 initrd_end   = 0;
+    };
+
+    enum class error : u8 {
+        none,
+        walk_failed,
+        no_console,
+    };
+
+    const char* describe(error value);
+
+    /// Interpret a validated pseries device tree through the shared bounded
+    /// FDT walker.  `blob` must stay alive while `info` is used.
+    error parse(const u8* blob, u32 size, boot_info& info);
+} // namespace astia::boot::pseries

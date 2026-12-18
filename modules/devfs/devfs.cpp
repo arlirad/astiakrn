@@ -13,6 +13,8 @@
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/module.hpp>
+
+#include <new>
 #endif
 
 namespace {
@@ -438,34 +440,53 @@ namespace astia::fs::filesystems {
 
 #ifndef ASTIA_DEVFS_HOST_TEST
 namespace {
-    astia::fs::filesystems::devfs       devfs_type_instance;
-    astia::fs::filesystems::devfs_mount devfs_mount_instance;
+    // The kernel does not run .init_array, so namespace-scope objects with
+    // virtual functions would keep null vtables when devfs is linked in.
+    // Function-local statics are initialized inline on first use instead.
+    astia::fs::filesystems::devfs& devfs_type_instance() {
+        static astia::fs::filesystems::devfs value;
+
+        return value;
+    }
+
+    astia::fs::filesystems::devfs_mount& devfs_mount_instance() {
+        static astia::fs::filesystems::devfs_mount value;
+
+        return value;
+    }
 } // namespace
 
-astia::core::task<void> module_main() {
-    devfs_type_instance.attach(&devfs_mount_instance);
+/// Mount /dev without the module loader.  Ports that link devfs into the
+/// kernel (big-endian 64-bit targets have no ELF64 module loader yet) call
+/// this from their init step; the module path below uses the same sequence.
+bool astia_devfs_builtin_mount() {
+    devfs_type_instance().attach(&devfs_mount_instance());
 
-    if (astia::fs::register_type(&devfs_type_instance) < 0) {
+    if (astia::fs::register_type(&devfs_type_instance()) < 0) {
         devfs_logs::error("register_type failed");
 
-        co_return astia::error_t::eio;
+        return false;
     }
 
     const long mount_rc = astia::fs::mount_type("devfs", "/dev");
     if (mount_rc < 0) {
         devfs_logs::error("mount_type /dev rc=%ld", mount_rc);
 
-        co_return astia::error_t::eio;
+        return false;
     }
 
     if (astia::fs::activate_device_namespace() < 0) {
         devfs_logs::error("activate_device_namespace failed");
 
-        co_return astia::error_t::eio;
+        return false;
     }
 
     devfs_logs::info("mounted /dev");
 
-    co_return astia::error_t::enone;
+    return true;
+}
+
+astia::core::task<void> module_main() {
+    co_return astia_devfs_builtin_mount() ? astia::error_t::enone : astia::error_t::eio;
 }
 #endif

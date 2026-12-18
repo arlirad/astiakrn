@@ -1,21 +1,35 @@
 /*
- * MIPS64 exception vector table and the general exception entry.
+ * MIPS64 exception vector table and entries.
  *
- * With Status.BEV=0 the CPU vectors through EBase.  Status.IV is left clear,
- * so interrupts and every non-TLB-refill exception enter at EBase+0x180.  The
- * entry saves the interrupted context in one static frame: Status.EXL stays
- * set while the handler runs, so exceptions cannot nest and overwrite it.
+ * With Status.BEV=0 the CPU vectors through EBase, which points at a dedicated
+ * page (the shared linker script aligns .vectors to 4 KiB):
  *
- * The C side decides whether the exception is the timer interrupt (rearm and
- * return) or fatal (report and halt).  Interrupts return through ERET.
+ *   +0x000 TLB refill      +0x080 XTLB refill    +0x100 cache error
+ *   +0x180 general exception                      +0x200 special interrupt
  *
- * General-purpose registers are named numerically: the o32 aliases $t4-$t7
- * do not exist under the n64 ABI, and this file must assemble identically in
- * both register-naming worlds.
+ * The frame is saved on the interrupted thread's own kernel stack, never in a
+ * shared static area: a timer interrupt may context-switch inside the handler,
+ * and a later exception on another thread must not overwrite a frame that is
+ * still live.  Entering from user mode (Status.KSU != 0) switches to the
+ * thread's kernel stack top published by the scheduler through
+ * cpu::set_kernel_stack(); with none published the dedicated exception stack
+ * is the fallback.
+ *
+ * TLB refill enters with Status.EXL clear, so its entry raises EXL before
+ * touching anything else.  The entry code stays in .vectors because the
+ * PC-relative branches cannot reach .text in a full-size image.
+ *
+ * Registers are named numerically: the o32 aliases $t4-$t7 do not exist under
+ * the n64 ABI.
  */
 
     .set noreorder
     .set noat
+
+#if defined(ASTIA_MIPS64_SYSCALL_CANARY)
+    /* Pattern shared with exception.cpp's frame verification. */
+    #include "syscall_canary.h"
+#endif
 
     .equ FRAME_AT,      0
     .equ FRAME_V0,      8
@@ -47,71 +61,219 @@
     .equ FRAME_EPC,     216
     .equ FRAME_CAUSE,   224
     .equ FRAME_STATUS,  232
-    .equ FRAME_SIZE,    240
+    .equ FRAME_SP,      240
+    .equ FRAME_HI,      248
+    .equ FRAME_LO,      256
+    .equ FRAME_SIZE,    272
+
+    /*
+     * Reserve the frame on the right stack and save every register the
+     * interrupted context can observe.  k0 holds the interrupted SP and k1
+     * is scratch; neither is part of the saved context.
+     */
+    .macro enter_frame
+    move    $26, $29                /* k0 = interrupted SP */
+    mfc0    $27, $12                /* k1 = Status */
+    andi    $27, $27, 0x18          /* KSU: 0 = kernel mode */
+    beq     $27, $zero, 1f
+    nop
+    /* KSU can still name the user context during a nested exception, so
+       only switch when the interrupted SP is really in USEG (< 2 GiB). */
+    dsrl    $27, $29, 31
+    bnez    $27, 1f
+    nop
+    dla     $27, astia_mips64_kernel_stack_top
+    ld      $29, 0($27)
+    bnez    $29, 1f
+    nop
+    dla     $29, mips64_exception_stack_top
+1:
+    daddiu  $29, $29, -FRAME_SIZE
+#if defined(ASTIA_MIPS64_SYSCALL_CANARY)
+    /* Paint the whole frame before anything is saved.  The C side then
+       reports the first word still holding the pattern, i.e. the first
+       slot this save sequence forgot to write. */
+    lui     $27, 0xdead
+    ori     $27, $27, 0xbeef
+    dsll    $27, $27, 16
+    ori     $27, $27, 0xcafe
+    dsll    $27, $27, 16
+    ori     $27, $27, 0xf00d
+    .set    canary_at, 0
+    .rept   34
+    sd      $27, canary_at($29)
+    .set    canary_at, canary_at + 8
+    .endr
+#endif
+    sd      $1, FRAME_AT($29)
+    sd      $2, FRAME_V0($29)
+    sd      $3, FRAME_V1($29)
+    sd      $4, FRAME_A0($29)
+    sd      $5, FRAME_A1($29)
+    sd      $6, FRAME_A2($29)
+    sd      $7, FRAME_A3($29)
+    sd      $8, FRAME_T0($29)
+    sd      $9, FRAME_T1($29)
+    sd      $10, FRAME_T2($29)
+    sd      $11, FRAME_T3($29)
+    sd      $12, FRAME_T4($29)
+    sd      $13, FRAME_T5($29)
+    sd      $14, FRAME_T6($29)
+    sd      $15, FRAME_T7($29)
+    sd      $16, FRAME_S0($29)
+    sd      $17, FRAME_S1($29)
+    sd      $18, FRAME_S2($29)
+    sd      $19, FRAME_S3($29)
+    sd      $20, FRAME_S4($29)
+    sd      $21, FRAME_S5($29)
+    sd      $22, FRAME_S6($29)
+    sd      $23, FRAME_S7($29)
+    sd      $24, FRAME_T8($29)
+    sd      $25, FRAME_T9($29)
+    sd      $30, FRAME_FP($29)
+    sd      $31, FRAME_RA($29)
+    sd      $26, FRAME_SP($29)
+    mfhi    $27
+    sd      $27, FRAME_HI($29)
+    mflo    $27
+    sd      $27, FRAME_LO($29)
+    /* The C entry reads EPC/Cause/Status back out of the frame: a syscall
+       handler advances EPC and may rewrite it for signal delivery, and the
+       delay-slot resume depends on Cause.BD.  Save them here or the mirror
+       reads stale stack memory. */
+    mfc0    $27, $14
+    sd      $27, FRAME_EPC($29)
+    mfc0    $27, $13
+    sd      $27, FRAME_CAUSE($29)
+    mfc0    $27, $12
+    sd      $27, FRAME_STATUS($29)
+    .endm
+
+    .macro restore_frame
+    ld      $2, FRAME_V0($29)
+    ld      $3, FRAME_V1($29)
+    ld      $4, FRAME_A0($29)
+    ld      $5, FRAME_A1($29)
+    ld      $6, FRAME_A2($29)
+    ld      $7, FRAME_A3($29)
+    ld      $8, FRAME_T0($29)
+    ld      $9, FRAME_T1($29)
+    ld      $10, FRAME_T2($29)
+    ld      $11, FRAME_T3($29)
+    ld      $12, FRAME_T4($29)
+    ld      $13, FRAME_T5($29)
+    ld      $14, FRAME_T6($29)
+    ld      $15, FRAME_T7($29)
+    ld      $16, FRAME_S0($29)
+    ld      $17, FRAME_S1($29)
+    ld      $18, FRAME_S2($29)
+    ld      $19, FRAME_S3($29)
+    ld      $20, FRAME_S4($29)
+    ld      $21, FRAME_S5($29)
+    ld      $22, FRAME_S6($29)
+    ld      $23, FRAME_S7($29)
+    ld      $24, FRAME_T8($29)
+    ld      $25, FRAME_T9($29)
+    ld      $30, FRAME_FP($29)
+    ld      $31, FRAME_RA($29)
+    ld      $1, FRAME_AT($29)
+    ld      $27, FRAME_HI($29)
+    mthi    $27
+    ld      $27, FRAME_LO($29)
+    mtlo    $27
+    ld      $29, FRAME_SP($29)
+    .endm
+
+    /*
+     * Run the kernel C handler with EXL clear and KSU=kernel.  With EXL set
+     * (the hardware state on entry) a nested exception does not update EPC,
+     * so its return would ERET to the stale user EPC and resume user code
+     * with the kernel registers and stack.  Clearing EXL gives the nested
+     * exception a valid EPC - the faulting kernel PC - to return to.  KSU is
+     * cleared too: with EXL clear, KSU decides the CPU mode.  Interrupts
+     * stay masked, as they were under EXL.
+     */
+    .macro enter_kernel_mode
+    mfc0    $27, $12
+    andi    $27, $27, 0xffe4
+    mtc0    $27, $12
+    ehb
+    .endm
+
+    /*
+     * Return through this frame.  ERET reads CP0 EPC/Status, which a nested
+     * exception or a context switch inside the handler may have replaced,
+     * so reload the pair this frame saved before restoring the registers.
+     */
+    .macro leave_frame
+    ld      $27, FRAME_EPC($29)
+    dmtc0   $27, $14
+    ld      $27, FRAME_STATUS($29)
+    mtc0    $27, $12
+    ehb
+    restore_frame
+    eret
+    .endm
 
     .section .bss
     .balign 16
-mips64_exception_frame:
-    .space  FRAME_SIZE
+mips64_exception_stack:
+    .space  16384
+mips64_exception_stack_top:
 
     .section .vectors, "ax"
     .balign 4096
     .globl  __vector_table
 __vector_table:
-    /* +0x000: TLB refill.  No TLB is in use, so this is fatal too. */
+    b       mips64_tlb_refill_entry
+    nop
+
+    .org    __vector_table + 0x080
+    b       mips64_tlb_refill_entry
+    nop
+
+    .org    __vector_table + 0x100
     b       mips64_exception_general
     nop
 
     .org    __vector_table + 0x180
-    /* +0x180: general exception (interrupts, faults, syscalls). */
     b       mips64_exception_general
     nop
 
     .org    __vector_table + 0x200
-    /* +0x200: special interrupt vector, unused while Status.IV=0. */
     b       mips64_exception_general
     nop
 
-    .text
+    .type   mips64_tlb_refill_entry, @function
+mips64_tlb_refill_entry:
+    /* Refill enters with EXL=0: raise it before anything else so no
+       interrupt can nest while the frame is being built. */
+    mfc0    $27, $12
+    ori     $27, $27, 0x2
+    mtc0    $27, $12
+    ehb
+
+    enter_frame
+    enter_kernel_mode
+
+    jal     astia_mips64_tlb_refill
+    move    $4, $29            /* frame base, in the delay slot */
+
+    leave_frame
+    .size   mips64_tlb_refill_entry, . - mips64_tlb_refill_entry
+
     .type   mips64_exception_general, @function
 mips64_exception_general:
-    dla     $26, mips64_exception_frame          /* k0 */
-    sd      $1, FRAME_AT($26)                    /* at */
-    sd      $2, FRAME_V0($26)
-    sd      $3, FRAME_V1($26)
-    sd      $4, FRAME_A0($26)
-    sd      $5, FRAME_A1($26)
-    sd      $6, FRAME_A2($26)
-    sd      $7, FRAME_A3($26)
-    sd      $8, FRAME_T0($26)
-    sd      $9, FRAME_T1($26)
-    sd      $10, FRAME_T2($26)
-    sd      $11, FRAME_T3($26)
-    sd      $12, FRAME_T4($26)
-    sd      $13, FRAME_T5($26)
-    sd      $14, FRAME_T6($26)
-    sd      $15, FRAME_T7($26)
-    sd      $16, FRAME_S0($26)
-    sd      $17, FRAME_S1($26)
-    sd      $18, FRAME_S2($26)
-    sd      $19, FRAME_S3($26)
-    sd      $20, FRAME_S4($26)
-    sd      $21, FRAME_S5($26)
-    sd      $22, FRAME_S6($26)
-    sd      $23, FRAME_S7($26)
-    sd      $24, FRAME_T8($26)
-    sd      $25, FRAME_T9($26)
-    sd      $30, FRAME_FP($26)
-    sd      $31, FRAME_RA($26)
+    enter_frame
+    enter_kernel_mode
 
-    dmfc0   $27, $14                            /* k1 = EPC */
-    sd      $27, FRAME_EPC($26)
-    mfc0    $27, $13                            /* k1 = Cause */
-    sd      $27, FRAME_CAUSE($26)
-    mfc0    $27, $12                            /* k1 = Status */
-    sd      $27, FRAME_STATUS($26)
-
-    /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status) */
+    /* int astia_mips64_exception_entry(u32 cause, u64 epc, u32 status,
+       u64 sysnum, u64 argument) - the last two are only meaningful for a
+       syscall exception and are saved registers, so clobbering t0/t1 here
+       is safe. */
+    move    $7, $2
+    move    $8, $4
+    move    $9, $29
     mfc0    $4, $13
     dmfc0   $5, $14
     mfc0    $6, $12
@@ -121,35 +283,7 @@ mips64_exception_general:
     beq     $2, $zero, mips64_exception_halt
     nop
 
-    dla     $26, mips64_exception_frame
-    ld      $1, FRAME_AT($26)
-    ld      $2, FRAME_V0($26)
-    ld      $3, FRAME_V1($26)
-    ld      $4, FRAME_A0($26)
-    ld      $5, FRAME_A1($26)
-    ld      $6, FRAME_A2($26)
-    ld      $7, FRAME_A3($26)
-    ld      $8, FRAME_T0($26)
-    ld      $9, FRAME_T1($26)
-    ld      $10, FRAME_T2($26)
-    ld      $11, FRAME_T3($26)
-    ld      $12, FRAME_T4($26)
-    ld      $13, FRAME_T5($26)
-    ld      $14, FRAME_T6($26)
-    ld      $15, FRAME_T7($26)
-    ld      $16, FRAME_S0($26)
-    ld      $17, FRAME_S1($26)
-    ld      $18, FRAME_S2($26)
-    ld      $19, FRAME_S3($26)
-    ld      $20, FRAME_S4($26)
-    ld      $21, FRAME_S5($26)
-    ld      $22, FRAME_S6($26)
-    ld      $23, FRAME_S7($26)
-    ld      $24, FRAME_T8($26)
-    ld      $25, FRAME_T9($26)
-    ld      $30, FRAME_FP($26)
-    ld      $31, FRAME_RA($26)
-    eret
+    leave_frame
 
 mips64_exception_halt:
     wait

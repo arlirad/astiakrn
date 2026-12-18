@@ -15,6 +15,7 @@ namespace astia::proc {
     static core::task<void> step_proc(init::context&) {
         if (!proc::init()) {
             logs::error("process registry init failed");
+
             astia::log::flush();
 
             co_return astia::error_t::eio;
@@ -22,6 +23,7 @@ namespace astia::proc {
 
         if (!scheduler::init()) {
             logs::error("scheduler init failed");
+
             astia::log::flush();
 
             co_return astia::error_t::eio;
@@ -29,6 +31,7 @@ namespace astia::proc {
 
         if (!shutdown::detail::set_dispatch_executor(&shutdown_executor)) {
             logs::error("shutdown executor rejected");
+
             astia::log::flush();
 
             co_return astia::error_t::eio;
@@ -36,6 +39,7 @@ namespace astia::proc {
 
         if (!register_proc_hooks()) {
             logs::error("hook registration failed");
+
             astia::log::flush();
 
             co_return astia::error_t::eio;

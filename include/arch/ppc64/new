@@ -1,0 +1,51 @@
+#pragma once
+
+// Freestanding <new> for the ppc64 port.
+//
+// libc++ declares the placement forms with an ABI tag, which conflicts with
+// the kernel's own placement-new declaration in mpmc_queue.hpp.  The kernel
+// supplies its allocation operators (src/mm/new.cpp and placement_new.cpp),
+// so this overlay declares exactly those signatures.
+#include <stddef.h>
+
+namespace std {
+    enum class align_val_t : size_t {};
+
+    struct nothrow_t {
+        explicit nothrow_t() = default;
+    };
+
+    extern const nothrow_t nothrow;
+} // namespace std
+
+void* operator new(size_t size);
+void* operator new[](size_t size);
+void* operator new(size_t size, const std::nothrow_t&) noexcept;
+void* operator new[](size_t size, const std::nothrow_t&) noexcept;
+void* operator new(size_t size, std::align_val_t alignment);
+void* operator new[](size_t size, std::align_val_t alignment);
+void* operator new(size_t size, std::align_val_t alignment,
+                   const std::nothrow_t&) noexcept;
+void* operator new[](size_t size, std::align_val_t alignment,
+                     const std::nothrow_t&) noexcept;
+
+void operator delete(void* pointer) noexcept;
+void operator delete[](void* pointer) noexcept;
+void operator delete(void* pointer, std::align_val_t alignment) noexcept;
+void operator delete[](void* pointer, std::align_val_t alignment) noexcept;
+void operator delete(void* pointer, size_t size, std::align_val_t alignment) noexcept;
+void operator delete[](void* pointer, size_t size, std::align_val_t alignment) noexcept;
+void operator delete(void* pointer, size_t size) noexcept;
+void operator delete[](void* pointer, size_t size) noexcept;
+
+inline void* operator new(size_t, void* where) noexcept {
+    return where;
+}
+
+inline void* operator new[](size_t, void* where) noexcept {
+    return where;
+}
+
+inline void operator delete(void*, void*) noexcept {}
+
+inline void operator delete[](void*, void*) noexcept {}

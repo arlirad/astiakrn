@@ -243,7 +243,7 @@ namespace astia::arch::x86_64 {
         const u64 heap_base = image_base + align_up(phys_end, mm::page_size);
 
         mm::heap::configure(reinterpret_cast<void*>(heap_base), mm::heap::region_bytes,
-                            map_heap_page);
+                            map_heap_page, mm::heap::unmap_kernel_page);
 
         kernel_map      = static_cast<page_map&&>(map);
         kernel_map_live = true;

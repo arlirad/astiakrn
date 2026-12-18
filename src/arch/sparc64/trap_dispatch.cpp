@@ -1,0 +1,68 @@
+#include <astia/common.hpp>
+
+#include "serial.hpp"
+#include "timer.hpp"
+#include "trap_frame_defs.h"
+
+namespace astia::arch::sparc64 {
+    // Must match trap_frame_defs.h, which traps.S uses to build the frame.
+    struct trap_frame {
+        astia::u64 sp;
+        astia::u64 o0, o1, o2, o3, o4, o5, o7;
+        astia::u64 l0, l1, l2, l3, l4, l5, l6, l7;
+        astia::u64 i0, i1, i2, i3, i4, i5, i6, i7;
+        astia::u64 tpc, tnpc, tstate, tt;
+    };
+
+    static_assert(__builtin_offsetof(trap_frame, sp) == TRAP_FRAME_SP);
+    static_assert(__builtin_offsetof(trap_frame, o0) == TRAP_FRAME_O0);
+    static_assert(__builtin_offsetof(trap_frame, o7) == TRAP_FRAME_O7);
+    static_assert(__builtin_offsetof(trap_frame, l0) == TRAP_FRAME_L0);
+    static_assert(__builtin_offsetof(trap_frame, l7) == TRAP_FRAME_L7);
+    static_assert(__builtin_offsetof(trap_frame, i0) == TRAP_FRAME_I0);
+    static_assert(__builtin_offsetof(trap_frame, i7) == TRAP_FRAME_I7);
+    static_assert(__builtin_offsetof(trap_frame, tpc) == TRAP_FRAME_TPC);
+    static_assert(__builtin_offsetof(trap_frame, tnpc) == TRAP_FRAME_TNPC);
+    static_assert(__builtin_offsetof(trap_frame, tstate) == TRAP_FRAME_TSTATE);
+    static_assert(__builtin_offsetof(trap_frame, tt) == TRAP_FRAME_TT);
+    static_assert(sizeof(trap_frame) == TRAP_FRAME_SIZE);
+
+    namespace {
+        void field(const char* name, astia::u64 value) {
+            serial::write("  ");
+            serial::write(name);
+            serial::write(" = ");
+            serial::write_hex(value, 16);
+            serial::write_line("");
+        }
+    } // namespace
+
+    // Common C entry for traps the port cannot handle.  Called from traps.S
+    // on the trap stack with the TL=1 frame; it reports and halts.
+    extern "C" void astia_sparc64_trap_dispatch(trap_frame* frame) {
+        serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP");
+
+        field("tt", frame->tt);
+        field("tpc", frame->tpc);
+        field("tnpc", frame->tnpc);
+        field("tstate", frame->tstate);
+        field("sp", frame->sp);
+        field("o0", frame->o0);
+        field("o1", frame->o1);
+        field("o2", frame->o2);
+        field("o3", frame->o3);
+        field("o4", frame->o4);
+        field("o5", frame->o5);
+        field("o7", frame->o7);
+        field("i0", frame->i0);
+        field("i1", frame->i1);
+        field("i2", frame->i2);
+        field("i3", frame->i3);
+        field("i4", frame->i4);
+        field("i5", frame->i5);
+        field("i6", frame->i6);
+        field("i7", frame->i7);
+
+        astia::arch::sparc64::timer::halt();
+    }
+} // namespace astia::arch::sparc64

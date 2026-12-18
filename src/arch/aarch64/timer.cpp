@@ -194,4 +194,28 @@ namespace astia::arch::aarch64::timer {
 
         return ms;
     }
+
+    timers::timer_source timer_source_descriptor() {
+        timers::timer_source source{};
+
+        source.frequency_hz       = read_frequency();
+        source.counter_mask       = ~u64{0};
+        source.max_interval_ticks = ~u64{0} >> 1;
+        source.counter            = [](void*) { return read_count(); };
+        source.arm                = [](void*, u64 relative_ticks) {
+            if (relative_ticks == 0)
+                return;
+
+            const u64  now     = read_count();
+            const u64  target  = now + relative_ticks;
+            const bool pending = event_compare > now;
+
+            if (!pending || target < event_compare)
+                event_compare = target;
+
+            program_compare();
+        };
+
+        return source;
+    }
 } // namespace astia::arch::aarch64::timer

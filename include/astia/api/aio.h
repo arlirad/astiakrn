@@ -293,23 +293,13 @@ typedef struct astia_reg_buf {
     uint32_t resv;
 } astia_reg_buf;
 
+// The ring ABI below is the 64-bit userspace layout.  A 32-bit port compiles
+// the kernel against it but publishes no ABI (see <astia/api/syscalls.h>).
+// Asserts that do not depend on the pointer width hold on every port and stay
+// unconditional; only the structs with pointer members are guarded.
 ASTIA_STATIC_ASSERT(sizeof(astia_timespec) == 16, "timespec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_dirent) == 272, "dirent ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_stat) == 128, "stat ABI");
-ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
-/* Pointer-bearing records shrink on ILP32; the values below are the SPARC
- * V8 ABI layout (pointers 4 bytes, 64-bit fields 8-byte aligned). */
-#if UINTPTR_MAX == UINT64_MAX
-ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
-#else
-ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI (ILP32)");
-ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 20, "msghdr ABI (ILP32)");
-#endif
-ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
+
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sq_ring) == 128, "sq ring ABI");
@@ -320,6 +310,26 @@ ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, head) == 0, "sq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, tail) == 64, "sq tail line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, head) == 0, "cq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, tail) == 64, "cq tail line");
+
+#if !defined(ASTIA_API_32BIT)
+ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_stat) == 128, "stat ABI");
+ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
+/* Structures with pointer members follow the target pointer width. */
+#if UINTPTR_MAX == UINT64_MAX
+ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
+#else
+ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
+#endif
+ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
+#if UINTPTR_MAX == UINT64_MAX
+ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
+#else
+ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 20, "msghdr ABI");
+#endif
+#endif // ASTIA_API_32BIT
 
 /* ------------------------------------------------------------------ */
 /* opcodes — append-only after the OP_SPAWN removal; this tree owns      */
