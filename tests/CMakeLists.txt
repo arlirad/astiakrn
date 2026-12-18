@@ -571,6 +571,20 @@ endif ()
 astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
 astia_add_host_test(astia_user_layout_policy_test user_layout_policy_test.cpp)
 astia_add_test_label(astia_user_layout_policy_test "arch;host;deterministic")
+astia_add_host_test(astia_i686_irq_dispatch_test i686_irq_dispatch_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/irq/interrupts.cpp)
+target_include_directories(astia_i686_irq_dispatch_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/irq)
+# Compiles out the IDT and 32-bit interrupt-frame code.  The test support
+# library also provides astia::arch IRQ stubs on the host, so the real i686
+# symbols under test are renamed to keep both definitions linkable.
+target_compile_definitions(astia_i686_irq_dispatch_test PRIVATE
+        ASTIA_HOST_TEST=1
+        register_irq_handler=astia_i686_test_register_irq_handler
+        mask_irq_handler=astia_i686_test_mask_irq_handler
+        unmask_irq_handler=astia_i686_test_unmask_irq_handler
+        unregister_irq_handler=astia_i686_test_unregister_irq_handler)
+astia_add_test_label(astia_i686_irq_dispatch_test "i686;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
