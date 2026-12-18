@@ -36,6 +36,11 @@ namespace {
 } // namespace
 extern "C" char __trap_vector[];
 
+namespace astia::arch::riscv32 {
+    /// Hands the FDT /chosen/rng-seed to the entropy pool (port.cpp).
+    void install_boot_random_seed(const astia::u8* bytes, astia::usz length);
+} // namespace astia::arch::riscv32
+
 extern "C" astia::i64 astia_syscall_dispatch(astia::u64 number, astia::u64 a0,
                                              astia::u64 a1, astia::u64 a2, astia::u64 a3,
                                              astia::u64 a4, astia::u64 a5,
@@ -262,6 +267,8 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
     }
 
     console.write_line("fdt: parsed");
+
+    astia::arch::riscv32::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
 
     astia::arch::riscv32::csr::write_stvec(
         static_cast<astia::u32>(reinterpret_cast<astia::usz>(&__trap_vector)));
