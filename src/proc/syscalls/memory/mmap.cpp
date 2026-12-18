@@ -44,9 +44,14 @@ namespace astia::proc::syscalls {
                 co_return -EINVAL;
 
             if ((flags & MAP_ANONYMOUS) != 0) {
-                // The anonymous form mandates fd = -1, offset = 0.
-                if (fd != -1 || off != 0)
-                    co_return -EINVAL;
+                // fd and offset name nothing for an anonymous mapping and
+                // are ignored, as Linux ignores them: portable callers pass
+                // -1/0, but rejecting anything else turns a valid mapping
+                // into EINVAL.  (A libc trap shim that marshals the fifth
+                // and sixth arguments through the stack can leave unrelated
+                // values in those slots.)
+                (void) fd;
+                (void) off;
 
                 auto mapped_prot  = mapper<map_protection>::from(prot);
                 auto mapped_flags = mapper<map_flags>::from(flags);
