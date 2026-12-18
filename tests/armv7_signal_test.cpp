@@ -46,6 +46,14 @@ ASTIA_TEST(armv7_fault_status_translation_is_maperr) {
     ASTIA_CHECK(armv7::generic_fault_error((1u << 11) | 0x5) == 0);
     ASTIA_CHECK(armv7::generic_fault_error((1u << 11) | 0x7) == 0);
 
+    // Short-descriptor status is FSR[10,3:0]: the domain field (FSR[8:5])
+    // must never leak into the class, and FS[4] comes from bit 10.
+    ASTIA_CHECK(armv7::classify_fault((1u << 5) | 0x5) ==
+                armv7::fault_class::translation);
+    ASTIA_CHECK(armv7::classify_fault((3u << 5) | 0x7) ==
+                armv7::fault_class::translation);
+    ASTIA_CHECK(armv7::classify_fault((1u << 10) | 0x5) == armv7::fault_class::other);
+
     // Long-descriptor (LPAE) format: FSR[9] set, 6-bit status in FSR[5:0].
     ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0x5) ==
                 armv7::fault_class::translation);
@@ -65,7 +73,7 @@ ASTIA_TEST(armv7_fault_status_translation_is_accerr) {
     ASTIA_CHECK(armv7::generic_fault_error(0xd) == 1);
     ASTIA_CHECK(armv7::generic_fault_error(0xf) == 1);
 
-    // Long-descriptor permission faults: levels 1-3.
+    // Long-descriptor permission faults.
     ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0xd) == armv7::fault_class::permission);
     ASTIA_CHECK(armv7::classify_fault((1u << 9) | 0xe) == armv7::fault_class::permission);
     ASTIA_CHECK(armv7::generic_fault_error((1u << 9) | 0xf) == 1);
