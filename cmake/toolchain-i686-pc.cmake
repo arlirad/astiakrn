@@ -13,8 +13,10 @@ set(ASTIA_TRIPLE i686-unknown-elf)
 # Protected mode, no FPU/SSE state is owned by the kernel.
 set(ASTIA_CPU_FLAGS "-march=i686 -mno-mmx -mno-sse -mno-sse2")
 # 32-bit x86 has no 64-bit atomic instruction outside cmpxchg8b: clang warns
-# whenever an 8-byte atomic is not naturally aligned.  The kernel's atomics
-# are the port's responsibility, not a compile error.
+# whenever an 8-byte atomic is not naturally aligned.  On ILP32 the u64*
+# behind atomic_ref has 4-byte alignment by ABI even for alignas(8) objects,
+# and the i686 runtime implements the __atomic_* ABI itself (support.cpp);
+# docs/32-bit-atomics.md records the alignment audit.
 set(ASTIA_CPU_FLAGS "${ASTIA_CPU_FLAGS} -Wno-atomic-alignment")
 # Freestanding C library headers (string.h, assert.h, stdlib.h) live after
 # libc++'s wrappers on the search path, so libc++'s include_next finds them.
