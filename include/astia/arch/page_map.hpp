@@ -138,6 +138,13 @@ namespace astia::arch {
     /// step; nullptr until then. Provided per arch.
     page_map* kernel_page_map();
 
+    /// The kernel's high-half direct map of physical memory (aarch64 TTBR1
+    /// window). The boot paging step fills it in and calls
+    /// set_kernel_direct_map() with its root; a zero root keeps it disabled.
+    /// Provided by arches that need it (aarch64).
+    page_map* kernel_direct_map();
+    void      set_kernel_direct_map(paddr_t root, u64 base);
+
 #ifdef ASTIA_HOST_TEST
     /// Host-test model of the per-CPU root register. Tests run in user mode
     /// where CR3 cannot be read or written, so they select the CPU they act
