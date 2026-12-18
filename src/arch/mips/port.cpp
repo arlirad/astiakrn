@@ -602,6 +602,16 @@ namespace astia::arch {
         return false;
     }
 
+    void context_abandon(context* value) {
+        // thread::finish() calls this on every MIPS build to drop the trap
+        // depth a dead thread will never resume.  The O32 context keeps no
+        // per-thread trap depth yet (the per-thread trap stack series is
+        // MIPS64-only so far) and context_destroy() has no stack-lifetime
+        // assertion, so there is nothing to abandon: documented no-op until
+        // this port tracks depth.
+        (void) value;
+    }
+
     void context_destroy(context* value) {
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (&context_pool[index] == value) {
