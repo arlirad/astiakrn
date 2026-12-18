@@ -1,10 +1,9 @@
 // ppc32 contract implementations that are not part of the CPU/context core:
-// IRQ routing bookkeeping, signal/syscall image marshalling, entropy,
-// PCI config space and port I/O.
+// IRQ routing bookkeeping, signal/syscall image marshalling, entropy, and
+// port I/O.  PCI configuration space and INTx live in pci.cpp/mpic.cpp.
 //
-// M1 honesty: the PCI host, entropy source, wall clock and user-mode entry are
-// not wired on ppce500 yet.  Each stub below says so by refusing (all-ones
-// config reads, no entropy words, invalid routes) instead of pretending.
+// The entropy source, wall clock and user-mode entry are not wired on
+// ppce500 yet; each stub below says so by refusing instead of pretending.
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/exception_frame.hpp>
 #include <astia/arch/interrupt_frame.hpp>
@@ -14,10 +13,12 @@
 #include <astia/arch/ppc/entropy.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 #include "cpu.hpp"
+#include "mpic.hpp"
 #include "signal_image.hpp"
 #include "timer.hpp"
 #include "user_image.hpp"
@@ -33,16 +34,27 @@ namespace astia::arch {
     namespace {
         constexpr usz max_irq_routes = 64;
 
+        /// One interrupt line's claim plus its shared callback list.  The
+        /// fields are protected by irq_lock; the callback links are walked
+        /// without it, which unregister may only do once in_flight is zero.
         struct irq_route {
             irq_handler        handler   = nullptr;
             irq_callback*      callbacks = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
             void*              context   = nullptr;
-            bool               used      = false;
+            /// Nesting count of mask requests: the controller line is
+            /// disabled on 0 -> 1 and re-enabled on 1 -> 0.
+            u32  masks     = 0;
+            u32  in_flight = 0;
+            bool used      = false;
         };
 
         irq_route irq_routes[max_irq_routes]{};
+
+        /// Serialises the line table.  Interrupt-safe: dispatch runs from the
+        /// external-input handler, registration from process context.
+        core::spinlock irq_lock;
 
         irq_route* route_for(u8 irq) {
             return irq < max_irq_routes ? &irq_routes[irq] : nullptr;
@@ -101,10 +113,22 @@ namespace astia::arch {
                               irq_callback_leave leave, void* context) {
         irq_route* route = route_for(irq);
 
-        if (route == nullptr || handler == nullptr || route->used)
+        if (route == nullptr || handler == nullptr)
             return false;
 
-        *route = {handler, nullptr, enter, leave, context, true};
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+        if (route->used)
+            return false;
+
+        // Claiming the line installs the handler; callbacks may already be
+        // linked to it (PCI INTx registers its callback before it routes),
+        // so only the owner fields change.
+        route->used    = true;
+        route->handler = handler;
+        route->enter   = enter;
+        route->leave   = leave;
+        route->context = context;
 
         return true;
     }
@@ -114,6 +138,8 @@ namespace astia::arch {
 
         if (route == nullptr || callback.handler == nullptr || callback.next != nullptr)
             return false;
+
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
 
         irq_callback*& head = route->callbacks;
         if (head == nullptr) {
@@ -141,6 +167,13 @@ namespace astia::arch {
         if (route == nullptr)
             return false;
 
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+        // The line must be masked and no dispatch may be walking the list:
+        // unlinking under a running callback would free it while it runs.
+        if (route->masks == 0 || route->in_flight != 0)
+            return false;
+
         irq_callback** link = &route->callbacks;
 
         while (*link != nullptr) {
@@ -159,28 +192,135 @@ namespace astia::arch {
 
     bool mask_irq_handler(u8 irq) {
         irq_route* route = route_for(irq);
-
-        return route != nullptr && route->used;
-    }
-
-    bool unmask_irq_handler(u8 irq) {
-        return mask_irq_handler(irq);
-    }
-
-    bool unregister_irq_handler(u8 irq) {
-        irq_route* route = route_for(irq);
-
-        if (route == nullptr || !route->used)
+        if (route == nullptr)
             return false;
 
-        *route = {};
+        bool disable = false;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (!route->used && route->callbacks == nullptr)
+                return false;
+
+            ++route->masks;
+
+            disable = route->masks == 1;
+        }
+
+        // Quiet the controller on the first mask only: a still-asserted
+        // level line must stop reaching the CPU while its listeners go away.
+        if (disable)
+            (void) ppc::mpic::set_enabled(irq, false);
 
         return true;
     }
 
+    bool unmask_irq_handler(u8 irq) {
+        irq_route* route = route_for(irq);
+        if (route == nullptr)
+            return false;
+
+        bool enable = false;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (!route->used && route->callbacks == nullptr)
+                return false;
+
+            if (route->masks != 0)
+                --route->masks;
+
+            enable = route->masks == 0;
+        }
+
+        // The last unmask reopens the line; a level line that stayed
+        // asserted fires again once its listeners are reachable.
+        if (enable)
+            (void) ppc::mpic::set_enabled(irq, true);
+
+        return true;
+    }
+
+    bool unregister_irq_handler(u8 irq) {
+        irq_route* route = route_for(irq);
+        if (route == nullptr)
+            return false;
+
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+        // A callback still linked to the line is not ours to drop, and an
+        // in-flight dispatch still reads the route.
+        if (!route->used || route->in_flight != 0 || route->callbacks != nullptr)
+            return false;
+
+        route->handler = nullptr;
+        route->enter   = nullptr;
+        route->leave   = nullptr;
+        route->context = nullptr;
+        route->used    = false;
+
+        return true;
+    }
+
+    bool dispatch_irq_handler(u8 irq) {
+        irq_route* route = route_for(irq);
+        if (route == nullptr)
+            return false;
+
+        irq_handler        handler = nullptr;
+        irq_callback_enter enter   = nullptr;
+        irq_callback_leave leave   = nullptr;
+        void*              context = nullptr;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (route->masks != 0 || (!route->used && route->callbacks == nullptr))
+                return false;
+
+            // Account the dispatch under the lock unregister checks, so no
+            // unlink can start between this check and the walk below.
+            ++route->in_flight;
+
+            handler = route->handler;
+            enter   = route->enter;
+            leave   = route->leave;
+            context = route->context;
+        }
+
+        bool entered = true;
+
+        if (enter != nullptr)
+            entered = enter(context);
+
+        if (entered) {
+            if (handler != nullptr)
+                handler();
+
+            for (irq_callback* callback = route->callbacks; callback != nullptr;
+                 callback               = callback->next) {
+                if (callback->handler != nullptr)
+                    callback->handler(callback->context);
+            }
+
+            if (leave != nullptr)
+                leave(context);
+        }
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (route->in_flight != 0)
+                --route->in_flight;
+        }
+
+        return entered;
+    }
+
     bool route_gsi(u8, u64, u8) {
-        // No IOAPIC on e500; the MPIC owns PCI INTx routing and is not part of
-        // this milestone.
+        // No IOAPIC on e500: legacy PCI INTx goes through the MPIC backend.
         return false;
     }
 
@@ -615,16 +755,9 @@ namespace astia::arch {
     }
 
     // ---- PCI config space ------------------------------------------------
-
-    u32 pci_config_read32(pci_bdf, u16) {
-        // No PCI host bridge is configured for the ppc generic build yet.
-        // An absent function reads all ones by the PCI specification.
-        return ~u32{0};
-    }
-
-    void pci_config_write32(pci_bdf, u16, u32) {}
-
-    void pci_config_write8(pci_bdf, u16, u8) {}
+    //
+    // The ppce500 host bridge implements the contract in pci.cpp: indirect
+    // CF8/CFC registers in CCSR, programmed from the device tree at boot.
 
     // ---- Port I/O --------------------------------------------------------
 
