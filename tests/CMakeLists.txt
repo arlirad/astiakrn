@@ -541,6 +541,26 @@ else ()
     add_test(NAME astia_ppc_syscall_image_test COMMAND astia_ppc_syscall_image_test)
 endif ()
 astia_add_test_label(astia_ppc_syscall_image_test "ppc;tls;exec;host;deterministic")
+
+# ppc32 sigreturn image policy: the pure validator generic_support.cpp uses,
+# exercised against legitimate and forged images (supervisor MSR, reserved
+# bits, misaligned stack, kernel-range addresses).
+add_executable(astia_ppc_signal_image_test ppc_signal_image_test.cpp)
+set_target_properties(astia_ppc_signal_image_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_ppc_signal_image_test PRIVATE c astia_test_support)
+target_include_directories(astia_ppc_signal_image_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc)
+target_include_directories(astia_ppc_signal_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc)
+target_include_directories(astia_ppc_signal_image_test PRIVATE ${_astia_test_includes})
+astia_apply_host_sanitizers(astia_ppc_signal_image_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_ppc_signal_image_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_ppc_signal_image_test>)
+else ()
+    add_test(NAME astia_ppc_signal_image_test COMMAND astia_ppc_signal_image_test)
+endif ()
+astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
