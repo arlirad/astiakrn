@@ -30,6 +30,7 @@
 extern "C" char         trap_stack[];
 extern "C" char         trap_stack_top[];
 extern "C" unsigned int astia_sparc_trap_stack_top;
+extern "C" unsigned int trap_nest_depth;
 
 namespace {
     /// The static boot trap stack can be claimed once: the context running on
@@ -469,11 +470,27 @@ namespace astia::arch {
     void cpu::interrupts() {
         per_cpu& self = local();
 
+        // A trap dispatch runs with external interrupts masked at PIL 15
+        // (trap.S raises the level before calling into C).  That mask is not
+        // part of the lock bookkeeping below: a guard acquired inside the
+        // trap can record PIL 0 - after a context switch resumed the trap with
+        // the incoming PSR - and its release would then unmask the pending
+        // device interrupt on top of the active dispatch.  Keep the trap's
+        // mask instead; RETT restores the interrupted PSR when the dispatch
+        // returns.
+        const bool in_trap = trap_nest_depth != 0;
+
         if (self.mask_depth > 0) {
             self.mask_depth = self.mask_depth - 1;
 
             if (self.mask_depth == 0)
-                write_pil(self.saved_pil);
+                write_pil(in_trap ? 0xf : self.saved_pil);
+
+            return;
+        }
+
+        if (in_trap) {
+            write_pil(0xf);
 
             return;
         }
