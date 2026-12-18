@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/timer.hpp>
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
@@ -12,6 +13,31 @@
 #include "../headers/tcp.hpp"
 
 namespace astia::tcp {
+    /// The module's time constants are milliseconds (RFC 6298's 1 s initial
+    /// RTO, 60 s TIME-WAIT, ...).  The core timer consumes nanoseconds, so
+    /// convert directly instead of treating a millisecond as one platform
+    /// tick: the ARMv7 timer runs at MHz.
+    inline u64 milliseconds_to_nanoseconds(u64 milliseconds) {
+        return milliseconds * 1'000'000;
+    }
+
+    /// Platform ticks back to the module's millisecond unit (RTT samples).
+    inline u64 ticks_to_milliseconds(u64 ticks) {
+        const u32 hz = astia::arch::timer_hz();
+
+        return hz == 0 ? 0 : (ticks * 1000) / hz;
+    }
+
+    /// The syncookie epoch advances once a minute.  A missing timer
+    /// frequency falls back to the documented 1 kHz default instead of
+    /// pinning the epoch at zero.
+    inline u64 cookie_epoch(u64 ticks) {
+        const u32 hz               = astia::arch::timer_hz();
+        const u64 ticks_per_minute = 60ull * (hz == 0 ? 1000u : hz);
+
+        return ticks / ticks_per_minute;
+    }
+
 #ifdef ASTIA_HOST_TEST
     namespace test_hooks {
         /// Make the next segment transmission fail before it is queued.
@@ -162,7 +188,10 @@ namespace astia::tcp {
         u8   snd_wscale = 0;
 
         bool                   used              = false;
-        u16                    parent            = 0xffff;
+        /// Index of the listening TCB that owns this child, or no_parent.
+        static constexpr u16 no_parent = 0xffff;
+
+        u16                    parent            = no_parent;
         u32                    refs              = 0;
         u8*                    rx_buffer         = nullptr;
         u32                    rx_head           = 0;
@@ -303,6 +332,21 @@ namespace astia::tcp {
 
         /// First established child of `listener`, or nullptr.
         connection* accept(connection& listener);
+
+#ifdef ASTIA_HOST_TEST
+        /// The accept queue refuses half-open children, but host tests
+        /// still need the TCB they created to finish the handshake.
+        connection* child_for_test(connection& listener) {
+            const u16 parent = static_cast<u16>(&listener - _connections);
+
+            for (connection& value : _connections) {
+                if (value.used && value.parent == parent && !value.accepted)
+                    return &value;
+            }
+
+            return nullptr;
+        }
+#endif
 
         /// Queue one in-order data segment (no retransmission yet).
         i64 try_send(connection& value, span<const u8> data);

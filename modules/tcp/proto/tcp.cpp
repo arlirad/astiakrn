@@ -1,5 +1,4 @@
 #include "tcp.hpp"
-#include <astia/log.hpp>
 
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/spinlock_guard.hpp>
@@ -22,26 +21,6 @@ namespace astia::tcp::test_hooks {
 #endif
 
 namespace astia::tcp {
-    namespace {
-        /// The module's time constants are milliseconds (RFC 6298's 1 s
-        /// initial RTO, 60 s TIME-WAIT, ...).  The core timer consumes
-        /// nanoseconds, so convert directly instead of treating a
-        /// millisecond as one platform tick: the ARMv7 timer runs at MHz.
-        u64 milliseconds_to_nanoseconds(u64 milliseconds) {
-            return milliseconds * 1'000'000;
-        }
-
-        u64 ticks_to_milliseconds(u64 ticks) {
-            return astia::core::ticks_to_nanoseconds(ticks) / 1'000'000;
-        }
-
-        /// The syncookie epoch advances once a minute.
-        u64 cookie_epoch(u64 ticks) {
-            const u32 hz = astia::arch::timer_hz();
-
-            return hz == 0 ? 0 : ticks / (60ull * hz);
-        }
-    } // namespace
     /// Locks the protocol state, and delivers any wakeups only after the
     /// lock is released: completions may resume a waiter inline, and that
     /// waiter is allowed to re-enter the protocol.
@@ -533,21 +512,6 @@ namespace astia::tcp {
     }
 
     connection* tcp_protocol::find_exact(const endpoint& local, const endpoint& remote) {
-        if (local.port.value() == 22) {
-            for (connection& value : _connections) {
-                if (!value.used)
-                    continue;
-
-                astia::log::context<"tcp">::info(
-                    "DIAG fe cand state=%u lp=%u rp=%u acc=%u par=%u",
-                    static_cast<unsigned>(value.state),
-                    static_cast<unsigned>(value.local.port.value()),
-                    static_cast<unsigned>(value.remote.port.value()),
-                    static_cast<unsigned>(value.accepted),
-                    static_cast<unsigned>(value.parent));
-            }
-        }
-
         for (connection& value : _connections) {
             if (!value.used || value.state == connection_state::listen)
                 continue;
@@ -1122,15 +1086,18 @@ namespace astia::tcp {
                 value.peer_window      = scaled_window(value, header.window);
                 value.last_peer_window = header.window;
                 value.cwnd             = initial_window(value.peer_mss);
-                astia::log::context<"tcp">::info("DIAG synrecv->established lp=%u rp=%u",
-                                                 static_cast<unsigned>(value.local.port.value()),
-                                                 static_cast<unsigned>(value.remote.port.value()));
                 value.state            = connection_state::established;
 
                 if (value.syn_retransmitted && value.rto_ticks < 3000)
                     value.rto_ticks = 3000;
 
                 notify(value, event_established);
+
+                // An async accept() waits on the listener, so the child
+                // becoming acceptable has to wake it.
+                if (value.parent != connection::no_parent)
+                    notify(_connections[value.parent], event_child);
+
                 restart_keepalive(value);
             }
 
@@ -2139,10 +2106,6 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::abort_locked(connection& value) {
-        astia::log::context<"tcp">::info("DIAG abort state=%u lp=%u rp=%u",
-                                         static_cast<unsigned>(value.state),
-                                         static_cast<unsigned>(value.local.port.value()),
-                                         static_cast<unsigned>(value.remote.port.value()));
         core::detail::disarm_timer(&value);
 
         value.timer_armed     = false;
