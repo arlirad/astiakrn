@@ -9,6 +9,13 @@
 #   - with a handler that faults again: SIGSEGV is blocked while its handler
 #     runs, so the second fault must take the default action (status 11) after
 #     exactly one handler entry instead of recursing;
+#   - the same handler with SA_NODEFER: the signal is not blocked, so the
+#     handler re-enters, but the kernel's nesting bound must stop it after a
+#     fixed number of entries (status 11) instead of exhausting the stack;
+#   - the same with an ordinary signal nested inside the fault handler: its
+#     sigreturn must restore its own saved depth, not release the fault frame;
+#   - the same with the fault marker cleared from the saved context before
+#     sigreturn: the kernel-side frame record still refuses to release it;
 #   - with a handler that forges its saved context (supervisor MSR, kernel
 #     NIP) and calls sigreturn: each forged image must be refused with
 #     -EFAULT, so the handler keeps running instead of being restored.
@@ -511,18 +518,50 @@ __attribute__((noreturn)) static void signal_restorer(void) {
         ;
 }
 
+#if WITH_NESTED_SIGNAL
+/* An ordinary signal delivered while the fault handler runs.  Its handler
+ * returns through sigreturn, which must restore the depth recorded at its own
+ * delivery instead of releasing the fault frame below it. */
+static volatile unsigned long nested_usr1_context;
+static volatile unsigned long nested_usr1_entries;
+
+static void nested_usr1_handler(int32_t signo, astia_siginfo_t* info, void* context) {
+    (void) info;
+
+    if (signo != 10 || context == 0)
+        astia_exit(0xb0);
+
+    nested_usr1_context = (unsigned long) context;
+    ++nested_usr1_entries;
+}
+
+__attribute__((noreturn)) static void nested_usr1_restorer(void) {
+    __asm__ volatile(
+        "mr 3, %[context]\n\t"
+        "li 0, %c[nr]\n\t"
+        "sc\n\t"
+        :
+        : [context] "r"(nested_usr1_context), [nr] "i"(SYS_SIGRETURN)
+        : "r0", "r3", "memory");
+
+    for (;;)
+        ;
+}
+#endif
+
 /* The handler faults again while SIGSEGV is blocked by the automatic mask.
  * POSIX takes the default action on that second fault, so this handler runs
  * exactly once and the process dies with status 11 instead of recursing until
- * the user stack runs out.  Reaching the exit after the fault would mean the
- * second fault was swallowed. */
+ * the user stack runs out.  With SA_NODEFER the signal is not blocked and the
+ * handler re-enters itself, but the kernel's fault-nesting bound terminates
+ * the process after ASTIA_MAX_NESTED_FAULTS entries.  Reaching the exit after
+ * the fault would mean the second fault was swallowed. */
 static void recursive_segv_handler(int32_t signo, astia_siginfo_t* info,
                                    void* context) {
     static const char message[] = "ppc32: recursive SIGSEGV handler ran\n";
 
     (void) signo;
     (void) info;
-    (void) context;
 
     if (live_ring != 0 &&
         claim_write(live_ring, (uint64_t) (uintptr_t) message, sizeof message - 1,
@@ -530,6 +569,38 @@ static void recursive_segv_handler(int32_t signo, astia_siginfo_t* info,
         astia_sq_publish(live_ring, 1);
         (void) astia_io_submit(live_ring, 1);
     }
+
+#if WITH_NESTED_SIGNAL
+    astia_sigaction_t nested = {0};
+    nested.handler           = (uintptr_t) nested_usr1_handler;
+    nested.flags             = ASTIA_SA_SIGINFO;
+    nested.restorer          = (uintptr_t) nested_usr1_restorer;
+
+    if (astia_sigaction(10 /* SIGUSR1 */, &nested, 0) < 0)
+        astia_exit(0xb1);
+
+    if (astia_kill(astia_getpid(), 10) < 0)
+        astia_exit(0xb2);
+
+    /* The nested handler ran and returned through sigreturn. */
+    if (nested_usr1_entries == 0)
+        astia_exit(0xb4);
+#else
+    (void) context;
+#endif
+
+#if WITH_FORGED_SIGRETURN
+    if (context != 0) {
+        astia_ppc_signal_context_t* saved = (astia_ppc_signal_context_t*) context;
+
+        /* Clear the port's fault marker in the user-writable saved context:
+         * the kernel-side frame record, not this word, decides the depth. */
+        saved->flags &= ~2u;
+        (void) astia_raw6(SYS_SIGRETURN, (long) context, 0, 0, 0, 0, 0);
+    }
+
+    astia_exit(0xb3);
+#endif
 
     *(volatile unsigned long*) 0xdead1000ul = 1;
 
@@ -1243,6 +1314,12 @@ void init_main(unsigned long* initial_stack) {
     astia_sigaction_t action = {0};
 #if WITH_RECURSIVE_HANDLER
     action.handler  = (uintptr_t) recursive_segv_handler;
+#if WITH_NODEFER
+    action.flags |= ASTIA_SA_NODEFER;
+#endif
+#if WITH_FORGED_SIGRETURN
+    action.flags |= ASTIA_SA_SIGINFO;
+#endif
 #else
     action.handler  = (uintptr_t) segv_handler;
     action.flags    = ASTIA_SA_SIGINFO;
@@ -1309,6 +1386,12 @@ clang "${compile[@]}" -c "$work/init.S" -o "$work/init_start.o"
 #   none:      no handler, so the default action terminates the crash;
 #   recursive: the SIGSEGV handler faults again and must die by the default
 #              action after exactly one entry;
+#   nodefer:   the same, with SA_NODEFER: the handler re-enters but the
+#              fault-nesting bound still terminates it after a fixed count;
+#   nested:    nodefer plus an ordinary signal that returns through sigreturn
+#              inside the fault handler (must not release the bound);
+#   forged:    nodefer plus a sigreturn of the saved fault context with its
+#              fault marker cleared (must not release the bound either);
 #   attack:    the SIGUSR1 handler forges its saved context (supervisor MSR,
 #              then a kernel NIP), calls sigreturn and must get -EFAULT back
 #              instead of the forged image being restored.
@@ -1319,11 +1402,14 @@ run_case() {
     local name="$1" mode="$2" expected="$3" extra_count="${4:-0}"
     shift 4
     local case_dir="$work/case-$name"
-    local handler=0 recursive=0 attack=0
+    local handler=0 recursive=0 attack=0 nodefer=0 nested_signal=0 forged=0
 
     case "$mode" in
         handler) handler=1 ;;
         recursive) handler=1; recursive=1 ;;
+        nodefer) handler=1; recursive=1; nodefer=1 ;;
+        nested) handler=1; recursive=1; nodefer=1; nested_signal=1 ;;
+        forged) handler=1; recursive=1; nodefer=1; forged=1 ;;
         attack) attack=1 ;;
         none) ;;
         *) port_die "unknown signal mode: $mode" ;;
@@ -1332,7 +1418,9 @@ run_case() {
     mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
 
     clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \
-        -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_SIGRETURN_ATTACK="$attack" \
+        -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_NODEFER="$nodefer" \
+        -DWITH_NESTED_SIGNAL="$nested_signal" -DWITH_FORGED_SIGRETURN="$forged" \
+        -DWITH_SIGRETURN_ATTACK="$attack" \
         -c "$work/init.c" -o "$case_dir/init.o"
     clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
         -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
@@ -1427,7 +1515,28 @@ run_case default none 'init exited pid=1 status=11' 0
 run_case recursive recursive 'init exited pid=1 status=11' 1 \
     'ppc32: recursive SIGSEGV handler ran'
 
-# Case 4: the handler forges its own signal context and calls sigreturn with
+# Case 4: the same handler with SA_NODEFER.  SIGSEGV is not blocked, so the
+# handler re-enters itself; the kernel's fault-nesting bound must take the
+# default action (status 11) after ASTIA_MAX_NESTED_FAULTS (3) entries.  The
+# exact count proves the bound fired before the user stack ran out.
+run_case nodefer nodefer 'init exited pid=1 status=11' 3 \
+    'ppc32: recursive SIGSEGV handler ran'
+
+# Case 5: while the SA_NODEFER SIGSEGV handler runs, an ordinary SIGUSR1
+# handler is delivered and returns through sigreturn.  That return must
+# restore the depth recorded at its own delivery, not release the fault frame
+# below it: the fault chain still terminates at the cap (3 entries).
+run_case nested nested 'init exited pid=1 status=11' 3 \
+    'ppc32: recursive SIGSEGV handler ran'
+
+# Case 6: the handler clears the fault marker in its user-writable saved
+# context and sigreturns it.  The kernel-side frame record still holds the
+# post-delivery depth, so the attempt cannot decrement the bound either: the
+# chain still terminates at the cap (3 entries), not at stack exhaustion.
+run_case forged forged 'init exited pid=1 status=11' 3 \
+    'ppc32: recursive SIGSEGV handler ran'
+
+# Case 7: the handler forges its own signal context and calls sigreturn with
 # it.  A zero srr1 would resume in supervisor state with the MMU off, and a
 # kernel srr0 would resume at kernel text; both must be refused with -EFAULT
 # (the handler keeps running and exits 0xa4), never restored.
