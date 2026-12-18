@@ -710,6 +710,82 @@ ASTIA_TEST(tty_signals_discard_the_current_line) {
     ASTIA_CHECK(result[0] == '\n');
 }
 
+ASTIA_TEST(tty_vintr_discards_the_abandoned_canonical_line) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ICANON | ISIG);
+
+    char result[8]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+
+    const char command[] = "exit\n";
+
+    for (char byte : command) {
+        if (byte != '\0')
+            tty.tty_receive(static_cast<astia::u8>(byte));
+    }
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 5);
+    ASTIA_CHECK(std::string(result, 5) == "exit\n");
+}
+
+ASTIA_TEST(tty_vintr_noflsh_keeps_the_abandoned_canonical_line) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ICANON | ISIG | NOFLSH);
+
+    char result[8]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+
+    const char command[] = "exit\n";
+
+    for (char byte : command) {
+        if (byte != '\0')
+            tty.tty_receive(static_cast<astia::u8>(byte));
+    }
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 6);
+    ASTIA_CHECK(std::string(result, 6) == "lexit\n");
+}
+
+ASTIA_TEST(tty_vintr_discards_raw_input) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ISIG);
+
+    char result[4]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+    tty.tty_receive('x');
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 1);
+    ASTIA_CHECK(result[0] == 'x');
+}
+
+ASTIA_TEST(tty_vintr_noflsh_keeps_raw_input) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ISIG | NOFLSH);
+
+    char result[4]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+    tty.tty_receive('x');
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 2);
+    ASTIA_CHECK(result[0] == 'l' && result[1] == 'x');
+}
+
 ASTIA_TEST(tty_empty_eof_is_a_zero_length_read) {
     test_tty tty;
 
