@@ -6,9 +6,28 @@
 // wrapper over one instruction so the arch code reads as named operations
 // instead of raw mnemonics.
 namespace astia::arch::ppc {
-    inline constexpr u32 msr_external_interrupt = 1u << 15;
-    inline constexpr u32 msr_instruction_space  = 1u << 5;
-    inline constexpr u32 msr_data_space         = 1u << 4;
+    // MSR bits, numbered from the LSB of the 32-bit register (the e500
+    // manual numbers them MSB-first; MSR[PR] there is bit 17, here bit 14).
+    inline constexpr u32 msr_recoverable        = 1u << 1;  // RI
+    inline constexpr u32 msr_data_space         = 1u << 4;  // DS
+    inline constexpr u32 msr_instruction_space  = 1u << 5;  // IS
+    inline constexpr u32 msr_problem_state      = 1u << 14; // PR
+    inline constexpr u32 msr_external_interrupt = 1u << 15; // EE
+
+    /// Bits a problem-state image must carry: problem state, both
+    /// translation-space selects (the user TLB1 windows are tagged space 1),
+    /// external interrupts open (the decrementer preempts user threads), and
+    /// RI set (an exception taken with RI clear can checkstop the CPU).
+    inline constexpr u32 user_msr_required = msr_recoverable | msr_data_space |
+                                             msr_instruction_space | msr_problem_state |
+                                             msr_external_interrupt;
+
+    /// The MSR a ring-3 image runs with, given the kernel's current MSR.
+    /// Used to enter user mode and to decide which SRR1 images the signal
+    /// restore path may load.
+    inline constexpr u32 user_msr(u32 kernel_msr) {
+        return kernel_msr | user_msr_required;
+    }
 
     inline u32 read_msr() {
         u32 value = 0;

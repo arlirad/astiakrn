@@ -92,19 +92,14 @@ namespace astia::arch {
         // periodic service re-arms on every interrupt.
         constexpr u32 tick_hz = 100;
 
-        // MSR[PR] is bit 14 in the LSB-numbered 32-bit MSR (bit 17 in the
-        // e500 manual's MSB-first numbering).
-        constexpr u32 msr_problem_state = 0x4000;
-        constexpr u32 msr_recoverable   = 0x2; // MSR[RI]
-
-        /// User MSR policy: problem state, translation space 1 for instruction
-        /// and data fetches (the space the user TLB1 windows are tagged with),
-        /// and external interrupts enabled so the decrementer can preempt a
-        /// user thread.  Exception entry clears MSR[EE], so kernel handlers
-        /// always run with interrupts off and never nest.
+        /// User MSR policy (cpu.hpp owns it): problem state, translation
+        /// space 1 for instruction and data fetches - the space the user TLB1
+        /// windows are tagged with - external interrupts enabled so the
+        /// decrementer can preempt a user thread, and RI set.  Exception
+        /// entry clears MSR[EE], so kernel handlers always run with
+        /// interrupts off and never nest.
         u32 user_msr() {
-            return ppc::read_msr() | msr_problem_state | ppc::msr_instruction_space |
-                   ppc::msr_data_space | ppc::msr_external_interrupt | msr_recoverable;
+            return ppc::user_msr(ppc::read_msr());
         }
 
         volatile u64 tick_count          = 0;
@@ -118,7 +113,7 @@ namespace astia::arch {
 
             ppc::timer::acknowledge(tick_reload);
 
-            const bool from_user = (frame.srr1 & msr_problem_state) != 0;
+            const bool from_user = (frame.srr1 & ppc::msr_problem_state) != 0;
 
             if (from_user && !user_preempt_logged) {
                 user_preempt_logged = true;
