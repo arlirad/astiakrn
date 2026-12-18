@@ -627,6 +627,29 @@ namespace astia::arch {
         astia_mips_trap_depth = 0;
     }
 
+    void sync_instruction_cache(void* base, usz size) {
+        if (base == nullptr || size == 0)
+            return;
+
+        // SYNCI (MIPS32r2) writes back and invalidates the data lines and
+        // invalidates the matching instruction lines for the range.  The
+        // write and the execution both use the KSEG0 alias, so the virtual
+        // range is the one the hardware tracks.  Stepping by 16 bytes is
+        // conservative for any I-cache line size.
+        auto* bytes = static_cast<u8*>(base);
+
+        __asm__ volatile("sync" ::: "memory");
+
+        for (usz offset = 0; offset < size; offset += 16) {
+            __asm__ volatile(
+                ".set push\n\t.set mips32r2\n\tsynci 0(%0)\n\t.set pop" ::"r"(bytes +
+                                                                              offset)
+                : "memory");
+        }
+
+        __asm__ volatile("sync" ::: "memory");
+    }
+
     void context_destroy(context* value) {
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (&context_pool[index] == value) {
