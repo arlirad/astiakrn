@@ -7,6 +7,7 @@
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../arch/armv7/gicv2.hpp"
 #include "../../arch/armv7/local_interrupts.hpp"
 #include "../../arch/armv7/mmu.hpp"
 #include "../../arch/armv7/pci_config.hpp"
@@ -135,13 +136,51 @@ namespace astia::boot::armv7::virt::early {
     }
 
     /// Expose the PL011 as the process console tty: registers `/dev/console`
-    /// backed by the serial backend so standard streams can be opened.
+    /// backed by the serial backend so standard streams can be opened, then
+    /// routes its receive interrupt into the tty input path.
     astia::core::task<void> step_console(astia::init::context&) {
         if (!astia::dev::serial_console_init(
                 astia::boot::armv7::virt::serial_console_backend()))
             co_return astia::error_t::eio;
 
-        co_return astia::error_t::enone;
+        const auto& platform = astia::boot::armv7::virt::platform_info();
+
+        const astia::u32 intid = platform.console_irq;
+
+        // No routable interrupt specifier: leave the console write-only
+        // rather than guess a GIC line.
+        if (intid == 0)
+            co_return astia::error_t::enone;
+
+        // The generic IRQ layer keys its line table by a u8 INTID.
+        if (intid > 0xff)
+            co_return astia::error_t::eio;
+
+        if (!astia::arch::register_irq_handler(
+                static_cast<astia::u8>(intid),
+                astia::boot::armv7::virt::serial_console_irq))
+            co_return astia::error_t::eio;
+
+        const astia::u32 target = astia::arch::armv7::smp::gic_target(0);
+        if (target == 0)
+            co_return astia::error_t::eio;
+
+        // Shared SPI configuration, as for PCI INTx: Group 1 when the GIC
+        // has Security extensions, boot-CPU target, level trigger (the
+        // PL011 receive line is level-high).  Pending is dropped before the
+        // enable so a byte already in the FIFO is delivered once, not as a
+        // stale edge.
+        astia::arch::armv7::gicv2::set_group(
+            intid, astia::arch::armv7::gicv2::security_extensions());
+        astia::arch::armv7::gicv2::set_priority(intid, 0xa0);
+        astia::arch::armv7::gicv2::set_target(intid, static_cast<astia::u8>(target));
+        astia::arch::armv7::gicv2::set_config(intid, false);
+        astia::arch::armv7::gicv2::clear_pending(intid);
+        astia::arch::armv7::gicv2::enable_interrupt(intid);
+
+        co_return astia::boot::armv7::virt::serial_console_enable_receive()
+            ? astia::error_t::enone
+            : astia::error_t::eio;
     }
 
     /// Bring up every secondary CPU the FDT describes through PSCI, then
