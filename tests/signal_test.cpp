@@ -335,6 +335,62 @@ ASTIA_TEST(fault_takes_default_action_when_its_signal_is_blocked) {
                                            max_nested_fault_deliveries));
 }
 
+ASTIA_TEST(signal_frame_records_restore_the_depth_of_the_resumed_frame) {
+    using namespace astia;
+
+    signal_frame_records frames;
+
+    // An ordinary handler, a fault handler inside it, and an ordinary signal
+    // nested inside the fault handler.
+    frames.enter(0x4000, false);
+    frames.enter(0x3000, true);
+    frames.enter(0x2000, false);
+
+    ASTIA_CHECK(frames.fault_depth() == 1);
+
+    // The nested ordinary sigreturn must not release the fault below it.
+    frames.leave(0x2000);
+    ASTIA_CHECK(frames.fault_depth() == 1);
+
+    // A forged sigreturn of the fault frame's own context restores the depth
+    // recorded after its delivery: the fault never releases itself.
+    frames.leave(0x3000);
+    ASTIA_CHECK(frames.fault_depth() == 1);
+
+    // Unwinding to the outer ordinary frame restores the depth from before
+    // the fault.
+    frames.leave(0x4000);
+    ASTIA_CHECK(frames.fault_depth() == 0);
+
+    // A context that matches no record leaves the depth alone.
+    frames.enter(0x1000, true);
+    frames.leave(0x9999);
+    ASTIA_CHECK(frames.fault_depth() == 1);
+}
+
+ASTIA_TEST(signal_frame_records_overflow_keeps_fault_frames_counted) {
+    using namespace astia;
+
+    signal_frame_records frames;
+
+    for (u32 index = 0; index < signal_frame_records::capacity; ++index) {
+        frames.enter(0x10000 + index * 0x100, index == 0);
+    }
+
+    ASTIA_CHECK(frames.fault_depth() == 1);
+
+    // The record is full: this fault still counts, but its sigreturn is not
+    // tracked and must not release anything.
+    frames.enter(0x100, true);
+    ASTIA_CHECK(frames.fault_depth() == 2);
+
+    frames.leave(0x100);
+    ASTIA_CHECK(frames.fault_depth() == 2);
+
+    frames.reset();
+    ASTIA_CHECK(frames.fault_depth() == 0);
+}
+
 ASTIA_TEST(signal_state_preserves_user_signal_metadata) {
     astia::signal_state state;
     astia::signal_info  sent{static_cast<astia::i32>(astia::signal_number::usr1),

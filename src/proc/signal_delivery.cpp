@@ -139,6 +139,10 @@ namespace astia::proc {
                     (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
                 self->signals().block(automatic_mask | disposition.mask);
+                // Ordinary delivery: the record restores the same depth on
+                // sigreturn, so a return nested inside a fault handler never
+                // releases the fault frame below it.
+                self->signal_frames().enter(context, false);
                 // The context slot is always the saved context: the
                 // restorer locates it from there even for a plain handler.
                 image.enter_signal(
@@ -264,7 +268,7 @@ namespace astia::proc {
             // SA_NODEFER skips that block, so the active fault frame count
             // bounds the re-entry instead.
             if (fault_takes_default_action(disposition, self->signals().blocked(), signal,
-                                           self->fault_handler_depth()))
+                                           self->signal_frames().fault_depth()))
                 return fatal_signal();
 
             constexpr usz capacity    = arch::max_signal_context_bytes;
@@ -336,8 +340,9 @@ namespace astia::proc {
                 (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
             self->signals().block(automatic_mask | disposition.mask);
-            // This frame is fault-delivered; sigreturn releases its slot.
-            self->enter_fault_handler();
+            // Fault-delivered: the record keeps this frame's depth (after the
+            // increment), so resuming it through sigreturn cannot undo it.
+            self->signal_frames().enter(context, true);
             // The context slot is always the saved context: the restorer
             // locates it from there even for a plain handler.
             arch::interrupt_enter_signal(
