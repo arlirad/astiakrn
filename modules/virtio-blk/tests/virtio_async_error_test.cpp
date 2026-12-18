@@ -983,3 +983,9 @@ int main() {
 
     return 0;
 }
+
+namespace astia::arch {
+    void cpu::relax() noexcept {}
+
+    void cpu::full_fence() noexcept {}
+} // namespace astia::arch

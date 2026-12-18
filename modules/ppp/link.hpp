@@ -4,16 +4,9 @@
 #include <astia/net/protocol.hpp>
 
 #include "hdlc.hpp"
+#include "protocol.hpp"
 
 namespace astia::ppp {
-    /// PPP protocol field values we understand (RFC 1661, 1332).
-    inline constexpr u16 protocol_ipv4 = 0x0021;
-    inline constexpr u16 protocol_ipv6 = 0x0057;
-    inline constexpr u16 protocol_lcp  = 0xc021;
-    inline constexpr u16 protocol_pap  = 0xc023;
-    inline constexpr u16 protocol_chap = 0xc223;
-    inline constexpr u16 protocol_ipcp = 0x8021;
-
     /// A PPP link over a full-duplex byte stream (a serial port).
     ///
     /// Egress goes through the same layering as Ethernet: the IPv4 protocol
@@ -66,6 +59,18 @@ namespace astia::ppp {
         net::mtu maximum_transfer_unit() const override {
             return net::mtu{static_cast<u16>(_mru)};
         }
+
+        void set_receive_accm(u32 value) {
+            _decoder.set_receive_accm(value);
+        }
+
+        void set_send_accm(u32 value) {
+            _decoder.set_send_accm(value);
+        }
+
+        /// Frame and write one packet synchronously.  The control protocols
+        /// run inside the negotiation coroutine and cannot await the link.
+        error_t transmit(u16 protocol, span<const u8> payload);
 
         core::task<void> send(const net::address& dst, net::protocol_id protocol,
                               span<const u8> payload, core::cltoken token) override;

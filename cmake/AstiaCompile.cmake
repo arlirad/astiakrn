@@ -28,15 +28,35 @@ function(astia_add_module_object)
     # `movaps` spill assumes a 16-byte-aligned stack that not every kernel
     # entry path provides.  Apply the flags here so a module cannot forget
     # them; the per-module lists that already carry them stay harmless.
-    set(_astia_module_register_flags -mno-sse -mno-mmx)
-    # 32-bit x86 keeps x87 (libc++ headers instantiate long double).
-    if (NOT ARCH STREQUAL "i686")
+    # -mno-sse/-mno-mmx are x86-only flags; other arches keep only the
+    # general-registers rule below.
+    set(_astia_module_register_flags)
+    if (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "i686")
+        set(_astia_module_register_flags -mno-sse -mno-mmx)
+    endif ()
+    # 32-bit x86 keeps x87 (libc++ headers instantiate long double), and the
+    # MIPS, ARMv7 and RISC-V 32 clang targets reject -mgeneral-regs-only
+    # entirely.
+    if (NOT ARCH STREQUAL "i686" AND NOT ARCH STREQUAL "mips" AND
+        NOT ARCH STREQUAL "mips64" AND NOT ARCH STREQUAL "armv7" AND
+        NOT ARCH STREQUAL "riscv32")
         list(APPEND _astia_module_register_flags -mgeneral-regs-only)
     endif ()
+    # Custom commands do not inherit add_compile_definitions: pass the
+    # 32-bit userspace ABI marker explicitly, like the kernel targets get it.
+    set(_astia_module_api_flags)
+    if (ASTIA_TARGET_32BIT)
+        set(_astia_module_api_flags -DASTIA_API_32BIT)
+    endif ()
     # The per-module option lists carry x86_64-only tuning flags
-    # (-mcmodel=large, -mno-red-zone) that a 32-bit x86 target rejects.
-    if (ARCH STREQUAL "i686")
+    # (-mcmodel=large, -mno-red-zone) and register restrictions
+    # (-mno-sse, -mno-mmx, -mgeneral-regs-only) that 32-bit x86 and the
+    # other targets reject.
+    if (NOT ARCH STREQUAL "x86_64")
         list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(cmodel|no-red-zone)")
+    endif ()
+    if (NOT ARCH STREQUAL "x86_64" AND NOT ARCH STREQUAL "i686")
+        list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(no-sse|no-mmx|general-regs-only)$")
     endif ()
     # CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): a
     # module is kernel code for the same target as the kernel.  Split it back
@@ -45,7 +65,7 @@ function(astia_add_module_object)
     _astia_add_compile_command(
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${_astia_module_target_flags} ${M_COMPILE_OPTIONS}
-                    ${_astia_module_register_flags}
+                    ${_astia_module_register_flags} ${_astia_module_api_flags}
                     -c "${M_SOURCE}" -o "${M_OUTPUT}"
             DEPENDS "${M_SOURCE}" ${M_DEPENDS}
             COMMENT "${M_COMMENT}")

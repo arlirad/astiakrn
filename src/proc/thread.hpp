@@ -202,6 +202,7 @@ namespace astia::proc {
         }
 
         void sample_kernel_stack();
+        void check_kernel_stack_guard() const;
 
         u64 user_stack_top() const {
             return _user_stack_top;
@@ -296,6 +297,19 @@ namespace astia::proc {
 
         void clear_signal_restore_mask() {
             _signal_restore_armed = false;
+        }
+
+        /// Handler frames entered but not yet left, with the fault-nesting
+        /// depth each was entered at.  SA_NODEFER lets a faulting handler
+        /// re-enter itself, so the fault path caps the chain at
+        /// max_nested_fault_deliveries and sigreturn restores the recorded
+        /// depth instead of decrementing blindly.
+        signal_frame_records& signal_frames() {
+            return _signal_frames;
+        }
+
+        const signal_frame_records& signal_frames() const {
+            return _signal_frames;
         }
 
         signal_state& signals() {
@@ -427,15 +441,15 @@ namespace astia::proc {
         bool allocate_kernel_stack();
         void release_kernel_stack();
 
-        process*                _owner;
-        tid_t                   _tid;
-        mutable thread_state    _state                         = thread_state::fresh;
-        scheduling_class        _sched_class                   = scheduling_class::normal;
-        i32                     _nice                          = 0;
-        u8                      _rt_priority                   = 0;
-        u64                     _vruntime                      = 0;
-        mutable u64             _user_ticks                    = 0;
-        mutable u64             _system_ticks                  = 0;
+        process*             _owner;
+        tid_t                _tid;
+        mutable thread_state _state                            = thread_state::fresh;
+        scheduling_class     _sched_class                      = scheduling_class::normal;
+        i32                  _nice                             = 0;
+        u8                   _rt_priority                      = 0;
+        u64                  _vruntime                         = 0;
+        alignas(8) mutable u64 _user_ticks                     = 0;
+        alignas(8) mutable u64 _system_ticks                   = 0;
         u64                     _entry                         = 0;
         u64                     _kernel_stack_top              = 0;
         u64                     _user_stack_top                = 0;
@@ -480,6 +494,7 @@ namespace astia::proc {
         u32                     _run_slot             = ~u32{0};
         u32                     _signal_restore_mask  = 0;
         bool                    _signal_restore_armed = false;
+        signal_frame_records    _signal_frames{};
         signal_state            _signals{};
         uintptr_t               _signal_stack_sp     = 0;
         u64                     _signal_stack_size   = 0;

@@ -10,6 +10,7 @@ namespace astia::arch::ppc64 {
         extern "C" void __ppc64_vector_external();
         extern "C" void __ppc64_vector_program();
         extern "C" void __ppc64_decrementer_handler();
+        extern "C" void __ppc64_syscall_entry();
 
         struct vector_site {
             u64         address = 0;
@@ -58,10 +59,16 @@ namespace astia::arch::ppc64 {
             {vector_external, "external", __ppc64_vector_external},
             {vector_program, "program", __ppc64_vector_program},
             {vector_decrementer, "decrementer", __ppc64_decrementer_handler},
+#if defined(ASTIA_PPC64_GENERIC)
+            {vector_system_call, "system-call", __ppc64_syscall_entry},
+#endif
         };
 
         for (u32 index = 0; index < installed_vector_count; ++index) {
             const vector_site& site = sites[index];
+
+            if (site.address == 0)
+                continue;
 
             auto* word = reinterpret_cast<volatile u32*>(static_cast<usz>(site.address));
 

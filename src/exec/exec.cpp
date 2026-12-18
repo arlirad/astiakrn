@@ -12,6 +12,19 @@
 #include "proc/process.hpp"
 #include "proc/tls_arena.hpp"
 
+namespace astia::arch {
+    // Default TLS thread-pointer placement: Variant I keeps the TCB at TP
+    // (image at TP + lead), while a zero lead puts TP at the image end.
+    // ppc64 overrides this with a strong definition for its fixed TP bias.
+    [[gnu::weak]] i64 tls_thread_pointer_delta(u64 lead, u64 tls_span) {
+        return lead == 0 ? static_cast<i64>(tls_span) : -static_cast<i64>(lead);
+    }
+
+    [[gnu::weak]] u64 tls_auxv_thread_pointer(u64 loader_tp) {
+        return loader_tp;
+    }
+} // namespace astia::arch
+
 namespace astia::proc {
     namespace {
         bool is_power_of_two(u64 value) {
@@ -154,8 +167,36 @@ namespace astia::proc {
                 auto* destination =
                     static_cast<u8*>(mm::kernel_frames().to_virt(seg.frames));
 
-                __builtin_memcpy(destination + (address - seg.virt), source.data(),
-                                 source.size());
+                u8* const written = destination + (address - seg.virt);
+
+                __builtin_memcpy(written, source.data(), source.size());
+
+#if defined(__mips__)
+                // On MIPS the text was written through the KSEG0 alias.  The
+                // canonical sequence for instruction modification is: all
+                // data writebacks, sync, all instruction invalidates, ehb.
+                // The cache op is MIPS III (synci would need MIPS64r2); ehb
+                // is a NOP encoding before r2.  QEMU treats them as no-ops.
+                for (usz line = 0; line < source.size();
+                     line += astia::cache_line_bytes) {
+                    __asm__ volatile("cache 0x15, 0(%0)"
+                                     :
+                                     : "r"(written + line)
+                                     : "memory");
+                }
+
+                __asm__ volatile("sync" ::: "memory");
+
+                for (usz line = 0; line < source.size();
+                     line += astia::cache_line_bytes) {
+                    __asm__ volatile("cache 0x10, 0(%0)"
+                                     :
+                                     : "r"(written + line)
+                                     : "memory");
+                }
+
+                __asm__ volatile("ehb" ::: "memory");
+#endif
 
                 return true;
             }
@@ -363,6 +404,14 @@ namespace astia::proc {
                     ~u64{0} - (elf::loader::page_size - 1))
                 return false;
 
+            // The TCB self-pointer is written at the thread pointer: it must
+            // not land inside the TLS image (ppc64 puts TP 0x7000 bytes in,
+            // so an image larger than that has no room for the TCB).
+            const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
+
+            if (tp_offset + sizeof(u64) > lead && tp_offset < lead + tls_span)
+                return false;
+
             const u64 payload_bytes =
                 lead + tls_span + user_tls_tcb_headroom + elf::loader::page_size - 1;
 
@@ -412,7 +461,7 @@ namespace astia::proc {
             }
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = lead == 0 ? tls_span : 0;
+            const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
 
             if (!write_tls_payload(
                     *region, arena, lead,
@@ -679,7 +728,7 @@ namespace astia::proc {
 
             _tls_tp               = tp;
             _exec_image.tls_base  = user_tls_base;
-            _exec_image.tls_tp    = tp;
+            _exec_image.tls_tp    = arch::tls_auxv_thread_pointer(tp);
             _exec_image.tls_limit = user_tls_base - user_dso_tls_reserve;
 
             const u64 tls_pages = tls_region->pages();
@@ -714,6 +763,36 @@ namespace astia::proc {
     }
 
     namespace {
+        /// Adopts a freshly loaded address space for an exec and puts the old
+        /// one back unless the exec is committed: until the handoff the
+        /// process keeps running on the old map, so a failure (an interpreter
+        /// that cannot be loaded, a TLS mapping refused) must not leave it
+        /// replaced and half-loaded.
+        class address_space_adoption {
+            public:
+            address_space_adoption(mm::address_space& target, mm::address_space&& next)
+                : _target(target), _previous(static_cast<mm::address_space&&>(target)) {
+                _target = static_cast<mm::address_space&&>(next);
+            }
+
+            address_space_adoption(const address_space_adoption&)            = delete;
+            address_space_adoption& operator=(const address_space_adoption&) = delete;
+
+            ~address_space_adoption() {
+                if (!_committed)
+                    _target = static_cast<mm::address_space&&>(_previous);
+            }
+
+            void commit() {
+                _committed = true;
+            }
+
+            private:
+            mm::address_space& _target;
+            mm::address_space  _previous;
+            bool               _committed = false;
+        };
+
         core::task<i64> read_stream_async(void* opaque, span<u8> destination,
                                           u64 offset) {
             auto* context = static_cast<stream_context*>(opaque);
@@ -818,7 +897,7 @@ namespace astia::proc {
             u64 done = 0;
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = lead == 0 ? tls_span : 0;
+            const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
 
             while (done < image.tls_filesz) {
                 const u64 within = arena.payload_offset + lead + done;
@@ -889,7 +968,10 @@ namespace astia::proc {
 
         elf::loader::image image = loaded.value;
 
-        _address_space = static_cast<mm::address_space&&>(map);
+        // Everything mapped below goes into the new map, but the process
+        // only keeps it once the whole exec cannot fail any more.
+        address_space_adoption adoption{_address_space,
+                                        static_cast<mm::address_space&&>(map)};
 
         if (!_address_space.attached()) {
             cleanup_pending(stream.map, map);
@@ -953,7 +1035,7 @@ namespace astia::proc {
 
             _tls_tp               = tp;
             _exec_image.tls_base  = user_tls_base;
-            _exec_image.tls_tp    = tp;
+            _exec_image.tls_tp    = arch::tls_auxv_thread_pointer(tp);
             _exec_image.tls_limit = user_tls_base - user_dso_tls_reserve;
         }
 
@@ -1011,6 +1093,8 @@ namespace astia::proc {
             _exec_image.interp = interp.value.base;
             entry              = interp.value.entry;
         }
+
+        adoption.commit();
 
         *entry_out = entry;
 

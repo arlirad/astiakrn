@@ -17,7 +17,7 @@ namespace astia::net {
      */
 
     /// Largest payload the core hands to a dump filler or event serializer.
-    inline constexpr usz netlink_payload_max = 256;
+    inline constexpr usz netlink_payload_max = 320;
 
     /// What the core does with one message type.
     enum class message_kind : u8 {

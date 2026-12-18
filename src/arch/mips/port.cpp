@@ -1,0 +1,815 @@
+// MIPS32 architecture port for the generic kernel graph.
+//
+// This file implements the machine identity, virtual layout, MMIO window,
+// CPU primitives and timer hooks the generic scheduling and device code read.
+// The interrupt vector itself lives in interrupts.cpp; KSEG0 identity paging
+// lives in page_map.cpp.
+#include <astia/arch/context.hpp>
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/entropy.hpp>
+#include <astia/arch/hpet.hpp>
+#include <astia/arch/io.hpp>
+#include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
+#include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_config.hpp>
+#include <astia/arch/platform.hpp>
+#include <astia/arch/syscall_image.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/atomic.hpp>
+#include <astia/dbg/panic_report.hpp>
+
+#include "../../plat/mips-malta/malta_uart.hpp"
+#include "context.hpp"
+#include "cpu.hpp"
+#include "timer.hpp"
+
+extern "C" volatile astia::u32 astia_mips_prepare_snapshot[4]{};
+extern "C" volatile astia::u32 astia_mips_eret_snapshot[6]{};
+extern "C" volatile astia::u32 astia_mips_bootstrap_entered = 0;
+extern "C" volatile astia::u32 astia_mips_switch_target[3]{};
+// Top of the current thread's kernel stack, published for the exception
+// vector (storage lives in exception.S so the bring-up image links too).
+// Zero during early boot, when the dedicated exception stack is the only
+// stack available.
+extern "C" volatile astia::u32 astia_mips_kernel_stack_top;
+// Exception nesting depth of the running execution, maintained by the
+// exception vector and saved/restored by context_switch.
+extern "C" volatile astia::u32 astia_mips_trap_depth;
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 max_cpus = platform::max_cpu_count;
+
+        /// Per-CPU state the scheduler contract reads.  SMP has not landed on
+        /// MIPS, so only index 0 is ever live; the array is the same shape the
+        /// AArch64 port uses so the contract does not change with the port.
+        struct per_cpu {
+            volatile u32       interrupt_depth = 0;
+            astia::atomic<u32> reschedule_pending{0};
+            volatile bool      should_yield     = false;
+            u64                kernel_stack_top = 0;
+            bool               online           = false;
+        };
+
+        per_cpu    cpus[max_cpus]{};
+        timer_hook tick_hook = nullptr;
+
+        per_cpu& local() {
+            return cpus[0];
+        }
+    } // namespace
+
+    const char* machine_name() {
+        return "mips";
+    }
+
+    bool init_scheduler() {
+        per_cpu& self = local();
+
+        self.interrupt_depth = 0;
+
+        self.reschedule_pending.store(0, memory_order::release);
+
+        self.should_yield           = false;
+        self.kernel_stack_top       = 0;
+        astia_mips_kernel_stack_top = 0;
+
+        return true;
+    }
+
+    namespace platform {
+        u32 online_cpu_count() {
+            return 1;
+        }
+    } // namespace platform
+
+    // MIPS KSEG0: virtual 0x8000_0000 + physical for the low 512 MiB.  The
+    // kernel image links at 0x8010_0000, which is physical 0x0010_0000.
+    const u64 kernel_base      = 0x80000000ull;
+    const u64 image_base       = 0x80100000ull;
+    const u64 recursive_base   = 0;
+    const u64 direct_map_limit = 0x20000000ull;
+
+    namespace {
+        // KSEG1: physical p at 0xa0000000 + p for the first 512 MiB.
+        constexpr u64 kseg1_start = 0xa0000000ull;
+        constexpr u64 kseg_window = 0x20000000ull;
+    } // namespace
+
+    mmio_window_bounds mmio_window() {
+        // Devices are reached through KSEG1, the uncached direct window:
+        // KSEG0 is cached and must not back MMIO.
+        return {kseg1_start, kseg1_start + kseg_window};
+    }
+
+    mmio_window_bounds pci_high_window() {
+        return {0, 0};
+    }
+
+    namespace {
+        constexpr usz max_mmio_reservations = 64;
+
+        struct mmio_reservation {
+            u64  base            = 0;
+            u64  size            = 0;
+            u64  virtual_address = 0;
+            bool used            = false;
+        };
+
+        mmio_reservation reservations[max_mmio_reservations]{};
+
+        bool ranges_overlap(u64 first, u64 first_size, u64 second, u64 second_size) {
+            return first < second + second_size && second < first + first_size;
+        }
+    } // namespace
+
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        if (mapped_bytes == 0)
+            return mmio_conflict_status::absent;
+
+        for (const mmio_reservation& reservation : reservations) {
+            if (reservation.used &&
+                ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_conflict_status::generic_owned;
+        }
+
+        // KSEG1 reaches every physical address in the first 512 MiB.
+        if (base < kseg_window && mapped_bytes <= kseg_window - base)
+            return mmio_conflict_status::direct_mapped;
+
+        return mmio_conflict_status::absent;
+    }
+
+    mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
+                                             u64 virtual_address) {
+        constexpr u64 page_bytes = 4096;
+
+        if (mapped_bytes == 0 || (base & (page_bytes - 1)) != 0 ||
+            (mapped_bytes & (page_bytes - 1)) != 0)
+            return mmio_reserve_result::invalid;
+
+        for (const mmio_reservation& reservation : reservations) {
+            if (reservation.used &&
+                ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_reserve_result::busy;
+        }
+
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used) {
+                reservation = {base, mapped_bytes, virtual_address, true};
+
+                return mmio_reserve_result::ok;
+            }
+        }
+
+        return mmio_reserve_result::full;
+    }
+
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
+        for (mmio_reservation& reservation : reservations) {
+            if (reservation.used && reservation.virtual_address == virtual_address &&
+                reservation.size == mapped_bytes) {
+                reservation = {};
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool write_combining_supported() {
+        return false;
+    }
+
+    bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
+        constexpr u64 page_bytes = 4096;
+
+        if (size == 0 || (physical & (page_bytes - 1)) != 0 ||
+            (size & (page_bytes - 1)) != 0 || physical >= kseg_window)
+            return false;
+
+        // KSEG1 needs no page-table entry: the mapping is the alias.
+        const u64 virt = kseg1_start + physical;
+
+        if (mmio_reserve_generic(physical, size, virt) != mmio_reserve_result::ok)
+            return false;
+
+        mapping = {physical, virt, physical, size};
+
+        return true;
+    }
+
+    void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        (void) mmio_release_generic(virtual_address, size);
+    }
+
+    // ---------------------------------------------------------------- CPU
+    void cpu::halt() {
+        mips::cpu::wait_instruction();
+    }
+
+    void cpu::interrupts() {
+        mips::cpu::interrupts();
+    }
+
+    void cpu::nointerrupts() {
+        mips::cpu::nointerrupts();
+    }
+
+    void cpu::relax() noexcept {
+        __asm__ volatile("sll $0, $0, 0" ::: "memory");
+    }
+
+    void cpu::flush_write_combining() noexcept {
+        __asm__ volatile("sync" ::: "memory");
+    }
+
+    void cpu::store_fence() noexcept {
+        __asm__ volatile("sync" ::: "memory");
+    }
+
+    void cpu::full_fence() noexcept {
+        __asm__ volatile("sync" ::: "memory");
+    }
+
+    bool cpu::check_interrupts() {
+        return (mips::cpu::read_status() & 1u) != 0;
+    }
+
+    void cpu::set_kernel_stack(u64 stack_top) {
+        local().kernel_stack_top    = stack_top;
+        astia_mips_kernel_stack_top = static_cast<u32>(stack_top);
+    }
+
+    void cpu::interrupt_enter() {
+        per_cpu& state = local();
+
+        state.interrupt_depth = state.interrupt_depth + 1;
+    }
+
+    void cpu::interrupt_exit() {
+        per_cpu& state = local();
+
+        if (state.interrupt_depth != 0)
+            state.interrupt_depth = state.interrupt_depth - 1;
+
+        if (state.interrupt_depth == 0 &&
+            state.reschedule_pending.exchange(0, memory_order::acq_rel) != 0)
+            state.should_yield = true;
+    }
+
+    bool cpu::in_interrupt() {
+        return local().interrupt_depth != 0;
+    }
+
+    bool cpu::consume_should_yield() {
+        per_cpu& state = local();
+
+        const bool value = state.should_yield;
+
+        state.should_yield = false;
+
+        return value;
+    }
+
+    void cpu::request_reschedule() {
+        request_local_reschedule();
+    }
+
+    void cpu::note_online(u32 cpu_index) {
+        if (cpu_index < max_cpus)
+            cpus[cpu_index].online = true;
+    }
+
+    void cpu::note_offline(u32 cpu_index) {
+        if (cpu_index < max_cpus)
+            cpus[cpu_index].online = false;
+    }
+
+    void cpu::request_local_reschedule() {
+        local().reschedule_pending.store(1, memory_order::release);
+    }
+
+    bool cpu::consume_reschedule() {
+        return local().reschedule_pending.exchange(0, memory_order::acq_rel) != 0;
+    }
+
+    u32 cpu::current_index() {
+        return 0;
+    }
+
+    // -------------------------------------------------------------- timer
+    u64 timer_ticks() {
+        return mips::timer::ticks();
+    }
+
+    u32 timer_hz() {
+        return mips::timer::tick_hz;
+    }
+
+    u64 timer_ns() {
+        return mips::timer::now_ns();
+    }
+
+    void arm_next_event(u64 deadline_ns) {
+        mips::timer::arm_next_event_ns(deadline_ns);
+    }
+
+    u32 timer_resolution_ns() {
+        return mips::timer::resolution_ns();
+    }
+
+    timer_source current_timer_source() {
+        return timer_source::generic;
+    }
+
+    bool register_timer_hook(timer_hook hook) {
+        if (tick_hook != nullptr && tick_hook != hook)
+            return false;
+
+        tick_hook = hook;
+
+        return true;
+    }
+
+    // ------------------------------------------------------------ entropy
+    u32 hardware_random(u64*, u32) {
+        return 0;
+    }
+
+    u64 cycle_counter() {
+        return mips::cpu::read_count();
+    }
+
+    bool wall_clock(u64&) {
+        return false;
+    }
+
+    bool set_wall_clock(u64) {
+        return false;
+    }
+
+    // ------------------------------------------------------------- port IO
+    // Malta has no programmed-I/O bus; devices are memory mapped.  The shared
+    // 16550 driver only touches these when the platform publishes a valid PIO
+    // bus, which the Malta platform does not.
+    u8 pio::read8(u16) {
+        return 0;
+    }
+
+    u16 pio::read16(u16) {
+        return 0;
+    }
+
+    u32 pio::read32(u16) {
+        return 0;
+    }
+
+    void pio::write8(u16, u8) {}
+
+    void pio::write16(u16, u16) {}
+
+    void pio::write32(u16, u32) {}
+
+    // ------------------------------------------------------- PCI config
+    // Malta routes PCI configuration through the GT64120 controller: QEMU's
+    // bootloader moves its registers to physical 0x1be0_0000 and uses the
+    // classic 0xcf8 address / 0xcfc data pair, so the kernel sees them at the
+    // KSEG1 addresses below (same as the MIPS64 port).
+    namespace {
+        constexpr u64 pci_config_address = 0xbbe00cf8ull;
+        constexpr u64 pci_config_data    = 0xbbe00cfcull;
+
+        volatile u32& pci_word(u64 address) {
+            return *reinterpret_cast<volatile u32*>(address);
+        }
+
+        /// The GT64120 config registers are little-endian: on this
+        /// big-endian bus the address value must be byte-swapped, and so must
+        /// the data value - except for the host bridge itself, which QEMU
+        /// (like the hardware) leaves unswapped.
+        u32 data_value(pci_bdf bdf, u32 value) {
+            if (bdf.bus == 0 && bdf.device == 0)
+                return value;
+
+            return __builtin_bswap32(value);
+        }
+
+        u32 config_address(pci_bdf bdf, u16 offset) {
+            const u32 value = 0x80000000u | (static_cast<u32>(bdf.bus) << 16) |
+                              (static_cast<u32>(bdf.device) << 11) |
+                              (static_cast<u32>(bdf.function) << 8) | (offset & 0xfcu);
+
+            return ((value & 0x000000ffu) << 24) | ((value & 0x0000ff00u) << 8) |
+                   ((value & 0x00ff0000u) >> 8) | ((value & 0xff000000u) >> 24);
+        }
+    } // namespace
+
+    u32 pci_config_read32(pci_bdf address, u16 offset) {
+        if (!address.valid())
+            return 0xffffffffu;
+
+        pci_word(pci_config_address) = config_address(address, offset & ~3u);
+
+        return data_value(address, pci_word(pci_config_data));
+    }
+
+    void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
+        if (!address.valid())
+            return;
+
+        pci_word(pci_config_address) = config_address(address, offset & ~3u);
+        pci_word(pci_config_data)    = data_value(address, value);
+    }
+
+    void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
+        const u32 shift = (offset & 3) * 8;
+        u32       word  = pci_config_read32(address, offset & ~3u);
+
+        word = (word & ~(0xffu << shift)) | (static_cast<u32>(value) << shift);
+
+        pci_config_write32(address, offset & ~3u, word);
+    }
+
+    // -------------------------------------------------------------- HPET
+    // No HPET on Malta; the ACPI step only calls these when a table exists.
+    namespace hpet {
+        bool initialize(u64) {
+            return false;
+        }
+
+        bool available() {
+            return false;
+        }
+
+        u64 read_counter() {
+            return 0;
+        }
+
+        u64 frequency_hz() {
+            return 0;
+        }
+
+        u64 elapsed_ns(u64) {
+            return 0;
+        }
+
+        u64 uptime_ns() {
+            return 0;
+        }
+
+        u32 comparators() {
+            return 0;
+        }
+
+        bool counter_64() {
+            return false;
+        }
+    } // namespace hpet
+
+    // ------------------------------------------------------------ panic
+    const char* panic_arch_name() {
+        return "mips";
+    }
+
+    u64 panic_address_space_root() {
+        return 0;
+    }
+
+    void panic_report_registers(dbg::sink_fn sink, void* context, const void* frame) {
+        (void) sink;
+        (void) context;
+        (void) frame;
+        // Register dump formatting lands with the M2a exception work.
+    }
+
+    // ----------------------------------------------------------- contexts
+    namespace {
+        constexpr u32 context_pool_size = 8;
+
+        context context_pool[context_pool_size]{};
+        bool    context_pool_used[context_pool_size]{};
+
+        /// The user image a forked child resumes from.  Mirrors the
+        /// syscall_return layout so the two can be copied opaquely.
+        struct user_image {
+            u64 mode;
+            u64 v0;
+            u64 v1;
+            u64 a0;
+            u64 a1;
+            u64 a2;
+            u64 a3;
+            u64 arg4;
+            u64 arg5;
+            u64 epc;
+            u64 status;
+            u64 sp;
+            u64 callee[8];
+            u64 fp;
+            u64 ra;
+            u64 gp;
+            u64 hi;
+            u64 lo;
+        };
+
+        static_assert(sizeof(user_image) <= max_user_context_bytes);
+    } // namespace
+
+    extern "C" void astia_mips_context_bootstrap();
+
+    context* context_create() {
+        for (u32 index = 0; index < context_pool_size; ++index) {
+            if (!context_pool_used[index]) {
+                context_pool_used[index] = true;
+                context_pool[index]      = context{};
+
+                return &context_pool[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
+                                      u64 argument) {
+        if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
+            return false;
+
+        *value = context{};
+
+        value->s0 = entry;
+        value->s1 = argument;
+        value->fp = 0;
+        value->ra = reinterpret_cast<u64>(&astia_mips_context_bootstrap);
+        value->sp = stack_top;
+        value->gp = 0;
+        value->hi = 0;
+        value->lo = 0;
+
+        return true;
+    }
+
+    bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
+        return context_prepare_kernel_entry(value, stack_top, entry, 0);
+    }
+
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
+    }
+
+    extern "C" void astia_mips_user_bootstrap();
+    extern "C" char __exception_stack_top[];
+
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 7u) != 0 || (user_stack_top & 7u) != 0)
+            return false;
+
+        *value    = context{};
+        value->s0 = static_cast<u32>(entry);
+        value->s1 = static_cast<u32>(user_stack_top);
+        value->s2 = static_cast<u32>(argument0);
+        value->s3 = static_cast<u32>(argument1);
+        value->s4 = static_cast<u32>(kernel_stack_top);
+        value->s5 = static_cast<u32>(fs_base);
+        value->ra = reinterpret_cast<u64>(&astia_mips_user_bootstrap);
+        // The heap's KSEG2 alias is not guaranteed to have a TLB entry under
+        // the incoming user ASID yet.  Use the always mapped exception stack
+        // for the short bootstrap frame; the per-thread stack is still
+        // published to the CPU state before eret.
+        value->sp = reinterpret_cast<u64>(&__exception_stack_top) - 32;
+
+        static_assert(__builtin_offsetof(context, s0) == 0);
+        static_assert(__builtin_offsetof(context, s1) == 4);
+        static_assert(__builtin_offsetof(context, s4) == 16);
+        static_assert(__builtin_offsetof(context, s5) == 20);
+
+        astia_mips_prepare_snapshot[0] = static_cast<u32>(entry);
+        astia_mips_prepare_snapshot[1] = static_cast<u32>(user_stack_top);
+        astia_mips_prepare_snapshot[2] = static_cast<u32>(argument0);
+        astia_mips_prepare_snapshot[3] = static_cast<u32>(argument1);
+
+        astia::plat::mips_malta::malta_console uart =
+            astia::plat::mips_malta::malta_console::probe();
+
+        uart.initialize();
+        uart.write("MIPS PREP USER entry=0x");
+        uart.write_hex(entry, 8);
+        uart.write(" user_sp=0x");
+        uart.write_hex(user_stack_top, 8);
+        uart.write(" kernel_sp=0x");
+        uart.write_hex(kernel_stack_top, 8);
+        uart.write_line("");
+
+        return true;
+    }
+
+    bool context_prepare_fork(context*, u64, const user_context*) {
+        // User-mode entry is M2b.
+        return false;
+    }
+
+    void context_abandon(context* value) {
+        if (value == nullptr)
+            return;
+
+        // The thread will never resume its trap: drop the depth it would
+        // restore on resume, and the running depth this switch is about to
+        // park into the abandoned context.
+        value->trap_depth     = 0;
+        astia_mips_trap_depth = 0;
+    }
+
+    void context_destroy(context* value) {
+        for (u32 index = 0; index < context_pool_size; ++index) {
+            if (&context_pool[index] == value) {
+                // Stack-lifetime invariant: a context that may still resume
+                // a trap frame must not be destroyed.
+                if (value->trap_depth != 0)
+                    __builtin_trap();
+
+                context_pool_used[index] = false;
+                context_pool[index]      = context{};
+
+                return;
+            }
+        }
+    }
+
+    usz user_context_bytes() {
+        return sizeof(user_image);
+    }
+
+    u64 user_context::stack_pointer() const noexcept {
+        return static_cast<const user_image*>(data())->sp;
+    }
+
+    u64 user_resume_flags() {
+        return 0; // O32 has no PSTATE-style resume word.
+    }
+
+    user_context caller_image(const syscall_return& image, u64 a0, u64 a1, u64 a2, u64 a3,
+                              u64 a4, u64 a5, u64) {
+        user_context result;
+
+        auto& out = *static_cast<user_image*>(result.data());
+
+        out        = user_image{};
+        out.mode   = static_cast<u64>(return_mode::ordinary);
+        out.a0     = a0;
+        out.a1     = a1;
+        out.a2     = a2;
+        out.a3     = a3;
+        out.arg4   = a4;
+        out.arg5   = a5;
+        out.epc    = image.raw_.epc;
+        out.status = image.raw_.status;
+        out.sp     = image.raw_.sp;
+
+        for (u32 index = 0; index < 8; ++index) {
+            out.callee[index] = image.raw_.callee[index];
+        }
+
+        out.fp = image.raw_.fp;
+        out.ra = image.raw_.ra;
+        out.gp = image.raw_.gp;
+        out.hi = image.raw_.hi;
+        out.lo = image.raw_.lo;
+
+        return result;
+    }
+
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr)
+            value->userlocal = static_cast<u32>(fs_base);
+    }
+
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // The O32 TLS thread pointer is CP0 UserLocal, a register the trap
+        // return does not restore from the frame, so write it live.  The
+        // context switch does not clone it yet (the port's TLS TODO), which
+        // is why only the current thread's context is valid here.
+        mips::cpu::enable_user_local();
+        mips::cpu::write_user_local(value->userlocal);
+    }
+
+    void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
+                               u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
+                               u64 hi, u64 lo) {
+        auto& out = *reinterpret_cast<user_image*>(&image);
+
+        out        = user_image{};
+        out.mode   = static_cast<u64>(return_mode::ordinary);
+        out.epc    = epc;
+        out.status = status;
+        out.sp     = sp;
+        out.a0     = args[0];
+        out.a1     = args[1];
+        out.a2     = args[2];
+        out.a3     = args[3];
+        out.arg4   = args[4];
+        out.arg5   = args[5];
+
+        for (u32 index = 0; index < 8; ++index) {
+            out.callee[index] = callee[index];
+        }
+
+        out.fp = fp;
+        out.ra = ra;
+        out.hi = hi;
+        out.lo = lo;
+
+        // gp has no exception-frame slot yet (astiakrn#349), so it stays zero
+        // and is not restored on return.
+    }
+
+    void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
+                              u64& sp, u64* callee, u64& fp, u64& ra, u64& hi, u64& lo,
+                              i64 result) {
+        auto& in = *reinterpret_cast<user_image*>(&image);
+
+        args[0] = static_cast<u64>(result);
+        args[1] = in.a0;
+        args[2] = in.a1;
+        args[3] = in.a2;
+        args[4] = in.a3;
+        epc     = in.epc;
+        status  = in.status;
+        sp      = in.sp;
+
+        for (u32 index = 0; index < 8; ++index) {
+            callee[index] = in.callee[index];
+        }
+
+        fp = in.fp;
+        ra = in.ra;
+        hi = in.hi;
+        lo = in.lo;
+    }
+} // namespace astia::arch
+
+extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
+    if (frame == nullptr)
+        return;
+
+    const astia::u32 entry            = frame[0];
+    const astia::u32 user_stack_top   = frame[1];
+    const astia::u32 kernel_stack_top = frame[4];
+    const astia::u32 user_local       = frame[5];
+
+    astia::arch::cpu::set_kernel_stack(kernel_stack_top);
+    astia::arch::mips::cpu::enable_user_local();
+    astia::arch::mips::cpu::write_user_local(user_local);
+
+    astia::plat::mips_malta::malta_console uart =
+        astia::plat::mips_malta::malta_console::probe();
+
+    uart.initialize();
+    uart.write("MIPS USER FRAME");
+
+    for (astia::u32 index = 0; index < 8; ++index) {
+        uart.write(" w");
+        uart.write_hex(index, 1);
+        uart.write("=0x");
+        uart.write_hex(frame[index], 8);
+    }
+
+    uart.write(" user_sp=0x");
+    uart.write_hex(user_stack_top, 8);
+    uart.write(" kernel_sp=0x");
+    uart.write_hex(kernel_stack_top, 8);
+    uart.write_line("");
+    uart.write("MIPS USER ENTRY OK epc=0x");
+    uart.write_hex(entry, 8);
+    uart.write(" status=0x");
+    uart.write_hex(astia::arch::mips::cpu::read_status(), 8);
+    uart.write_line("");
+}
+
+extern "C" void astia_mips_context_start(void (*function)(void*), void* argument) {
+    if (function != nullptr)
+        function(argument);
+}
+
+extern "C" [[noreturn]] void astia_mips_context_returned() {
+    while (true) {
+        astia::arch::cpu::halt();
+    }
+}
+
+namespace astia::arch::mips::timer {
+    void notify_tick_hook(bool from_user) {
+        if (tick_hook != nullptr)
+            tick_hook(from_user);
+    }
+} // namespace astia::arch::mips::timer

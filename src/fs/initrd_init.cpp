@@ -9,8 +9,6 @@
 #include "filesystems/overlay/overlay.hpp"
 
 namespace astia::fs {
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
-
     namespace {
         /// This module's log source.
         using logs = astia::log::context<"fs">::child<"initrd">;
@@ -45,21 +43,13 @@ namespace astia::fs {
                         initrd::container_name(initrd::boot_archive_container()),
                         initrd::decode_error_name(initrd::boot_archive_error()));
 
-            if (astia_init_trace != nullptr)
-                astia_init_trace("initrd:load",
-                                 static_cast<int>(initrd::boot_archive_error()));
-
             co_return astia::error_t::eio;
         }
 
         initrd::archive archive;
 
-        if (!initrd::open_boot_archive(archive)) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("initrd:open", 0);
-
+        if (!initrd::open_boot_archive(archive))
             co_return astia::error_t::eio;
-        }
 
         logs::info("%s container, %llu -> %llu bytes",
                    initrd::container_name(initrd::boot_archive_container()),
@@ -67,9 +57,6 @@ namespace astia::fs {
                    static_cast<unsigned long long>(initrd::boot_archive_stored_size()));
 
         if (!filesystems::initrd_type().attach(archive)) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("initrd:attach", 0);
-
             logs::error("namespace attach failed (out of memory or "
                         "malformed entry)");
 
@@ -114,9 +101,6 @@ namespace astia::fs {
         auto root_mount = co_await mount_type_async("initrd", "/");
 
         if (!root_mount || root_mount.value != 0) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("initrd:mount", 0);
-
             logs::error("mount failed");
 
             co_return astia::error_t::eio;

@@ -1,10 +1,12 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/common.hpp>
 
+#include "../../arch/armv7/pci_intx.hpp"
 #include "../../proc/proc.hpp"
 #include "context.hpp"
 #include "gicv2.hpp"
 #include "irq_dispatch.hpp"
+#include "local_interrupts.hpp"
 
 // The scheduler's IRQ-exit handoff: only linked when the process layer is.
 extern "C" void astia_reschedule_if_needed() __attribute__((weak));
@@ -17,13 +19,26 @@ extern "C" void armv7_irq_dispatch(astia::u32* frame) {
 
     astia::arch::cpu::interrupt_enter();
 
-    const astia::u32 interrupt = astia::arch::armv7::gicv2::acknowledge();
+    // Depth covers acknowledge through EOI: a teardown may not unlink a
+    // handler while this CPU can still be running it.
+    astia::arch::enter_irq_dispatch();
+
+    const astia::u32 iar       = astia::arch::armv7::gicv2::acknowledge();
+    const astia::u32 interrupt = astia::arch::armv7::gicv2::intid(iar);
 
     if (!astia::arch::armv7::gicv2::is_spurious(interrupt)) {
-        (void) astia::arch::dispatch_irq_handler(static_cast<astia::u8>(interrupt));
+        // The timer tick splits CPU accounting on the interrupted context.
+        astia::arch::armv7::smp::note_irq_context(from_user);
 
-        astia::arch::armv7::gicv2::end(interrupt);
+        // A PCI INTx SPI has its own line namespace; everything else is
+        // dispatched by the INTID the line table is keyed by.
+        if (!astia::arch::armv7::dispatch_pci_intx(interrupt))
+            (void) astia::arch::dispatch_irq_handler(static_cast<astia::u8>(interrupt));
+
+        astia::arch::armv7::gicv2::end(iar);
     }
+
+    astia::arch::leave_irq_dispatch();
 
     astia::arch::cpu::interrupt_exit();
 

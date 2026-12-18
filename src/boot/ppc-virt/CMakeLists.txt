@@ -1,10 +1,27 @@
 # The ppc bring-up image is deliberately self-contained: arch, platform
-# constants, and the shared FDT core only.
+# constants, and the shared FDT core only.  The frame allocator comes along
+# because the kernel-half proof drives the arch page_map, whose user and
+# teardown paths reference it.
 add_executable(astia_ppc_bringup
         early_main.cpp
         fdt.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
+
+# Synthetic vector-entry probes for the return-pair tests.  The bring-up
+# image compiles those tests in every configuration (it does not receive
+# ASTIA_PPC_GENERIC), but only the standalone image is ever booted.
+target_sources(astia_ppc_bringup PRIVATE vector_probe.S)
+
+if (NOT ASTIA_PPC_GENERIC)
+    # The standalone bring-up links the arch page_map so the kernel-half proof
+    # runs against the same code the generic kernel uses (#530): kernel
+    # mappings are global TLB1 windows, so a child address space needs no
+    # per-map propagation.
+    target_sources(astia_ppc_bringup PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc/page_map.cpp)
+endif ()
 
 target_include_directories(astia_ppc_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include

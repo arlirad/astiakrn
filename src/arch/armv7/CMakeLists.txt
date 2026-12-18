@@ -3,13 +3,16 @@ add_library(arch_armv7 STATIC
         vector.S
         usermode.S
         context.S
+        cache.cpp
         context.cpp
+        entropy.cpp
         freestanding.cpp
         generic_support.cpp
         gicv2.cpp
         mmu.cpp
         page_map.cpp
         pci_config.cpp
+        pci_intx.cpp
         panic_format.cpp
         port.cpp
         signal.cpp

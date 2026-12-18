@@ -3,8 +3,11 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/boot/aarch64/fdt.hpp>
 #include <astia/dev/tty_input.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "../../arch/aarch64/entropy.hpp"
+#include "../../arch/aarch64/pci_config.hpp"
+#include "../../arch/aarch64/pci_mmio.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
@@ -25,6 +28,9 @@ namespace astia::boot::aarch64::virt::early {
     namespace {
         using namespace astia::plat::aarch64_virt;
         using astia::hw::pl011::pl011_uart;
+
+        // TTBR1 window for the kernel direct map (TCR_EL1.T1SZ = 16).
+        constexpr u64 direct_map_base = 0xffff000000000000ull;
 
         using astia::arch::page_flags;
         using astia::arch::page_map;
@@ -106,6 +112,59 @@ namespace astia::boot::aarch64::virt::early {
 
         [[nodiscard]] u64 align_down(u64 value, u64 alignment) {
             return value & ~(alignment - 1);
+        }
+
+        /// Map [base, base+size) a second time in the TTBR1 high half with
+        /// 2 MiB blocks where possible and 4 KiB pages at the edges.  The
+        /// kernel reaches physical memory through this alias so a user
+        /// mapping can never shadow the frame it is touching.
+        [[nodiscard]] bool map_direct_region(page_map& map, u64 base, u64 size,
+                                             page_flags flags) {
+            if (size == 0)
+                return true;
+
+            const u64 start = align_down(base, page_size);
+            u64       end   = 0;
+
+            if (!align_up(base + size, page_size, end) || end <= start)
+                return false;
+
+            u64 address = start;
+
+            while (address < end && (address & (block_2m - 1)) != 0) {
+                if (!map.map_4k(direct_map_base + address, address, flags))
+                    return false;
+
+                address += page_size;
+            }
+
+            while (end - address >= block_2m) {
+                if (!map.map_2m(direct_map_base + address, address, flags))
+                    return false;
+
+                address += block_2m;
+            }
+
+            while (address < end) {
+                if (!map.map_4k(direct_map_base + address, address, flags))
+                    return false;
+
+                address += page_size;
+            }
+
+            return true;
+        }
+
+        void* direct_access(u64 physical) {
+            return reinterpret_cast<void*>(direct_map_base + physical);
+        }
+
+        u64 direct_physical(const void* address) {
+            const u64 value = reinterpret_cast<u64>(address);
+
+            // Kernel code and boot data stay at their low identity address;
+            // only direct-map pointers need the high-half translation undone.
+            return value >= direct_map_base ? value - direct_map_base : value;
         }
 
         /// Identity-map [base, base+size) with 2 MiB blocks where possible and
@@ -200,6 +259,18 @@ namespace astia::boot::aarch64::virt::early {
 
         if (parse_error != fdt::error::none)
             return false;
+
+        // Publish the host bridge windows and the ECAM backend before any
+        // BAR or config access: the mapper accepts a BAR only inside a
+        // window, and PCI config needs the ECAM base.
+        if (st.parsed.pci.present) {
+            astia::arch::aarch64::set_pci_mmio_windows(st.parsed.pci.mmio,
+                                                       st.parsed.pci.mmio_count);
+
+            astia::arch::aarch64::set_pci_ecam(st.parsed.pci.base, st.parsed.pci.size,
+                                               st.parsed.pci.bus_start,
+                                               st.parsed.pci.bus_end);
+        }
 
         pl011_uart console{st.parsed.console.base != 0 ? st.parsed.console.base
                                                        : pl011_base};
@@ -302,6 +373,42 @@ namespace astia::boot::aarch64::virt::early {
         *astia::arch::kernel_page_map() = static_cast<page_map&&>(st.map);
 
         astia::arch::kernel_page_map()->activate();
+
+        // The identity map shares the low half with user address spaces, so
+        // a user mapping can shadow the kernel's view of a physical frame.
+        // Map usable RAM again in the TTBR1 high half and point the frame
+        // allocator's accessors at it: frame zeroing, DMA buffers and page
+        // tables then never touch a user-visible virtual address.
+        {
+            page_map& direct = *astia::arch::kernel_direct_map();
+
+            direct = page_map::create();
+
+            if (!direct.valid())
+                return false;
+
+            for (usz index = 0; index < st.parsed.memory.count(); ++index) {
+                const mm::memory_region& region = st.parsed.memory[index];
+
+                if (region.type != mm::memory_type::usable)
+                    continue;
+
+                if (!map_direct_region(direct, region.base, region.size, ram_flags))
+                    return false;
+            }
+
+            astia::arch::set_kernel_direct_map(direct.root(), direct_map_base);
+            astia::arch::kernel_page_map()->activate();
+
+            mm::kernel_frames().configure_access(direct_access, direct_physical);
+        }
+
+        // The PCI ECAM window is identity mapped above; hand it to the
+        // config-space accessors so drivers can enumerate the bus.
+        if (st.parsed.pci.present)
+            astia::arch::aarch64::set_pci_ecam(st.parsed.pci.base, st.parsed.pci.size,
+                                               st.parsed.pci.bus_start,
+                                               st.parsed.pci.bus_end);
 
         if (!fill_boot_info(st.parsed, st.generic))
             return false;

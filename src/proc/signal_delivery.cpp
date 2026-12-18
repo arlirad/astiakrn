@@ -18,7 +18,18 @@
 #include "syscall.hpp"
 #include "user_mem.hpp"
 
+namespace astia::arch {
+    /// Port hook: the signal a non-memory U-mode exception should be
+    /// reported as (SIGILL for an illegal instruction, SIGTRAP for a
+    /// breakpoint), or an invalid signal to keep the generic SIGSEGV/SIGBUS.
+    /// Weak: ports without a classification link no implementation.
+    signal_number user_exception_signal(u64 error) __attribute__((weak));
+} // namespace astia::arch
+
 namespace astia::proc {
+    static_assert(max_nested_fault_deliveries == ASTIA_MAX_NESTED_FAULTS,
+                  "the published fault nesting bound must match the delivery policy");
+
     void apply_signal_state_transition(process& target, signal_number signal,
                                        signal_action action) {
         if (signal == signal_number::cont || is_uncatchable(signal) ||
@@ -67,7 +78,8 @@ namespace astia::proc {
                 suspended ? self->signal_restore_mask() : self->signals().blocked();
 
             if (disposition.action == signal_action::handler) {
-                const usz bytes = saved_bytes + sizeof(astia_siginfo_t) + 8;
+                const usz bytes =
+                    saved_bytes + sizeof(astia_siginfo_t) + arch::signal_frame_reserve;
                 const u64 stack = image.stack_pointer();
 
                 if (stack < bytes || disposition.restorer == 0)
@@ -91,11 +103,11 @@ namespace astia::proc {
                 }
 
                 const u64 info_address = context + saved_bytes;
-                const u64 retaddr      = context - 8;
+                const u64 retaddr      = context - arch::signal_frame_reserve;
 
                 if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
-                    !sys::user_span_ok(
-                        span<u8>::bytes(reinterpret_cast<u64>(disposition.handler), 1)))
+                    !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)) ||
+                    !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.restorer)))
                     goto fatal_signal;
 
                 const astia_siginfo_t user_info =
@@ -114,8 +126,10 @@ namespace astia::proc {
                 arch::capture_signal_context(storage, image, result, restore_mask,
                                              self->signal_stack_on_alt());
 
+                // Pointer-width restorer slot (see the fault path below).
                 if (!sys::copy_out(span<u8>::bytes(context, saved_bytes), storage) ||
-                    !sys::copy_out(span<u8>::bytes(retaddr, 8), &disposition.restorer))
+                    !sys::copy_out(span<u8>::bytes(retaddr, sizeof(usz)),
+                                   &disposition.restorer))
                     goto fatal_signal;
 
                 if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
@@ -125,12 +139,17 @@ namespace astia::proc {
                     (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
                 self->signals().block(automatic_mask | disposition.mask);
+                // Ordinary delivery: the record restores the same depth on
+                // sigreturn, so a return nested inside a fault handler never
+                // releases the fault frame below it.
+                self->signal_frames().enter(context, false);
+                // The context slot is always the saved context: the
+                // restorer locates it from there even for a plain handler.
                 image.enter_signal(
                     reinterpret_cast<u64>(disposition.handler), retaddr,
                     static_cast<u64>(signal),
                     (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                    (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
-                    disposition.restorer);
+                    context, disposition.restorer);
 
                 if (use_alt_stack)
                     self->signal_stack_on_alt(true);
@@ -222,8 +241,19 @@ namespace astia::proc {
 
             // A fault in the range past the mapped object's end is a SIGBUS
             // (POSIX), not the SIGSEGV every other unresolvable fault gets.
-            const auto signal =
+            // A port may classify non-memory exceptions further (SIGILL,
+            // SIGTRAP).
+            signal_number signal =
                 owner->fault_is_bus(addr) ? signal_number::bus : signal_number::segv;
+
+            if (astia::arch::user_exception_signal != nullptr) {
+                const signal_number classified =
+                    astia::arch::user_exception_signal(error);
+
+                if (valid_signal(classified))
+                    signal = classified;
+            }
+
             const auto fatal_signal = [&]() -> bool {
                 owner->terminate_for_signal(signal, self);
                 self->request_kill();
@@ -231,7 +261,14 @@ namespace astia::proc {
             };
             const auto disposition = owner->signals().disposition(signal);
 
-            if (disposition.action != signal_action::handler)
+            // A fault cannot stay pending until its signal is unblocked, so
+            // a blocked fault takes the default action.  In particular the
+            // automatic mask blocks SIGSEGV while its own handler runs: a
+            // handler that faults again dies here instead of recursing.
+            // SA_NODEFER skips that block, so the active fault frame count
+            // bounds the re-entry instead.
+            if (fault_takes_default_action(disposition, self->signals().blocked(), signal,
+                                           self->signal_frames().fault_depth()))
                 return fatal_signal();
 
             constexpr usz capacity    = arch::max_signal_context_bytes;
@@ -242,7 +279,8 @@ namespace astia::proc {
 
             alignas(16) u8 storage[capacity]{};
 
-            const usz bytes = saved_bytes + sizeof(astia_siginfo_t) + 8;
+            const usz bytes =
+                saved_bytes + sizeof(astia_siginfo_t) + arch::signal_frame_reserve;
             const u64 stack = arch::interrupt_stack_pointer(raw_frame);
 
             if (stack < bytes || disposition.restorer == 0)
@@ -266,10 +304,11 @@ namespace astia::proc {
             }
 
             const u64 info_address = context + saved_bytes;
-            const u64 retaddr      = context - 8;
+            const u64 retaddr      = context - arch::signal_frame_reserve;
 
             if (!sys::user_span_ok(span<u8>::bytes(retaddr, bytes)) ||
-                !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)))
+                !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.handler)) ||
+                !sys::user_code_ptr_ok(reinterpret_cast<u64>(disposition.restorer)))
                 return fatal_signal();
 
             const i32 code = (error & 1) != 0 ? ASTIA_SEGV_ACCERR : ASTIA_SEGV_MAPERR;
@@ -286,8 +325,12 @@ namespace astia::proc {
                                                self->signals().blocked(),
                                                self->signal_stack_on_alt());
 
+            // The restorer slot is pointer-width: copying sizeof(u64) here
+            // would write the upper half of a 32-bit pointer into the first
+            // argument slot on ILP32.
             if (!sys::copy_out(span<u8>::bytes(context, saved_bytes), storage) ||
-                !sys::copy_out(span<u8>::bytes(retaddr, 8), &disposition.restorer))
+                !sys::copy_out(span<u8>::bytes(retaddr, sizeof(usz)),
+                               &disposition.restorer))
                 return fatal_signal();
 
             if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
@@ -297,11 +340,15 @@ namespace astia::proc {
                 (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
             self->signals().block(automatic_mask | disposition.mask);
+            // Fault-delivered: the record keeps this frame's depth (after the
+            // increment), so resuming it through sigreturn cannot undo it.
+            self->signal_frames().enter(context, true);
+            // The context slot is always the saved context: the restorer
+            // locates it from there even for a plain handler.
             arch::interrupt_enter_signal(
                 raw_frame, reinterpret_cast<u64>(disposition.handler), retaddr,
                 static_cast<u64>(signal),
-                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
+                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0, context,
                 disposition.restorer);
 
             if (use_alt_stack)

@@ -85,6 +85,13 @@ namespace astia::arch::aarch64::gicv3 {
         region redistributor;
     };
 
+    /// Interrupt trigger configured in GICD_ICFGR.  The device-tree GIC
+    /// specifier flags encode this in bit 0 (1 = edge, 0 = level).
+    enum class trigger : u8 {
+        level,
+        edge,
+    };
+
     struct init_result {
         u64 redistributor_base = 0;
         u32 affinity           = 0;
@@ -133,8 +140,13 @@ namespace astia::arch::aarch64::gicv3 {
     /// only touches its own redistributor and the ICC_* system registers.
     error initialize_cpu(const region& redistributor, init_result& result);
     /// Configure and enable the SPI `intid` in the distributor, routed to the
-    /// CPU with `affinity`, as a level-sensitive Group 1 interrupt.
-    bool enable_spi(region distributor, u32 intid, u32 affinity);
+    /// CPU with `affinity`, as a Group 1 interrupt.  `type` selects the
+    /// GICD_ICFGR trigger (level-sensitive by default).
+    bool enable_spi(region distributor, u32 intid, u32 affinity,
+                    trigger type = trigger::level);
+    /// Set the pending bit of an enabled SPI.  The bring-up self-test uses it
+    /// to prove a routed SPI handler without a driver or device.
+    bool pend_spi(region distributor, u32 intid);
     void trigger_self_sgi();
     /// Send SGI `intid` to the CPU with the given affinity value.
     void send_sgi(u32 target_affinity, u32 intid);

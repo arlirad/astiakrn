@@ -2,13 +2,21 @@
 
 #include <astia/common.hpp>
 
+#include "msr.hpp"
+
 // Book E PowerPC (e500) machine state.  Everything here is a thin inline
 // wrapper over one instruction so the arch code reads as named operations
 // instead of raw mnemonics.
 namespace astia::arch::ppc {
-    inline constexpr u32 msr_external_interrupt = 1u << 15;
-    inline constexpr u32 msr_instruction_space  = 1u << 5;
-    inline constexpr u32 msr_data_space         = 1u << 4;
+    /// The MSR a ring-3 image runs with, given the kernel's current MSR.
+    /// Only bits in the fixed user-image allowlist survive: sigreturn
+    /// validates restored images against that same policy, so user entry and
+    /// restore must agree on the set.  Kernel state outside it (exception
+    /// prefix, machine-check/critical enables, FP) is not part of a user
+    /// image.
+    inline constexpr u32 user_msr(u32 kernel_msr) {
+        return (kernel_msr & user_msr_allowlist) | user_msr_required;
+    }
 
     inline u32 read_msr() {
         u32 value = 0;

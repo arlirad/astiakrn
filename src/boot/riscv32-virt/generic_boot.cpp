@@ -11,12 +11,35 @@
 #include "board.hpp"
 #include "boot_state.hpp"
 #include "csr.hpp"
+#include "fault.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
 #include "timer.hpp"
 
 extern "C" void kmain_entry(void* start_info);
+
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread once a fatal signal or a
+    /// process exit marked it.  Weak: the bring-up image links this boot
+    /// library without the process layer.
+    void terminate_current_if_killed() __attribute__((weak));
+} // namespace astia::proc
+
+namespace {
+    /// Exception-return boundary: a fatal delivery only marks the thread for
+    /// kill, so the exit has to happen before sret resumes the faulting
+    /// instruction.
+    void terminate_if_killed() {
+        if (astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
+    }
+} // namespace
 extern "C" char __trap_vector[];
+
+namespace astia::arch::riscv32 {
+    /// Hands the FDT /chosen/rng-seed to the entropy pool (port.cpp).
+    void install_boot_random_seed(const astia::u8* bytes, astia::usz length);
+} // namespace astia::arch::riscv32
 
 extern "C" astia::i64 astia_syscall_dispatch(astia::u64 number, astia::u64 a0,
                                              astia::u64 a1, astia::u64 a2, astia::u64 a3,
@@ -245,6 +268,8 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
 
     console.write_line("fdt: parsed");
 
+    astia::arch::riscv32::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
+
     astia::arch::riscv32::csr::write_stvec(
         static_cast<astia::u32>(reinterpret_cast<astia::usz>(&__trap_vector)));
 
@@ -277,24 +302,6 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
     console.write_line("ASTIA RISCV32 GENERIC BOOT: KMAIN");
     kmain_entry(nullptr);
     halt();
-}
-
-// Temporary bring-up trace for the generic init plan: the log console is not
-// up yet when the early steps run, so report step names on the UART.
-extern "C" void astia_init_trace(const char* name, int status) {
-    ensure_console();
-
-    console.write("[");
-
-    if (name != nullptr)
-        console.write(name);
-
-    if (status < 0)
-        console.write("?");
-    else if (status == 0)
-        console.write(" FAIL");
-
-    console.write_line("]");
 }
 
 namespace astia::boot::riscv32::virt {
@@ -341,13 +348,43 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
 
         astia::arch::riscv32_syscall_capture(image, frame);
 
-        const astia::i64 result =
-            astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
-                                   frame[14], frame[15], &image);
+        // Registers are 32 bits wide; sign-extend so negative arguments
+        // (offsets, statuses, -1 pids) reach 64-bit handlers intact.
+        const astia::i64 result = astia_syscall_dispatch(
+            frame[17],
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[10])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[11])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[12])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[13])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[14])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[15])),
+            &image);
 
         astia::arch::riscv32_syscall_return(image, frame, result);
 
+        terminate_if_killed();
+
         return;
+    }
+
+    // U-mode page faults: let the process layer grow the stack or resolve
+    // copy-on-write, then fall back to signal delivery.  sstatus.SPP (bit 8)
+    // in the frame tells whether the fault came from user mode.
+    // Every U-mode exception except the ecall above can become a signal:
+    // a page fault carries stval as the address, the others report sepc so
+    // an illegal instruction or breakpoint kills the process, not the
+    // machine.
+    const auto plan = astia::arch::riscv32::plan_user_trap(cause, frame[33]);
+
+    if (plan.deliver) {
+        const astia::u32 address = plan.address_is_stval ? tval : epc;
+
+        if (astia::arch::riscv32::handle_user_fault(cause, address, frame)) {
+            if (plan.terminate_after)
+                terminate_if_killed();
+
+            return;
+        }
     }
 
     ensure_console();

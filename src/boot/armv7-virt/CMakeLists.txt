@@ -29,6 +29,8 @@ if (ASTIA_ARMV7_GENERIC)
     add_library(boot_armv7_init STATIC
             generic_irq.cpp
             init_steps.cpp
+            smp.cpp
+            smp_entry.S
     )
 
     target_include_directories(boot_armv7_init PRIVATE
@@ -41,6 +43,7 @@ if (ASTIA_ARMV7_GENERIC)
 endif ()
 
 add_executable(astia_armv7_bringup
+        bringup_heap_stub.cpp
         early_main.cpp
         irq.cpp
         scheduler.cpp

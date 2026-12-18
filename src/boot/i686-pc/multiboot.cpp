@@ -1,5 +1,6 @@
 #include "multiboot.hpp"
 
+#include <astia/arch/layout.hpp>
 #include <astia/mm/memory_map.hpp>
 
 namespace astia::boot::i686::pc {
@@ -112,6 +113,12 @@ namespace astia::boot::i686::pc {
         else {
             return false;
         }
+
+        // The i686 kernel addresses 32 bits with a 4 GiB PAE direct map:
+        // memory above it is unreachable, so the frame allocator must never
+        // see it (a frame there would truncate in a 32-bit CR3 or table
+        // pointer).
+        parsed.memory.clip(astia::arch::direct_map_limit);
 
         if ((flags & flag_cmdline) != 0 && cmdline != 0)
             parsed.cmdline = reinterpret_cast<const char*>(static_cast<usz>(cmdline));

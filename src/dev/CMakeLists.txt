@@ -22,7 +22,25 @@ add_library(dev STATIC
         pci_irq.cpp
 )
 
-if (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc")
+if (ARCH STREQUAL "mips")
+    # llvm-objcopy's binary input produces e_flags without EF_MIPS_ABI_O32,
+    # which lld classifies as the n64 ABI.  Emit the font through the MIPS
+    # assembler instead: .incbin keeps the _binary_* symbol names and the
+    # object carries the port's own ABI flags.
+    set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font_psf.S)
+    file(WRITE ${ASTIA_TTV0_FONT_OBJECT}
+            "    .section .data\n"
+            "    .global _binary_aex2_font_psf_start\n"
+            "    .type _binary_aex2_font_psf_start, @object\n"
+            "_binary_aex2_font_psf_start:\n"
+            "    .incbin \"${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf\"\n"
+            "    .global _binary_aex2_font_psf_end\n"
+            "_binary_aex2_font_psf_end:\n"
+            "    .global _binary_aex2_font_psf_size\n"
+            "    .set _binary_aex2_font_psf_size, _binary_aex2_font_psf_end - _binary_aex2_font_psf_start\n")
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
+elseif (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc"
+    OR ARCH STREQUAL "ppc64")
     # The font blob becomes an object through the target assembler.  objcopy's
     # output carries no target e_flags, so a non-host target rejects it as an
     # incompatible object; the assembler emits a matching object.
@@ -36,6 +54,31 @@ _binary_aex2_font_psf_start:
 _binary_aex2_font_psf_end:
 ")
     target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_SOURCE})
+elseif (ARCH STREQUAL "sparc")
+    # The font object must match the kernel's ELF class and machine: the host
+    # objcopy emits x86-64 objects, which sparc-elf GNU ld rejects.  Prefer
+    # the SPARC binutils objcopy when the port toolchain provides it.
+    find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
+    find_program(ASTIA_TTV0_SPARC_OBJCOPY
+            NAMES sparc-elf-objcopy
+            HINTS "$ENV{ASTIA_SPARC_BINUTILS}/bin")
+    if (ASTIA_TTV0_SPARC_OBJCOPY)
+        set(ASTIA_TTV0_OBJCOPY "${ASTIA_TTV0_SPARC_OBJCOPY}")
+    endif ()
+    set(ASTIA_TTV0_FONT_ARCH sparc)
+    set(ASTIA_TTV0_FONT_FORMAT elf32-sparc)
+
+    set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
+    add_custom_command(
+            OUTPUT ${ASTIA_TTV0_FONT_OBJECT}
+            COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty
+                    ${ASTIA_TTV0_OBJCOPY} -B ${ASTIA_TTV0_FONT_ARCH}
+                    -O ${ASTIA_TTV0_FONT_FORMAT} -I binary
+                    aex2_font.psf ${ASTIA_TTV0_FONT_OBJECT}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf
+            VERBATIM
+    )
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
 else ()
     find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
 
@@ -45,6 +88,13 @@ else ()
     elseif (ARCH STREQUAL "i686")
         set(ASTIA_TTV0_FONT_ARCH i386)
         set(ASTIA_TTV0_FONT_FORMAT elf32-i386)
+    elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+        set(ASTIA_TTV0_FONT_ARCH mips)
+        if (ARCH STREQUAL "mips64")
+            set(ASTIA_TTV0_FONT_FORMAT elf64-tradbigmips)
+        else ()
+            set(ASTIA_TTV0_FONT_FORMAT elf32-tradbigmips)
+        endif ()
     else ()
         set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)

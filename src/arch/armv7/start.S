@@ -16,6 +16,30 @@
 .global _start
 .type _start, %function
 _start:
+    /*
+     * QEMU starts a non-secure AArch32 kernel in HYP mode when EL2 exists
+     * (for example with -machine virt,virtualization=on).  ARMv7 forbids
+     * CPS/MSR mode changes out of HYP, so leave it through an exception
+     * return.  CNTHCTL first grants PL1 access to the physical timer and
+     * counter, which the EL1 kernel relies on.  r0-r2 (the boot handoff
+     * registers) survive the ERET.
+     */
+    mrs r3, cpsr
+    and r3, r3, #0x1f
+    cmp r3, #0x1a
+    bne 0f
+
+    mrc p15, 4, r3, c14, c1, 0       /* CNTHCTL */
+    orr r3, r3, #3                  /* EL1PCTEN | EL1PCEN */
+    mcr p15, 4, r3, c14, c1, 0
+    isb
+
+    mov r3, #0x1d3                  /* SVC mode, A/I/F masked */
+    msr spsr_cxsf, r3
+    adr r3, 0f
+    .inst 0xe12ef303                /* msr ELR_hyp, r3 */
+    .inst 0xe160006e                /* eret */
+0:
     mov r4, r0
     mov r5, r1
     mov r6, r2

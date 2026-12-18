@@ -59,7 +59,12 @@ namespace astia::mm {
         bool    user_accessible(vaddr_t virt) const;
         bool    executable(vaddr_t virt) const;
         bool    valid_user_range(u64 address, usz length) const;
-        bool    validate(u64 address, usz length, access required) const;
+        /// Bytes from `virt` to the end of its top-level slot when the whole
+        /// slot is untranslated, else 0.  A range probe uses it to decide an
+        /// empty slot in one step instead of walking every page; ports
+        /// without a slot-level view return 0.
+        u64  absent_slot_bytes(vaddr_t virt) const;
+        bool validate(u64 address, usz length, access required) const;
 
         void        activate() const;
         static void invalidate(vaddr_t virt);

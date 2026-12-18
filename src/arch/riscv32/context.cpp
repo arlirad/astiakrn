@@ -2,6 +2,9 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/tls.hpp>
+
+#include "../../core/panic.hpp"
 
 extern "C" void astia_riscv32_context_bootstrap();
 extern "C" void astia_riscv32_context_returned();
@@ -13,6 +16,24 @@ namespace astia::arch {
 
         context context_pool[context_pool_size]{};
         bool    context_used[context_pool_size]{};
+
+        // RISC-V TLS is variant I with tp one past the TCB: the loader keeps
+        // the TCB start as the process TLS base and lays the static image out
+        // at base + lead.  Program the architectural thread pointer (the
+        // image start) rather than the TCB start, or the TCB self word
+        // aliases the first TLS variable (libc's g_ring at tp+0).
+        //
+        // Contract with exec: exec publishes user_tls_base + lead + delta,
+        // and the weak default delta is -lead, so tp_out is the TCB BASE.
+        // The TLS image (first PT_TLS byte) starts at tp_out + lead - the
+        // architectural TP this entry programs.  Net: TP = user_tls_base +
+        // lead (16).  _tls_tp stays the TCB base for clone.
+        u32 user_thread_pointer(u64 tls_base) {
+            if (tls_base == 0)
+                return 0;
+
+            return static_cast<u32>(tls_base + tls_thread_pointer_offset());
+        }
     } // namespace
 
     context* context_create() {
@@ -77,8 +98,8 @@ namespace astia::arch {
         value->s1 = static_cast<u32>(user_stack_top);
         value->s2 = static_cast<u32>(argument0);
         value->s3 = static_cast<u32>(argument1);
-        value->s4 = static_cast<u32>(fs_base);
-        value->tp = static_cast<u32>(fs_base);
+        value->s4 = user_thread_pointer(fs_base);
+        value->tp = user_thread_pointer(fs_base);
 
         return true;
     }
@@ -94,7 +115,25 @@ namespace astia::arch {
 
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
-            value->tp = static_cast<u32>(fs_base);
+            value->tp = user_thread_pointer(fs_base);
+
+        // tp is part of the switched context, so this value is installed by
+        // the next context_switch.  execve resumes its own frame without
+        // switching, which is why context_activate_fs_base() also updates
+        // the return image the frame is restored from.
+    }
+
+    void context_activate_fs_base(const context* value, syscall_return& image) {
+        if (value == nullptr)
+            return;
+
+        // The syscall return path restores x4 from the trap frame, so the new
+        // thread pointer must travel through the image it applies.
+        image.set_thread_pointer(value->tp);
+    }
+
+    u32 context_saved_trap_depth(const context* value) {
+        return value == nullptr ? 0 : value->trap_depth;
     }
 
     u64 user_resume_flags() {
@@ -134,9 +173,11 @@ namespace astia::arch {
         if (image.mode() == return_mode::ordinary) {
             frame[10] = static_cast<u32>(result);
             frame[32] = image.raw_.sepc;
-            // execve rewrites the whole resume point; for a normal syscall
-            // these are the values captured at entry, so this is a no-op.
+            // execve rewrites the whole resume point and thread pointer; for
+            // a normal syscall these are the values captured at entry, so
+            // this is a no-op.
             frame[2]  = image.raw_.sp;
+            frame[4]  = image.raw_.tp;
             frame[33] = image.raw_.sstatus;
 
             return;

@@ -17,6 +17,7 @@
 #include <astia/dbg/panic_report.hpp>
 
 #include "cpu.hpp"
+#include "signal_image.hpp"
 #include "timer.hpp"
 #include "user_image.hpp"
 
@@ -47,7 +48,7 @@ namespace astia::arch {
         }
 
         // Saved signal context handed to a handler and back through
-        // sigreturn.  `image` is the 22-word syscall_return prefix the entry
+        // sigreturn.  `image` is the 39-word syscall_return layout the entry
         // restores; the trailing fields describe what restoring it implies.
         struct signal_context {
             ppc::user_image image;
@@ -58,6 +59,26 @@ namespace astia::arch {
 
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
         static_assert(sizeof(signal_context) == sizeof(astia_ppc_signal_context_t));
+        static_assert(sizeof(signal_context) == syscall_return::bytes + 3 * sizeof(u32));
+        static_assert(__builtin_offsetof(ppc::user_image, tp) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, tp));
+        static_assert(__builtin_offsetof(ppc::user_image, resume) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, r0));
+        static_assert(__builtin_offsetof(ppc::user_image, resume) +
+                          sizeof(resume_registers) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, blocked));
+        static_assert(__builtin_offsetof(ppc::user_image, resume.r0) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, r0));
+        static_assert(__builtin_offsetof(ppc::user_image, resume.r2) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, r2));
+        static_assert(__builtin_offsetof(ppc::user_image, resume.r9) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, r9));
+        static_assert(__builtin_offsetof(ppc::user_image, resume.r12) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, r12));
+        static_assert(__builtin_offsetof(ppc::user_image, resume.xer) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, xer));
+        static_assert(__builtin_offsetof(ppc::user_image, resume.ctr) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, ctr));
         static_assert(__builtin_offsetof(signal_context, blocked) ==
                       __builtin_offsetof(astia_ppc_signal_context_t, blocked));
         static_assert(__builtin_offsetof(signal_context, flags) ==
@@ -196,11 +217,17 @@ namespace astia::arch {
         if (frame == nullptr)
             return;
 
+        // srr1 is deliberately left alone: it is the complete interrupted MSR
+        // (Book E saves it in SRR1), and this path is only reached for a
+        // problem-state fault (dispatch_user_fault checks MSR[PR]).  The rfi
+        // therefore returns the handler to user mode with the interrupted
+        // context's own EE/IS/DS.  A syscall-exit delivery has no such frame,
+        // so enter_signal() composes the equivalent image there.
         frame->srr0              = static_cast<u32>(handler);
-        frame->interrupted_stack = static_cast<u32>(stack);
-        frame->gpr[0]            = static_cast<u32>(signo);
-        frame->gpr[1]            = static_cast<u32>(info);
-        frame->gpr[2]            = static_cast<u32>(context);
+        frame->interrupted_stack = ppc::signal_entry_stack(static_cast<u32>(stack));
+        frame->gpr[3]            = static_cast<u32>(signo);
+        frame->gpr[4]            = static_cast<u32>(info);
+        frame->gpr[5]            = static_cast<u32>(context);
         frame->lr                = static_cast<u32>(restorer);
     }
 
@@ -230,15 +257,17 @@ namespace astia::arch {
         out.image.srr1   = image.raw_.srr1;
         out.image.sp     = image.raw_.sp;
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             out.image.callee[index] = image.raw_.callee[index];
         }
 
-        out.image.lr   = image.raw_.lr;
-        out.image.cr   = image.raw_.cr;
-        out.blocked    = blocked;
-        out.flags      = alt_stack ? signal_context_alt_stack : 0;
-        out.fault_srr0 = image.raw_.srr0;
+        out.image.lr     = image.raw_.lr;
+        out.image.cr     = image.raw_.cr;
+        out.image.tp     = image.raw_.tp;
+        out.image.resume = image.raw_.resume;
+        out.blocked      = blocked;
+        out.flags        = alt_stack ? signal_context_alt_stack : 0;
+        out.fault_srr0   = image.raw_.srr0;
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -253,15 +282,24 @@ namespace astia::arch {
         out.image.mode = static_cast<u32>(return_mode::ordinary);
 
         for (u32 index = 0; index < 6; ++index) {
-            out.image.gpr[index] = frame.gpr[index];
+            out.image.gpr[index] = frame.gpr[index + 3];
         }
 
-        out.image.srr0 = frame.srr0;
-        out.image.srr1 = frame.srr1;
-        out.image.sp   = frame.interrupted_stack;
-        out.image.lr   = frame.lr;
-        out.image.cr   = frame.cr;
-        out.blocked    = blocked;
+        out.image.srr0       = frame.srr0;
+        out.image.srr1       = frame.srr1;
+        out.image.sp         = frame.interrupted_stack;
+        out.image.lr         = frame.lr;
+        out.image.cr         = frame.cr;
+        out.image.tp         = frame.tp;
+        out.image.resume.r0  = frame.gpr[0];
+        out.image.resume.r2  = frame.gpr[2];
+        out.image.resume.r9  = frame.gpr[9];
+        out.image.resume.r10 = frame.gpr[10];
+        out.image.resume.r11 = frame.gpr[11];
+        out.image.resume.r12 = frame.gpr[12];
+        out.image.resume.xer = frame.xer;
+        out.image.resume.ctr = frame.ctr;
+        out.blocked          = blocked;
         out.flags = signal_context_fault | (alt_stack ? signal_context_alt_stack : 0);
         out.fault_srr0 = frame.srr0;
     }
@@ -273,8 +311,33 @@ namespace astia::arch {
             return state;
 
         const auto& saved = *static_cast<const signal_context*>(storage);
+        const auto& image = saved.image;
 
-        if (saved.image.mode > static_cast<u32>(return_mode::sigreturn))
+        // The mode word describes the image the handler was entered from,
+        // not the operation being performed: a syscall-exit delivery saves
+        // the interrupted syscall image (ordinary), a fault saves ordinary,
+        // and a signal delivered on top of a restored image saves sigreturn.
+        // restore_signal() overwrites it with sigreturn before the return
+        // path reads it, so this only rejects values no capture produces.
+        if (image.mode > static_cast<u32>(return_mode::sigreturn))
+            return state;
+
+        // srr1 is the MSR the rfi loads wholesale.  Validate it against the
+        // port's fixed user-image allowlist (PR/IS/DS/EE required, RI
+        // optional), not against the live kernel MSR: a forged image must be
+        // judged by what user code may run with, not by what the kernel
+        // happened to have set when sigreturn ran.  Any other bit (MSR[IP],
+        // [WE], [CE], [ME], [DE], little-endian, transactional state,
+        // reserved, ...) would change the execution environment behind the
+        // kernel's back, and PR=0 alone would resume in supervisor state.
+        //
+        // srr0 and sp are the resumed NIP and stack pointer: both must be
+        // aligned addresses inside the user layout window, which separates
+        // user mappings from the kernel identity window at low addresses and
+        // CCSR at the top of this unified-address-space port.
+        const ppc::restore_image restored{image.srr0, image.srr1, image.sp};
+
+        if (!ppc::restorable_image(restored))
             return state;
 
         state.valid     = true;
@@ -286,7 +349,8 @@ namespace astia::arch {
     }
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 srr0, u64 srr1,
-                               u64 sp, const u64* callee, u64 lr, u64 cr) {
+                               u64 sp, const u64* callee, u64 lr, u64 cr,
+                               resume_registers resume) {
         auto& out = image.raw_;
 
         out.mode = static_cast<u32>(return_mode::ordinary);
@@ -299,16 +363,18 @@ namespace astia::arch {
         out.srr1 = static_cast<u32>(srr1);
         out.sp   = static_cast<u32>(sp);
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             out.callee[index] = static_cast<u32>(callee[index]);
         }
 
-        out.lr = static_cast<u32>(lr);
-        out.cr = static_cast<u32>(cr);
+        out.lr     = static_cast<u32>(lr);
+        out.cr     = static_cast<u32>(cr);
+        out.resume = resume;
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& srr0, u64& srr1,
-                              u64& sp, u64* callee, u64& lr, u64& cr, i64 result) {
+                              u64& sp, u64* callee, u64& lr, u64& cr,
+                              resume_registers& resume, i64 result) {
         const return_mode mode = image.mode();
 
         if (mode == return_mode::ordinary) {
@@ -327,15 +393,16 @@ namespace astia::arch {
                                                   : static_cast<u64>(result);
         }
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             callee[index] = image.raw_.callee[index];
         }
 
-        srr0 = image.raw_.srr0;
-        srr1 = image.raw_.srr1;
-        sp   = image.raw_.sp;
-        lr   = image.raw_.lr;
-        cr   = image.raw_.cr;
+        srr0   = image.raw_.srr0;
+        srr1   = image.raw_.srr1;
+        sp     = image.raw_.sp;
+        lr     = image.raw_.lr;
+        cr     = image.raw_.cr;
+        resume = image.raw_.resume;
     }
 
     // ---- System call vector glue ----------------------------------------
@@ -343,7 +410,9 @@ namespace astia::arch {
     /// Register image saved by ppc_vector_8 in vectors.S.  The offsets are
     /// mirrored by the SYSCALL_* constants there.  `link` is the ABI linkage
     /// area a callee writes into (back chain and its caller's LR save), so
-    /// the frame's own fields start after it.
+    /// the frame's own fields start after it.  r0 is the syscall number at
+    /// entry; r2, r9..r12, XER and CTR are the rest of the caller-visible
+    /// state the return path reapplies, so a sigreturn can resume it.
     struct ppc_syscall_frame {
         u32 link[2]; ///< 0 back chain, 4 callee LR save.
         u32 sp;
@@ -353,12 +422,20 @@ namespace astia::arch {
         u32 cr;
         u32 lr;
         u32 args[6];    ///< r3..r8.
-        u32 callee[10]; ///< r14..r23.
+        u32 callee[18]; ///< r14..r31.
         u32 ctr;
         u32 gpr13; ///< ppc32 thread pointer (TLS).
+        u32 gpr0;
+        u32 gpr2; ///< compiler TLS base.
+        u32 gpr9;
+        u32 gpr10;
+        u32 gpr11;
+        u32 gpr12;
+        u32 xer;
+        u32 pad[3]; ///< Keeps the frame 16-byte aligned.
     };
 
-    static_assert(sizeof(ppc_syscall_frame) == 104);
+    static_assert(sizeof(ppc_syscall_frame) == 176);
     static_assert(__builtin_offsetof(ppc_syscall_frame, sp) == 8);
     static_assert(__builtin_offsetof(ppc_syscall_frame, nr) == 12);
     static_assert(__builtin_offsetof(ppc_syscall_frame, srr0) == 16);
@@ -367,8 +444,13 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(ppc_syscall_frame, lr) == 28);
     static_assert(__builtin_offsetof(ppc_syscall_frame, args) == 32);
     static_assert(__builtin_offsetof(ppc_syscall_frame, callee) == 56);
-    static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 96);
-    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 100);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 128);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 132);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr0) == 136);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr2) == 140);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr9) == 144);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr12) == 156);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, xer) == 160);
 
     extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
                                           u64 a5, syscall_return* image)
@@ -379,12 +461,27 @@ namespace astia::arch {
         if (frame == nullptr)
             return;
 
-        u64 args[6]    = {frame->args[0], frame->args[1], frame->args[2],
-                          frame->args[3], frame->args[4], frame->args[5]};
-        u64 callee[10] = {frame->callee[0], frame->callee[1], frame->callee[2],
-                          frame->callee[3], frame->callee[4], frame->callee[5],
-                          frame->callee[6], frame->callee[7], frame->callee[8],
-                          frame->callee[9]};
+        // The ppc32 ABI carries one 32-bit GPR per kernel long, and a 32-bit
+        // two's-complement value is the only encoding a signed argument
+        // (offset, length, fd, status) has.  Sign-extend each register into
+        // the u64 dispatch so a negative value stays negative instead of
+        // turning into a large positive one: every valid user address is
+        // below the 2 GiB user limit, so sign extension is the identity for
+        // pointers, and lengths that fit the address space; unsigned 32-bit
+        // handler parameters truncate back to the same bits.
+        u64 args[6];
+
+        for (u32 index = 0; index < 6; ++index) {
+            args[index] =
+                static_cast<u64>(static_cast<i64>(static_cast<i32>(frame->args[index])));
+        }
+
+        u64 callee[18] = {frame->callee[0],  frame->callee[1],  frame->callee[2],
+                          frame->callee[3],  frame->callee[4],  frame->callee[5],
+                          frame->callee[6],  frame->callee[7],  frame->callee[8],
+                          frame->callee[9],  frame->callee[10], frame->callee[11],
+                          frame->callee[12], frame->callee[13], frame->callee[14],
+                          frame->callee[15], frame->callee[16], frame->callee[17]};
 
         u64 srr0 = frame->srr0;
         u64 srr1 = frame->srr1;
@@ -392,9 +489,13 @@ namespace astia::arch {
         u64 lr   = frame->lr;
         u64 cr   = frame->cr;
 
+        resume_registers resume{frame->gpr0,  frame->gpr2,  frame->gpr9, frame->gpr10,
+                                frame->gpr11, frame->gpr12, frame->xer,  frame->ctr};
+
         syscall_return image{};
 
-        syscall_entry_capture(image, args, srr0, srr1, sp, callee, lr, cr);
+        syscall_entry_capture(image, args, srr0, srr1, sp, callee, lr, cr, resume);
+        image.capture_thread_pointer(*frame);
 
         const i64 result =
             astia_syscall_dispatch == nullptr
@@ -407,13 +508,14 @@ namespace astia::arch {
         if (astia_reschedule_if_needed != nullptr)
             astia_reschedule_if_needed();
 
-        syscall_entry_return(image, args, srr0, srr1, sp, callee, lr, cr, result);
+        syscall_entry_return(image, args, srr0, srr1, sp, callee, lr, cr, resume, result);
+        image.apply_thread_pointer(*frame);
 
         for (u32 index = 0; index < 6; ++index) {
             frame->args[index] = static_cast<u32>(args[index]);
         }
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             frame->callee[index] = static_cast<u32>(callee[index]);
         }
 
@@ -422,6 +524,15 @@ namespace astia::arch {
         frame->sp   = static_cast<u32>(sp);
         frame->lr   = static_cast<u32>(lr);
         frame->cr   = static_cast<u32>(cr);
+
+        frame->gpr0  = resume.r0;
+        frame->gpr2  = resume.r2;
+        frame->gpr9  = resume.r9;
+        frame->gpr10 = resume.r10;
+        frame->gpr11 = resume.r11;
+        frame->gpr12 = resume.r12;
+        frame->xer   = resume.xer;
+        frame->ctr   = resume.ctr;
     }
 
     /// Exception return boundary, called from ppc_exception_common after the
@@ -545,30 +656,32 @@ namespace astia::arch {
         if (sink == nullptr)
             return;
 
-        if (frame != nullptr) {
-            const auto& value = *static_cast<const exception_frame*>(frame);
-
+        const auto* value = static_cast<const exception_frame*>(frame);
+        if (value != nullptr) {
             line registers;
 
             registers.add("ppc: exception=");
-            registers.add_hex(value.exception, 2);
+            registers.add_hex(value->exception, 2);
             registers.add(" r1=");
-            registers.add_hex(value.interrupted_stack);
+            registers.add_hex(value->interrupted_stack);
             registers.add(" r3=");
-            registers.add_hex(value.gpr3);
+            registers.add_hex(value->gpr3);
             registers.emit(sink, context);
         }
 
+        // The frame's srr0/srr1 hold the image from the interrupt class's own
+        // pair (SRR, CSRR or MCSRR); fall back to the raw SRR pair when there
+        // is no frame.
         line registers;
 
         registers.add("ppc: srr0=");
-        registers.add_hex(ppc::read_spr<26>());
+        registers.add_hex(value != nullptr ? value->srr0 : ppc::read_spr<26>());
         registers.add(" srr1=");
-        registers.add_hex(ppc::read_spr<27>());
-        registers.add(" dar=");
+        registers.add_hex(value != nullptr ? value->srr1 : ppc::read_spr<27>());
+        registers.add(" dear=");
         registers.add_hex(ppc::read_spr<61>());
-        registers.add(" dsisr=");
-        registers.add_hex(ppc::read_spr<18>());
+        registers.add(" esr=");
+        registers.add_hex(ppc::read_spr<62>());
         registers.emit(sink, context);
     }
 } // namespace astia::arch

@@ -23,10 +23,28 @@ typedef struct astia_armv7_syscall_image {
     uint32_t lr;        /* r14 */
 } astia_armv7_syscall_image_t;
 
+/* Restorer contract (AAPCS):
+ *
+ *   handler entry:  sp = context - 8, [sp] = restorer, [sp + 8] = context
+ *                   r0 = signo, r1 = info (0 unless ASTIA_SA_SIGINFO),
+ *                   r2 = context
+ *   restorer entry: the handler returns through LR with sp unchanged, so
+ *                   the context is still at [sp + 8].
+ *
+ * r2 is caller-saved: a handler (and the libc dispatch in front of it) is
+ * free to clobber it, so a restorer must locate the context from sp.  The
+ * kernel also accepts the slot as a fallback when the context argument
+ * handed to SYS_SIGRETURN is unusable. */
+#define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 8
+
 /* The signal bookkeeping the fault path adds on top of the return image. */
 typedef struct astia_armv7_signal_context {
     astia_armv7_syscall_image_t image;
     uint32_t                    blocked;
     uint32_t                    flags; /* bit 0: alt stack, bit 1: fault */
-    uint32_t                    fault_pc;
+    /* Resume PC of a fault image.  sigreturn refuses (default SIGSEGV) a
+     * fault image that still resumes here: a handler retries the faulting
+     * instruction by clearing the fault flag after repairing the mapping,
+     * or skips it by rewriting image.pc. */
+    uint32_t fault_pc;
 } astia_armv7_signal_context_t;

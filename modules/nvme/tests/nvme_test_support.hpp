@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/cpu.hpp>
 #include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
@@ -8,6 +9,12 @@
 
 #include <cassert>
 #include <cstdlib>
+
+namespace astia::arch {
+    void cpu::relax() noexcept {}
+
+    void cpu::full_fence() noexcept {}
+} // namespace astia::arch
 
 namespace nvme_test {
     inline unsigned    dma_release_count = 0;

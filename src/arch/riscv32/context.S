@@ -10,16 +10,33 @@
  * carried with the context.
  */
 
+#include "trap_state.hpp"
+
 .equ CONTEXT_RA,  0x00
 .equ CONTEXT_SP,  0x04
 .equ CONTEXT_S0,  0x08
 .equ CONTEXT_TP,  0x38
+.equ CONTEXT_DEPTH,    0x3c
+.equ CONTEXT_SSCRATCH, 0x40
 
 .section .text
 .balign 4
 .global context_switch
 .type context_switch, @function
 context_switch:
+    /* The nesting guard is per-thread: save the running thread's depth and
+       restore the resumed thread's, so each suspended trap frame stays
+       charged to the stack that holds it (astiakrn#690). */
+    la t0, riscv32_cpus
+    lw t1, RISCV32_TRAP_NESTING_OFFSET(t0)
+    sw t1, CONTEXT_DEPTH(a0)
+    lw t1, CONTEXT_DEPTH(a1)
+    sw t1, RISCV32_TRAP_NESTING_OFFSET(t0)
+    /* Diagnostic only: never restored.  Both sides of a switch are inside
+       handlers, where sscratch is zero. */
+    csrr t1, sscratch
+    sw t1, CONTEXT_SSCRATCH(a0)
+
     sw x1, CONTEXT_RA(a0)
     sw x2, CONTEXT_SP(a0)
     sw x8, CONTEXT_S0 + 0*4(a0)

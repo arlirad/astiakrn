@@ -2,6 +2,9 @@
 
 #define ZSTD_STATIC_LINKING_ONLY
 
+// The vendored decoder subset is freestanding: keep miniz from pulling the
+// hosted stdio/time headers into this translation unit (the initrd target
+// sets these defines for every source).
 #include "decompress.hpp"
 
 #include <miniz_tinfl.h>

@@ -4,6 +4,8 @@
 // system toolchain and run as ordinary processes, so there is no dependency
 // on QEMU or on the freestanding kernel environment.
 
+#include <astia/atomic.hpp>
+
 #include <cstdio>
 #include <vector>
 
@@ -21,8 +23,13 @@ namespace astia_test {
         return list;
     }
 
-    inline int& failure_count() {
-        static int count = 0;
+    /// Incremented atomically: worker threads in the tests run checks too, and
+    /// a lost increment could print FAIL yet exit 0.  The kernel's atomic
+    /// wrapper is used instead of <atomic> because on some host standard
+    /// libraries the latter transitively includes the system <errno.h>,
+    /// whose EPERM macros collide with <astia/api/errno.h>.
+    inline astia::atomic<int>& failure_count() {
+        static astia::atomic<int> count{0};
 
         return count;
     }
@@ -33,30 +40,34 @@ namespace astia_test {
         }
     };
 
+    inline int read_failure_count() {
+        return failure_count().load(astia::memory_order::relaxed);
+    }
+
     inline void check(bool ok, const char* expr, const char* file, int line) {
         if (!ok) {
-            ++failure_count();
+            (void) failure_count().fetch_add(1, astia::memory_order::relaxed);
             std::printf("    FAIL %s:%d: %s\n", file, line, expr);
         }
     }
 
     inline int run_all() {
         for (const auto& test : cases()) {
-            const int before = failure_count();
+            const int before = read_failure_count();
 
             std::printf("[ RUN  ] %s\n", test.name);
             test.body();
-            std::printf("[ %s ] %s\n", failure_count() == before ? " OK " : "FAIL",
+            std::printf("[ %s ] %s\n", read_failure_count() == before ? " OK " : "FAIL",
                         test.name);
         }
 
-        if (failure_count() == 0) {
+        if (read_failure_count() == 0) {
             std::printf("all %zu test(s) passed\n", cases().size());
 
             return 0;
         }
 
-        std::printf("%d check(s) failed\n", failure_count());
+        std::printf("%d check(s) failed\n", read_failure_count());
 
         return 1;
     }

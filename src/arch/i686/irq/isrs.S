@@ -29,6 +29,16 @@ isr_common:
     pushl %esi             /* arg1: the register frame */
     call astia_i686_interrupt_dispatch
 
+    /* Post-dispatch return hook, same contract as x86_64's
+       astia_interrupt_user_return: the fault path only queues a termination
+       (kill_pending), so without this iret retries the faulting instruction
+       forever - no syscall exit hook runs on that path.  The hook is a no-op
+       unless the frame came from ring 3 and a kill is pending. */
+    subl $12, %esp
+    pushl %esi
+    call astia_i686_interrupt_user_return
+    addl $16, %esp
+
     movl %esi, %esp
     popal
     addl $8, %esp          /* drop vector + error code */

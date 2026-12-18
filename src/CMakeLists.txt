@@ -111,6 +111,15 @@ if (ARCH STREQUAL "ppc64")
     )
 
     add_executable(astiakrn kmain.cpp)
+
+    # The ppc64 ET_REL loader cannot execute the resident devfs image reliably
+    # yet (astiakrn#422), so the generic pseries kernel links devfs directly
+    # and runs its entry in the kernel TOC.  The bring-up image does not.
+    if (EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
+        target_sources(astiakrn PRIVATE
+                ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp)
+    endif ()
+
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)
 
@@ -120,14 +129,44 @@ endif ()
 if (ARCH STREQUAL "armv7")
     option(ASTIA_ARMV7_GENERIC
             "Build the generic kernel graph for ARMv7 (link work in progress)" OFF)
+    option(ASTIA_SUN4I_GENERIC
+            "Build the generic kernel graph for the Allwinner A10 (link work in progress)"
+            OFF)
+    option(ASTIA_SUN4I_LCD
+            "Bring up the A10 LCD scanout on hardware (QEMU's cubieboard has no display)"
+            OFF)
+    option(ASTIA_SUN4I_LCD_RAM
+            "With ASTIA_SUN4I_LCD: skip the DE/TCON registers and render into the reserved RAM buffer, so QEMU can test the console path"
+            OFF)
+
+    # The shared arch contract (real page map from the allocator instead of
+    # the boot arena) is keyed off ASTIA_ARMV7_GENERIC; the sun4i graph opts
+    # into the same contract without declaring the virt platform generic.
+    if (PLATFORM STREQUAL "sun4i" AND ASTIA_SUN4I_GENERIC)
+        set(ASTIA_ARMV7_GENERIC ON)
+    endif ()
 
     add_subdirectory(lib)
     add_subdirectory(arch)
     add_subdirectory(dbg)
-    add_subdirectory(plat/armv7-virt)
-    add_subdirectory(boot/armv7-virt)
 
-    if (NOT ASTIA_ARMV7_GENERIC)
+    if (PLATFORM STREQUAL "sun4i")
+        add_subdirectory(plat/sun4i)
+        add_subdirectory(boot/sun4i)
+        set(_armv7_platform plat_sun4i)
+        set(_armv7_boot boot_sun4i)
+        set(_armv7_boot_init boot_sun4i_init)
+        set(_armv7_generic ${ASTIA_SUN4I_GENERIC})
+    else ()
+        add_subdirectory(plat/armv7-virt)
+        add_subdirectory(boot/armv7-virt)
+        set(_armv7_platform plat_armv7_virt)
+        set(_armv7_boot boot_armv7_virt)
+        set(_armv7_boot_init boot_armv7_init)
+        set(_armv7_generic ${ASTIA_ARMV7_GENERIC})
+    endif ()
+
+    if (NOT _armv7_generic)
         return()
     endif ()
 
@@ -176,10 +215,10 @@ if (ARCH STREQUAL "armv7")
             elf
             initrd
             mod
-            boot_armv7_virt
-            boot_armv7_init
+            ${_armv7_boot}
+            ${_armv7_boot_init}
             acpi
-            plat_armv7_virt
+            ${_armv7_platform}
             util
             libcore
             libcore_freestanding
@@ -291,17 +330,162 @@ if (ARCH STREQUAL "i686")
 endif ()
 
 if (ARCH STREQUAL "mips")
+    option(ASTIA_MIPS_GENERIC
+            "Build the generic kernel graph for MIPS (link work in progress)" OFF)
+
     add_subdirectory(arch)
     add_subdirectory(plat/mips-malta)
     add_subdirectory(boot/mips-malta)
+
+    if (NOT ASTIA_MIPS_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph for MIPS32 Malta.  The port keeps the KSEG0
+    # identity map and O32 context; the remaining arch-contract gaps are
+    # filled by src/arch/mips.
+    add_subdirectory(lib)
+    add_subdirectory(hw/serial)
+    add_subdirectory(dbg)
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_mips_malta
+            acpi
+            plat_mips_malta
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 
 if (ARCH STREQUAL "mips64")
+    option(ASTIA_MIPS64_GENERIC
+            "Build the generic kernel graph for MIPS64 (link work in progress)" OFF)
+    option(ASTIA_MIPS64_SYSCALL_CANARY
+            "Paint and verify the syscall exception save area (debug)" OFF)
+
+    if (ASTIA_MIPS64_SYSCALL_CANARY)
+        add_compile_definitions(ASTIA_MIPS64_SYSCALL_CANARY=1)
+    endif ()
+
     add_subdirectory(lib)
+    add_subdirectory(dbg)
     add_subdirectory(arch)
     add_subdirectory(plat/malta)
     add_subdirectory(boot/malta)
+
+    if (NOT ASTIA_MIPS64_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph.  The arch contract is being filled in port by
+    # port, so this branch starts as the M0 link inventory.
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_malta
+            acpi
+            plat_malta
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 
@@ -540,6 +724,75 @@ if (ARCH STREQUAL "sparc")
     add_subdirectory(arch)
     add_subdirectory(plat/sparc-sun4m)
     add_subdirectory(boot/sparc-sun4m)
+
+    option(ASTIA_SPARC_GENERIC "Build the generic kernel graph for SPARC" OFF)
+    if (NOT ASTIA_SPARC_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph for the SPARC V8 sun4m port, mirroring the AArch64
+    # composition.  The arch contract is filled in src/arch/sparc; the boot
+    # layer enters the generic kernel from the Sun romvec handoff.
+    add_subdirectory(dbg)
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    # The SPARC link rule invokes GNU ld directly (no LLVM linker implements
+    # SPARC), so the whole-archive switches are ld options, not -Wl, passthrough.
+    set(_astia_kernel_libs
+            --whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_sparc_sun4m
+            acpi
+            plat_sparc_sun4m
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            --no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 

@@ -13,8 +13,10 @@
 #include <astia/common.hpp>
 #include <astia/dbg/panic_report.hpp>
 
+#include "../../proc/scheduler.hpp"
 #include "csr.hpp"
 #include "sbi.hpp"
+#include "smp.hpp"
 #include "virt_layout.hpp"
 
 // Architecture port glue for the generic RISC-V kernel.  The QEMU virt
@@ -177,6 +179,18 @@ namespace astia::arch {
     } // namespace platform
 
     bool init_scheduler() {
+        // Secondary harts are already online (the SMP init step started
+        // them); publish their scheduler state so a later slice can drop
+        // them into their idle threads.  The boot hart is logical CPU 0.
+        const u32 harts = riscv64::smp::hart_count();
+
+        for (u32 index = 1; index < harts; ++index) {
+            if (!proc::scheduler::init_cpu(index))
+                return false;
+        }
+
+        riscv64::smp::note_scheduler_ready();
+
         return true;
     }
 
@@ -260,6 +274,42 @@ namespace astia::arch {
 
         return true;
     }
+
+    namespace riscv64 {
+        bool dispatch_irq(u32 irq) {
+            if (irq >= max_irq_lines)
+                return false;
+
+            irq_slot& slot = irq_lines[irq];
+
+            if (!slot.claimed || slot.handler == nullptr)
+                return false;
+
+            if (slot.enter != nullptr && !slot.enter(slot.context))
+                return false;
+
+            slot.handler();
+
+            if (slot.leave != nullptr)
+                slot.leave(slot.context);
+
+            return true;
+        }
+
+        bool handle_user_fault(u64 cause, u64 address, u64* frame) {
+            if (fault_handler != nullptr && fault_handler(address, cause == 15))
+                return true;
+
+            if (fault_signal_handler != nullptr) {
+                auto* interrupt = reinterpret_cast<interrupt_frame*>(frame);
+
+                if (fault_signal_handler(interrupt, address, cause))
+                    return true;
+            }
+
+            return false;
+        }
+    } // namespace riscv64
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
         if (frame == nullptr)
@@ -514,8 +564,17 @@ namespace astia::arch {
         (void) size;
     }
 
+    // RISC-V uses TLS variant I: tp points at the thread control block and
+    // the static TLS image follows it.  Reserve the psABI TCB lead (two
+    // pointer-sized words) so the toolchain's tp-relative offsets
+    // (tp + lead + tprel) resolve.
     u64 tls_thread_pointer_offset() {
-        // RISC-V TLS layout is settled with the user-mode entry milestone.
-        return 0;
+        return 16;
+    }
+
+    // AT_ASTIA_TLS_TP publishes the architectural register value.  The
+    // process still stores the TCB base for cloning and context conversion.
+    u64 tls_auxv_thread_pointer(u64 loader_tp) {
+        return loader_tp + tls_thread_pointer_offset();
     }
 } // namespace astia::arch
