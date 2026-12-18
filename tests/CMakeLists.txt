@@ -375,6 +375,14 @@ target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
         ASTIA_RISCV32_GENERIC=1)
 astia_add_test_label(astia_riscv32_page_map_publish_test
         "riscv32;page_map;host;deterministic")
+astia_add_arena_test(astia_riscv64_page_map_publish_test
+        riscv64_page_map_publish_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp)
+target_compile_definitions(astia_riscv64_page_map_publish_test PRIVATE
+        ASTIA_RISCV64_GENERIC=1)
+astia_add_test_label(astia_riscv64_page_map_publish_test
+        "riscv64;page_map;host;deterministic")
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
