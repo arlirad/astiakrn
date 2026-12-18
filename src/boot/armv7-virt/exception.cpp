@@ -131,6 +131,37 @@ extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* f
         }
     }
 
+    // The generic report below prints the CPSR of *this* handler, so a fault
+    // taken from user mode reads as a supervisor-mode fault.  Name the
+    // interrupted context first: the mode and pc/lr identify the faulting
+    // code, the banked user sp catches a corrupted stack, and r7 is the call
+    // number when the fault interrupted an SVC.
+    {
+        astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
+
+        console.write("abort: mode=0x");
+        console.write_hex(frame->cpsr & 0x1fu, 2);
+        console.write(" pc=0x");
+        console.write_hex(frame->pc, 8);
+        console.write(" lr=0x");
+        console.write_hex(frame->lr, 8);
+
+        if (from_user) {
+            astia::u32 user_sp = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tcps #0x13"
+                             : "=r"(user_sp)
+                             :
+                             : "memory");
+            console.write(" usp=0x");
+            console.write_hex(user_sp, 8);
+        }
+
+        console.write(" r7=0x");
+        console.write_hex(frame->r[7], 8);
+        console.write_line("");
+    }
+
     armv7_exception_report(4, frame->pc + 8);
 }
 
