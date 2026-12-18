@@ -554,6 +554,25 @@ namespace astia::arch {
         }
     }
 
+    namespace {
+        /// Bytes from `page` to the end of its 4 MiB Sv32 slot when the whole
+        /// slot is untranslated, for address_space::absent_slot_bytes.
+        /// Read-only and racy by design: the placement caller holds
+        /// _mmap_lock, so the top-level entry cannot change under it here.
+        u64 absent_slot_bytes_of(const page_map& map, u64 page) {
+            if (!map.valid())
+                return 0;
+
+            const usz slot = level1_index(page);
+
+            if (is_valid(table_pointer(map.root())[slot]))
+                return 0;
+
+            // Sv32: one level-1 entry covers 4 MiB.
+            return ((u64{slot} + 1) << 22) - page;
+        }
+    } // namespace
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || virt > max_virtual_address || phys > max_physical_address)
             return false;
@@ -811,6 +830,13 @@ namespace astia::arch {
 
     page_map* kernel_page_map() {
         return &kernel_map_storage;
+    }
+
+    u64 absent_slot_bytes(const void* native, u64 virt) {
+        if (native == nullptr)
+            return 0;
+
+        return absent_slot_bytes_of(*static_cast<const page_map*>(native), virt);
     }
 } // namespace astia::arch
 

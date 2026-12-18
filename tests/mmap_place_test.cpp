@@ -175,4 +175,64 @@ namespace {
         ASTIA_CHECK(placed != hint);
         ASTIA_CHECK(placed == busy.base - want);
     }
+
+    ASTIA_TEST(mmap_place_slot_query_skips_absent_slots) {
+        // A span far beyond the page budget: every slot is reported absent,
+        // so the page probe only runs for the exact final page.
+        u64 mapped_calls = 0;
+        u64 slot_calls   = 0;
+
+        const bool absent = pages_absent(
+            0x40000000, 64 * 0x100000, page,
+            [&](u64) {
+                ++mapped_calls;
+
+                return false;
+            },
+            4,
+            [&](u64) {
+                ++slot_calls;
+
+                return 0x400000;
+            });
+
+        ASTIA_CHECK(absent);
+        ASTIA_CHECK(slot_calls > 0);
+        ASTIA_CHECK(mapped_calls == 0); // skipped slots spend no page budget
+    }
+
+    ASTIA_TEST(mmap_place_slot_query_scans_past_the_budget) {
+        // Everything below 0x43000000 is in absent slots; a rejecting page
+        // sits there, far beyond a four-page budget.  The scan must reach it.
+        u64 mapped_calls = 0;
+
+        const bool absent = pages_absent(
+            0x40000000, 64 * 0x100000, page,
+            [&](u64 page) {
+                ++mapped_calls;
+
+                return page == 0x43000000;
+            },
+            4, [&](u64 page) { return page < 0x43000000 ? 0x43000000 - page : u64{0}; });
+
+        ASTIA_CHECK(!absent);
+        ASTIA_CHECK(mapped_calls >= 1);
+    }
+
+    ASTIA_TEST(mmap_place_slot_query_falls_back_when_present) {
+        // No absent slot: the bounded probe walks the budget as before.
+        u64 mapped_calls = 0;
+
+        const bool absent = pages_absent(
+            0x40000000, 64 * 0x100000, page,
+            [&](u64) {
+                ++mapped_calls;
+
+                return false;
+            },
+            4, [&](u64) { return u64{0}; });
+
+        ASTIA_CHECK(absent);
+        ASTIA_CHECK(mapped_calls == 5); // 4 probed + the final page
+    }
 } // namespace
