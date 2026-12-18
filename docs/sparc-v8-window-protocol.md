@@ -156,6 +156,16 @@ the ordinary fault path delivers SIGSEGV and kills the thread; a user
 program can neither power the machine off nor read kernel register images
 out of the file.
 
+Port note (M4): the spill area of window `w` is `[%sp(w)]`, so for a user
+ring the memory-resident part of the chain lives on the user stack.  A trap
+can arrive with the page under a live `%sp` not mapped yet - the first touch
+of a lazily grown stack is exactly such a fault - and the overflow handler
+runs with traps disabled, so the spill cannot take a page fault.  The port
+therefore backs the whole stack VMA before a user thread runs (see
+`docs/sparc-sun4m-roadmap.md`, M4 state): the stack is the spill area, so
+it must be resident.  A spill whose `%sp` is outside the VMA is still
+fatal.
+
 ## Sources
 
 - SPARC V8 manual: https://courses.grainger.illinois.edu/cs423/sp2011/lectures/sim_public/sparcv8.pdf
