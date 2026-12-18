@@ -112,7 +112,7 @@ port_require_pattern '^critical: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8
 port_require_marker 'ASTIA PPC BOOT: DEBUG INTERRUPT OK'
 port_require_pattern '^debug: count=0x01 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8} entry=0x00 de=0x1$'
 port_require_marker 'ASTIA PPC BOOT: RETURN PAIR CAPTURE OK'
-port_require_pattern '^return-pair: csrr=0x1 user=0x1 mcsrr=0x1$'
+port_require_pattern '^return-pair: csrr=0x1 user=0x1 mcsrr=0x1 rfmci=0x0$'
 
 ! grep -Fq 'fault: exception=' "$PORT_LOG" || port_die "guest reported an exception"
 

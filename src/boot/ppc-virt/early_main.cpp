@@ -783,6 +783,8 @@ namespace {
         uart.write_hex(csrr_user ? 1 : 0, 1);
         uart.write(" mcsrr=0x");
         uart.write_hex(mcsrr ? 1 : 0, 1);
+        uart.write(" rfmci=0x");
+        uart.write_hex(ppc::rfmci_available() ? 1 : 0, 1);
         uart.write_line("");
 
         if (!csrr || !csrr_user || !mcsrr) {
@@ -1028,6 +1030,11 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
 
     uart.write_line("ASTIA PPC BOOT: EARLY STAGE");
     uart.write_line("ASTIA PPC BOOT: MMU ON");
+
+    // Ask the CPU whether it implements rfmci (machine-check return) and
+    // publish the answer for the vector restore path.  Translation is on and
+    // the vectors are installed, so the recovery path can run.
+    astia::arch::ppc::detect_rfmci();
 
     uart.write("dtb: address=0x");
     uart.write_hex(dtb_hint, 8);

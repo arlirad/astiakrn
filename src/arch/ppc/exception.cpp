@@ -22,6 +22,20 @@ namespace {
     astia::arch::user_fault_handler        user_fault_resolver = nullptr;
     astia::arch::user_fault_signal_handler user_fault_signaler = nullptr;
 
+    // rfmci_probe.S: set to 1 when the CPU implements rfmci, plus the two
+    // entries the probe returns through.
+    extern "C" volatile astia::u32 ppc_rfmci_available;
+    extern "C" astia::u32          ppc_rfmci_probe();
+    extern "C" void                ppc_rfmci_probe_recovery();
+
+    /// IVOR6 handler installed only while the rfmci probe runs: an
+    /// unsupported rfmci is an illegal-instruction program exception at the
+    /// probe instruction, so resume at the probe's recovery entry instead of
+    /// reporting a fault.
+    void rfmci_probe_handler(astia::arch::ppc::exception_frame& frame) {
+        frame.srr0 = reinterpret_cast<astia::u32>(&ppc_rfmci_probe_recovery);
+    }
+
     // Book E carries the data fault address/syndrome in DEAR/ESR (SPR
     // 61/62); DAR/DSISR are the classic-PowerPC registers and read as zero
     // on the e500.  ESR[ST] marks a store.
@@ -194,6 +208,23 @@ namespace astia::arch::ppc {
 
         memory_sync();
         instruction_sync();
+    }
+
+    void detect_rfmci() {
+        // QEMU's e500v2 and the hardware share a PVR but differ in rfmci,
+        // so ask the instruction itself: the probe executes it once with a
+        // controlled MCSRR image (rfmci_probe.S).
+        set_handler(static_cast<u32>(exception_number::program), rfmci_probe_handler);
+
+        const u32 available = ppc_rfmci_probe();
+
+        set_handler(static_cast<u32>(exception_number::program), nullptr);
+
+        ppc_rfmci_available = available;
+    }
+
+    bool rfmci_available() {
+        return ppc_rfmci_available != 0;
     }
 
     void set_handler(u32 exception, exception_handler handler) {
