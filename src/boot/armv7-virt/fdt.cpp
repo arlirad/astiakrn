@@ -230,8 +230,22 @@ namespace astia::boot::armv7::fdt {
                         return false;
                     }
 
+                    // The conduit is a closed set: silently treating an
+                    // unknown value as HVC would issue the wrong call on
+                    // SMC-only firmware.
+                    if (equal_text(method, "smc")) {
+                        info_.psci.smc = true;
+                    }
+                    else if (equal_text(method, "hvc")) {
+                        info_.psci.smc = false;
+                    }
+                    else {
+                        status_ = error::bad_psci;
+
+                        return false;
+                    }
+
                     info_.psci.present = true;
-                    info_.psci.smc     = equal_text(method, "smc");
 
                     return true;
                 }
@@ -321,8 +335,9 @@ namespace astia::boot::armv7::fdt {
             bool end_node(const astia::boot::fdt::node& value) override {
                 const node_state& state = states_[value.depth];
 
-                // A /psci node without an explicit method keeps the HVC
-                // default: QEMU virt uses HVC whenever EL2 is provided.
+                // A /psci node without a method property keeps the HVC
+                // default: QEMU virt uses HVC whenever EL2 is provided.  An
+                // unknown method was rejected while parsing it.
                 if (state.is_psci && !info_.psci.present)
                     info_.psci.present = true;
 
@@ -597,6 +612,8 @@ namespace astia::boot::armv7::fdt {
             return "console outside the platform policy";
         case error::bad_gic:
             return "invalid GIC node";
+        case error::bad_psci:
+            return "unsupported PSCI conduit";
         }
 
         return "unknown";

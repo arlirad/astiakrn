@@ -23,6 +23,8 @@
 #include "timer.hpp"
 
 #if defined(ASTIA_ARMV7_GENERIC)
+#include <astia/core/timer.hpp>
+
 #include "../../proc/scheduler.hpp"
 #endif
 
@@ -57,6 +59,14 @@ namespace astia::arch {
             astia::atomic<u32> ipi_count{0};
             /// Whether the IRQ being dispatched interrupted user mode.
             volatile bool irq_from_user = false;
+            /// Absolute counter value of this CPU's next periodic tick and
+            /// whether it has been established.  The counter is system-wide
+            /// but every CPU arms its own comparator, so the phase is local.
+            u64  next_tick  = 0;
+            bool tick_valid = false;
+            /// Bring-up outcome this CPU reports before entering the
+            /// scheduler (see smp::bringup_state); the boot CPU polls it.
+            astia::atomic<u32> bringup{0};
         };
 
         per_cpu cpus[max_cpus]{};
@@ -82,15 +92,97 @@ namespace astia::arch {
         /// tick dead, so say it once instead of on every (absent) tick.
         astia::atomic<u32> timer_rearm_failure_logged{0};
 
+        [[nodiscard]] per_cpu& local();
+
+        /// Advance this CPU's periodic-tick phase to `now`.  Returns true
+        /// when the interrupt lands on a tick boundary, false when the
+        /// comparator fired early for a parked-operation deadline.
+        bool advance_tick_phase(u64 now, u32 interval, u64 counter_mask) {
+            per_cpu& self = local();
+
+            if (interval == 0)
+                return true;
+
+            if (!self.tick_valid) {
+                self.tick_valid = true;
+                self.next_tick  = now + interval;
+
+                return true;
+            }
+
+            if (!timer_deadline_reached(now, self.next_tick, counter_mask))
+                return false;
+
+            // The handler may have been late: advance by whole periods so
+            // the phase stays absolute and latency never accumulates.
+            do {
+                self.next_tick += interval;
+            } while (timer_deadline_reached(now, self.next_tick, counter_mask));
+
+            return true;
+        }
+
         void timer_interrupt() {
             const u32 interval = timer_interval_ticks.load(memory_order::acquire);
 
-            if (!astia::arch::armv7::timer::arm(interval) &&
+            const astia::arch::timers::timer_source& source =
+                astia::arch::armv7::timer::source();
+
+            const u64 now          = astia::arch::armv7::timer::count();
+            const u64 counter_mask = source.counter_mask;
+
+            const bool tick = advance_tick_phase(now, interval, counter_mask);
+
+#if defined(ASTIA_ARMV7_GENERIC)
+            if (tick) {
+                astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
+            }
+            else {
+                // The comparator fired early for a parked-operation
+                // deadline: run the deadline services without advancing the
+                // scheduler tick (and without charging a full tick of CPU
+                // time).  The other tick services (I/O polling, alarms,
+                // futex timeouts) stay on the periodic tick and are bounded
+                // by one period.
+                astia::core::run_timers(astia::arch::timer_ns());
+            }
+#else
+            (void) tick;
+            astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
+#endif
+
+            // Rearm for the nearest of the next periodic tick and the
+            // earliest parked deadline.  The phase is absolute, so the
+            // handler's own latency does not push the tick period out.
+            u64 relative = interval != 0 ? interval : 1;
+
+            if (interval != 0 && local().tick_valid) {
+                const u64 tick_relative =
+                    timer_relative_ticks(now, local().next_tick, counter_mask);
+                if (tick_relative < relative)
+                    relative = tick_relative;
+            }
+
+#if defined(ASTIA_ARMV7_GENERIC)
+            const u64 deadline = astia::core::detail::earliest_timer_deadline();
+            if (deadline != 0) {
+                u64 deadline_ticks = 0;
+
+                if (timer_ns_to_ticks(deadline, source.frequency_hz, deadline_ticks)) {
+                    const u64 deadline_relative =
+                        timer_deadline_reached(now, deadline_ticks, counter_mask)
+                            ? 1
+                            : timer_relative_ticks(now, deadline_ticks, counter_mask);
+                    if (deadline_relative < relative)
+                        relative = deadline_relative;
+                }
+            }
+#endif
+
+            if (!astia::arch::armv7::timer::arm(relative) &&
                 timer_rearm_failure_logged.exchange(1, memory_order::acq_rel) == 0)
                 astia::log::error(
                     "timer: failed to rearm the periodic tick (interval=%u)", interval);
-
-            astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
         }
 
         // TPIDRPRW is the privileged-only register: the kernel keeps its
@@ -113,6 +205,23 @@ namespace astia::arch {
             return value & 0x00ffffffu;
         }
 
+        /// Target-list bit of the CPU with `mpidr`.  GICv2 has no
+        /// architectural MPIDR-to-CPU-interface mapping: GICD_ITARGETSR is a
+        /// bitmap of CPU interfaces numbered by the platform.  QEMU `virt`
+        /// numbers interface n after the CPU with MPIDR.Aff0 = n, so the
+        /// affinity field is the platform-specific part of the derivation.
+        /// GICD_TYPER.CPUNumber (cpu_interface_count) bounds the interfaces
+        /// that actually exist; 0 means the CPU has no usable target.
+        [[nodiscard]] u32 gic_target_for_affinity(u32 mpidr) {
+            const u32 interface   = mpidr & 0xffu; // Aff0
+            const u32 implemented = armv7::gicv2::cpu_interface_count();
+
+            if (implemented == 0 || interface >= implemented || interface >= 32)
+                return 0;
+
+            return 1u << interface;
+        }
+
         per_cpu& local() {
             return cpus[cpu_index()];
         }
@@ -129,10 +238,9 @@ namespace astia::arch {
             if (index >= max_cpus)
                 return false;
 
-            // GICv2 target-list bit n selects CPU interface n; on the QEMU
-            // virt machine that number is MPIDR.Aff0, so the affinity field
-            // is the only platform-specific part of the derivation.
-            const u32 target = 1u << ((mpidr & 0x00ffffffu) & 0x7u);
+            const u32 target = gic_target_for_affinity(mpidr);
+            if (target == 0)
+                return false;
 
             cpus[index].gic_target = target;
 
@@ -157,17 +265,49 @@ namespace astia::arch {
             const u32 target = cpus[index].gic_target;
             const u32 ppi    = armv7::gicv2::timer_irq;
 
-            // The timer stays in Group 0: with GICC_CTLR.FIQEn clear the
-            // interface signals Group 0 on IRQ, which is the vector the port
-            // services.  Group bits are ignored on the default QEMU virt GIC.
-            armv7::gicv2::set_group(ppi, false);
+            // Private interrupts follow one grouping policy: with the
+            // Security extensions the Non-secure view only receives Group 1
+            // (GICC_CTLR.EnableGrp0 is not writable there), so the timer PPI
+            // joins the reschedule SGI in Group 1.  A GIC without them has a
+            // single security state, ignores the group bits, and keeps the
+            // Group 0 path the interface signals as IRQ.
+            armv7::gicv2::set_group(ppi, armv7::gicv2::security_extensions());
             armv7::gicv2::set_priority(ppi, 0xa0);
             armv7::gicv2::set_target(ppi, static_cast<u8>(target));
             armv7::gicv2::enable_interrupt(ppi);
 
             const u32 interval = timer_interval_ticks.load(memory_order::acquire);
+            if (interval == 0)
+                return false;
 
-            return interval != 0 && astia::arch::armv7::timer::arm(interval);
+            // Establish this CPU's tick phase before the first interrupt:
+            // otherwise a short parked deadline armed before it could be
+            // mistaken for a full tick.
+            per_cpu& self = local();
+
+            if (!self.tick_valid) {
+                self.tick_valid = true;
+                self.next_tick  = astia::arch::armv7::timer::count() + interval;
+            }
+
+            return astia::arch::armv7::timer::arm(interval);
+        }
+
+        u32 gic_target(u32 index) {
+            return index < max_cpus ? cpus[index].gic_target : 0;
+        }
+
+        void report_bringup(u32 index, bringup_state state) {
+            if (index < max_cpus)
+                cpus[index].bringup.store(static_cast<u32>(state), memory_order::release);
+        }
+
+        bringup_state bringup_of(u32 index) {
+            if (index >= max_cpus)
+                return bringup_state::pending;
+
+            return static_cast<bringup_state>(
+                cpus[index].bringup.load(memory_order::acquire));
         }
 
         bool scheduler_ready() {
@@ -225,7 +365,7 @@ namespace astia::arch {
         self.reschedule_pending.store(0, memory_order::release);
 
         if (cpus[0].gic_target == 0)
-            cpus[0].gic_target = 1u << (current_affinity() & 0x7u);
+            cpus[0].gic_target = gic_target_for_affinity(current_affinity());
 
         cpu::note_online(0);
 
@@ -523,10 +663,20 @@ namespace astia::arch {
 
         const u32 tick_interval = timer_interval_ticks.load(memory_order::acquire);
 
-        // Never push the periodic tick past its own period: the one-shot is
-        // shared between the tick and parked-event deadlines.
-        if (tick_interval != 0 && relative > tick_interval)
-            relative = tick_interval;
+        // The one-shot is shared between the periodic tick and parked-event
+        // deadlines: never push the next tick past its own period.  The tick
+        // phase is absolute, so clamp to the time remaining, not to a whole
+        // period.
+        if (tick_interval != 0) {
+            u64 tick_relative = tick_interval;
+
+            if (local().tick_valid)
+                tick_relative =
+                    timer_relative_ticks(now, local().next_tick, source.counter_mask);
+
+            if (relative > tick_relative)
+                relative = tick_relative;
+        }
 
         (void) astia::arch::armv7::timer::arm(relative);
     }

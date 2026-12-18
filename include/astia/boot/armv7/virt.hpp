@@ -18,8 +18,8 @@ namespace astia::boot::armv7::virt {
     };
 
     struct cpu_info {
-        /// MPIDR value from the CPU node's `reg`; also the PSCI target and
-        /// the CPU-interface number on this machine.
+        /// MPIDR value from the CPU node's `reg`; also the PSCI target.  The
+        /// GICv2 CPU-interface number is its Aff0 field on this machine.
         u32 mpidr = 0;
     };
 

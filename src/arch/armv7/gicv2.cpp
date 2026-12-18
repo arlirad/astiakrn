@@ -58,6 +58,16 @@ namespace astia::arch::armv7::gicv2 {
         return has_security_extensions.load(astia::memory_order::acquire) != 0;
     }
 
+    u32 cpu_interface_count() {
+        const u32 base = distributor.load(astia::memory_order::acquire);
+        if (base == 0)
+            return 0;
+
+        // GICD_TYPER.CPUNumber holds the highest implemented CPU-interface
+        // number, encoded minus one.  A GICv2 tops out at eight interfaces.
+        return ((word(base, distributor_type) >> 5) & 0x7u) + 1;
+    }
+
     bool initialize_cpu_interface(u32 cpu_interface_base) {
         if (cpu_interface_base == 0)
             return false;
