@@ -304,7 +304,6 @@ namespace astia::arch {
 
                     status = ppc64::hypercall(h_protect, protect_flags_for(hpte_r),
                                               existing_index, 0, 0);
-
                     if (status != h_success)
                         last_hash_status = status;
 
@@ -316,7 +315,6 @@ namespace astia::arch {
             }
 
             status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
-
             if (status == h_pteg_full) {
                 hpte_v |= hpte_v_secondary;
                 group  = (~hash & hash_mask) * 8;
@@ -633,8 +631,8 @@ namespace astia::arch {
 
         // PAPR H_PROTECT: R4 carries the new protection bits (its layout
         // mirrors the HPTE R word at documented positions), R5 = HPTE index.
-        const u64 status = ppc64::hypercall(h_protect, protect_flags_for(new_r), hpte_index,
-                                            0, 0);
+        const u64 status =
+            ppc64::hypercall(h_protect, protect_flags_for(new_r), hpte_index, 0, 0);
 
         if (status != h_success)
             last_hash_status = status;
