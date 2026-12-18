@@ -20,6 +20,7 @@
 #include "cpu.hpp"
 #include "gicv2.hpp"
 #include "local_interrupts.hpp"
+#include "pci_config.hpp"
 #include "timer.hpp"
 
 #if defined(ASTIA_ARMV7_GENERIC)
@@ -414,12 +415,10 @@ namespace astia::arch {
     }
 
     bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
-        // The early identity map covers the whole device window below RAM,
-        // so a BAR is usable at its physical address once it falls inside it.
-        constexpr u64 device_end = 0x40000000ull;
-
-        if (size == 0 || physical < user_layout_policy::kernel_window_base ||
-            physical >= device_end || size > device_end - physical)
+        // The early identity map covers the whole device window below RAM;
+        // the BAR itself must additionally sit inside the PCI MMIO window
+        // parsed from the device tree and outside the ECAM window.
+        if (!armv7::pci_bar_window_valid(physical, size))
             return false;
 
         mapping = {physical, physical, physical, size};

@@ -52,7 +52,7 @@ namespace astia::boot::armv7::virt {
         address_range pci_mmio{};
         u8            pci_bus_start = 0;
         u8            pci_bus_end   = 0;
-        bool          pci_present  = false;
+        bool          pci_present   = false;
 
         u32  dtb_size = 0;
         char console_path[console_path_capacity]{};

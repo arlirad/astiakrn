@@ -11,7 +11,7 @@ namespace astia::arch::armv7 {
     /// firmware-less boot.
     void set_pci_mmio_window(u64 base, u64 size);
 
-    /// Bump-allocate one BAR of `size` bytes (power of two) inside the
-    /// published MMIO window.
-    bool assign_pci_bar(u64 size, u64& address);
+    /// True when [base, base + size) lies inside the parsed MMIO window and
+    /// does not alias the ECAM window.
+    bool pci_bar_window_valid(u64 base, u64 size);
 } // namespace astia::arch::armv7

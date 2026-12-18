@@ -163,7 +163,7 @@ namespace {
                 if (observed == ready)
                     return !reject_fatal || (read32(0x1c) & csts_fatal) == 0;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             return false;
@@ -469,7 +469,7 @@ namespace {
                 if (((dw3 >> 16) & 1) == io_cq_phase)
                     return true;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             return false;
@@ -712,7 +712,7 @@ namespace {
                     return status;
                 }
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             abort_controller();
@@ -1603,7 +1603,7 @@ namespace {
 
             while (astia::atomic_ref<bool>(servicing_cq)
                        .load(astia::memory_order::acquire)) {
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             // A dispatch in flight during the first detach keeps the
@@ -1616,7 +1616,7 @@ namespace {
                     if (detach_irq())
                         break;
 
-                    asm volatile("pause");
+                    astia::arch::cpu::relax();
                 }
             }
 

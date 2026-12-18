@@ -37,16 +37,23 @@ namespace astia::boot::armv7::virt::early {
 
         if (platform.pci_present) {
             astia::arch::armv7::set_pci_ecam(
-                platform.pci_ecam.base, platform.pci_ecam.size,
-                platform.pci_bus_start, platform.pci_bus_end);
+                platform.pci_ecam.base, platform.pci_ecam.size, platform.pci_bus_start,
+                platform.pci_bus_end);
             astia::arch::armv7::set_pci_mmio_window(platform.pci_mmio.base,
-                                                   platform.pci_mmio.size);
+                                                    platform.pci_mmio.size);
 
-            (void) astia::hw::pci_set_bar_allocator(astia::arch::armv7::assign_pci_bar);
+            astia::hw::pci_bar_window window{};
 
-            const bool mapped =
-                astia::hw::pci_set_mmio_mapper(astia::arch::pci_mmio_map,
-                                               astia::arch::pci_mmio_unmap);
+            window.base     = platform.pci_mmio.base;
+            window.limit    = platform.pci_mmio.base + platform.pci_mmio.size;
+            window.is_64bit = false;
+
+            (void) astia::hw::pci_add_bar_window(window);
+            (void) astia::hw::pci_set_bar_validator(
+                astia::arch::armv7::pci_bar_window_valid);
+
+            const bool mapped = astia::hw::pci_set_mmio_mapper(
+                astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
 
             astia::log::context<"boot">::child<"pci">::info(
                 "ecam=%llx size=%llx bus=%u..%u mmio=%llx+%llx mapper=%d",
