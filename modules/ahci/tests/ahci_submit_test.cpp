@@ -146,7 +146,7 @@ int main() {
         fake_block         block;
         astia::io::request request(nullptr, 0, 0, 0, astia::io::direction::input);
 
-        const unsigned     before = ahci_test::blk_submits;
+        const unsigned before = ahci_test::blk_submits;
 
         const long result = block.submit(request);
 
