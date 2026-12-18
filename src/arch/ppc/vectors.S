@@ -10,9 +10,11 @@
  *   CSRR0/CSRR1    critical interrupts, returned with rfci: critical input
  *                  (IVOR0), watchdog timer (IVOR12) and, on the e500, debug
  *                  (IVOR15)
- *   MCSRR0/MCSRR1  machine check (IVOR1); the image is copied back into
- *                  SRR0/SRR1 and returned with rfi because QEMU's e500v2 has
- *                  no rfmci (hardware does - see the restore path)
+ *   MCSRR0/MCSRR1  machine check (IVOR1); returned with rfmci when the CPU
+ *                  implements it (e500v2 hardware does), otherwise its image
+ *                  is copied back into SRR0/SRR1 and returned with rfi
+ *                  (QEMU's e500v2 has no rfmci).  detect_rfmci() probes the
+ *                  instruction at boot - see rfmci_probe.S.
  *
  * DSRR0/DSRR1 with rfdi are the enhanced-debug pair of e500mc and later;
  * the e500v2 this port targets does not implement them.
@@ -39,7 +41,8 @@
  *   20 CR                 24  LR       28  XER
  *   32 r2 ... 72 r12      76  return address (from the vector's pair)
  *   80 return MSR          84 CTR      88 r13
- *   92 return kind (0 SRR/rfi, 1 CSRR/rfci, 2 MCSRR restored via SRR/rfi)
+ *   92 return kind (0 SRR/rfi, 1 CSRR/rfci, 2 MCSRR/rfmci or, without
+ *      rfmci, the MCSRR image restored via SRR/rfi)
  *
  * The first two words are the ABI linkage area: the C dispatcher stores its
  * caller's LR at offset 4, so the frame keeps them free.
@@ -507,18 +510,21 @@ ppc_exception_common:
      * debug interrupt can arrive while a normal handler is running, and
      * returning through SRR0/SRR1 there would destroy the interrupted
      * handler's own return image; critical-class vectors therefore return
-     * with rfci.  Machine check (MCSRR) is the exception: the real e500 has
-     * rfmci, but QEMU's e500v2 does not implement it (PPC_RFMCI is absent
-     * from the CPU's instruction flags), so its image is copied back into
-     * SRR0/SRR1 and returned with rfi.  That restores the same MSR image
-     * from SRR1, and a machine check nested on a live SRR image is already
-     * unrecoverable.  CR is restored in the tails because the compare below
-     * clobbers CR0. */
+     * with rfci.  Machine check (MCSRR) returns with rfmci when the CPU
+     * implements it - e500v2 hardware does - and otherwise copies its image
+     * into SRR0/SRR1 and returns with rfi, as QEMU's e500v2 must.  Both
+     * restore the same MSR image, and a machine check nested on a live SRR
+     * image is already unrecoverable.  ppc_rfmci_available is probed at boot
+     * (detect_rfmci, rfmci_probe.S), never assumed.  CR is restored in the
+     * tails because the compare below clobbers CR0. */
     lwz %r0, FRAME_RET(%r1)
     cmpwi %r0, RETURN_CSRR
     beq .Lreturn_csrr
+    cmpwi %r0, RETURN_MCSRR
+    beq .Lreturn_mcsrr
 
-    /* SRR, and the MCSRR image copied into it. */
+    /* SRR, and the MCSRR image when rfmci is unavailable. */
+.Lreturn_srr:
     lwz %r0, FRAME_CR(%r1)
     mtcrf 255, %r0
     lwz %r0, FRAME_SRR0(%r1)
@@ -539,6 +545,29 @@ ppc_exception_common:
     lwz %r0, FRAME_R0(%r1)
     lwz %r1, FRAME_SP(%r1)
     rfi
+
+.Lreturn_mcsrr:
+    lis %r12, ppc_rfmci_available@ha
+    lwz %r12, ppc_rfmci_available@l(%r12)
+    cmpwi %r12, 0
+    beq .Lreturn_srr
+
+    /* rfmci tail: put the machine-check image back into its own pair and
+     * return through it.  Retire the nesting record exactly like the rfi
+     * tail above. */
+    lwz %r0, FRAME_CR(%r1)
+    mtcrf 255, %r0
+    lwz %r0, FRAME_SRR0(%r1)
+    mtspr MCSRR0, %r0
+    lwz %r0, FRAME_SRR1(%r1)
+    mtspr MCSRR1, %r0
+    lis %r12, ppc_trap_record@ha
+    li %r0, 0
+    stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r12)
+    lwz %r12, FRAME_GPR3 + 36(%r1)
+    lwz %r0, FRAME_R0(%r1)
+    lwz %r1, FRAME_SP(%r1)
+    rfmci
 
 .Lreturn_csrr:
     /* Critical-class return (IVOR0/12/15).  The nesting record is
