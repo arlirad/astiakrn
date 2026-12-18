@@ -35,7 +35,7 @@ namespace {
         // exactly where the stack window lives.
         mmap_region busy{};
 
-        busy.base  = 0x40000000;
+        busy.base  = 0x20000000;
         busy.pages = 0x10;
 
         const u64 ceiling = busy.end();
@@ -50,7 +50,7 @@ namespace {
     ASTIA_TEST(mmap_place_skips_a_hole_below_the_riscv32_floor) {
         mmap_region busy{};
 
-        busy.base  = 0x40000000;
+        busy.base  = 0x20000000;
         busy.pages = 0x10;
 
         const u64 ceiling = busy.end();
@@ -65,7 +65,7 @@ namespace {
     ASTIA_TEST(mmap_place_ignores_a_below_floor_hint) {
         mmap_region busy{};
 
-        busy.base  = 0x40000000;
+        busy.base  = 0x20000000;
         busy.pages = 0x10;
 
         const u64 ceiling = busy.end();
@@ -161,7 +161,7 @@ namespace {
     ASTIA_TEST(mmap_place_ignores_a_wrapping_hint) {
         mmap_region busy{};
 
-        busy.base  = 0x40000000;
+        busy.base  = 0x20000000;
         busy.pages = 0x10;
 
         const u64 ceiling = busy.end();

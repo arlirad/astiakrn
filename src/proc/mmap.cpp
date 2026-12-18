@@ -162,6 +162,18 @@ namespace astia::proc {
             return at < ring_last && ring_first < at + want;
         }
 
+        /// The PCIe ECAM and MMIO windows are kernel device mappings too: a
+        /// user mapping that covered them would replace the config space or a
+        /// BAR PTE, so both are excluded regardless of stack or floor.
+        bool in_pci_window(u64 at, u64 want) {
+            const auto overlaps = [&](u64 first, u64 bytes) {
+                return bytes != 0 && at < first + bytes && first < at + want;
+            };
+
+            return overlaps(user_pci_ecam_base, user_pci_ecam_bytes) ||
+                   overlaps(user_pci_mmio_base, user_pci_mmio_bytes);
+        }
+
         /// Placement over a base-sorted list: an aligned, free hint
         /// wins (a busy hint is ignored, Linux-style); otherwise the
         /// highest hole that fits below the ceiling — first-fit from
@@ -210,6 +222,9 @@ namespace astia::proc {
                         return false;
 
                     if (in_aio_ring_window(at, want))
+                        return false;
+
+                    if (in_pci_window(at, want))
                         return false;
 
                     if (space == nullptr)
@@ -729,9 +744,12 @@ namespace astia::proc {
         const bool stack = has(flags, map_flags::stack);
         const u64  floor = stack ? 0 : user_mmap_floor;
 
-        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr < floor ||
+        // A fixed mapping never replaces the reserved band below the floor
+        // (the riscv32 ECAM window and TLS arena) - not even with the stack
+        // flag, whose exemption is for placement only.
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr < user_mmap_floor ||
                       addr + want < addr || addr + want > user_address_limit ||
-                      in_aio_ring_window(addr, want)))
+                      in_aio_ring_window(addr, want) || in_pci_window(addr, want)))
             return -EINVAL;
 
         astia_rlimit address_limit{};
@@ -804,7 +822,8 @@ namespace astia::proc {
         const int fixed = has(flags, map_flags::fixed);
 
         if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit || in_aio_ring_window(addr, want)))
+                      addr + want > user_address_limit ||
+                      in_aio_ring_window(addr, want) || in_pci_window(addr, want)))
             co_return -EINVAL;
 
         astia_rlimit address_limit{};
