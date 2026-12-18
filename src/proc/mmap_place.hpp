@@ -48,17 +48,54 @@ namespace astia::proc {
         return best;
     }
 
+    /// Pages one placement candidate probes against the page tables.
+    ///
+    /// Placement holds `_mmap_lock` while it probes, and every probe is a
+    /// page-table walk, so an unbounded span - a 4 GiB request is a million
+    /// pages - would pin the lock for an unbounded time.  Inside the user
+    /// arena every translation is owned by a VMA or by the AIO ring window:
+    /// the caller checks the ring window and the VMA list for overlap before
+    /// probing, so beyond this cap the probe is defence in depth against a
+    /// stale entry, not the authority on what is free.  The cap is a
+    /// judgement call, not a hardware bound: 16 Ki pages (64 MiB at the
+    /// 4 KiB geometry) keeps one hold to at most 16 Ki probes while covering
+    /// the kernel's ordinary mappings (stack, TLS, image segments) exactly.
+    inline constexpr u64 placement_probe_pages = u64{1} << 14;
+
     /// True when no page of [at, at + want) is reported mapped by
-    /// `mapped(page)`.  Placement must inspect the whole span: a range whose
-    /// first and last pages are free can still straddle one mapped page, and
-    /// handing it out would make the mapping fail halfway (or, for a lazy
-    /// region, reserve a page another owner already translates).
+    /// `mapped(page)`.  Placement must not hand out a span with a mapped
+    /// page: a range whose first and last pages are free can still straddle
+    /// one mapped page, and handing it out would make the mapping fail
+    /// halfway (or, for a lazy region, reserve a page another owner already
+    /// translates).
+    ///
+    /// The probe is bounded: up to `probe_limit` pages from the start plus
+    /// the final page of a longer span (see `placement_probe_pages`).  A
+    /// range that wraps the address space is never absent, and neither is one
+    /// whose page size is zero - both are malformed requests, not free space.
     template <typename Mapped>
-    bool pages_absent(u64 at, u64 want, u64 page_bytes, Mapped&& mapped) {
-        for (u64 offset = 0; offset < want; offset += page_bytes) {
-            if (mapped(at + offset))
+    bool pages_absent(u64 at, u64 want, u64 page_bytes, Mapped&& mapped,
+                      u64 probe_limit = placement_probe_pages) {
+        if (want == 0)
+            return true;
+
+        if (page_bytes == 0 || at > ~u64{0} - want)
+            return false;
+
+        // ceil(want / page_bytes) without overflow: want is nonzero and the
+        // last page may be partial.
+        const u64 pages  = (want - 1) / page_bytes + 1;
+        const u64 probes = pages < probe_limit ? pages : probe_limit;
+
+        for (u64 index = 0; index < probes; ++index) {
+            // index < pages, so index * page_bytes < want and the offsets
+            // below cannot wrap past `at + want`.
+            if (mapped(at + index * page_bytes))
                 return false;
         }
+
+        if (pages > probes && mapped(at + (pages - 1) * page_bytes))
+            return false;
 
         return true;
     }
