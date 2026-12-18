@@ -13,6 +13,7 @@
 #include "cpu.hpp"
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
+#include "malta_pic.hpp"
 
 using logs = astia::log::context<"boot">::child<"mips">;
 
@@ -57,6 +58,8 @@ namespace astia::boot::mips::malta {
     }
 
     astia::core::task<void> step_interrupts(astia::init::context&) {
+        astia::plat::mips_malta::pic::remap();
+
         co_return astia::arch::init_interrupts() ? astia::error_t::enone
                                                  : astia::error_t::eio;
     }
@@ -197,6 +200,83 @@ namespace astia::boot::mips::malta {
 
         co_return ok ? astia::error_t::enone : astia::error_t::eio;
     }
+
+    /// Exercise the ISA path end to end: PIIX4 8259 output on IP2 ->
+    /// dispatch -> line 4 handler.  COM1 is the ISA UART at 0x3f8, not the
+    /// CBUS console UART, so no other driver owns it.
+    namespace {
+        constexpr astia::u8  com1_irq    = 4;
+        constexpr astia::u64 isa_io_base = 0xb8000000ull; // KSEG1 of 0x18000000.
+        constexpr astia::u16 com1_base   = 0x3f8;
+
+        astia::u8 in8(astia::u16 port) {
+            return *reinterpret_cast<volatile astia::u8*>(isa_io_base + port);
+        }
+
+        void out8(astia::u16 port, astia::u8 value) {
+            *reinterpret_cast<volatile astia::u8*>(isa_io_base + port) = value;
+        }
+
+        volatile bool com1_served = false;
+
+        void com1_handler() {
+            // THRE stays asserted while the transmitter is empty and enabled:
+            // disable the UART interrupt to ack it.
+            const astia::u8 iir = in8(com1_base + 2);
+
+            if ((iir & 1u) != 0)
+                return; // No interrupt pending.
+
+            switch ((iir >> 1) & 7u) {
+            case 1: // Transmitter holding register empty.
+                out8(com1_base + 1, 0);
+
+                com1_served = true;
+
+                break;
+            default:
+                (void) in8(com1_base + 5); // LSR: clear the line-status cause.
+                break;
+            }
+        }
+    } // namespace
+
+    astia::core::task<void> step_isa_irq(astia::init::context&) {
+        // 115200 8n1, FIFO on, modem control asserted.
+        out8(com1_base + 1, 0);
+        out8(com1_base + 3, 0x80);
+        out8(com1_base + 0, 1);
+        out8(com1_base + 1, 0);
+        out8(com1_base + 3, 0x03);
+        out8(com1_base + 2, 0x01);
+        out8(com1_base + 4, 0x03);
+
+        if (!astia::arch::register_irq_handler(com1_irq, com1_handler))
+            co_return astia::error_t::eio;
+
+        astia::plat::mips_malta::pic::unmask(com1_irq);
+
+        const astia::u32 status = astia::arch::mips::cp0::read_status();
+
+        astia::arch::mips::cp0::write_status(status |
+                                             astia::arch::mips::cp0::status_im(2));
+
+        out8(com1_base + 1, 0x02); // IER: transmitter empty.
+
+        for (astia::u32 spin = 0; spin < 100000 && !com1_served; ++spin) {
+        }
+
+        const bool served = com1_served;
+
+        out8(com1_base + 1, 0);
+        astia::plat::mips_malta::pic::mask(com1_irq);
+        astia::arch::mips::cp0::write_status(status);
+        (void) astia::arch::unregister_irq_handler(com1_irq);
+
+        logs::info("isa irq selftest served=%d", served);
+
+        co_return served ? astia::error_t::enone : astia::error_t::eio;
+    }
 } // namespace astia::boot::mips::malta
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::mips::malta::step_boot)
@@ -208,3 +288,4 @@ ASTIA_INIT_STEP(devices, smp, astia::boot::mips::malta::step_smp, "boot_info",
                 "interrupts")
 ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch, "smp")
 ASTIA_INIT_STEP(late, atomic64, astia::boot::mips::malta::step_atomic64, "smp")
+ASTIA_INIT_STEP(late, isa_irq, astia::boot::mips::malta::step_isa_irq, "smp")
