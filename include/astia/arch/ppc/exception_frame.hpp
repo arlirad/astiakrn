@@ -8,12 +8,12 @@
 
 namespace astia::arch::ppc {
     /// Which save/restore register pair the vector captured.  The restore
-    /// path selects rfi, rfci or the SRR copy of the machine-check image from
-    /// it (see vectors.S).
+    /// path selects rfi, rfci or rfmci (or the SRR copy of the machine-check
+    /// image when rfmci is unavailable) from it (see vectors.S).
     enum class return_register : u32 {
         srr   = 0, ///< SRR0/SRR1: noncritical interrupts, rfi.
         csrr  = 1, ///< CSRR0/CSRR1: critical, watchdog and e500 debug, rfci.
-        mcsrr = 2, ///< MCSRR0/MCSRR1: machine check, restored through SRR0/SRR1.
+        mcsrr = 2, ///< MCSRR0/MCSRR1: machine check, rfmci or the SRR fallback.
     };
 
     /// Register image built by vectors.S.  Field order and size must match the

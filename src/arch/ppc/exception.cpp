@@ -150,7 +150,7 @@ namespace astia::arch::ppc {
             case static_cast<u32>(exception_number::data_tlb):
                 // An e500 data access to an unmapped page raises the TLB
                 // error vector; a protection violation raises data storage.
-                // Both carry DAR/DSISR and both may be a repairable user
+                // Both carry DEAR/ESR and both may be a repairable user
                 // fault (lazy stack growth, copy-on-write).
                 address = read_spr<spr_dear>();
                 error   = read_spr<spr_esr>();

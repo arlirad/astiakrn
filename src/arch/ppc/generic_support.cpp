@@ -678,10 +678,10 @@ namespace astia::arch {
         registers.add_hex(value != nullptr ? value->srr0 : ppc::read_spr<26>());
         registers.add(" srr1=");
         registers.add_hex(value != nullptr ? value->srr1 : ppc::read_spr<27>());
-        registers.add(" dar=");
+        registers.add(" dear=");
         registers.add_hex(ppc::read_spr<61>());
-        registers.add(" dsisr=");
-        registers.add_hex(ppc::read_spr<18>());
+        registers.add(" esr=");
+        registers.add_hex(ppc::read_spr<62>());
         registers.emit(sink, context);
     }
 } // namespace astia::arch
