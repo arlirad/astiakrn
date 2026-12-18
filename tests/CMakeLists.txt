@@ -1063,6 +1063,7 @@ astia_add_host_test(astia_tty_test
 )
 target_compile_definitions(astia_tty_test PRIVATE ASTIA_TTY_HOST_TEST=1)
 target_include_directories(astia_tty_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_add_host_test(astia_uart_hw_test uart_hw_test.cpp)
 astia_add_host_test(astia_uart16550_test
         uart16550_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/uart16550.cpp

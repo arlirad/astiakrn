@@ -46,12 +46,22 @@ namespace astia::hw {
             write_register(uart_detail::interrupt_enable, 0);
 
             if (clock_hz != 0 && baud_rate != 0) {
-                const u32 divisor = clock_hz / (16u * baud_rate);
+                // Round to the nearest divisor (a truncating divide can give
+                // 0, which disables the transmitter) and clamp to the 16-bit
+                // latch the UART has.
+                const u64 denominator = 16ull * baud_rate;
+                u64       divisor =
+                    (static_cast<u64>(clock_hz) + denominator / 2) / denominator;
+
+                if (divisor > 0xFFFF)
+                    divisor = 0xFFFF;
 
                 write_register(uart_detail::line_control,
                                uart_detail::line_control_divisor_latch);
-                write_register(uart_detail::divisor_low, divisor & 0xff);
-                write_register(uart_detail::divisor_high, (divisor >> 8) & 0xff);
+                write_register(uart_detail::divisor_low,
+                               static_cast<u32>(divisor & 0xFF));
+                write_register(uart_detail::divisor_high,
+                               static_cast<u32>((divisor >> 8) & 0xFF));
             }
 
             write_register(uart_detail::line_control,
@@ -147,7 +157,10 @@ namespace astia::hw {
                 ++spins;
             }
 
-            if (spins == uart_detail::transmit_spin_limit)
+            // The transmitter may have become ready exactly at the limit:
+            // re-check before dropping the byte.
+            if ((read_register(uart_detail::line_status) &
+                 uart_detail::line_status_transmit_empty) == 0)
                 return;
 
             write_register(uart_detail::data_register, static_cast<u8>(value));
