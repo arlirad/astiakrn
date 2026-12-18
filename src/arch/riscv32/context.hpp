@@ -34,6 +34,31 @@ namespace astia::arch {
         u32 sscratch;
     };
 
+    /// Resumable ring-3 image of a forked caller: the same fields the
+    /// syscall return image carries (no gp - crt0 sets it once and nothing
+    /// changes it).  Offsets are pinned because context.S restores from them.
+    struct user_image {
+        u32 mode;
+        u32 a[6];
+        u32 sepc;
+        u32 sstatus;
+        u32 sp;
+        u32 callee[12];
+        u32 ra;
+        u32 tp;
+        u32 gp;
+    };
+
+    static_assert(sizeof(user_image) == 25 * sizeof(u32));
+    static_assert(sizeof(user_image) <= 256);
+    static_assert(__builtin_offsetof(user_image, sepc) == 28);
+    static_assert(__builtin_offsetof(user_image, sstatus) == 32);
+    static_assert(__builtin_offsetof(user_image, sp) == 36);
+    static_assert(__builtin_offsetof(user_image, callee) == 40);
+    static_assert(__builtin_offsetof(user_image, ra) == 88);
+    static_assert(__builtin_offsetof(user_image, tp) == 92);
+    static_assert(__builtin_offsetof(user_image, gp) == 96);
+
     static_assert(sizeof(context) == 17 * sizeof(u32));
     static_assert(__builtin_offsetof(context, sp) == 4);
     static_assert(__builtin_offsetof(context, tp) == 56);

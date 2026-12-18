@@ -12,6 +12,7 @@ typedef struct astia_riscv32_signal_context {
     uint32_t s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
     uint32_t ra;
     uint32_t tp;
+    uint32_t gp;
     uint32_t blocked;
     uint32_t flags;
     uint32_t fault_sepc;
