@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
 
 // ppc32 user address-space policy (M1, provisional).
@@ -30,6 +31,11 @@ namespace astia::arch::ppc {
         inline static constexpr u64 ring_base          = 0x60000000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
+        // ppc32 exception frames run on the kernel stack (SPRG3), never on
+        // the user stack, and a kernel touch of a lazily grown stack page is
+        // a recoverable synchronous TLB miss - so the stack stays
+        // demand-paged.
+        inline static constexpr bool stack_must_be_resident = false;
 
         static constexpr bool is_canonical(u64 address) {
             return address < address_limit;
