@@ -2,6 +2,7 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
@@ -15,6 +16,10 @@ void* operator new(astia::usz size, void* where) noexcept;
 
 namespace astia::proc {
     namespace {
+        /// Source of unmap owners.  Zero means "not being torn down"; a
+        /// wrapped counter skips it.
+        u32 unmap_sequence = 0;
+
         /// VMA nodes are nullable kernel allocations.  Use the heap's
         /// optional-returning API explicitly rather than relying on the
         /// global non-throwing kernel `operator new` convention; this
@@ -138,6 +143,7 @@ namespace astia::proc {
             node->holds_ref    = holds_ref;
             node->pending      = pending;
             node->unloading    = false;
+            node->unload_owner = 0;
             node->region_page =
                 source.region_page + static_cast<usz>((base - source.base) / page_bytes);
             node->file_offset = source.file_offset + (base - source.base);
@@ -1061,6 +1067,14 @@ namespace astia::proc {
         const u64 first = addr;
         const u64 last  = addr + pages * page_bytes;
 
+        u32 owner = 0;
+
+        do {
+            owner = astia::atomic_ref<u32>(unmap_sequence)
+                        .fetch_add(1, astia::memory_order::relaxed) +
+                    1;
+        } while (owner == 0);
+
         // A boundary inside a region splits it in two: the surviving head and
         // tail each need a node.  Only the regions covering `first` and `last`
         // can need one, and at most one region covers both, so two spare nodes
@@ -1155,7 +1169,8 @@ namespace astia::proc {
                     middle_node->pending = true;
                 }
 
-                middle_node->unloading = true;
+                middle_node->unloading    = true;
+                middle_node->unload_owner = owner;
                 _mapped_bytes -= middle_to - middle_from;
 
                 it = next;
@@ -1172,7 +1187,8 @@ namespace astia::proc {
             arch::interrupt_spinlock_guard guard(_mmap_lock);
 
             for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (!it->unloading || it->end() <= chunk_first || it->base >= chunk_last)
+                if (!it->unloading || it->unload_owner != owner ||
+                    it->end() <= chunk_first || it->base >= chunk_last)
                     continue;
 
                 const u64 drop_from = it->base < chunk_first ? chunk_first : it->base;
@@ -1202,7 +1218,7 @@ namespace astia::proc {
             while (it != nullptr) {
                 mmap_region* next = it->next;
 
-                if (!it->unloading) {
+                if (!it->unloading || it->unload_owner != owner) {
                     prev = it;
                     it   = next;
 
