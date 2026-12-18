@@ -20,6 +20,34 @@ namespace astia::arch {
         sigreturn = 2,
     };
 
+    namespace ppc {
+        /// Stack pointer a user signal handler is entered with.  `slot` is the
+        /// generic return-address slot just below the saved signal context;
+        /// its page has already been written, so it is mapped, writable and
+        /// private.  The ppc32 ABI enters a function with a 16-byte aligned SP
+        /// and an 8-byte linkage area above it: enter one 16-byte slot lower
+        /// and terminate the back chain and LR save word (the handler returns
+        /// through LR, which the entry sets to the restorer).  The slot and
+        /// the linkage area share a page, so these stores cannot fault.
+        inline u32 signal_entry_stack(u32 slot) {
+            const u32 slot_page = slot & ~0xfffu;
+            u32       entry     = (slot - 8u) & ~15u;
+
+            // A slot in the first 8 bytes of its page would put the entry
+            // slot in the page below, which need not be mapped: clamp up to
+            // the slot's own page base (16-byte aligned, still below slot).
+            if (entry < slot_page)
+                entry = slot_page;
+
+            auto* linkage = reinterpret_cast<volatile u32*>(entry);
+
+            linkage[0] = 0;
+            linkage[1] = 0;
+
+            return entry;
+        }
+    } // namespace ppc
+
     /// Return-side register image of a ring-3 caller on ppc32.  The generic
     /// code only selects a return path or adopts a signal context; the entry
     /// owns the byte layout.
@@ -55,7 +83,7 @@ namespace astia::arch {
             raw_.gpr[4] = 0;
             raw_.gpr[5] = 0;
             raw_.srr0   = static_cast<u32>(handler);
-            raw_.sp     = static_cast<u32>(stack);
+            raw_.sp     = ppc::signal_entry_stack(static_cast<u32>(stack));
 
             // The rfi that enters the handler restores MSR from srr1
             // wholesale.  srr1 is the interrupted MSR captured by the syscall

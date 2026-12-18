@@ -228,6 +228,15 @@ namespace astia::arch::ppc {
         // A TLB miss on a page this address space already records is refilled
         // into TLB0 and retried, for user accesses and for kernel copies that
         // reach a user virtual address.  Only a genuine fault continues below.
+        //
+        // This runs before the IVOR handler table on purpose: a refillable
+        // miss must be retried, and a handler could not retry it (it returns
+        // through the same rfi, which re-executes the access only if the TLB
+        // was fixed).  A registered data/instruction TLB handler is therefore
+        // not shadowed for faults the refill declines - it still handles
+        // those - but it never sees a refillable miss.  None is registered on
+        // e500 today; a handler that wants to observe every miss would have
+        // to hook page_map_refill instead.
         if (number == static_cast<u32>(exception_number::data_tlb) ||
             number == static_cast<u32>(exception_number::instruction_tlb)) {
             const bool instruction =
