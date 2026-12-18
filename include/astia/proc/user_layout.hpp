@@ -66,8 +66,14 @@ namespace astia::proc {
         return user_layout_policy::is_canonical(address);
     }
 
+    /// Whether [address, address + bytes) lies inside the user window the
+    /// layout policy reserves: [image_base, address_limit).  The lower bound
+    /// matters on ports whose kernel lives in the same (unified) address
+    /// space - ppc32 keeps its identity window below image_base - so "below
+    /// the limit" alone would admit a free kernel-side address as a userspace
+    /// hint.  The subtraction form rejects a range that wraps.
     constexpr bool is_user_address_range(u64 address, u64 bytes = 1) {
-        return bytes != 0 && address < user_address_limit &&
+        return bytes != 0 && address >= user_image_base && address < user_address_limit &&
                bytes - 1 <= user_address_limit - 1 - address &&
                is_user_address_canonical(address) &&
                is_user_address_canonical(address + bytes - 1);
