@@ -9,6 +9,7 @@
  * 0x5c (vector).  Success is 0x5a, matching the other ppc64 init payloads.
  */
 #include <sys/wait.h>
+
 #include <unistd.h>
 
 static unsigned long long main_fp = 0x4008000000000000ull; /* 3.0 */
