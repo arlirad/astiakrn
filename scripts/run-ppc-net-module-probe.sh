@@ -37,14 +37,14 @@ for name in "${MODULE_DIRS[@]}"; do
         { echo "missing module: ${BUILD_DIR}/modules/${name}/${name}.km" >&2; exit 1; }
 done
 
-for tool in clang clang++ cpio readelf; do
+for tool in clang cpio; do
     command -v "${tool}" >/dev/null 2>&1 ||
         { echo "required tool '${tool}' is not available" >&2; exit 1; }
 done
 
 work="${BUILD_DIR}/ppc-net-module-probe"
 rm -rf "${work}"
-mkdir -p "${work}/root/sbin" "${work}/root/mod" "${work}/root/dev"
+mkdir -p "${work}/root/sbin" "${work}/root/mod" "${work}/root/dev" "${work}/root/tmp"
 
 # Minimal freestanding init: one AIO write, then yield forever so the kernel
 # (and any async driver probe) keeps running until the timeout.
@@ -126,8 +126,8 @@ SECTIONS
     . = ALIGN(4096);
     .rodata : { *(.rodata .rodata.*) }
     . = ALIGN(4096);
-    .data   : { *(.data .data.*) }
-    .bss    : { *(.bss .bss.*) *(COMMON) }
+    .data   : { *(.data .data.*) *(.sdata .sdata.*) *(.got .got.*) }
+    .bss    : { *(.bss .bss.*) *(.sbss .sbss.*) *(.tbss .tbss.*) *(COMMON) }
 }
 EOF
 
@@ -151,7 +151,7 @@ done
 (
     cd "${work}/root"
     printf "%s\\n" sbin sbin/init mod mod/eth.km mod/ip.km mod/udp.km mod/tcp.km \
-        mod/rtl8139.km dev | cpio -o --format=newc --quiet >"${work}/initrd.cpio"
+        mod/rtl8139.km dev tmp | cpio -o --format=newc --quiet >"${work}/initrd.cpio"
 )
 
 serial="${work}/serial.log"
@@ -185,7 +185,11 @@ for expected in eth ip udp tcp rtl8139; do
         missing=1
     fi
 done
-[ "${missing}" -eq 0 ] && echo "probe: all net modules loaded"
+if [ "${missing}" -ne 0 ]; then
+    echo "probe: FAIL - missing net modules (see above)" >&2
+    exit 1
+fi
+echo "probe: all net modules loaded"
 echo "== net/eth =="
 grep -iE 'eth[0-9]|netdev|rtl8139|net:' "${serial}" || echo "(no net lines)"
 echo "== errors =="
