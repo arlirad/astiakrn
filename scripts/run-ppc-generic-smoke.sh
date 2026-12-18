@@ -1073,6 +1073,38 @@ static void sign_extension_check(astia_rings* ring) {
         astia_exit(0x91);
 }
 
+/* getrandom: the ppc32 kernel must seed its CSPRNG from the loader seed QEMU
+ * injects through /chosen/rng-seed.  libc's arc4random aborts when getrandom
+ * fails, which is exactly what sshd/login would hit, so a full-length,
+ * nonzero result is the SSH-MVP contract.  Returns 0 on success, else the
+ * fixture status to exit with. */
+static int random_check(astia_rings* ring) {
+    unsigned char bytes[32];
+
+    for (unsigned long i = 0; i < sizeof bytes; ++i)
+        bytes[i] = 0;
+
+    const long count = astia_getrandom(bytes, sizeof bytes, 0);
+
+    if (count != (long) sizeof bytes)
+        return 0x20;
+
+    unsigned long seen = 0;
+
+    for (unsigned long i = 0; i < sizeof bytes; ++i)
+        seen |= bytes[i];
+
+    if (seen == 0)
+        return 0x27;
+
+    static const char line[] = "ppc32: getrandom ok\n";
+
+    if (emit(ring, line, sizeof line - 1, 0x5eb) < 0)
+        return 0x28;
+
+    return 0;
+}
+
 /* Fork: the child must resume inside the syscall with its own pid, the
  * parent's callee-saved register image and a private address space.  The
  * probe drives the trap from inline asm so r20/r30 are provably live across
@@ -1455,6 +1487,11 @@ void init_main(unsigned long* initial_stack) {
     mmap_check();
     sign_extension_check(ring);
 
+    const int random_status = random_check(ring);
+
+    if (random_status != 0)
+        astia_exit(random_status);
+
 #if WITH_THREAD_STRESS
     thread_stress_check();
 
@@ -1596,6 +1633,9 @@ run_case() {
     # A negative 32-bit syscall argument reached a 64-bit signed handler
     # parameter sign-extended (mmap length -4096 was EINVAL, not ENOMEM).
     port_require_pattern 'ppc32: negative syscall argument sign-extended'
+    # The CSPRNG seeded from QEMU's /chosen/rng-seed: getrandom returned a
+    # full-length, nonzero buffer instead of EAGAIN.
+    port_require_pattern 'ppc32: getrandom ok'
     port_require_pattern "$expected"
 
     local extra
