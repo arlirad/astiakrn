@@ -1443,8 +1443,9 @@ namespace astia::tcp {
         if (!outstanding)
             return;
 
-        if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
-                                             milliseconds_to_nanoseconds(value.rto_ticks)))
+        if (core::detail::arm_timer_callback(
+                &value, retransmit_trampoline,
+                milliseconds_to_nanoseconds(value.rto_ticks)))
             value.timer_armed = true;
     }
 

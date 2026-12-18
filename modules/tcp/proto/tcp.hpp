@@ -187,7 +187,7 @@ namespace astia::tcp {
         bool ws_enabled = false;
         u8   snd_wscale = 0;
 
-        bool                   used              = false;
+        bool used = false;
         /// Index of the listening TCB that owns this child, or no_parent.
         static constexpr u16 no_parent = 0xffff;
 

@@ -937,8 +937,8 @@ void test_accept_and_receive() {
 
     const u32 child_isn = static_cast<u32>(last_header(ipv4).sequence);
 
-    length = build_segment(segment, 40000, 80, 101, child_isn + 1,
-                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+    length = build_segment(segment, 40000, 80, 101, child_isn + 1, astia::tcp::flag_ack,
+                           nullptr, 0, remote_ip, local_ip);
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
@@ -1944,8 +1944,8 @@ void test_listener_backlog_and_accept_once() {
     assert(first->state == astia::tcp::connection_state::syn_received);
     assert(protocol.accept(*listener) == nullptr);
 
-    length = build_segment(segment, 40000, 80, 101, first->snd_nxt,
-                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+    length = build_segment(segment, 40000, 80, 101, first->snd_nxt, astia::tcp::flag_ack,
+                           nullptr, 0, remote_ip, local_ip);
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
@@ -3830,24 +3830,24 @@ void test_stale_link_handle_does_not_dereference() {
     assert(astia::net::resolve_link(stale).get() == nullptr);
 }
 
-    void test_time_unit_conversions() {
-        assert(astia::tcp::milliseconds_to_nanoseconds(0) == 0);
-        assert(astia::tcp::milliseconds_to_nanoseconds(1) == 1'000'000);
-        assert(astia::tcp::milliseconds_to_nanoseconds(1000) == 1'000'000'000);
-        assert(astia::tcp::milliseconds_to_nanoseconds(60000) == 60'000'000'000ull);
+void test_time_unit_conversions() {
+    assert(astia::tcp::milliseconds_to_nanoseconds(0) == 0);
+    assert(astia::tcp::milliseconds_to_nanoseconds(1) == 1'000'000);
+    assert(astia::tcp::milliseconds_to_nanoseconds(1000) == 1'000'000'000);
+    assert(astia::tcp::milliseconds_to_nanoseconds(60000) == 60'000'000'000ull);
 
-        // The host timer runs at 1 kHz: one tick is one millisecond.
-        assert(astia::tcp::ticks_to_milliseconds(0) == 0);
-        assert(astia::tcp::ticks_to_milliseconds(1000) == 1000);
-        assert(astia::tcp::ticks_to_milliseconds(2500) == 2500);
+    // The host timer runs at 1 kHz: one tick is one millisecond.
+    assert(astia::tcp::ticks_to_milliseconds(0) == 0);
+    assert(astia::tcp::ticks_to_milliseconds(1000) == 1000);
+    assert(astia::tcp::ticks_to_milliseconds(2500) == 2500);
 
-        // One epoch per minute at the same rate.
-        assert(astia::tcp::cookie_epoch(0) == 0);
-        assert(astia::tcp::cookie_epoch(59999) == 0);
-        assert(astia::tcp::cookie_epoch(60000) == 1);
-        assert(astia::tcp::cookie_epoch(119999) == 1);
-        assert(astia::tcp::cookie_epoch(120000) == 2);
-    }
+    // One epoch per minute at the same rate.
+    assert(astia::tcp::cookie_epoch(0) == 0);
+    assert(astia::tcp::cookie_epoch(59999) == 0);
+    assert(astia::tcp::cookie_epoch(60000) == 1);
+    assert(astia::tcp::cookie_epoch(119999) == 1);
+    assert(astia::tcp::cookie_epoch(120000) == 2);
+}
 
 int main() {
     test_flags_and_offset();
