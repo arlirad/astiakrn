@@ -1,9 +1,9 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/mips/cp0.hpp>
 
-// CPU primitives for the MIPS64 stage.  Single CPU for now: the per-CPU
-// identity and interrupt accounting are globals, which SMP replaces behind
-// the same interface.
+// CPU primitives for the MIPS64 stage.  The interrupt depth is per-CPU
+// (indexed by cpu::current_index()), so a trap on one CPU never masks or
+// unmasks another's in_interrupt() view.  Single CPU until SMP lands.
 
 namespace astia::arch {
     // Read by the exception entry in vectors.S: the kernel stack top of the
@@ -11,9 +11,17 @@ namespace astia::arch {
     extern "C" u64 astia_mips64_kernel_stack_top = 0;
 
     namespace {
-        volatile u32  interrupt_depth  = 0;
+        constexpr u32 per_cpu_slots = 64;
+
+        volatile u32  interrupt_depth[per_cpu_slots]{};
         volatile bool local_reschedule = false;
         volatile bool yielded          = false;
+
+        u32 local_slot() {
+            const u32 index = cpu::current_index();
+
+            return index < per_cpu_slots ? index : 0;
+        }
     } // namespace
 
     void cpu::halt() {
@@ -55,16 +63,20 @@ namespace astia::arch {
     }
 
     void cpu::interrupt_enter() {
-        interrupt_depth = interrupt_depth + 1;
+        const u32 slot = local_slot();
+
+        interrupt_depth[slot] = interrupt_depth[slot] + 1;
     }
 
     void cpu::interrupt_exit() {
-        if (interrupt_depth != 0)
-            interrupt_depth = interrupt_depth - 1;
+        const u32 slot = local_slot();
+
+        if (interrupt_depth[slot] != 0)
+            interrupt_depth[slot] = interrupt_depth[slot] - 1;
     }
 
     bool cpu::in_interrupt() {
-        return interrupt_depth != 0;
+        return interrupt_depth[local_slot()] != 0;
     }
 
     bool cpu::consume_should_yield() {
@@ -100,7 +112,10 @@ namespace astia::arch {
     }
 
     bool init_scheduler() {
-        interrupt_depth  = 0;
+        for (u32 index = 0; index < per_cpu_slots; ++index) {
+            interrupt_depth[index] = 0;
+        }
+
         local_reschedule = false;
         yielded          = false;
 

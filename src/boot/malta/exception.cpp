@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
@@ -54,6 +55,19 @@ namespace {
 
     /// Mirror of the frame vectors.S saves (FRAME_* offsets there).  Checked
     /// field by field so the C side cannot drift from the assembly.
+    /// Keeps the per-CPU interrupt depth truthful for the whole C dispatch:
+    /// handlers see in_interrupt() == true and the depth returns to zero at
+    /// the outermost exit.  The halt paths never return, which is fine.
+    struct interrupt_scope {
+        interrupt_scope() {
+            astia::arch::cpu::interrupt_enter();
+        }
+
+        ~interrupt_scope() {
+            astia::arch::cpu::interrupt_exit();
+        }
+    };
+
     struct exception_frame {
         u64 at, v0, v1;
         u64 a0, a1, a2, a3;
@@ -344,6 +358,8 @@ namespace {
 extern "C" int astia_mips64_tlb_refill(astia::u64 frame_address) {
     using namespace astia;
 
+    const interrupt_scope scope;
+
     u64 bad = 0;
 
     __asm__ volatile("dmfc0 %0, $8" : "=r"(bad));
@@ -415,6 +431,8 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
                                             astia::u64 argument,
                                             astia::u64 frame_address) {
     using namespace astia;
+
+    const interrupt_scope scope;
 
     (void) sysnum;
     (void) argument;
