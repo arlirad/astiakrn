@@ -203,6 +203,19 @@ namespace astia::boot::riscv32::fdt {
                          equal_text(value.name, "initrd-end")) {
                     (void) decode_integer(value.value, value.length, info_.initrd_end);
                 }
+                else if (equal_text(value.name, "rng-seed")) {
+                    // /chosen only: raw bytes, kept verbatim for the entropy
+                    // pool (QEMU injects a fresh seed into every boot).
+                    const u32 copy = value.length < sizeof(info_.rng_seed)
+                                         ? value.length
+                                         : static_cast<u32>(sizeof(info_.rng_seed));
+
+                    for (u32 index = 0; index < copy; ++index) {
+                        info_.rng_seed[index] = value.value[index];
+                    }
+
+                    info_.rng_seed_length = copy;
+                }
                 else if (equal_text(value.name, "stdout-path") ||
                          equal_text(value.name, "stdout")) {
                     char text[virt::console_path_capacity]{};
