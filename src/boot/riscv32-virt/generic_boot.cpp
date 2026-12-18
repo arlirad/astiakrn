@@ -283,10 +283,11 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
     astia::arch::riscv32::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
 
     // The seed now belongs to the port: do not keep a second copy in the
-    // boot info.
+    // boot info.  The store goes through a volatile pointer so it cannot be
+    // dead-store eliminated.
     for (astia::u32 index = 0;
          index < info.rng_seed_length && index < sizeof(info.rng_seed); ++index) {
-        info.rng_seed[index] = 0;
+        static_cast<volatile astia::u8*>(info.rng_seed)[index] = 0;
     }
 
     info.rng_seed_length = 0;
