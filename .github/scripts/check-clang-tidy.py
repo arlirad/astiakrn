@@ -176,11 +176,14 @@ def changed_ranges(diff):
     return result
 
 
-def compile_db(build, root, source_prefix="kernel"):
-    with (pathlib.Path(build) / "compile_commands.json").open(
-        encoding="utf-8"
-    ) as stream:
-        entries = json.load(stream)
+def compile_db(build, root, source_prefix="kernel", extra_builds=()):
+    def read_entries(directory):
+        with (pathlib.Path(directory) / "compile_commands.json").open(
+            encoding="utf-8"
+        ) as stream:
+            return json.load(stream)
+
+    entries = read_entries(build)
     root = pathlib.Path(root).resolve()
     source_root = (
         (root / source_prefix).resolve() if source_prefix else root
@@ -188,6 +191,11 @@ def compile_db(build, root, source_prefix="kernel"):
     result = {}
     outputs = {}
     normalized = []
+    # The primary database decides for every file it compiles; extra ones
+    # (another port's configuration) only contribute their own sources.
+    for extra in extra_builds:
+        entries_extra = read_entries(extra)
+        entries.extend(entries_extra)
     for entry in entries:
         directory = pathlib.Path(entry.get("directory", root))
         if not directory.is_absolute():
@@ -202,6 +210,8 @@ def compile_db(build, root, source_prefix="kernel"):
         try:
             file.relative_to(source_root)
         except ValueError:
+            continue
+        if str(file) in result:
             continue
         normalized_entry = dict(entry)
         normalized_entry["directory"] = str(directory)
@@ -390,6 +400,13 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--build", required=True)
+    parser.add_argument(
+        "--extra-build",
+        action="append",
+        default=[],
+        help="another build directory whose compile database contributes "
+        "sources the primary one does not compile (e.g. a second port)",
+    )
     parser.add_argument("--root", default=".")
     parser.add_argument(
         "--source-prefix",
@@ -460,7 +477,7 @@ def main():
         ranges = changed_ranges(diff)
         real_build = args.build
         db, normalized_build, outputs = compile_db(
-            args.build, args.root, args.source_prefix
+            args.build, args.root, args.source_prefix, args.extra_build
         )
         args.build = normalized_build.name
     except (
