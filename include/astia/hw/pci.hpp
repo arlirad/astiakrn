@@ -4,6 +4,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/common.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/mmio.hpp>
@@ -193,6 +194,10 @@ namespace astia::hw {
         const pci_device* at(u32 index) const;
 
         private:
+        /// Serialises the slot table: enumeration adds, drivers look up.
+        /// Only process context touches it, and no method holds it across
+        /// the device teardown in clear() (which takes the PCI state lock).
+        mutable core::spinlock     _lock{};
         mm::shptr<pci_device_info> devices_[max_devices]{};
     };
 

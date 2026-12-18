@@ -3,6 +3,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
 
@@ -21,10 +22,18 @@ namespace astia::dev {
 
         irq_slot* slots() {
             // Keep first use in process context; IRQs only use published slots.
+            // A slot is keyed by the registry index, so a re-enumeration can
+            // hand the same index to a different device: pci_irq_for rebinds
+            // (or refuses) a stale slot before returning it.
             static irq_slot value[astia::hw::pci_registry::max_devices]{};
 
             return value;
         }
+
+        /// Serialises the slot table.  Only process context claims slots;
+        /// dispatch reaches an already published pci_irq through its callback
+        /// context, never through this table.
+        core::spinlock slots_lock;
     } // namespace
 
     pci_irq::~pci_irq() {
@@ -305,23 +314,50 @@ namespace astia::dev {
         return _route.unmask();
     }
 
+    bool pci_irq::rebind(astia::hw::pci_device& device) {
+        // Re-enumeration rebuilds the registry from scratch; a slot that
+        // outlived its device is only reusable once every listener and the
+        // in-flight dispatch are gone (release_source refuses the latter).
+        if (_device == &device)
+            return true;
+
+        if (_listener_count != 0)
+            return false;
+
+        if (!release_source())
+            return false;
+
+        _device        = &device;
+        _prefer_polled = false;
+
+        return true;
+    }
+
     irq* pci_irq_for(astia::hw::pci_device& device) {
-        for (u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
+        // Every slot, not count(): the registry may have holes after a
+        // failed add, and count() only counts the live entries.
+        for (u32 index = 0; index < astia::hw::pci_registry::max_devices; ++index) {
             auto* info = astia::hw::pci_devices().at_info(index);
 
             if (info == nullptr || &info->mutable_device() != &device)
                 continue;
 
-            if (!slots()[index].used) {
-                auto* value =
-                    ::new (static_cast<void*>(slots()[index].storage)) pci_irq{};
+            core::spinlock_guard guard(slots_lock);
+
+            irq_slot& slot = slots()[index];
+
+            if (slot.used && !slot.value()->rebind(device))
+                return nullptr;
+
+            if (!slot.used) {
+                auto* value = ::new (static_cast<void*>(slot.storage)) pci_irq{};
 
                 value->reset(device);
 
-                slots()[index].used = true;
+                slot.used = true;
             }
 
-            return slots()[index].value();
+            return slot.value();
         }
 
         return nullptr;
