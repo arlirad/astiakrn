@@ -7,6 +7,7 @@
 #include "board.hpp"
 #include "early_boot.hpp"
 #include "intc.hpp"
+#include "lance.hpp"
 #include "smp.hpp"
 #include "timer.hpp"
 
@@ -73,6 +74,25 @@ namespace astia::boot::sparc::sun4m::early {
         co_return astia::error_t::enone;
     }
 
+    /// Probe the on-board Lance, publish its netdev and route its Slavio
+    /// interrupt source.  The controller only needs the page map and the
+    /// interrupt controller windows, so it sits after both.
+    core::task<void> step_lance(init::context&) {
+        if (!astia::plat::sparc_sun4m::lance::probe())
+            co_return astia::error_t::eio;
+
+        co_return astia::error_t::enone;
+    }
+
+    /// Round-trip an ARP request through the generic transmit and receive
+    /// paths once interrupts are live.  This runs before init is launched;
+    /// a missing reply is reported but does not fail the boot.
+    core::task<void> step_lance_selftest(init::context&) {
+        co_await astia::plat::sparc_sun4m::lance::selftest();
+
+        co_return astia::error_t::enone;
+    }
+
     /// SMP on sun4m is out of scope until init runs on the boot CPU; the
     /// boot layer reports the single CPU it actually runs on.
     core::task<void> step_smp(init::context&) {
@@ -93,3 +113,7 @@ ASTIA_INIT_STEP(devices, interrupts, astia::boot::sparc::sun4m::early::step_inte
 ASTIA_INIT_STEP(devices, console_tty, astia::boot::sparc::sun4m::early::step_console,
                 "fs", "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::sparc::sun4m::early::step_smp, "boot_info")
+ASTIA_INIT_STEP(devices, lance, astia::boot::sparc::sun4m::early::step_lance,
+                "interrupts", "paging")
+ASTIA_INIT_STEP(late, lance_selftest,
+                astia::boot::sparc::sun4m::early::step_lance_selftest, "lance")

@@ -47,6 +47,11 @@ namespace astia::boot::sparc::sun4m::irq {
             return;
         }
 
+        // Device sources route through the Slavio master controller; the
+        // platform driver owning a source installs a handler there.
+        if (platform::intc::dispatch_level(level))
+            return;
+
         emergency::put_text("\nASTIA SPARC SUN4M BOOT: IRQ UNEXPECTED level=0x");
         emergency::put_hex(level);
         emergency::put_text("\nASTIA SPARC SUN4M BOOT: IRQ HALT\n");
