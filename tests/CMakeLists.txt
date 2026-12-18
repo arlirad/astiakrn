@@ -1134,6 +1134,7 @@ astia_add_host_test(astia_blkdev_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_include_directories(astia_blkdev_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+target_compile_definitions(astia_blkdev_test PRIVATE ASTIA_BLK_CACHE_TEST=1)
 target_compile_options(astia_blkdev_test PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(astia_blkdev_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(astia_blkdev_test PRIVATE Threads::Threads)

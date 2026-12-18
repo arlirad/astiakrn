@@ -1,6 +1,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/cache.hpp>
 
 #include "test.hpp"
 
@@ -67,6 +68,24 @@ namespace {
             return length;
         }
     };
+
+    /// Fails every block read after the first, so a multi-block transfer stops
+    /// with partial progress.
+    class failing_blkdev final : public astia::dev::blk::blkdev {
+        public:
+        failing_blkdev() : blkdev("failing", 8, 2), storage_(8, 'f') {}
+
+        std::vector<astia::u8> storage_;
+        astia::u32             reads_ = 0;
+
+        private:
+        long read_blocks(void* buffer, astia::u32 length, astia::u64 offset) override {
+            if (++reads_ > 1)
+                return -EIO;
+
+            return read_storage(&storage_, buffer, length, offset);
+        }
+    };
 } // namespace
 
 ASTIA_TEST(blkdev_reads_at_offset) {
@@ -102,6 +121,43 @@ ASTIA_TEST(blkdev_submit_serves_unaligned_request_from_cache) {
     request.offset(2);
     ASTIA_CHECK(device.submit(request) == 2);
     ASTIA_CHECK(std::memcmp(buffer, "ti", sizeof buffer) == 0);
+}
+
+ASTIA_TEST(blkdev_submit_reports_partial_transfer_error) {
+    failing_blkdev device;
+
+    char buffer[6]{};
+
+    astia::core::clsource request_source;
+    astia::io::request    request(request_source, buffer, sizeof buffer, 1, 0,
+                                  astia::io::direction::input);
+
+    // The first block loads, the second fails: the request must surface the
+    // error, not a short positive count that reads as "satisfied, done".
+    ASTIA_CHECK(device.submit(request) == -EIO);
+}
+
+ASTIA_TEST(blkdev_submit_bounds_eviction_retries) {
+    writable_blkdev device;
+
+    char buffer[4]{};
+
+    astia::core::clsource request_source;
+    astia::io::request    request(request_source, buffer, sizeof buffer, 1, 0,
+                                  astia::io::direction::input);
+
+    // Every copy attempt observes an evicted entry: the retry loop must give
+    // up with -EAGAIN instead of spinning forever.
+    astia::dev::blk::force_cache_evictions(1000);
+
+    ASTIA_CHECK(device.submit(request) == -EAGAIN);
+
+    // A few forced retries still succeed once the entry stays put.
+    astia::dev::blk::force_cache_evictions(2);
+
+    ASTIA_CHECK(device.submit(request) == static_cast<long>(sizeof buffer));
+
+    astia::dev::blk::force_cache_evictions(0);
 }
 
 ASTIA_TEST(blkdev_write_is_read_only) {
