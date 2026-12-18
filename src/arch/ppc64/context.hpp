@@ -6,7 +6,7 @@ namespace astia::arch {
     /// Saved ppc64 kernel context.  The layout is shared with context.S:
     ///
     ///   0 r1, 8 r2, 16 r13, 24..168 r14..r31, 168 lr, 176 cr,
-    ///   184 fpscr, 192 vscr, 200 pad, 208..1231 vsr0..vsr63 (16 bytes each).
+    ///   184 fpscr, 192 vscr, 200 vrsave, 208..1231 vsr0..vsr63 (16 bytes each).
     ///
     /// The VSR file covers the FPRs (VSR32..63 doubleword 1), the AltiVec
     /// registers (VSR0..31) and the VSX high halves, so one context carries
@@ -25,7 +25,7 @@ namespace astia::arch {
         u64 registers[register_count]{};
         u64 fpscr{};
         u64 vscr{};
-        u64 reserved{};
+        u64 vrsave{};
         alignas(16) u8 vsx[vsx_slots][16]{};
         bool used = false;
     };
