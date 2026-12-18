@@ -31,6 +31,8 @@
 .equ CONTEXT_I5, 0x78
 .equ CONTEXT_I6, 0x80
 .equ CONTEXT_I7, 0x88
+.equ CONTEXT_TP, 0x90
+.equ CONTEXT_F, 0x98
 
     .section .text, "ax"
     .balign 4
@@ -58,6 +60,25 @@ context_switch:
     stx   %i6, [%o0 + CONTEXT_I6]
     stx   %i7, [%o0 + CONTEXT_I7]
 
+    /* Floating-point state.  FEF stays enabled globally (start.S), so the
+       plain FP loads/stores are always usable; no lazy switching. */
+    std   %f0, [%o0 + CONTEXT_F + 0x00]
+    std   %f2, [%o0 + CONTEXT_F + 0x10]
+    std   %f4, [%o0 + CONTEXT_F + 0x20]
+    std   %f6, [%o0 + CONTEXT_F + 0x30]
+    std   %f8, [%o0 + CONTEXT_F + 0x40]
+    std   %f10, [%o0 + CONTEXT_F + 0x50]
+    std   %f12, [%o0 + CONTEXT_F + 0x60]
+    std   %f14, [%o0 + CONTEXT_F + 0x70]
+    std   %f16, [%o0 + CONTEXT_F + 0x80]
+    std   %f18, [%o0 + CONTEXT_F + 0x90]
+    std   %f20, [%o0 + CONTEXT_F + 0xa0]
+    std   %f22, [%o0 + CONTEXT_F + 0xb0]
+    std   %f24, [%o0 + CONTEXT_F + 0xc0]
+    std   %f26, [%o0 + CONTEXT_F + 0xd0]
+    std   %f28, [%o0 + CONTEXT_F + 0xe0]
+    std   %f30, [%o0 + CONTEXT_F + 0xf0]
+
     ldx   [%o1 + CONTEXT_SP], %sp
     ldx   [%o1 + CONTEXT_PC], %o7
     ldx   [%o1 + CONTEXT_L0], %l0
@@ -76,6 +97,23 @@ context_switch:
     ldx   [%o1 + CONTEXT_I5], %i5
     ldx   [%o1 + CONTEXT_I6], %i6
     ldx   [%o1 + CONTEXT_I7], %i7
+
+    ldd   [%o1 + CONTEXT_F + 0x00], %f0
+    ldd   [%o1 + CONTEXT_F + 0x10], %f2
+    ldd   [%o1 + CONTEXT_F + 0x20], %f4
+    ldd   [%o1 + CONTEXT_F + 0x30], %f6
+    ldd   [%o1 + CONTEXT_F + 0x40], %f8
+    ldd   [%o1 + CONTEXT_F + 0x50], %f10
+    ldd   [%o1 + CONTEXT_F + 0x60], %f12
+    ldd   [%o1 + CONTEXT_F + 0x70], %f14
+    ldd   [%o1 + CONTEXT_F + 0x80], %f16
+    ldd   [%o1 + CONTEXT_F + 0x90], %f18
+    ldd   [%o1 + CONTEXT_F + 0xa0], %f20
+    ldd   [%o1 + CONTEXT_F + 0xb0], %f22
+    ldd   [%o1 + CONTEXT_F + 0xc0], %f24
+    ldd   [%o1 + CONTEXT_F + 0xd0], %f26
+    ldd   [%o1 + CONTEXT_F + 0xe0], %f28
+    ldd   [%o1 + CONTEXT_F + 0xf0], %f30
 
     jmpl  %o7 + 8, %g0
     nop
