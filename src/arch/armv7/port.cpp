@@ -413,9 +413,18 @@ namespace astia::arch {
         return false;
     }
 
-    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
-        // No PCI host or page map yet on the ARMv7 port.
-        return false;
+    bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
+        // The early identity map covers the whole device window below RAM,
+        // so a BAR is usable at its physical address once it falls inside it.
+        constexpr u64 device_end = 0x40000000ull;
+
+        if (size == 0 || physical < user_layout_policy::kernel_window_base ||
+            physical >= device_end || size > device_end - physical)
+            return false;
+
+        mapping = {physical, physical, physical, size};
+
+        return true;
     }
 
     void pci_mmio_unmap(u64, u64) {}

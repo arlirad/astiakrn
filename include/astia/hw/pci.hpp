@@ -245,7 +245,11 @@ namespace astia::hw {
     using pci_mmio_map_fn   = bool (*)(u64 physical, u64 size, bool prefetchable,
                                      arch::pci_mmio_mapping& mapping);
     using pci_mmio_unmap_fn = void (*)(u64 virtual_address, u64 size);
+    /// Platform BAR address allocator for firmware-less ports: given a BAR
+    /// size, return an address inside the platform MMIO window.
+    using pci_bar_assign_fn = bool (*)(u64 size, u64& address);
 
+    bool pci_set_bar_allocator(pci_bar_assign_fn assign);
     bool pci_set_mmio_mapper(pci_mmio_map_fn map, pci_mmio_unmap_fn unmap);
     bool pci_map_bar(pci_device& device, u8 index);
     bool pci_unmap_bar(pci_device& device, u8 index);
