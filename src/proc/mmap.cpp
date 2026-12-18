@@ -180,7 +180,7 @@ namespace astia::proc {
             // that pass a region size straight through.  A span that wraps
             // at the arena ceiling would defeat place_mapping's hint check
             // and the page probe's `at + offset` arithmetic.
-            if (page_bytes == 0 || want > ~u64{0} - user_mmap_top)
+            if (page_bytes == 0 || !span_fits_below(user_mmap_top, want))
                 return 0;
 
             return place_mapping(
@@ -423,7 +423,7 @@ namespace astia::proc {
         // `pages` is a validated syscall length or an internal region size;
         // converting it to bytes must not wrap before placement and the
         // rlimit accounting below ever see it.
-        if (page_bytes == 0 || static_cast<u64>(pages) > ~u64{0} / page_bytes)
+        if (!pages_fit_in_bytes(static_cast<u64>(pages), page_bytes))
             return false;
 
         // A copy-on-write range is writable as a VMA but starts read-only in
