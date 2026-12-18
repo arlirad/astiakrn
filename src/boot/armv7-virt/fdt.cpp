@@ -230,10 +230,10 @@ namespace astia::boot::armv7::fdt {
                 states_[value.depth]           = node_state{};
                 states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
                 states_[value.depth].is_cpu    = value.depth != 0 &&
-                                                 path_is_cpu_child(value.path) &&
-                                                 base_name_is(value.name, "cpu");
-                states_[value.depth].is_psci   = equal_text(value.path, "/psci");
-                current_depth_                 = value.depth;
+                                              path_is_cpu_child(value.path) &&
+                                              base_name_is(value.name, "cpu");
+                states_[value.depth].is_psci = equal_text(value.path, "/psci");
+                current_depth_               = value.depth;
 
                 return true;
             }
