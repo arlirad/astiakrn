@@ -123,11 +123,10 @@ port_require_ordered \
 # daemond reach userspace.  Loongson-3A4000 is required: it exposes
 # Config3.ULRI, without which user entry is refused.
 initrd="${ASTIA_MIPS64_INITRD:-}"
-if [[ -n "$initrd" ]]; then
-    [[ -f "$initrd" ]] || port_die "initrd not found: $initrd"
+fault_initrd="${ASTIA_MIPS64_FAULT_INITRD:-}"
 
+if [[ -n "$initrd" || -n "$fault_initrd" ]]; then
     generic_build="${PORT_BUILD_DIR}/generic"
-    generic_log="${PORT_BUILD_DIR}/qemu-init-smoke.log"
     # Userspace boot is much slower than the bring-up stage under TCG.
     init_timeout="${ASTIA_MIPS64_INIT_TIMEOUT:-120}"
 
@@ -140,6 +139,12 @@ if [[ -n "$initrd" ]]; then
 
     generic_image="${generic_build}/src/astiakrn"
     [[ -f "$generic_image" ]] || port_die "generic build did not produce $generic_image"
+fi
+
+if [[ -n "$initrd" ]]; then
+    [[ -f "$initrd" ]] || port_die "initrd not found: $initrd"
+
+    generic_log="${PORT_BUILD_DIR}/qemu-init-smoke.log"
 
     set +e
     timeout "${init_timeout}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
@@ -161,6 +166,40 @@ if [[ -n "$initrd" ]]; then
         port_die "init was not launched"
     grep -Fq 'daemond started' "${generic_log}.plain" ||
         port_die "daemond did not start"
+fi
+
+# Optional faulting-init stage: ASTIA_MIPS64_FAULT_INITRD points at an initrd
+# whose /sbin/init faults on purpose (src/boot/malta/fixtures/fault_init.S).
+# The signal path must terminate it with a signal status instead of halting
+# the machine.
+if [[ -n "$fault_initrd" ]]; then
+    [[ -f "$fault_initrd" ]] || port_die "fault initrd not found: $fault_initrd"
+
+    fault_log="${PORT_BUILD_DIR}/qemu-fault-smoke.log"
+
+    set +e
+    timeout "${init_timeout}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
+        -m 256M -display none -monitor none \
+        -serial null -serial null -serial stdio \
+        -no-reboot -nic none -initrd "$fault_initrd" -kernel "$generic_image" >"$fault_log" 2>&1
+    fault_status=$?
+    set -e
+
+    printf '%s\n' '--- faulting init serial output ---'
+    cat "$fault_log"
+    printf '%s\n' '--- end faulting init serial output ---'
+
+    [[ "$fault_status" -eq 0 || "$fault_status" -eq 124 ]] ||
+        port_die "fault QEMU exited with status $fault_status"
+
+    sed -E 's/\x1b\[[0-9;]*m//g' <"$fault_log" >"${fault_log}.plain"
+    # status=11 is the SIGSEGV wait status: the signal was delivered, not a
+    # plain exit.
+    grep -Fq 'init exited pid=1 status=11' "${fault_log}.plain" ||
+        port_die "the faulting init was not reaped with SIGSEGV"
+    if grep -Eq 'REFILL HALT|EXCEPTION HALT' "${fault_log}.plain"; then
+        port_die "the kernel halted on the user fault instead of delivering a signal"
+    fi
 fi
 
 port_pass
