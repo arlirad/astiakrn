@@ -179,7 +179,6 @@ namespace astia::fs::filesystems {
             auto sift_down = [&](u32 root, u32 end) {
                 while (true) {
                     const u32 child = root * 2 + 1;
-
                     if (child >= end)
                         return;
 
@@ -599,6 +598,7 @@ namespace astia::fs::filesystems {
             });
 
             u32             unique = 0;
+
             child_name_view previous;
 
             for (u32 i = 0; i < _readdir_count; ++i) {
