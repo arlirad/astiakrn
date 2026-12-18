@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
 
 // RISC-V 32-bit uses Sv32, a 32-bit virtual address space.  The kernel runs
