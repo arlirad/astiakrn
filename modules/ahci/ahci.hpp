@@ -12,7 +12,7 @@
 
 class ahci_controller;
 
-class ahci_block final : public astia::dev::blk::blkdev {
+class ahci_block : public astia::dev::blk::blkdev {
     public:
     ahci_block(const astia::mm::shptr<ahci_controller>& owner, astia::u64 sectors,
                astia::u32 sector_size);

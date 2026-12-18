@@ -55,6 +55,27 @@ astia_add_host_unit(
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp)
 add_custom_target(ahci_unit_target ALL DEPENDS ${ASTIA_AHCI_UNIT})
 
+set(ASTIA_AHCI_SUBMIT_UNIT ${CMAKE_CURRENT_BINARY_DIR}/ahci_submit_unit)
+astia_add_host_unit(
+        OUTPUT ${ASTIA_AHCI_SUBMIT_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -ffunction-sections -fdata-sections
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ahci_submit_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ahci_submit_support.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ahci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ahci.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ahci_protocol.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/completion.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/blk/blkdev.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp)
+add_custom_target(ahci_submit_target ALL DEPENDS ${ASTIA_AHCI_SUBMIT_UNIT})
+
 add_custom_target(ahci_qemu_probe_smoke
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -64,6 +85,10 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME ahci_protocol_unit COMMAND ${ASTIA_AHCI_UNIT})
     astia_add_test_label(ahci_protocol_unit "module;ahci;host;deterministic")
     astia_add_test_label(ahci_protocol_unit "sanitizer-host")
+
+    add_test(NAME ahci_submit_unit COMMAND ${ASTIA_AHCI_SUBMIT_UNIT})
+    astia_add_test_label(ahci_submit_unit "module;ahci;host;deterministic")
+    astia_add_test_label(ahci_submit_unit "sanitizer-host")
 
     if(ASTIA_MODULE_QEMU)
         add_test(NAME ahci_qemu_module_load
