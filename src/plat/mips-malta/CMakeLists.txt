@@ -12,6 +12,7 @@ target_include_directories(plat_mips_malta PUBLIC
 if (ASTIA_MIPS_GENERIC)
     target_sources(plat_mips_malta PRIVATE
             malta_console.cpp
+            malta_intx.cpp
             malta_pic.cpp
             platform.cpp)
     target_include_directories(plat_mips_malta PUBLIC
