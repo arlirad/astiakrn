@@ -19,8 +19,9 @@ namespace astia::arch::x86::paging {
     inline constexpr u32 entry_cache_disable = 1u << 4;
     inline constexpr u32 entry_accessed      = 1u << 5;
     inline constexpr u32 entry_dirty         = 1u << 6;
-    inline constexpr u32 entry_huge          = 1u << 7; // PS; PAT on a 4 KiB leaf
-    inline constexpr u32 entry_pat           = 1u << 7;
+    inline constexpr u32 entry_huge          = 1u << 7;  // PS; PAT on a 4 KiB leaf
+    inline constexpr u32 entry_pat           = 1u << 7;  // PAT on a 4 KiB leaf
+    inline constexpr u32 entry_pat_2m        = 1u << 12; // PAT on a 2 MiB/1 GiB leaf
     inline constexpr u32 entry_global        = 1u << 8;
 
     /// NX lives in bit 63 and needs a 64-bit entry plus EFER.NXE.
