@@ -449,7 +449,7 @@ namespace astia::plat::sparc_sun4m::lance {
         /// The Lance controller and its netdev.
         class lance_device final : public net::netdev {
             public:
-            lance_device() : net::netdev("le0", this) {}
+            lance_device() : net::netdev("eth0", this) {}
 
             struct statistics {
                 u32 irq;
@@ -799,7 +799,7 @@ namespace astia::plat::sparc_sun4m::lance {
         if (!start())
             return false;
 
-        set_name("le0");
+        set_name("eth0");
         set_kind(net::link_kind::ethernet);
         set_mtu(1500);
         set_mac(local_mac);
