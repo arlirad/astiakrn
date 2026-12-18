@@ -37,6 +37,20 @@ namespace astia::plat::sparc_sun4m {
     /// Slavio power-down register used to stop QEMU.
     inline constexpr u32 powerdown_base = 0x71910000;
 
+    /// IOMMU (STP2000 MBus-to-SBus DVMA) register window on the SS-5.
+    inline constexpr u32 iommu_base = 0x10000000;
+
+    /// SBus DMA controller ("ledma") and the Lance Ethernet controller.
+    /// QEMU's SS-5 definition places the DMA block at 0x78400000 (the
+    /// LEDMA registers are the 32-bit words at +0x10) and the Lance
+    /// register pair at 0x78c00000; the Lance DMA request is Slavio
+    /// interrupt source 16, routed to CPU interrupt level 6.
+    inline constexpr u32 sbus_dma_base         = 0x78400000;
+    inline constexpr u32 ledma_register_offset = 0x10;
+    inline constexpr u32 lance_base            = 0x78c00000;
+    inline constexpr u32 lance_irq_source      = 16;
+    inline constexpr u32 lance_irq_level       = 6;
+
     /// System timer interrupt bit in the Slavio master interrupt register.
     inline constexpr u32 timer_irq_bit = 19;
     /// CPU interrupt level the timer bit is routed to.
