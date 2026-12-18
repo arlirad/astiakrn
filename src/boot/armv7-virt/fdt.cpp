@@ -1,6 +1,9 @@
+#include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/boot/fdt.hpp>
 #include <astia/core/endian.hpp>
+
+#include "board.hpp"
 
 namespace astia::boot::armv7::fdt {
     namespace {
@@ -98,6 +101,61 @@ namespace astia::boot::armv7::fdt {
             return true;
         }
 
+        /// Decode 1..3 big-endian cells into a u64, rejecting a value that
+        /// would not fit instead of silently dropping its high bits.
+        [[nodiscard]] bool decode_cells(const u8* value, u32 count, u64& result) {
+            if (count == 0 || count > 3)
+                return false;
+
+            result = 0;
+
+            for (u32 index = 0; index < count; ++index) {
+                if (index != 0 && (result >> 32) != 0)
+                    return false;
+
+                result = (result << 32) | core::be<u32>::load(value + index * 4);
+            }
+
+            return true;
+        }
+
+        /// Decode a PCI child-bus address: the first cell is phys.hi, whose
+        /// top bits carry the address space type, and the remaining cells
+        /// are the address itself.
+        [[nodiscard]] bool decode_pci_address(const u8* value, u32 count, u32& space,
+                                              u64& address) {
+            if (count == 0 || count > 3)
+                return false;
+
+            const u32 high = core::be<u32>::load(value);
+
+            space   = (high >> 24) & 0x3u;
+            address = high & 0x00ffffffu;
+
+            for (u32 index = 1; index < count; ++index) {
+                if ((address >> 32) != 0)
+                    return false;
+
+                address = (address << 32) | core::be<u32>::load(value + index * 4);
+            }
+
+            return true;
+        }
+
+        /// Half-open extent intersection that treats an overflowing extent
+        /// as a conflict: the caller only uses it to reject unsafe windows.
+        [[nodiscard]] bool overlaps(u64 first, u64 first_size, u64 second,
+                                    u64 second_size) {
+            if (first_size == 0 || second_size == 0)
+                return false;
+
+            if (first > ~u64{0} - first_size || second > ~u64{0} - second_size)
+                return true;
+
+            return first < second ? second - first < first_size
+                                  : first - second < second_size;
+        }
+
         [[nodiscard]] bool read_string(const u8* bytes, u32 length, char* destination,
                                        usz capacity) {
             u32 index = 0;
@@ -127,11 +185,22 @@ namespace astia::boot::armv7::fdt {
             bool      is_chosen         = false;
             bool      is_cpu            = false;
             bool      is_psci           = false;
+            bool      is_pci            = false;
             bool      disabled          = false;
             const u8* reg               = nullptr;
             u32       reg_length        = 0;
             bool      enable_psci       = false;
             bool      has_enable_method = false;
+            const u8* ranges            = nullptr;
+            u32       ranges_length     = 0;
+            const u8* bus_range         = nullptr;
+            u32       bus_range_length  = 0;
+            // The cells a node declares for its children, needed to decode
+            // `ranges`: the PCI bus address space is not the parent's.
+            u32  child_address_cells     = 2;
+            u32  child_size_cells        = 1;
+            bool has_child_address_cells = false;
+            bool has_child_size_cells    = false;
 
             bool has_initrd_start = false;
             bool has_initrd_end   = false;
@@ -165,9 +234,40 @@ namespace astia::boot::armv7::fdt {
             bool property(const astia::boot::fdt::property& value) override {
                 node_state& state = states_[current_depth_];
 
+                // The walker already rejected a malformed cells property:
+                // its length is 4 here.  Remember what this node declares for
+                // its children so `ranges` can be decoded per the binding.
+                if (equal_text(value.name, "#address-cells")) {
+                    state.child_address_cells     = core::be<u32>::load(value.value);
+                    state.has_child_address_cells = true;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "#size-cells")) {
+                    state.child_size_cells     = core::be<u32>::load(value.value);
+                    state.has_child_size_cells = true;
+
+                    return true;
+                }
+
                 if (equal_text(value.name, "reg")) {
                     state.reg        = value.value;
                     state.reg_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "ranges")) {
+                    state.ranges        = value.value;
+                    state.ranges_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "bus-range")) {
+                    state.bus_range        = value.value;
+                    state.bus_range_length = value.length;
 
                     return true;
                 }
@@ -187,6 +287,10 @@ namespace astia::boot::armv7::fdt {
                                                               "arm,cortex-a9-gic") ||
                         astia::boot::fdt::compatible_contains(compatible, "arm,gic"))
                         state.is_gic = true;
+
+                    if (astia::boot::fdt::compatible_contains(compatible,
+                                                              "pci-host-ecam-generic"))
+                        state.is_pci = true;
 
                     return true;
                 }
@@ -370,6 +474,9 @@ namespace astia::boot::armv7::fdt {
                 if (state.is_gic)
                     return finish_gic(state, value);
 
+                if (state.is_pci)
+                    return finish_pci(state, value);
+
                 return true;
             }
 
@@ -396,6 +503,12 @@ namespace astia::boot::armv7::fdt {
 
                 if (has_stdout_path_ && !equal_text(stdout_path_, info_.console_path)) {
                     status_ = error::bad_console;
+
+                    return false;
+                }
+
+                if (!validate_pci_windows()) {
+                    status_ = error::bad_pci;
 
                     return false;
                 }
@@ -531,6 +644,198 @@ namespace astia::boot::armv7::fdt {
                 return true;
             }
 
+            /// PCIe host bridge: `reg` is the ECAM window (root bus cells),
+            /// `bus-range` the configured buses and `ranges` the MMIO window
+            /// BARs are assigned from.  Only 32-bit reachable windows are
+            /// accepted: the ARMv7 port runs in a 32-bit address space.
+            ///
+            /// `ranges` entries are <child address, parent address, size>
+            /// with the PCI node's own #address-cells/#size-cells for the
+            /// child side and the parent's #address-cells for the CPU side.
+            /// This port maps BARs identity, so a translating bridge is
+            /// rejected instead of silently using the wrong side.
+            bool finish_pci(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 1 || ranges[0].base == 0 || ranges[0].size == 0 ||
+                    ranges[0].base > 0xffffffffull ||
+                    ranges[0].size > 0x100000000ull - ranges[0].base) {
+                    status_ = error::bad_pci;
+
+                    return false;
+                }
+
+                u8 bus_start = 0;
+                u8 bus_end   = 0;
+
+                if (state.bus_range != nullptr) {
+                    if (state.bus_range_length != 8) {
+                        status_ = error::bad_pci;
+
+                        return false;
+                    }
+
+                    const u32 first = core::be<u32>::load(state.bus_range);
+                    const u32 last  = core::be<u32>::load(state.bus_range + 4);
+
+                    if (first > 255 || last > 255 || first > last) {
+                        status_ = error::bad_pci;
+
+                        return false;
+                    }
+
+                    bus_start = static_cast<u8>(first);
+                    bus_end   = static_cast<u8>(last);
+                }
+
+                const u32 child_cells =
+                    state.has_child_address_cells ? state.child_address_cells : 2;
+                const u32 child_size_cells =
+                    state.has_child_size_cells ? state.child_size_cells : 1;
+                const u32 parent_cells = value.address_cells;
+
+                if (child_cells == 0 || child_cells > 3 || child_size_cells == 0 ||
+                    child_size_cells > 3 || parent_cells == 0 || parent_cells > 3) {
+                    status_ = error::bad_pci;
+
+                    return false;
+                }
+
+                const u32 entry_bytes =
+                    (child_cells + parent_cells + child_size_cells) * 4;
+
+                astia::boot::fdt::address_range mmio{};
+
+                bool have_mmio = false;
+
+                if (state.ranges != nullptr) {
+                    if (state.ranges_length == 0 ||
+                        state.ranges_length % entry_bytes != 0) {
+                        status_ = error::bad_pci;
+
+                        return false;
+                    }
+
+                    for (u32 offset = 0; offset < state.ranges_length;
+                         offset += entry_bytes) {
+                        const u8* cell = state.ranges + offset;
+
+                        u32 space  = 0;
+                        u64 child  = 0;
+                        u64 parent = 0;
+                        u64 size   = 0;
+
+                        if (!decode_pci_address(cell, child_cells, space, child) ||
+                            !decode_cells(cell + child_cells * 4, parent_cells, parent) ||
+                            !decode_cells(cell + (child_cells + parent_cells) * 4,
+                                          child_size_cells, size)) {
+                            status_ = error::bad_pci;
+
+                            return false;
+                        }
+
+                        // Only a 32-bit memory window is usable here; I/O,
+                        // configuration and 64-bit entries are not BAR space
+                        // the port can reach.
+                        if (space != 2 || size == 0)
+                            continue;
+
+                        if (child > 0xffffffffull || size > 0x100000000ull - child ||
+                            parent > 0xffffffffull)
+                            continue;
+
+                        if (child != parent) {
+                            status_ = error::bad_pci;
+
+                            return false;
+                        }
+
+                        if (have_mmio) {
+                            if (mmio.base != child || mmio.size != size) {
+                                status_ = error::bad_pci;
+
+                                return false;
+                            }
+
+                            continue;
+                        }
+
+                        mmio      = {child, size};
+                        have_mmio = true;
+                    }
+                }
+
+                info_.pci_ecam      = {ranges[0].base, ranges[0].size};
+                info_.pci_mmio      = {mmio.base, mmio.size};
+                info_.pci_bus_start = bus_start;
+                info_.pci_bus_end   = bus_end;
+                info_.pci_present   = true;
+
+                return true;
+            }
+
+            /// The ECAM and BAR windows are untrusted DTB values: both must
+            /// live inside the identity-mapped device window below RAM, stay
+            /// clear of every memory region and of the GIC/console, and not
+            /// alias each other.  Runs after the whole tree is walked because
+            /// node order is arbitrary.
+            [[nodiscard]] bool validate_pci_windows() const {
+                if (!info_.pci_present)
+                    return true;
+
+                constexpr u32 ecam_bus_shift = 20;
+
+                const u64 window_base =
+                    astia::arch::user_layout_policy::kernel_window_base;
+                const u64 window_end = astia::plat::armv7_virt::ram_base;
+
+                const auto inside_window = [&](const virt::address_range& region) {
+                    return region.size != 0 && region.base >= window_base &&
+                           region.base < window_end &&
+                           region.size <= window_end - region.base;
+                };
+
+                const virt::address_range& ecam = info_.pci_ecam;
+                const virt::address_range& mmio = info_.pci_mmio;
+
+                if (!inside_window(ecam) || !inside_window(mmio))
+                    return false;
+
+                if (overlaps(ecam.base, ecam.size, mmio.base, mmio.size))
+                    return false;
+
+                for (usz index = 0; index < info_.memory_count; ++index) {
+                    const virt::address_range& memory = info_.memory[index];
+
+                    if (overlaps(ecam.base, ecam.size, memory.base, memory.size) ||
+                        overlaps(mmio.base, mmio.size, memory.base, memory.size))
+                        return false;
+                }
+
+                const virt::address_range clear_of[] = {
+                    info_.gic_distributor, info_.gic_cpu_interface, info_.console};
+
+                for (const virt::address_range& region : clear_of) {
+                    if (overlaps(ecam.base, ecam.size, region.base, region.size) ||
+                        overlaps(mmio.base, mmio.size, region.base, region.size))
+                        return false;
+                }
+
+                // One 4 KiB config page per function: the base must be page
+                // aligned and the window must cover every configured bus.
+                if ((ecam.base & 0xfffull) != 0)
+                    return false;
+
+                const u64 buses =
+                    static_cast<u64>(info_.pci_bus_end) - info_.pci_bus_start + 1;
+
+                return buses <= (ecam.size >> ecam_bus_shift);
+            }
+
             console_policy   console_{};
             virt::boot_info& info_;
 
@@ -614,6 +919,8 @@ namespace astia::boot::armv7::fdt {
             return "invalid GIC node";
         case error::bad_psci:
             return "unsupported PSCI conduit";
+        case error::bad_pci:
+            return "invalid PCIe host bridge node";
         }
 
         return "unknown";

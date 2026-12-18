@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/endian.hpp>
 #include <astia/core/name.hpp>
@@ -234,7 +235,7 @@ namespace {
     };
 
     void memory_barrier() {
-        asm volatile("mfence" ::: "memory");
+        astia::arch::cpu::full_fence();
     }
 
     long device_status_error(unsigned status) {
@@ -436,7 +437,7 @@ namespace {
                 if (common.read<uint8_t>(0x14) == expected)
                     return true;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             return false;
@@ -591,7 +592,7 @@ namespace {
                         break;
                     }
 
-                    asm volatile("pause");
+                    astia::arch::cpu::relax();
                 }
             }
 
@@ -1104,7 +1105,7 @@ namespace {
                 if (unexpected_completion)
                     return desync_sync();
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             if (!observed)

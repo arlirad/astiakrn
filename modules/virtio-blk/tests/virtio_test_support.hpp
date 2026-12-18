@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/cpu.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -233,6 +234,12 @@ namespace astia::hw {
                (static_cast<u32>(bytes[2]) << 16) | (static_cast<u32>(bytes[3]) << 24);
     }
 }
+
+namespace astia::arch {
+    void cpu::relax() noexcept {}
+
+    void cpu::full_fence() noexcept {}
+} // namespace astia::arch
 
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, u32) {}
