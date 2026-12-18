@@ -837,19 +837,27 @@ namespace astia::arch {
         if (!valid())
             return;
 
+#ifdef ASTIA_HOST_TEST
+        return;
+#else
         const u64 satp = (satp_mode_sv39 << 60) | (_root >> 12);
 
         riscv64::csr::write_satp(satp);
         riscv64::csr::fence_vma();
 
         mmu_active = true;
+#endif
     }
 
     void page_map::invalidate(vaddr_t virt) {
         if (!mmu_active)
             return;
 
+#ifdef ASTIA_HOST_TEST
+        (void) virt;
+#else
         __asm__ volatile("sfence.vma %0, zero" : : "r"(virt) : "memory");
+#endif
     }
 
     page_map* kernel_page_map() {
@@ -918,8 +926,12 @@ namespace astia::arch::riscv64::page_map {
             map_gigapage(address, address, normal_flags);
         }
 
+#ifdef ASTIA_HOST_TEST
+        (void) satp_value();
+#else
         csr::write_satp(satp_value());
         csr::fence_vma();
+#endif
 
         return true;
     }
