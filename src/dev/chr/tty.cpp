@@ -5,6 +5,10 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 
+#if defined(ASTIA_TTY_DEBUG)
+#include <astia/log.hpp>
+#endif
+
 #include "../../proc/proc.hpp"
 
 // Host-side tty unit tests link this device in isolation.  The real kernel
@@ -80,8 +84,9 @@ namespace astia::dev {
 
         const u32 head =
             astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
-        const u32 tail  = _rx_tail;
-        u32       count = (head - tail) & (rx_capacity_bytes - 1);
+        const u32 tail   = _rx_tail;
+        const u32 queued = (head - tail) & (rx_capacity_bytes - 1);
+        u32       count  = queued;
         if (count > len)
             count = len;
 
@@ -113,6 +118,14 @@ namespace astia::dev {
 
         astia::atomic_ref<u32>(_rx_tail).store((tail + count) & (rx_capacity_bytes - 1),
                                                astia::memory_order::release);
+
+        guard.unlock();
+
+#if defined(ASTIA_TTY_DEBUG)
+        // Build with -DASTIA_TTY_DEBUG to trace the line discipline's
+        // bytes returned versus bytes queued.
+        astia::log::debug("tty read: queued=%u returned=%u", queued, count);
+#endif
 
         return static_cast<long>(count);
     }
@@ -351,15 +364,18 @@ namespace astia::dev {
         if ((_termios.c_lflag & ISIG) != 0 &&
             (byte == _termios.c_cc[VINTR] || byte == _termios.c_cc[VQUIT] ||
              byte == _termios.c_cc[VSUSP])) {
-            // VINTR/VQUIT/VSUSP discard the current input line.  In
-            // particular, Ctrl-C must not leave the half typed command to
-            // be consumed after the foreground job handles the signal.
-            const u32 head = _rx_head;
+            // VINTR/VQUIT/VSUSP discard the pending input unless NOFLSH
+            // asks to keep it.  In particular, Ctrl-C must not leave the
+            // half typed command to be consumed after the foreground job
+            // handles the signal.
+            if ((_termios.c_lflag & NOFLSH) == 0) {
+                const u32 head = _rx_head;
 
-            _rx_tail       = head;
-            _line_length   = 0;
-            _line_overflow = false;
-            _eof_pending   = false;
+                _rx_tail       = head;
+                _line_length   = 0;
+                _line_overflow = false;
+                _eof_pending   = false;
+            }
 
             guard.unlock();
             tty_signal(byte);
