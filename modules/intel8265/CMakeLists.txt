@@ -162,19 +162,33 @@ endif()
 # scanning these blocks.  modules/wifi links the object into wifi.km.
 set(ASTIA_INTEL8265_DRIVER_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/driver.module.o)
 
+# The no-XMM rule is an x86 concern; ARM has no MMX/SSE register file and
+# rejects the flags.  32-bit x86 keeps x87 for libc++ headers.
+if(ARCH STREQUAL "x86_64")
+    set(ASTIA_INTEL8265_REGISTER_FLAGS -mno-sse -mno-mmx -mgeneral-regs-only)
+elseif(ARCH STREQUAL "i686")
+    set(ASTIA_INTEL8265_REGISTER_FLAGS -mno-sse -mno-mmx)
+else()
+    set(ASTIA_INTEL8265_REGISTER_FLAGS "")
+endif()
+
+# CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): the
+# object is kernel code for the same target as the kernel, not host code.
+separate_arguments(ASTIA_INTEL8265_TARGET_FLAGS NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+
 add_custom_command(
         OUTPUT ${ASTIA_INTEL8265_DRIVER_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        COMMAND ${CMAKE_CXX_COMPILER} ${ASTIA_INTEL8265_TARGET_FLAGS}
                 -std=c++20 -O2
                 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                -mcmodel=large -fno-asynchronous-unwind-tables
+                -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
+                -fno-asynchronous-unwind-tables
                 -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR} -I${CMAKE_SOURCE_DIR}/modules/wifi
-                -mno-sse -mno-mmx -mgeneral-regs-only
+                ${ASTIA_INTEL8265_REGISTER_FLAGS}
                 -c ${CMAKE_CURRENT_SOURCE_DIR}/driver.cpp
                 -o ${ASTIA_INTEL8265_DRIVER_OBJECT}
                 -MMD -MF ${ASTIA_INTEL8265_DRIVER_OBJECT}.d

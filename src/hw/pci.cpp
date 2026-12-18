@@ -82,10 +82,10 @@ namespace astia::hw {
         constexpr u32 restore_attempts      = 2;
 
         using logs = astia::log::context<"hw">::child<"pci">;
-        pci_config_backend backend{};
-        pci_mmio_map_fn    mmio_map   = nullptr;
-        pci_bar_assign_fn  bar_assign = nullptr;
-        pci_mmio_unmap_fn  mmio_unmap = nullptr;
+        pci_config_backend  backend{};
+        pci_mmio_map_fn     mmio_map     = nullptr;
+        pci_bar_validate_fn bar_validate = nullptr;
+        pci_mmio_unmap_fn   mmio_unmap   = nullptr;
 
         struct resource {
             u64     base = 0;
@@ -183,7 +183,12 @@ namespace astia::hw {
             }
 
             value = read_fn()(address, offset);
-            value = core::le<u32>(value).get();
+
+            // Configuration space is little-endian; a big-endian host reads
+            // the dword byte-swapped.  The write path applies the same
+            // conversion, and it is an involution.
+            if (!core::host_little_endian)
+                value = core::byteswap(value);
 
             return true;
         }
@@ -191,6 +196,9 @@ namespace astia::hw {
         bool write_dword(pci_bdf address, u16 offset, u32 value) {
             if (!address.valid() || !valid_offset(offset))
                 return false;
+
+            if (!core::host_little_endian)
+                value = core::byteswap(value);
 
             write_fn()(address, offset, value);
 
@@ -290,8 +298,13 @@ namespace astia::hw {
         }
 
         void mark_bar_unusable(pci_device& device, u8 index) {
+            // Keep the pair marker: the upper half of a 64-bit BAR must not
+            // be probed as an independent 32-bit BAR.
+            const bool pair = device.bars[index].is_64bit;
+
             device.bars[index]              = {};
             device.bars[index].index        = index;
+            device.bars[index].is_64bit     = pair;
             device.bars[index].probe_failed = true;
         }
 
@@ -572,9 +585,11 @@ namespace astia::hw {
                     if (bar.address == 0) {
                         needs_assignment = true;
                     }
-                    else if (!reserve_resource(device, index)) {
-                        logs::error("bar %u at %u:%u.%u: address range already owned",
-                                    index, device.bdf.bus, device.bdf.device,
+                    else if ((bar_validate != nullptr &&
+                              !bar_validate(bar.address, bar.size)) ||
+                             !reserve_resource(device, index)) {
+                        logs::error("bar %u at %u:%u.%u: address range not usable", index,
+                                    device.bdf.bus, device.bdf.device,
                                     device.bdf.function);
 
                         // No half-reserved device: give the reservations back
@@ -986,7 +1001,7 @@ namespace astia::hw {
 
                 // Assigned BARs hold a reservation even before a driver maps
                 // them; the next enumeration must be able to allocate them
-                // again.
+                // again, so drop it with the device.
                 release_resource(device.bdf, bar);
             }
 
@@ -1179,8 +1194,17 @@ namespace astia::hw {
         u32 original_high = 0;
 
         if (result.is_64bit) {
-            if (index + 1 >= device.bar_count ||
-                !read_dword(device.bdf, offset + 4, original_high))
+            // A 64-bit BAR in the last slot has no upper half: the header is
+            // malformed.  Leave the device untouched and skip this BAR.
+            if (index + 1 >= device.bar_count) {
+                logs::error("bar %u at %u:%u.%u: 64-bit BAR without upper half", index,
+                            device.bdf.bus, device.bdf.device, device.bdf.function);
+                mark_bar_unusable(device, index);
+
+                return true;
+            }
+
+            if (!read_dword(device.bdf, static_cast<u16>(offset + 4), original_high))
                 return false;
         }
 
@@ -1224,11 +1248,16 @@ namespace astia::hw {
         if (!sized)
             return false;
 
+        // An unimplemented BAR reads back all ones; without this it would
+        // look like a 16-byte resource.
+        const bool all_ones =
+            mask == ~u32{0} && (!result.is_64bit || mask_high == ~u32{0});
+
         if (result.io) {
             const u32 masked = mask & ~3u;
 
             result.address = original & ~3u;
-            result.size    = masked == 0 ? 0 : static_cast<u64>(~masked + 1u);
+            result.size    = all_ones || masked == 0 ? 0 : static_cast<u64>(~masked + 1u);
         }
         else {
             const u64 masked =
@@ -1236,28 +1265,10 @@ namespace astia::hw {
 
             result.address = static_cast<u64>(original & ~0xfu) |
                              (static_cast<u64>(original_high) << 32);
-            result.size = masked == 0
+            result.size = all_ones || masked == 0
                               ? 0
                               : (result.is_64bit ? 0ull - masked
                                                  : static_cast<u64>(0u - (mask & ~0xfu)));
-        }
-
-        // Bare-metal platforms without firmware leave the BAR at zero: ask
-        // the platform allocator for an address inside its MMIO window and
-        // program it while memory decoding is still off.
-        if (!result.io && result.address == 0 && result.size != 0 &&
-            bar_assign != nullptr) {
-            u64 assigned = 0;
-
-            if (bar_assign(result.size, assigned) && assigned != 0 &&
-                (assigned & ~0xfu) == assigned &&
-                write_dword(device.bdf, offset, static_cast<u32>(assigned))) {
-                if (result.is_64bit)
-                    (void) write_dword(device.bdf, static_cast<u16>(offset + 4),
-                                       static_cast<u32>(assigned >> 32));
-
-                result.address = assigned;
-            }
         }
 
         result.present     = result.size != 0;
@@ -1354,8 +1365,8 @@ namespace astia::hw {
         return device.interrupt_blocker;
     }
 
-    bool pci_set_bar_allocator(pci_bar_assign_fn assign) {
-        bar_assign = assign;
+    bool pci_set_bar_validator(pci_bar_validate_fn validate) {
+        bar_validate = validate;
 
         return true;
     }
@@ -1388,12 +1399,6 @@ namespace astia::hw {
             mmio_map == nullptr)
             return false;
 
-        // A mapped BAR is useless while memory decoding is off: firmware
-        // only enables it for devices it drives itself, and every other
-        // device would read zeros from its registers.
-        if (!pci_enable_memory(device))
-            return false;
-
         if (!reserve_resource(device, index))
             return false;
 
@@ -1401,6 +1406,18 @@ namespace astia::hw {
 
         if (!mmio_map(device.bars[index].address, device.bars[index].size,
                       device.bars[index].prefetchable, mapping)) {
+            release_resource(device.bdf, index);
+
+            return false;
+        }
+
+        // A mapped BAR is useless while memory decoding is off, but decode is
+        // only enabled once the mapping is owned: a failure here rolls the
+        // mapping back instead of leaving decode on with no BAR behind it.
+        if (!pci_enable_memory(device)) {
+            if (mmio_unmap != nullptr)
+                mmio_unmap(mapping.virtual_address, mapping.size);
+
             release_resource(device.bdf, index);
 
             return false;

@@ -48,10 +48,14 @@ function(astia_add_module_object)
         set(_astia_module_api_flags -DASTIA_API_32BIT)
     endif ()
     # The per-module option lists carry x86_64-only tuning flags
-    # (-mcmodel=large, -mno-red-zone) that 32-bit x86 and the other targets
-    # reject.
+    # (-mcmodel=large, -mno-red-zone) and register restrictions
+    # (-mno-sse, -mno-mmx, -mgeneral-regs-only) that 32-bit x86 and the
+    # other targets reject.
     if (NOT ARCH STREQUAL "x86_64")
         list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(cmodel|no-red-zone)")
+    endif ()
+    if (NOT ARCH STREQUAL "x86_64" AND NOT ARCH STREQUAL "i686")
+        list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(no-sse|no-mmx|general-regs-only)$")
     endif ()
     # CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): a
     # module is kernel code for the same target as the kernel.  Split it back

@@ -274,3 +274,9 @@ int main() {
         assert(dma_release_count == releases_before);
     }
 }
+
+namespace astia::arch {
+    void cpu::relax() noexcept {}
+
+    void cpu::full_fence() noexcept {}
+} // namespace astia::arch
