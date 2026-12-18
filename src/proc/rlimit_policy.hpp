@@ -60,6 +60,10 @@ namespace astia::proc {
         case RLIMIT_LOCKS:
         case RLIMIT_SIGPENDING:
         case RLIMIT_RTTIME:
+        case RLIMIT_MEMLOCK:
+            // MEMLOCK has no resource to bound: with no swap every resident
+            // page is already unevictable, so locking one costs nothing and
+            // a zero limit would only reject valid mlock calls.
             return {rlimit_infinity, rlimit_infinity};
         default:
             return {0, 0};
