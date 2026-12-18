@@ -64,6 +64,13 @@ namespace astia::dev {
         bool claim_legacy();
         bool claim_msix();
 
+        /// Point a spent slot at the device now occupying its registry
+        /// index.  Refused while a listener or an in-flight dispatch still
+        /// owns the old source, so the caller never tears down live state.
+        bool rebind(astia::hw::pci_device& device);
+
+        friend irq* pci_irq_for(astia::hw::pci_device& device);
+
         astia::hw::pci_device*    _device = nullptr;
         astia::hw::pci_msix_route _route{};
         astia::arch::irq_callback _callback{};

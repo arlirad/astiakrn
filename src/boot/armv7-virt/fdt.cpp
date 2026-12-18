@@ -970,6 +970,10 @@ namespace astia::boot::armv7::fdt {
 
                 astia::arch::pci_intx_table table{};
 
+                // intx_map_/intx_mask_ still point into the DTB here; every
+                // entry is decoded now and the result below is a plain value
+                // table, so the blob is not referenced after this function.
+
                 for (u32& mask : table.address_mask) {
                     mask = 0xffffffffU;
                 }
@@ -1111,7 +1115,11 @@ namespace astia::boot::armv7::fdt {
             char stdout_path_[virt::console_path_capacity]{};
 
             // Host bridge INTx state: the raw interrupt-map (a window into
-            // the blob), its mask, and the cell counts of both ends.
+            // the blob), its mask, and the cell counts of both ends.  The
+            // pointers are borrowed from the DTB and only valid while the
+            // walk runs: resolve_pci_intx() consumes them before parse()
+            // returns and copies the translated entries into the owned
+            // info_.pci_intx table, so nothing here outlives the blob.
             bool      has_pci_intx_               = false;
             const u8* intx_map_                   = nullptr;
             u32       intx_map_length_            = 0;
