@@ -63,8 +63,9 @@ namespace astia::arch::sparc64 {
         {
             const astia::u64 pstate = (frame->tstate >> 8) & 0xf3f;
             const astia::u64 tt     = frame->tt;
-            const bool       user   = (pstate & 0x4) == 0;
-            const bool       data   = tt >= 0x68 && tt <= 0x6b;
+
+            const bool user = (pstate & 0x4) == 0;
+            const bool data = tt >= 0x68 && tt <= 0x6b;
 
             if (user && data && resolve_user_fault(fault_va & ~astia::u64{0x1fff}, true))
                 return 1;

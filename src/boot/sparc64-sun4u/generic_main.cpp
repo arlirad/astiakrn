@@ -120,10 +120,12 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
         astia_sparc64_seed_windows(seed_o6);
 
         serial::write("window seed:");
+
         for (astia::u32 index = 0; index < 8; ++index) {
             serial::write(" ");
             serial::write_hex(seed_o6[index], 16);
         }
+
         serial::write_line("");
     }
 

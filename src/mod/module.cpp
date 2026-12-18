@@ -6,8 +6,6 @@
 
 #include "module.hpp"
 
-extern "C" astia::u32 astia_elf_load_failure;
-
 #include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
@@ -729,18 +727,9 @@ namespace astia::mod {
             if (format_error != module_error::ok)
                 return format_error;
 
-            if (elf::loader::relocatable_diagnostic diagnostic{};
-                elf::loader::audit_relocatable(image, &diagnostic) !=
-                elf::loader::relocatable_problem::none) {
-                astia::log::context<"mod">::error(
-                    "module image rejected: problem=%d observed=%llu limit=%llu",
-                    static_cast<int>(diagnostic.problem),
-                    static_cast<unsigned long long>(diagnostic.observed),
-                    static_cast<unsigned long long>(diagnostic.limit));
-                astia::log::flush();
-
+            if (elf::loader::audit_relocatable(image) !=
+                elf::loader::relocatable_problem::none)
                 return module_error::load_failed;
-            }
 
             if (options.dependencies.size() > max_module_dependencies)
                 return module_error::limit;

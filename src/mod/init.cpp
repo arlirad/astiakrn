@@ -24,7 +24,6 @@
 
 extern unsigned char  astia_devfs_module_image[];
 extern unsigned int   astia_devfs_module_image_len;
-extern "C" astia::u32 astia_elf_load_failure;
 
 bool astia_devfs_builtin_mount();
 #if defined(__powerpc64__)
@@ -214,8 +213,8 @@ namespace astia::mod {
             const module_error load_error = load_image(image, options, id);
 
             if (load_error != module_error::ok) {
-                logs::error("required devfs module failed to load: error=%d line=%u",
-                            static_cast<int>(load_error), astia_elf_load_failure);
+                logs::error("required devfs module failed to load: error=%d",
+                            static_cast<int>(load_error));
 
                 log::flush();
 
