@@ -12,4 +12,9 @@ namespace astia::ip {
 
     /// The loopback link, or nullptr when it has not been created.
     net::link* loopback_link();
+
+#ifdef ASTIA_HOST_TEST
+    /// Depth of the deferred re-injection queue (host tests size bursts to it).
+    u32 loopback_queue_capacity();
+#endif
 } // namespace astia::ip

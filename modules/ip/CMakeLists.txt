@@ -103,8 +103,10 @@ astia_add_host_unit(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests
+                -I${ASTIA_KERNEL_SOURCE_DIR}/modules/tcp
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ip_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/modules/tcp/proto/tcp.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/loopback.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/igmp.cpp
