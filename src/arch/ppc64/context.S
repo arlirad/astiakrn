@@ -3,7 +3,7 @@
  *
  * context layout (see context.hpp):
  *   0 r1, 8 r2, 16 r13, 24..168 r14..r31, 168 lr, 176 cr,
- *   184 fpscr, 192 vscr, 200 pad, 208..1231 vsr0..vsr63.
+ *   184 fpscr, 192 vscr, 200 vrsave, 208..1231 vsr0..vsr63.
  *
  * The kernel MSR keeps FP, VEC and VSX enabled (start.S), so the full
  * vector-scalar register file is accessible here.  The kernel is built
@@ -186,15 +186,19 @@ context_switch:
     mffs 0
     stfd 0, 184(3)
     mfvscr 0
-    addi 5, 3, 192
-    stvx 0, 0, 5
+    mfvsrwz 7, 0
+    stw 7, 192(3)
+    mfspr 0, 256
+    std 0, 200(3)
 
     /* State of the incoming context, in reverse order. */
     lfd 0, 184(4)
     mtfsf 0xff, 0
-    addi 5, 4, 192
-    lvx 0, 0, 5
+    lwz 7, 192(4)
+    mtvsrwz 0, 7
     mtvscr 0
+    ld 0, 200(4)
+    mtspr 256, 0
     addi 5, 4, 208
     lxvd2x 0, 0, 5
     addi 5, 5, 16
