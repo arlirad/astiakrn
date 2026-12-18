@@ -24,9 +24,19 @@ namespace astia::arch {
         u32 s10;
         u32 s11;
         u32 tp;
+        /// Nesting depth owned by this thread: context_switch saves the
+        /// running value here and restores this thread's, so suspended trap
+        /// frames stay charged to the stack that holds them (astiakrn#690).
+        u32 trap_depth;
+        /// Diagnostic only: the sscratch value at switch time.  It is never
+        /// used to restore the trap path - a switch always runs inside a
+        /// handler where sscratch is zero on both sides.
+        u32 sscratch;
     };
 
-    static_assert(sizeof(context) == 15 * sizeof(u32));
+    static_assert(sizeof(context) == 17 * sizeof(u32));
     static_assert(__builtin_offsetof(context, sp) == 4);
     static_assert(__builtin_offsetof(context, tp) == 56);
+    static_assert(__builtin_offsetof(context, trap_depth) == 60);
+    static_assert(__builtin_offsetof(context, sscratch) == 64);
 } // namespace astia::arch
