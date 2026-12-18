@@ -9,7 +9,9 @@
 namespace astia::boot::armv7::virt {
     constexpr u32 console_path_capacity = 128;
     constexpr u32 cmdline_capacity      = 256;
-    constexpr usz max_memory_regions    = 8;
+    /// /chosen/rng-seed is 32 bytes on QEMU virt; keep the whole property.
+    constexpr u32 rng_seed_capacity  = 32;
+    constexpr usz max_memory_regions = 8;
     /// GICv2 has eight CPU interfaces, so eight CPUs is the hardware limit.
     constexpr u32 max_cpus = 8;
 
@@ -42,6 +44,13 @@ namespace astia::boot::armv7::virt {
         address_range console{};
         address_range gic_distributor{};
         address_range gic_cpu_interface{};
+        /// PL031 real-time clock (0 when the machine has none).
+        address_range rtc{};
+
+        /// /chosen/rng-seed: loader-provided random bytes, consumed once by
+        /// the ARMv7 entropy source.  Zero length when the tree has none.
+        u8  rng_seed[rng_seed_capacity]{};
+        u32 rng_seed_length = 0;
 
         cpu_info  cpus[max_cpus]{};
         u32       cpu_count = 0;
