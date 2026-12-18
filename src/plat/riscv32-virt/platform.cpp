@@ -9,6 +9,15 @@
 // driver speaks COM1 port I/O, so the platform pio_bus forwards the legacy
 // COM1 register window onto the MMIO block.  There is no UART interrupt line
 // wired yet; ACPI is absent on RISC-V virt.
+// Console base for the stackless trap-nesting overflow diagnostic in
+// exception.S, published as data so the vector does not hardcode an address.
+// extern "C" keeps external linkage for the const object.
+extern "C" {
+// The extern keyword is what gives the const object external linkage.
+extern const unsigned long riscv32_diagnostic_uart_base;
+}
+const unsigned long riscv32_diagnostic_uart_base = astia::plat::riscv32_virt::uart_base;
+
 namespace astia::dev {
     namespace {
         using namespace astia::plat::riscv32_virt;

@@ -21,7 +21,7 @@
  * sret to S-mode keeps the handler convention (zero).  No sscratch value is
  * stored in a thread context, so a saved value can never outlive its stack.
  *
- * Frame layout (144 bytes, 16-byte aligned), all words 32-bit:
+ * Frame layout (RISCV32_TRAP_FRAME_BYTES, 16-byte aligned), all words 32-bit:
  *   0..124  x0..x31 (x2 is the interrupted stack pointer)
  *   128     sepc
  *   132     sstatus
@@ -52,7 +52,7 @@ __trap_vector:
     bnez sp, 1f
     csrrw sp, sscratch, sp
 1:
-    addi sp, sp, -144
+    addi sp, sp, -RISCV32_TRAP_FRAME_BYTES
 
     /* Save the scratch registers before using them. */
     sw x5, 20(sp)
@@ -79,7 +79,7 @@ __trap_vector:
     csrr t1, sstatus
     andi t1, t1, 0x100
     beqz t1, 2f
-    addi t0, sp, 144
+    addi t0, sp, RISCV32_TRAP_FRAME_BYTES
 2:
     sw t0, 8(sp)
     csrw sscratch, zero
@@ -152,7 +152,7 @@ __trap_vector:
     lw t0, 132(sp)
     andi t1, t0, 0x100
     bnez t1, 4f
-    addi t1, sp, 144
+    addi t1, sp, RISCV32_TRAP_FRAME_BYTES
     csrw sscratch, t1
     j 5f
 4:
@@ -206,9 +206,14 @@ __trap_vector:
     la t0, .Ltrap_nesting_halt
     csrw stvec, t0
 
-    /* Polled UART output without touching the stack.  The riscv32 port only
-       builds for the QEMU virt platform (see plat/riscv32-virt/board.hpp). */
-    li t0, 0x10000000
+    /* Polled UART output without touching the stack.  The console base is
+       published as data by the platform (riscv32_diagnostic_uart_base, see
+       src/plat/riscv32-virt/platform.cpp); a platform with no console sets it
+       to zero and the diagnostic is skipped instead of writing to a guessed
+       address.  The reference is strong so the archive member is linked. */
+    la t0, riscv32_diagnostic_uart_base
+    lw t0, 0(t0)
+    beqz t0, 8f
     la t1, .Ltrap_nesting_text
 7:
     lbu t2, 0(t1)
@@ -249,6 +254,6 @@ __trap_vector:
 .align 4
 .global __trap_stack
 __trap_stack:
-    .space 16384
+    .space RISCV32_TRAP_STACK_BYTES
 .global __trap_stack_top
 __trap_stack_top:
