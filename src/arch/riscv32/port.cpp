@@ -63,6 +63,9 @@ namespace astia::arch {
         // predictable bytes.
         constexpr u32 boot_seed_words = 8;
 
+        // Boot-time handover only: install runs on one hart before entropy
+        // gathering starts, so the seed needs no lock - but it is wiped once
+        // consumed so it does not linger in memory.
         u64 boot_seed[boot_seed_words]{};
         u32 boot_seed_count = 0;
 
