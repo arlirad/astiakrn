@@ -15,6 +15,7 @@
 #include "trap_state.hpp"
 
 extern "C" char __image_end[];
+extern "C" char trap_stack_guard[];
 
 namespace astia::boot::sparc64::sun4u {
     astia::dev::console_backend* serial_console_backend();
@@ -124,6 +125,21 @@ namespace astia::boot::sparc64::sun4u {
     astia::core::task<void> step_paging(astia::init::context&) {
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
+
+        // Unmap the page between the frame storage and the trap stack: an
+        // overflow then faults into a nested trap instead of corrupting the
+        // frame storage silently.  The early boot image mapping was installed
+        // directly into the TSB, so adopt the page into the page map first
+        // and then drop it.
+        auto* const      map   = astia::arch::kernel_page_map();
+        const auto       guard = reinterpret_cast<astia::vaddr_t>(trap_stack_guard);
+        const astia::u64 delta = kernel_virtual_base - 0x400000;
+
+        if (!map->map_4k(guard, guard - delta,
+                         astia::arch::page_flags::present |
+                             astia::arch::page_flags::writable) ||
+            !map->unmap(guard))
+            co_return astia::error_t::eio;
 
         const astia::u64 canary = walk_windows(20);
 

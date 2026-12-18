@@ -1235,6 +1235,14 @@ miss_debug:
 trap_frame_storage:
     .space TRAP_FRAME_SIZE
 
+    /* One 8 KiB page between the frame storage and the trap stack stays
+       unmapped after the paging step: a stack overflow faults instead of
+       silently corrupting adjacent .data. */
+    .balign 0x2000
+    .globl trap_stack_guard
+trap_stack_guard:
+    .space 0x2000
+
     .balign 16
     .globl trap_stack_bottom
 trap_stack_bottom:
