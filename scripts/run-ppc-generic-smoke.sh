@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boot the generic ppc32 kernel on QEMU ppce500 into a freestanding /sbin/init
-# running in user mode, three times:
+# running in user mode, four times:
 #   - with a SIGSEGV handler installed: a bad load is delivered to the handler,
 #     which writes its own line and exits 66;
 #   - without one: a bad load from an unmapped stack is terminated by the
@@ -8,7 +8,10 @@
 #     own stack first;
 #   - with a handler that faults again: SIGSEGV is blocked while its handler
 #     runs, so the second fault must take the default action (status 11) after
-#     exactly one handler entry instead of recursing.
+#     exactly one handler entry instead of recursing;
+#   - with a handler that forges its saved context (supervisor MSR, kernel
+#     NIP) and calls sigreturn: each forged image must be refused with
+#     -EFAULT, so the handler keeps running instead of being restored.
 # In every run the init also exercises timer preemption, creates a second user
 # thread (context_prepare_user_start) and forks a child process
 # (context_prepare_fork): both run in problem state with the registers their
@@ -1100,6 +1103,67 @@ static void syscall_signal_check(void) {
         astia_exit(0x86);
 }
 
+#if WITH_SIGRETURN_ATTACK
+/* Forged signal-context cases: the handler owns the context image on its own
+ * stack, so it can rewrite the words sigreturn copies back into the rfi
+ * state.  Both images must be refused with -EFAULT, leaving this handler
+ * running:
+ *   - srr1 = 0: MSR[PR]=0 with the MMU off, a resume in supervisor mode;
+ *   - srr0 = 0x01000000: kernel text on this unified-address-space port.
+ * Accepting either would rfi into a kernel-controlled execution environment,
+ * so the only safe observable is the error return; the success path exits
+ * with a status only this handler can produce. */
+static void attack_handler(int32_t signo, astia_siginfo_t* info, void* context) {
+    (void) info;
+
+    if (signo != 10 || context == 0)
+        astia_exit(0xa0);
+
+    unsigned long* image = (unsigned long*) context;
+
+    /* layout: mode, r3..r8, srr0, srr1, sp, ... */
+    enum { IMAGE_SRR0 = 7, IMAGE_SRR1 = 8 };
+
+    const unsigned long saved_srr0 = image[IMAGE_SRR0];
+    const unsigned long saved_srr1 = image[IMAGE_SRR1];
+
+    image[IMAGE_SRR1] = 0;
+    if (astia_raw6(SYS_SIGRETURN, (long) context, 0, 0, 0, 0, 0) != -EFAULT)
+        astia_exit(0xa1);
+
+    image[IMAGE_SRR1] = saved_srr1;
+    image[IMAGE_SRR0] = 0x01000000ul;
+    if (astia_raw6(SYS_SIGRETURN, (long) context, 0, 0, 0, 0, 0) != -EFAULT)
+        astia_exit(0xa2);
+
+    image[IMAGE_SRR0] = saved_srr0;
+
+    static const char line[] = "ppc32: forged sigreturn refused\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0xa3);
+
+    astia_exit(0xa4);
+}
+
+static void sigreturn_attack_check(void) {
+    astia_sigaction_t action = {0};
+    action.handler  = (uintptr_t) attack_handler;
+    action.flags    = ASTIA_SA_SIGINFO;
+    action.restorer = (uintptr_t) signal_restorer;
+
+    if (astia_sigaction(10 /* SIGUSR1 */, &action, 0) < 0)
+        astia_exit(0xa5);
+
+    if (astia_kill(astia_getpid(), 10) < 0)
+        astia_exit(0xa6);
+
+    /* The handler runs at this syscall's exit and exits itself; getting here
+     * means the signal was never delivered. */
+    astia_exit(0xa7);
+}
+#endif
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
@@ -1156,7 +1220,9 @@ void init_main(unsigned long* initial_stack) {
     mmap_check();
     sign_extension_check(ring);
 
-#if WITH_SIGNAL_HANDLER
+#if WITH_SIGRETURN_ATTACK
+    sigreturn_attack_check();
+#elif WITH_SIGNAL_HANDLER
     syscall_signal_check();
 
     crash_with_bad_access();
@@ -1199,7 +1265,10 @@ clang "${compile[@]}" -c "$work/init.S" -o "$work/init_start.o"
 #   handler:   a SIGSEGV handler runs, checks its siginfo/context and exits 66;
 #   none:      no handler, so the default action terminates the crash;
 #   recursive: the SIGSEGV handler faults again and must die by the default
-#              action after exactly one entry.
+#              action after exactly one entry;
+#   attack:    the SIGUSR1 handler forges its saved context (supervisor MSR,
+#              then a kernel NIP), calls sigreturn and must get -EFAULT back
+#              instead of the forged image being restored.
 # $3 is the termination line, $4 the exact number of times the LAST extra
 # pattern must appear (0: no count check); remaining arguments are extra
 # patterns the serial log must contain.
@@ -1207,11 +1276,12 @@ run_case() {
     local name="$1" mode="$2" expected="$3" extra_count="${4:-0}"
     shift 4
     local case_dir="$work/case-$name"
-    local handler=0 recursive=0
+    local handler=0 recursive=0 attack=0
 
     case "$mode" in
         handler) handler=1 ;;
         recursive) handler=1; recursive=1 ;;
+        attack) attack=1 ;;
         none) ;;
         *) port_die "unknown signal mode: $mode" ;;
     esac
@@ -1219,8 +1289,8 @@ run_case() {
     mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
 
     clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \
-        -DWITH_RECURSIVE_HANDLER="$recursive" -c "$work/init.c" \
-        -o "$case_dir/init.o"
+        -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_SIGRETURN_ATTACK="$attack" \
+        -c "$work/init.c" -o "$case_dir/init.o"
     clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
         -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
         -o "$case_dir/root/sbin/init" "$work/init_start.o" "$case_dir/init.o"
@@ -1313,5 +1383,12 @@ run_case default none 'init exited pid=1 status=11' 0
 # instead of terminating.
 run_case recursive recursive 'init exited pid=1 status=11' 1 \
     'ppc32: recursive SIGSEGV handler ran'
+
+# Case 4: the handler forges its own signal context and calls sigreturn with
+# it.  A zero srr1 would resume in supervisor state with the MMU off, and a
+# kernel srr0 would resume at kernel text; both must be refused with -EFAULT
+# (the handler keeps running and exits 0xa4), never restored.
+run_case attack attack 'init exited pid=1 status=41984' 0 \
+    'ppc32: forged sigreturn refused'
 
 port_pass
