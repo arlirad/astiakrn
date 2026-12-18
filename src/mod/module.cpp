@@ -34,6 +34,11 @@
 #include "../arch/armv7/module_layout.hpp"
 #endif
 
+#if defined(__powerpc__) && !defined(__powerpc64__)
+extern "C" char __text_start;
+extern "C" char __text_end;
+#endif
+
 namespace astia::proc {
     class thread;
     thread* current_thread();
@@ -629,7 +634,44 @@ namespace astia::mod {
             return address;
 #else
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
-            u64 phys   = mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous);
+
+            // R_PPC_REL24 branches (the ppc32 module ABI's direct calls into
+            // the kernel) reach only +-32 MiB.  The frame allocator is free
+            // to hand out any buddy block, and the ppce500 initrd at 64 MiB
+            // pushes late module allocations far outside that window, so
+            // keep the WHOLE image in the window that reaches both ends of
+            // kernel text.
+            u64 physical_limit = fa::no_physical_limit;
+
+#if defined(__powerpc__) && !defined(__powerpc64__)
+            constexpr u64 rel24_reach  = 0x02000000;
+            constexpr u64 rel24_margin = 0x00100000;
+            const u64     text_start   = reinterpret_cast<u64>(&__text_start);
+            const u64     text_end     = reinterpret_cast<u64>(&__text_end);
+            const u64     image_bytes  = frames * fa::frame_size;
+            const u64     lowest       = text_end + rel24_margin > rel24_reach
+                                             ? text_end - rel24_reach + rel24_margin
+                                             : 0;
+            const u64     highest      = text_start + rel24_reach - rel24_margin;
+
+            if (image_bytes > highest - lowest)
+                return nullptr;
+
+            physical_limit = highest - image_bytes;
+#endif
+
+            u64 phys = mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous,
+                                                 physical_limit);
+
+#if defined(__powerpc__) && !defined(__powerpc64__)
+            if (phys != fa::invalid_frame && phys < lowest) {
+                // A block below the reach of early kernel text: refuse it
+                // rather than load a module whose branches cannot resolve.
+                mm::kernel_frames().release(phys, frames);
+
+                return nullptr;
+            }
+#endif
 
             if (phys == fa::invalid_frame)
                 return nullptr;
