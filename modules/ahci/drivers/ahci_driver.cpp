@@ -40,7 +40,7 @@ namespace {
                 co_return -ENODEV;
             }
 
-            auto block = astia::mm::share<ahci_block>(controller->sectors(),
+            auto block = astia::mm::share<ahci_block>(*controller, controller->sectors(),
                                                       controller->sector_size());
             if (!block) {
                 delete controller;
@@ -132,6 +132,25 @@ namespace {
             pci->set_driver_data(nullptr);
             delete controller;
             co_return astia::error_t::enone;
+        }
+
+        astia::core::task<bool> selftest() override {
+            for (astia::u32 index = 0; index < astia::hw::pci_devices().count();
+                 ++index) {
+                const auto* info = astia::hw::pci_devices().at_info(index);
+                auto*       controller =
+                    info == nullptr ? nullptr
+                                          : static_cast<ahci_controller*>(info->driver_data());
+                if (controller != nullptr) {
+                    const bool passed = controller->selftest();
+                    if (passed)
+                        ahci_logs::info("%s", "read selftest ok");
+
+                    co_return passed;
+                }
+            }
+
+            co_return false;
         }
     };
 

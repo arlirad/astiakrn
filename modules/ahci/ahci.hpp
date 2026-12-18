@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device_file.hpp>
@@ -9,13 +10,18 @@
 
 #include "ahci_protocol.hpp"
 
+class ahci_controller;
+
 class ahci_block final : public astia::dev::blk::blkdev {
     public:
-    ahci_block(astia::u64 sectors, astia::u32 sector_size);
+    ahci_block(ahci_controller& owner, astia::u64 sectors, astia::u32 sector_size);
 
     protected:
     long read_blocks(void*, astia::u32, astia::u64) override;
     long write_blocks(const void*, astia::u32, astia::u64) override;
+
+    private:
+    ahci_controller& _owner;
 };
 
 class ahci_controller final {
@@ -26,6 +32,8 @@ class ahci_controller final {
     bool probe(astia::hw::pci_device& device);
     bool detach();
     bool identify_device(astia::u8 port);
+    long read_blocks(void* buffer, astia::u32 length, astia::u64 offset);
+    bool selftest();
 
     astia::u64 capacity_bytes() const {
         return _sectors * _sector_size;
@@ -100,4 +108,6 @@ class ahci_controller final {
     char                                      _serial[21]{};
     bool                                      _dma_64     = false;
     bool                                      _bus_master = false;
+    astia::core::spinlock                     _io_lock;
+    astia::mm::dma_buffer                     _data;
 };

@@ -8,6 +8,7 @@ set(ASTIA_AHCI_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/ahci.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ahci_protocol.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/spinlock_guard.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/blk/blkdev.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/device_file.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
@@ -54,8 +55,24 @@ astia_add_host_unit(
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp)
 add_custom_target(ahci_unit_target ALL DEPENDS ${ASTIA_AHCI_UNIT})
 
+add_custom_target(ahci_qemu_probe_smoke
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME ahci_protocol_unit COMMAND ${ASTIA_AHCI_UNIT})
     astia_add_test_label(ahci_protocol_unit "module;ahci;host;deterministic")
     astia_add_test_label(ahci_protocol_unit "sanitizer-host")
+
+    if(ASTIA_MODULE_QEMU)
+        add_test(NAME ahci_qemu_module_load
+                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
+        set_tests_properties(ahci_qemu_module_load
+                             PROPERTIES LABELS "module;ahci;qemu;deterministic"
+                             ENVIRONMENT
+                             "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/ahci-artifacts"
+                             FIXTURES_REQUIRED astia-qemu-artifacts
+                             RESOURCE_LOCK astia-qemu)
+    endif()
 endif()
