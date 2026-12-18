@@ -1042,9 +1042,15 @@ namespace astia::elf::loader {
                     }
                     case r_ppc64_rel16_ha:
                     case r_ppc64_rel16_lo: {
-                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                        // r_offset names the halfword field; P is the
+                        // containing instruction (the value lld uses).
+                        const u64 place = p & ~u64{3};
 
-                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+                        const i64 delta =
+                            static_cast<i64>(s) + a - static_cast<i64>(place);
+
+                        u32 instr =
+                            read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
 
                         if (type == r_ppc64_rel16_ha) {
                             const u32 high = static_cast<u32>(
@@ -1057,7 +1063,7 @@ namespace astia::elf::loader {
                                 (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
                         }
 
-                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        write_u32(reinterpret_cast<u8*>(place), instr, v.big);
                         break;
                     }
                     case r_ppc64_toc16_ha:
@@ -1068,7 +1074,10 @@ namespace astia::elf::loader {
                         const i64 delta =
                             static_cast<i64>(s) + a - static_cast<i64>(toc_base);
 
-                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+                        const u64 place = p & ~u64{3};
+
+                        u32 instr =
+                            read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
 
                         if (type == r_ppc64_toc16_ha) {
                             const u32 high = static_cast<u32>(
@@ -1081,7 +1090,7 @@ namespace astia::elf::loader {
                                 (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
                         }
 
-                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        write_u32(reinterpret_cast<u8*>(place), instr, v.big);
                         break;
                     }
                     case r_ppc64_toc16_lo_ds: {
@@ -1091,7 +1100,10 @@ namespace astia::elf::loader {
                         const i64 delta =
                             static_cast<i64>(s) + a - static_cast<i64>(toc_base);
 
-                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+                        const u64 place = p & ~u64{3};
+
+                        u32 instr =
+                            read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
 
                         if ((delta & 3) != (instr & 3))
                             return false;
@@ -1099,7 +1111,7 @@ namespace astia::elf::loader {
                         instr =
                             (instr & 0xffff0003u) | (static_cast<u32>(delta) & 0xfffcu);
 
-                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        write_u32(reinterpret_cast<u8*>(place), instr, v.big);
                         break;
                     }
                     default:
