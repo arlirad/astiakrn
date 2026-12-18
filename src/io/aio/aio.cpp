@@ -150,9 +150,9 @@ namespace astia::io::aio {
     }
 
     void io_device_ready(i32 fd) {
-        proc::process* current = proc::current_process();
-        auto current_handle    = current == nullptr ? mm::shptr<fs::open_file>{}
-                                                    : current->descriptor(fd_t{fd});
+        proc::process* current        = proc::current_process();
+        auto           current_handle = current == nullptr ? mm::shptr<fs::open_file>{}
+                                                           : current->descriptor(fd_t{fd});
         if (!current_handle)
             return;
 

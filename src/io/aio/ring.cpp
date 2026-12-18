@@ -403,8 +403,8 @@ namespace astia::io::aio::ring {
         if (!space.valid() || !kernel.valid())
             return -ESRCH;
 
-        const u64 base  = proc::user_layout_policy::ring_base +
-                          proc::user_layout_policy::ring_slot_span * index;
+        const u64 base = proc::user_layout_policy::ring_base +
+                         proc::user_layout_policy::ring_slot_span * index;
         const u64 first = reinterpret_cast<u64>(rings_of(slot));
 
         mm::mapping_transaction transaction(space, base, user_mapping_pages);
