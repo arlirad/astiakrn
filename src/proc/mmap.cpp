@@ -1,8 +1,8 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
-#include <astia/atomic.hpp>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
