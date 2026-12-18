@@ -2,6 +2,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
+#include <astia/arch/mips/cp0.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
@@ -9,6 +10,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "console.hpp"
+#include "cpu.hpp"
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
 
@@ -71,6 +73,89 @@ namespace astia::boot::mips::malta {
     astia::core::task<void> step_smp(astia::init::context&) {
         co_return astia::error_t::enone;
     }
+
+    /// Exercise the device-line dispatch path with a software interrupt:
+    /// Cause.IP1 is writable and no device owns line 1, so both the masked
+    /// skip and a real exception-path dispatch can be proven without
+    /// hardware.  Runs in the late phase, when interrupts are open.
+    namespace {
+        constexpr astia::u8 selftest_line = 1;
+
+        volatile bool selftest_ran                = false;
+        volatile bool selftest_unregister_refused = false;
+
+        void selftest_handler() {
+            // Ack the software interrupt before returning, or the pending
+            // line re-enters the handler forever.
+            astia::arch::mips::cpu::write_cause(astia::arch::mips::cpu::read_cause() &
+                                                ~(1u << (8 + selftest_line)));
+
+            // A dispatch is in flight: unregistering must be refused.
+            selftest_unregister_refused =
+                !astia::arch::unregister_irq_handler(selftest_line);
+            selftest_ran = true;
+        }
+
+        void raise_selftest_line(bool pending) {
+            astia::u32 cause = astia::arch::mips::cpu::read_cause();
+
+            if (pending)
+                cause |= 1u << (8 + selftest_line);
+            else
+                cause &= ~(1u << (8 + selftest_line));
+
+            astia::arch::mips::cpu::write_cause(cause);
+        }
+    } // namespace
+
+    astia::core::task<void> step_irq_dispatch(astia::init::context&) {
+        if (!astia::arch::register_irq_handler(selftest_line, selftest_handler))
+            co_return astia::error_t::eio;
+
+        const astia::u32 status = astia::arch::mips::cp0::read_status();
+
+        astia::arch::mips::cp0::write_status(
+            status | astia::arch::mips::cp0::status_im(selftest_line) | 1u);
+
+        // A masked line is skipped even when dispatched.
+        (void) astia::arch::mask_irq_handler(selftest_line);
+        astia::arch::dispatch_irq(selftest_line);
+
+        const bool skipped = !selftest_ran;
+
+        // The mask also clears the CPU interrupt bit, so a pending line does
+        // not re-enter the vector while its handler is skipped.
+        raise_selftest_line(true);
+
+        for (astia::u32 spin = 0; spin < 100000 && !selftest_ran; ++spin) {
+        }
+
+        const bool held = !selftest_ran;
+
+        raise_selftest_line(false);
+
+        // Unmasked: the same raise is taken for real and dispatched through
+        // the exception vector, the path a device line uses.
+        (void) astia::arch::unmask_irq_handler(selftest_line);
+        raise_selftest_line(true);
+
+        for (astia::u32 spin = 0; spin < 100000 && !selftest_ran; ++spin) {
+        }
+
+        const bool dispatched = selftest_ran;
+        const bool refused    = selftest_unregister_refused;
+
+        raise_selftest_line(false);
+        astia::arch::mips::cp0::write_status(status);
+        (void) astia::arch::unregister_irq_handler(selftest_line);
+
+        logs::info("irq dispatch selftest masked_skip=%d masked_held=%d dispatched=%d "
+                   "unregister_refused=%d",
+                   skipped, held, dispatched, refused);
+
+        co_return skipped&& held&& dispatched&& refused ? astia::error_t::enone
+                                                        : astia::error_t::eio;
+    }
 } // namespace astia::boot::mips::malta
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::mips::malta::step_boot)
@@ -80,3 +165,4 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::mips::malta::step_console, "f
                 "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::mips::malta::step_smp, "boot_info",
                 "interrupts")
+ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch, "smp")
