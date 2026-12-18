@@ -3,6 +3,7 @@
 #include <astia/api/signal.h>
 #include <astia/api/syscalls.h>
 #include <astia/api/termios.h>
+#include <astia/arch/auxv.hpp>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
@@ -511,15 +512,15 @@ namespace astia::proc {
                 usz type;
                 usz value;
             } auxv[] = {
-                {3, static_cast<usz>(info.phdr)},         // AT_PHDR
-                {4, static_cast<usz>(info.phent)},        // AT_PHENT
-                {5, static_cast<usz>(info.phnum)},        // AT_PHNUM
-                {7, static_cast<usz>(info.interp)},       // AT_BASE
-                {9, static_cast<usz>(info.entry)},        // AT_ENTRY
-                {0x41, static_cast<usz>(info.tls_base)},  // AT_ASTIA_TLS_BASE
-                {0x42, static_cast<usz>(info.tls_tp)},    // AT_ASTIA_TLS_TP
-                {0x43, static_cast<usz>(info.tls_limit)}, // AT_ASTIA_TLS_LIMIT
-                {0x44, static_cast<usz>(info.base)},      // AT_ASTIA_PAYLOAD_BASE
+                {3, static_cast<usz>(info.phdr)},   // AT_PHDR
+                {4, static_cast<usz>(info.phent)},  // AT_PHENT
+                {5, static_cast<usz>(info.phnum)},  // AT_PHNUM
+                {7, static_cast<usz>(info.interp)}, // AT_BASE
+                {9, static_cast<usz>(info.entry)},  // AT_ENTRY
+                {arch::at_astia_tls_base, static_cast<usz>(info.tls_base)},
+                {arch::at_astia_tls_tp, static_cast<usz>(info.tls_tp)},
+                {arch::at_astia_tls_limit, static_cast<usz>(info.tls_limit)},
+                {arch::at_astia_payload_base, static_cast<usz>(info.base)},
             };
 
             const u64 block =
