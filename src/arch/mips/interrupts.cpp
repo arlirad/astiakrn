@@ -24,6 +24,9 @@ namespace astia::arch {
             irq_callback_leave leave     = nullptr;
             void*              context   = nullptr;
             bool               used      = false;
+            /// Set by mask_irq_handler: a dispatch must skip the line while
+            /// it is set (see the contract in astia/arch/interrupts.hpp).
+            bool masked = false;
         };
 
         irq_route irq_routes[max_irq_routes]{};
@@ -136,7 +139,7 @@ namespace astia::arch {
         if (handler == nullptr || irq_routes[irq].used)
             return false;
 
-        irq_routes[irq] = {handler, nullptr, enter, leave, context, true};
+        irq_routes[irq] = {handler, nullptr, enter, leave, context, true, false};
 
         return true;
     }
@@ -184,11 +187,24 @@ namespace astia::arch {
     }
 
     bool mask_irq_handler(u8 irq) {
-        return irq_routes[irq].used;
+        if (!irq_routes[irq].used)
+            return false;
+
+        // The Malta MIPS32 port has no device-IRQ dispatch and no PIC line to
+        // gate, so the mask is only recorded: any dispatch added here must
+        // check irq_routes[irq].masked before running handlers or callbacks.
+        irq_routes[irq].masked = true;
+
+        return true;
     }
 
     bool unmask_irq_handler(u8 irq) {
-        return irq_routes[irq].used;
+        if (!irq_routes[irq].used)
+            return false;
+
+        irq_routes[irq].masked = false;
+
+        return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
