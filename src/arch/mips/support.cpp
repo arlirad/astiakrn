@@ -141,6 +141,12 @@ long long __moddi3(long long numerator, long long denominator) {
 // the libatomic entry points below.  The kernel is uniprocessor: masking
 // interrupts makes a read-modify-write indivisible against every other
 // execution context on this CPU.
+//
+// Limitation: this is a uniprocessor runtime.  Interrupt masking does not
+// order the access against DMA or another CPU - an SMP MIPS port needs ll/sc
+// (or a lock) instead.  Each operation is bracketed by MIPS sync barriers so
+// it satisfies the full memory-model contract the compiler assumes, which is
+// stronger than any single __ATOMIC_* order the callers pass.
 namespace {
     unsigned int irq_save() {
         unsigned int status = 0;
@@ -152,19 +158,27 @@ namespace {
 
         const unsigned int masked = status & ~1u;
 
-        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $12, 0\n\t.set pop"
-                         :
-                         : "r"(masked)
-                         : "memory");
+        __asm__ volatile(
+            ".set push\n\t.set mips32r2\n\tmtc0 %0, $12, 0\n\tehb\n\t.set pop"
+            :
+            : "r"(masked)
+            : "memory");
 
         return status;
     }
 
     void irq_restore(unsigned int status) {
-        __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $12, 0\n\t.set pop"
-                         :
-                         : "r"(status)
-                         : "memory");
+        __asm__ volatile(
+            ".set push\n\t.set mips32r2\n\tmtc0 %0, $12, 0\n\tehb\n\t.set pop"
+            :
+            : "r"(status)
+            : "memory");
+    }
+
+    /// MIPS memory barrier: order the surrounding accesses for the memory
+    /// model (and drain buffered stores before interrupts are reopened).
+    void fence() {
+        __asm__ volatile("sync" ::: "memory");
     }
 
     using word64 = unsigned long long;
@@ -181,8 +195,11 @@ namespace {
 word64 __atomic_load_8(const volatile void* pointer, int) {
     const unsigned int status = irq_save();
 
+    fence();
+
     const word64 value = load64(pointer);
 
+    fence();
     irq_restore(status);
 
     return value;
@@ -191,16 +208,22 @@ word64 __atomic_load_8(const volatile void* pointer, int) {
 void __atomic_store_8(volatile void* pointer, word64 value, int) {
     const unsigned int status = irq_save();
 
+    fence();
+
     store64(pointer, value);
+    fence();
     irq_restore(status);
 }
 
 word64 __atomic_exchange_8(volatile void* pointer, word64 value, int) {
     const unsigned int status = irq_save();
 
+    fence();
+
     const word64 previous = load64(pointer);
 
     store64(pointer, value);
+    fence();
     irq_restore(status);
 
     return previous;
@@ -209,6 +232,8 @@ word64 __atomic_exchange_8(volatile void* pointer, word64 value, int) {
 bool __atomic_compare_exchange_8(volatile void* pointer, void* expected, word64 desired,
                                  bool, int, int) {
     const unsigned int status = irq_save();
+
+    fence();
 
     auto*        slot    = static_cast<word64*>(expected);
     const word64 current = load64(pointer);
@@ -224,6 +249,7 @@ bool __atomic_compare_exchange_8(volatile void* pointer, void* expected, word64 
         *slot = current;
     }
 
+    fence();
     irq_restore(status);
 
     return exchanged;
@@ -231,11 +257,15 @@ bool __atomic_compare_exchange_8(volatile void* pointer, void* expected, word64 
 
 #define ASTIA_ATOMIC_FETCH_8(name, expression)               \
     word64 name(volatile void* pointer, word64 value, int) { \
-        const unsigned int status  = irq_save();             \
-        const word64       current = load64(pointer);        \
-        const word64       updated = (expression);           \
+        const unsigned int status = irq_save();              \
+                                                             \
+        fence();                                             \
+                                                             \
+        const word64 current = load64(pointer);              \
+        const word64 updated = (expression);                 \
                                                              \
         store64(pointer, updated);                           \
+        fence();                                             \
         irq_restore(status);                                 \
                                                              \
         return current;                                      \
