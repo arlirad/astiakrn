@@ -121,6 +121,31 @@ astia_sparc64_user_entry:
     wrpr  %g0, 0, %canrestore
     wrpr  %g0, 7, %cleanwin
 
+    /* Scrub the window the user inherits.  SAVE initializes only %i from the
+       caller's %o; %l and the rest are never written, so kernel leftovers
+       (ring/TSB addresses) would otherwise surface in userspace. */
+    mov   %g0, %l0
+    mov   %g0, %l1
+    mov   %g0, %l2
+    mov   %g0, %l3
+    mov   %g0, %l4
+    mov   %g0, %l5
+    mov   %g0, %l6
+    mov   %g0, %l7
+    mov   %g0, %i0
+    mov   %g0, %i1
+    mov   %g0, %i2
+    mov   %g0, %i3
+    mov   %g0, %i4
+    mov   %g0, %i5
+    mov   %g0, %i6
+    mov   %g0, %i7
+    mov   %g0, %o2
+    mov   %g0, %o3
+    mov   %g0, %o4
+    mov   %g0, %o5
+    mov   %g0, %o7
+
     rdpr  %pstate, %g3
     andn  %g3, 0x7, %g3       ! AG, IE, PRIV
     or    %g3, 0x2, %g3       ! IE on for userspace
