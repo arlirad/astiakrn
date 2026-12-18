@@ -649,7 +649,10 @@ namespace astia::mod {
                 }
             }
 
-            void* image = mm::kernel_frames().to_virt(phys);
+            // Module text executes from this identity mapping (made
+            // executable just above), so the image address handed to the
+            // loader stays the identity address, not the high-half alias.
+            void* image = reinterpret_cast<void*>(phys);
             if (image == nullptr) {
                 mm::kernel_frames().release(phys, frames);
 
