@@ -14,9 +14,11 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 #include "../../plat/mips-malta/malta_uart.hpp"
@@ -335,6 +337,47 @@ namespace astia::arch {
     }
 
     // ------------------------------------------------------------ entropy
+    namespace {
+        // PIIX4 CMOS RTC through the GT64120 ISA I/O window (KSEG1 alias).
+        constexpr u16 cmos_index_port = 0x70;
+        constexpr u16 cmos_data_port  = 0x71;
+
+        constexpr u8 cmos_register_status_a = 0x0a;
+        constexpr u8 cmos_register_status_b = 0x0b;
+        constexpr u8 cmos_register_century  = 0x32;
+
+        astia::core::spinlock cmos_lock;
+
+        u8 cmos_read(u8 index) {
+            auto* index_port = reinterpret_cast<volatile u8*>(
+                kseg1_start + 0x18000000ull + cmos_index_port);
+            auto* data_port = reinterpret_cast<volatile u8*>(kseg1_start + 0x18000000ull +
+                                                             cmos_data_port);
+
+            // Bit 7 of the index register also gates NMI; keep it clear.
+            *index_port = index;
+
+            return *data_port;
+        }
+
+        /// BCD or binary RTC field, per status register B bit 2.
+        u32 rtc_component(u8 value, bool binary) {
+            return binary ? value : static_cast<u32>((value & 0x0fu) + (value >> 4) * 10);
+        }
+
+        /// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+        i64 days_from_civil(i64 year, u32 month, u32 day) {
+            year -= month <= 2;
+
+            const i64 era = (year >= 0 ? year : year - 399) / 400;
+            const u32 yoe = static_cast<u32>(year - era * 400);
+            const u32 doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+            const u32 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+
+            return era * 146097 + static_cast<i64>(doe) - 719468;
+        }
+    } // namespace
+
     u32 hardware_random(u64*, u32) {
         return 0;
     }
@@ -343,11 +386,106 @@ namespace astia::arch {
         return mips::cpu::read_count();
     }
 
-    bool wall_clock(u64&) {
+    bool wall_clock(u64& stamp) {
+        // The PIIX4 RTC is the platform clock and the only strong entropy
+        // source on Malta: the CPU has no RNG and the cycle counter is weak
+        // material only.  The guard masks interrupts as well, so a CMOS
+        // reader in an interrupt context cannot deadlock on the index port.
+        interrupt_spinlock_guard guard(cmos_lock);
+
+        for (u32 attempt = 0; attempt < 4; ++attempt) {
+            // A read during the once-a-second update can tear: wait for UIP
+            // to clear, bounded so a broken RTC cannot hang the boot.
+            for (u32 spins = 0; spins < 1'000'000; ++spins) {
+                if ((cmos_read(cmos_register_status_a) & 0x80u) == 0)
+                    break;
+            }
+
+            constexpr u8  time_registers[] = {0x00, 0x02, 0x04, 0x07, 0x08, 0x09};
+            constexpr usz register_count   = sizeof time_registers;
+
+            u8 fields[register_count]{};
+
+            for (usz i = 0; i < register_count; ++i) {
+                fields[i] = cmos_read(time_registers[i]);
+            }
+
+            // A second read that agrees proves no update slipped in between.
+            bool stable = true;
+
+            for (usz i = 0; i < register_count; ++i) {
+                if (fields[i] != cmos_read(time_registers[i]))
+                    stable = false;
+            }
+
+            if (!stable)
+                continue;
+
+            const u8   status_b = cmos_read(cmos_register_status_b);
+            const bool binary   = (status_b & 0x04u) != 0;
+            const bool hour_24  = (status_b & 0x02u) != 0;
+
+            const u32 second = rtc_component(fields[0], binary);
+            const u32 minute = rtc_component(fields[1], binary);
+            const u32 day    = rtc_component(fields[3], binary);
+            const u32 month  = rtc_component(fields[4], binary);
+            u32       year   = rtc_component(fields[5], binary);
+            u32       hour   = 0;
+
+            if (hour_24) {
+                hour = rtc_component(fields[2], binary);
+            }
+            else {
+                // In 12-hour mode bit 7 is the PM flag, not a BCD digit.
+                const bool afternoon = (fields[2] & 0x80u) != 0;
+
+                hour = rtc_component(static_cast<u8>(fields[2] & 0x7fu), binary);
+
+                if (afternoon && hour != 12)
+                    hour += 12;
+                else if (!afternoon && hour == 12)
+                    hour = 0;
+            }
+
+            // A valid century register beats the POSIX window: without it
+            // 70-99 would map to 19xx forever.
+            const u32 century = rtc_component(cmos_read(cmos_register_century), binary);
+
+            if (century >= 19 && century <= 21)
+                year += century * 100;
+            else
+                year += year < 70 ? 2000 : 1900;
+
+            if (second > 59 || minute > 59 || hour > 23 || day == 0 || month == 0 ||
+                month > 12)
+                continue;
+
+            // Reject an impossible day instead of letting the calendar
+            // arithmetic roll it into the next month.
+            constexpr u8 month_days[12] = {31, 28, 31, 30, 31, 30,
+                                           31, 31, 30, 31, 30, 31};
+            const bool   leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            u32          last = month_days[month - 1];
+
+            if (month == 2 && leap)
+                last = 29;
+
+            if (day > last)
+                continue;
+
+            stamp =
+                static_cast<u64>(days_from_civil(static_cast<i64>(year), month, day)) *
+                    86'400 +
+                hour * 3'600 + minute * 60 + second;
+
+            return true;
+        }
+
         return false;
     }
 
     bool set_wall_clock(u64) {
+        // Writing the PIIX4 RTC is not wired yet; clock_settime stays a no-op.
         return false;
     }
 
