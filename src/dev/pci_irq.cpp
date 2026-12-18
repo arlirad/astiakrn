@@ -1,4 +1,5 @@
 #include <astia/acpi.hpp>
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
@@ -196,7 +197,21 @@ namespace astia::dev {
                 : astia::arch::route_gsi(line, astia::acpi::ioapic_base(), gsi);
 
         if (!routed) {
-            (void) astia::arch::unregister_irq_callback(line, _callback);
+            // Unregister refuses a live line: mask it first (no route means
+            // no interrupt is delivered), then drain a dispatch that raced
+            // the mask so the callback node cannot stay linked to this
+            // object.  release_source() retries if the drain gives up.
+            (void) astia::arch::mask_irq_handler(line);
+
+            bool removed = astia::arch::unregister_irq_callback(line, _callback);
+
+            for (unsigned spin = 0; !removed && spin < 1000000; ++spin) {
+                astia::arch::cpu::relax();
+                removed = astia::arch::unregister_irq_callback(line, _callback);
+            }
+
+            if (!removed)
+                return false;
 
             _line   = 0;
             _legacy = false;
@@ -234,18 +249,32 @@ namespace astia::dev {
 
         bool released = true;
 
-        if (_polled_mode) {
+        const bool was_polled = _polled_mode;
+
+        if (was_polled) {
             _polled.stop();
 
             _polled_mode = false;
         }
-        else if (_legacy) {
+
+        if (_legacy) {
             (void) astia::arch::mask_irq_handler(static_cast<u8>(_line));
 
-            if (!astia::arch::unregister_irq_callback(static_cast<u8>(_line), _callback))
-                released = false;
+            released =
+                astia::arch::unregister_irq_callback(static_cast<u8>(_line), _callback);
+
+            for (unsigned spin = 0; !released && spin < 1000000; ++spin) {
+                astia::arch::cpu::relax();
+                released = astia::arch::unregister_irq_callback(static_cast<u8>(_line),
+                                                                _callback);
+            }
+
+            if (released) {
+                _line   = 0;
+                _legacy = false;
+            }
         }
-        else {
+        else if (!was_polled) {
             (void) _route.disable();
 
             released = _route.release();

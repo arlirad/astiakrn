@@ -114,7 +114,6 @@ namespace astia::arch {
             interrupt_vector_handler handler = nullptr;
             void*                    context = nullptr;
             u32                      owner   = 0;
-            bool                     masked  = true;
         };
 
         vector_binding vectors[256]{};
@@ -311,7 +310,6 @@ namespace astia::arch {
             vectors[vector].handler = handler;
             vectors[vector].context = context;
             vectors[vector].owner   = next_vector_owner++;
-            vectors[vector].masked  = false;
 
             route.vector = vector;
             route.owner  = vectors[vector].owner;
@@ -336,16 +334,12 @@ namespace astia::arch {
         if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
             return false;
 
-        vectors[route.vector].masked = true;
-
         return true;
     }
 
     bool unmask_interrupt_vector(interrupt_vector route) {
         if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
             return false;
-
-        vectors[route.vector].masked = false;
 
         return true;
     }
