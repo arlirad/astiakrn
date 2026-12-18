@@ -1,8 +1,16 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
+
+// A port declares the bytes its entry ABI needs below the saved context in
+// <astia/arch/signal_context.h>; register-passing ports only need the
+// restorer address slot.
+#ifndef ASTIA_SIGNAL_FRAME_RESERVE
+#define ASTIA_SIGNAL_FRAME_RESERVE 8
+#endif
 
 namespace astia::arch {
     class syscall_return;
@@ -12,6 +20,11 @@ namespace astia::arch {
     /// an opaque buffer of this size; a port asserts its own struct fits, so
     /// no generic translation unit ever needs the concrete type or its size.
     inline constexpr usz max_signal_context_bytes = 256;
+
+    /// Bytes the generic delivery reserves below the saved context for the
+    /// restorer address and any handler argument slots the port's entry ABI
+    /// takes on the stack (i686 cdecl: restorer, signo, info, context).
+    inline constexpr usz signal_frame_reserve = ASTIA_SIGNAL_FRAME_RESERVE;
 
     /// Exact size of the port's user signal-context ABI.
     usz signal_context_bytes();

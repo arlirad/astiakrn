@@ -9,9 +9,11 @@
 // header).  The i386 trap convention returns through iret with the value in
 // eax; signal delivery builds its arguments into a user-stack frame rather
 // than passing them in registers, so enter_signal records them here for the
-// user-return path to place.
+// user-return path (apply_to) to place.
 
 namespace astia::arch {
+    struct interrupt_frame;
+
     /// Selects what the exit path does with the return image.  These are
     /// return paths, not error codes: the ordinary result travels separately
     /// in the register the C door returns to the entry.
@@ -111,6 +113,13 @@ namespace astia::arch {
             return static_cast<i64>(static_cast<i32>(saved.eax));
         }
 
+        /// Apply the image to the int 0x80 interrupt frame after dispatch.
+        /// An ordinary return only redirects the resume point and stores
+        /// `result` in eax; signal entry writes the cdecl handler argument
+        /// block at the delivered stack and switches the frame to the
+        /// handler; sigreturn restores the complete interrupted context.
+        void apply_to(interrupt_frame& frame, i64 result) noexcept;
+
         private:
         /// The asm contract.  mode is at offset zero because the entry tests
         /// it there; the rest is the interrupted register image plus the
@@ -127,6 +136,9 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(layout, mode) == 0);
 
         layout raw_{};
+
+        friend void capture_signal_context(void* storage, const syscall_return& image,
+                                           i64 result, u32 blocked, bool alt_stack);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);
