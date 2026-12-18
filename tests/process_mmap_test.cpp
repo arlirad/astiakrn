@@ -530,3 +530,55 @@ ASTIA_TEST(process_mmap_protect_none_to_write_shared_read_only_file_denied) {
     ASTIA_CHECK(p->protect(base, page, read_write) == -EACCES);
     ASTIA_CHECK(!p->memory_space().writable(base));
 }
+
+// A CoW split leaves the two flanks of one backing separated by the copied
+// page's own node.  Unmapping the flank that carries the address space's
+// reference must hand that reference to the surviving flank, not release it:
+// otherwise the backing dies while a sibling still maps its pages.
+ASTIA_TEST(process_mmap_unmap_ref_holder_keeps_split_sibling_backing) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64     page  = mm::phys_region::frame_size;
+    constexpr usz pages = 4;
+    const u64     base  = p->map_anonymous(0, pages * page, read_write,
+                                          map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+
+    auto* vma = p->find_region(base);
+
+    ASTIA_CHECK(vma != nullptr);
+    ASTIA_CHECK(vma->holds_ref);
+
+    mm::phys_region* back = vma->backing;
+
+    // Simulate the second address space a fork clones: one extra object
+    // reference plus one mapping reference per page.
+    ASTIA_CHECK(back->share_range(vma->region_page, vma->pages));
+    ASTIA_CHECK(back->references() == 2);
+
+    // Fault in the middle page: [0,2) keeps `back` and the reference,
+    // [2,3) owns the copy, [3,4) maps `back` without a reference.
+    ASTIA_CHECK(p->cow_fault(base + 2 * page, true));
+
+    auto* right = p->find_region(base + 3 * page);
+
+    ASTIA_CHECK(right != nullptr);
+    ASTIA_CHECK(right->backing == back);
+    ASTIA_CHECK(!right->holds_ref);
+
+    // Unmap the flank that carries this address space's reference.
+    ASTIA_CHECK(p->unmap(base, 2 * page) == 0);
+    ASTIA_CHECK(p->find_region(base + 3 * page) == right);
+
+    // The surviving sibling must still own one reference next to the
+    // simulated fork's.  With the reference released, this is 1 and the
+    // next release frees the backing under `right`.
+    ASTIA_CHECK(back->references() == 2);
+}
