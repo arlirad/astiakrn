@@ -47,6 +47,8 @@ namespace astia::arch::ppc64 {
         }
     } // namespace
 
+    extern "C" volatile u64 astia_ppc64_dsi_r3 = 0;
+
     void set_fatal_reporter(fatal_reporter value) {
         reporter = value;
     }

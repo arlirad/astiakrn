@@ -126,6 +126,11 @@ __ppc64_vector_data_storage:
     ld 1, 200(1)
     rfid
 3:
+    /* Diagnostics: keep the interrupted r3 for the fatal reporter. */
+    ld 0, 104(1)
+    lis 9, astia_ppc64_dsi_r3@ha
+    ori 9, 9, astia_ppc64_dsi_r3@l
+    std 0, 0(9)
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     li 3, 0x300

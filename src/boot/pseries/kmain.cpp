@@ -104,6 +104,7 @@ namespace {
         field(output, "exception: dar=", state.dar, 16);
         field(output, " dsisr=", state.dsisr, 16);
         field(output, " msr=", state.msr, 16);
+        field(output, " r3=", astia::arch::ppc64::astia_ppc64_dsi_r3, 16);
         output.write_line("");
 
         u32 count = 0;

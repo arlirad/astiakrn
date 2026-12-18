@@ -11,6 +11,9 @@
 // entries it owns and leaves the firmware's system-call entry untouched for
 // hypervisor calls.
 namespace astia::arch::ppc64 {
+    /// Diagnostics: the interrupted r3 captured by the DSI vector.
+    extern "C" volatile u64 astia_ppc64_dsi_r3;
+
     constexpr u64 interrupt_prefix = 0x0;
 
     constexpr u64 vector_system_reset        = 0x100;

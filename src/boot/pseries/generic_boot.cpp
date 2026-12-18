@@ -62,6 +62,8 @@ namespace {
         output.write_hex(state.dsisr, 16);
         output.write(" msr=0x");
         output.write_hex(state.msr, 16);
+        output.write(" r3=0x");
+        output.write_hex(astia::arch::ppc64::astia_ppc64_dsi_r3, 16);
         output.write_line("");
 
         u32 count = 0;
