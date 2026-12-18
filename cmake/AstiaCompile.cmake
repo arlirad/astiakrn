@@ -62,6 +62,23 @@ function(astia_add_module_object)
     # module is kernel code for the same target as the kernel.  Split it back
     # into arguments - CMake keeps it as one space-separated string.
     separate_arguments(_astia_module_target_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+    # A caller may configure the kernel without the port's CMAKE_*_FLAGS_INIT
+    # (or drive the module rule from another project), so re-assert the cached
+    # port identity here: the triple, the machine flags and any port-specific
+    # module flags.  Duplicates of flags already in CMAKE_CXX_FLAGS are
+    # harmless - compilers keep the last value.
+    if (ASTIA_TRIPLE)
+        list(APPEND _astia_module_target_flags --target=${ASTIA_TRIPLE})
+    endif ()
+    if (ASTIA_CPU_FLAGS)
+        separate_arguments(_astia_module_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+        list(APPEND _astia_module_target_flags ${_astia_module_cpu_flags})
+    endif ()
+    if (ASTIA_PORT_MODULE_FLAGS)
+        separate_arguments(_astia_module_port_flags NATIVE_COMMAND
+                "${ASTIA_PORT_MODULE_FLAGS}")
+        list(APPEND _astia_module_target_flags ${_astia_module_port_flags})
+    endif ()
     _astia_add_compile_command(
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${_astia_module_target_flags} ${M_COMPILE_OPTIONS}

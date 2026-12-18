@@ -9,17 +9,12 @@
 
 set(ASTIA_PORT_ARCH sparc64)
 set(ASTIA_PORT_TRIPLE sparcv9-linux-gnu)
-set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc")
+set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 set(ASTIA_PORT_ENDIAN big)
 # GNU SPARC selects big-endian by default and rejects -mbig-endian.
 set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
-
-# sun4u's MMU uses 8 KiB pages; the generic default is 4 KiB.
-set(CMAKE_C_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
-set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
-set(CMAKE_ASM_FLAGS_INIT "${CMAKE_ASM_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 
 # The kernel uses a small freestanding subset of the C++ standard library
 # (<type_traits>, <concepts>, <coroutine>, <cstddef>, <new>).  There is no
@@ -41,6 +36,11 @@ get_filename_component(_astia_sparc64_compat
         "${CMAKE_CURRENT_LIST_DIR}/../vendor/compat" ABSOLUTE)
 string(APPEND CMAKE_C_FLAGS_INIT " -isystem ${_astia_sparc64_compat}")
 string(APPEND CMAKE_CXX_FLAGS_INIT " -isystem ${_astia_sparc64_compat}")
+
+# Module custom commands do not inherit CMAKE_*_FLAGS_INIT: publish the
+# sparc64 C++ header identity in the variable the module rules also read.
+set(ASTIA_PORT_MODULE_FLAGS
+        "-nostdinc++ -isystem ${ASTIA_SPARC64_LIBCXX_INCLUDE} -isystem ${_astia_sparc64_compat}")
 
 set(ASTIA_SPARC64_BINUTILS "" CACHE PATH
         "sparc64-linux-gnu binutils prefix (GNU ld is required)")
