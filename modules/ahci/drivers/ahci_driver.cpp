@@ -7,6 +7,7 @@
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/share.hpp>
+#include <astia/module.hpp>
 
 #include "../ahci.hpp"
 
@@ -78,6 +79,7 @@ namespace {
             controller->set_product(device);
             controller->set_file(file);
             controller->set_node(handle);
+            controller->set_path(path);
             pci_info->set_driver_data(controller.get());
 
             ahci_logs::info("%s=%u", "port", controller->port());
@@ -148,11 +150,26 @@ namespace {
                         ? nullptr
                         : static_cast<ahci_controller*>(pci->driver_data());
                 if (controller != nullptr) {
-                    const bool passed = controller->selftest();
-                    if (passed)
-                        ahci_logs::info("%s", "read selftest ok");
+                    if (!controller->selftest())
+                        co_return false;
 
-                    co_return passed;
+                    astia::u8 registered[512]{};
+                    auto      result = co_await astia::module::read_registered(
+                        controller->path(), registered, sizeof registered, 0);
+
+                    if (!result || result.value != 0)
+                        co_return false;
+
+                    static constexpr char marker[] = "ASTIA_AHCI_READ";
+
+                    for (astia::u32 offset = 0; offset < sizeof marker - 1; ++offset) {
+                        if (registered[offset] != static_cast<astia::u8>(marker[offset]))
+                            co_return false;
+                    }
+
+                    ahci_logs::info("%s", "read selftest ok");
+
+                    co_return true;
                 }
             }
 

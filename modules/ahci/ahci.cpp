@@ -12,6 +12,18 @@ ahci_block::ahci_block(const astia::mm::shptr<ahci_controller>& owner, astia::u6
                        astia::u32 sector_size)
     : blkdev("ahci", sectors * sector_size, sector_size), _owner(owner) {}
 
+void ahci_controller::set_path(const char* path) {
+    astia::u32 index = 0;
+
+    while (index + 1 < sizeof _path && path != nullptr && path[index] != '\0') {
+        _path[index] = path[index];
+
+        ++index;
+    }
+
+    _path[index] = '\0';
+}
+
 long ahci_block::read_blocks(void* buffer, astia::u32 length, astia::u64 offset) {
     return _owner ? _owner->read_blocks(buffer, length, offset) : -ENODEV;
 }
