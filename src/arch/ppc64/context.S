@@ -2,7 +2,13 @@
  * ppc64 context switch for the generic kernel graph.
  *
  * context layout (see context.hpp):
- *   0 r1, 8 r2, 16 r13, 24..168 r14..r31, 168 lr, 176 cr.
+ *   0 r1, 8 r2, 16 r13, 24..168 r14..r31, 168 lr, 176 cr,
+ *   184 fpscr, 192 vscr, 200 pad, 208..1231 vsr0..vsr63.
+ *
+ * The kernel MSR keeps FP, VEC and VSX enabled (start.S), so the full
+ * vector-scalar register file is accessible here.  The kernel is built
+ * -msoft-float -mno-altivec -mno-vsx, so nothing between a user exception and
+ * this switch can clobber the saved registers.
  */
 
     .section .text
@@ -36,6 +42,288 @@ context_switch:
     std 0, 168(3)
     mfcr 0
     std 0, 176(3)
+
+    /* Floating-point and vector state of the outgoing context.  The kernel
+       may run with FP/VEC/VSX disabled, so enable them (with EE masked) just
+       for the register moves and restore the MSR at the end.  The VSR file is
+       saved first: mffs and mfvscr clobber f0/v0. */
+    mfmsr 6
+    ori 5, 6, 0x2000
+    oris 5, 5, 0x0280
+    ori 7, 0, 0x8000
+    andc 5, 5, 7
+    mtmsr 5
+    isync
+    addi 5, 3, 208
+    stxvd2x 0, 0, 5
+    addi 5, 5, 16
+    stxvd2x 1, 0, 5
+    addi 5, 5, 16
+    stxvd2x 2, 0, 5
+    addi 5, 5, 16
+    stxvd2x 3, 0, 5
+    addi 5, 5, 16
+    stxvd2x 4, 0, 5
+    addi 5, 5, 16
+    stxvd2x 5, 0, 5
+    addi 5, 5, 16
+    stxvd2x 6, 0, 5
+    addi 5, 5, 16
+    stxvd2x 7, 0, 5
+    addi 5, 5, 16
+    stxvd2x 8, 0, 5
+    addi 5, 5, 16
+    stxvd2x 9, 0, 5
+    addi 5, 5, 16
+    stxvd2x 10, 0, 5
+    addi 5, 5, 16
+    stxvd2x 11, 0, 5
+    addi 5, 5, 16
+    stxvd2x 12, 0, 5
+    addi 5, 5, 16
+    stxvd2x 13, 0, 5
+    addi 5, 5, 16
+    stxvd2x 14, 0, 5
+    addi 5, 5, 16
+    stxvd2x 15, 0, 5
+    addi 5, 5, 16
+    stxvd2x 16, 0, 5
+    addi 5, 5, 16
+    stxvd2x 17, 0, 5
+    addi 5, 5, 16
+    stxvd2x 18, 0, 5
+    addi 5, 5, 16
+    stxvd2x 19, 0, 5
+    addi 5, 5, 16
+    stxvd2x 20, 0, 5
+    addi 5, 5, 16
+    stxvd2x 21, 0, 5
+    addi 5, 5, 16
+    stxvd2x 22, 0, 5
+    addi 5, 5, 16
+    stxvd2x 23, 0, 5
+    addi 5, 5, 16
+    stxvd2x 24, 0, 5
+    addi 5, 5, 16
+    stxvd2x 25, 0, 5
+    addi 5, 5, 16
+    stxvd2x 26, 0, 5
+    addi 5, 5, 16
+    stxvd2x 27, 0, 5
+    addi 5, 5, 16
+    stxvd2x 28, 0, 5
+    addi 5, 5, 16
+    stxvd2x 29, 0, 5
+    addi 5, 5, 16
+    stxvd2x 30, 0, 5
+    addi 5, 5, 16
+    stxvd2x 31, 0, 5
+    addi 5, 5, 16
+    stxvd2x 32, 0, 5
+    addi 5, 5, 16
+    stxvd2x 33, 0, 5
+    addi 5, 5, 16
+    stxvd2x 34, 0, 5
+    addi 5, 5, 16
+    stxvd2x 35, 0, 5
+    addi 5, 5, 16
+    stxvd2x 36, 0, 5
+    addi 5, 5, 16
+    stxvd2x 37, 0, 5
+    addi 5, 5, 16
+    stxvd2x 38, 0, 5
+    addi 5, 5, 16
+    stxvd2x 39, 0, 5
+    addi 5, 5, 16
+    stxvd2x 40, 0, 5
+    addi 5, 5, 16
+    stxvd2x 41, 0, 5
+    addi 5, 5, 16
+    stxvd2x 42, 0, 5
+    addi 5, 5, 16
+    stxvd2x 43, 0, 5
+    addi 5, 5, 16
+    stxvd2x 44, 0, 5
+    addi 5, 5, 16
+    stxvd2x 45, 0, 5
+    addi 5, 5, 16
+    stxvd2x 46, 0, 5
+    addi 5, 5, 16
+    stxvd2x 47, 0, 5
+    addi 5, 5, 16
+    stxvd2x 48, 0, 5
+    addi 5, 5, 16
+    stxvd2x 49, 0, 5
+    addi 5, 5, 16
+    stxvd2x 50, 0, 5
+    addi 5, 5, 16
+    stxvd2x 51, 0, 5
+    addi 5, 5, 16
+    stxvd2x 52, 0, 5
+    addi 5, 5, 16
+    stxvd2x 53, 0, 5
+    addi 5, 5, 16
+    stxvd2x 54, 0, 5
+    addi 5, 5, 16
+    stxvd2x 55, 0, 5
+    addi 5, 5, 16
+    stxvd2x 56, 0, 5
+    addi 5, 5, 16
+    stxvd2x 57, 0, 5
+    addi 5, 5, 16
+    stxvd2x 58, 0, 5
+    addi 5, 5, 16
+    stxvd2x 59, 0, 5
+    addi 5, 5, 16
+    stxvd2x 60, 0, 5
+    addi 5, 5, 16
+    stxvd2x 61, 0, 5
+    addi 5, 5, 16
+    stxvd2x 62, 0, 5
+    addi 5, 5, 16
+    stxvd2x 63, 0, 5
+    mffs 0
+    stfd 0, 184(3)
+    mfvscr 0
+    addi 5, 3, 192
+    stvx 0, 0, 5
+
+    /* State of the incoming context, in reverse order. */
+    lfd 0, 184(4)
+    mtfsf 0xff, 0
+    addi 5, 4, 192
+    lvx 0, 0, 5
+    mtvscr 0
+    addi 5, 4, 208
+    lxvd2x 0, 0, 5
+    addi 5, 5, 16
+    lxvd2x 1, 0, 5
+    addi 5, 5, 16
+    lxvd2x 2, 0, 5
+    addi 5, 5, 16
+    lxvd2x 3, 0, 5
+    addi 5, 5, 16
+    lxvd2x 4, 0, 5
+    addi 5, 5, 16
+    lxvd2x 5, 0, 5
+    addi 5, 5, 16
+    lxvd2x 6, 0, 5
+    addi 5, 5, 16
+    lxvd2x 7, 0, 5
+    addi 5, 5, 16
+    lxvd2x 8, 0, 5
+    addi 5, 5, 16
+    lxvd2x 9, 0, 5
+    addi 5, 5, 16
+    lxvd2x 10, 0, 5
+    addi 5, 5, 16
+    lxvd2x 11, 0, 5
+    addi 5, 5, 16
+    lxvd2x 12, 0, 5
+    addi 5, 5, 16
+    lxvd2x 13, 0, 5
+    addi 5, 5, 16
+    lxvd2x 14, 0, 5
+    addi 5, 5, 16
+    lxvd2x 15, 0, 5
+    addi 5, 5, 16
+    lxvd2x 16, 0, 5
+    addi 5, 5, 16
+    lxvd2x 17, 0, 5
+    addi 5, 5, 16
+    lxvd2x 18, 0, 5
+    addi 5, 5, 16
+    lxvd2x 19, 0, 5
+    addi 5, 5, 16
+    lxvd2x 20, 0, 5
+    addi 5, 5, 16
+    lxvd2x 21, 0, 5
+    addi 5, 5, 16
+    lxvd2x 22, 0, 5
+    addi 5, 5, 16
+    lxvd2x 23, 0, 5
+    addi 5, 5, 16
+    lxvd2x 24, 0, 5
+    addi 5, 5, 16
+    lxvd2x 25, 0, 5
+    addi 5, 5, 16
+    lxvd2x 26, 0, 5
+    addi 5, 5, 16
+    lxvd2x 27, 0, 5
+    addi 5, 5, 16
+    lxvd2x 28, 0, 5
+    addi 5, 5, 16
+    lxvd2x 29, 0, 5
+    addi 5, 5, 16
+    lxvd2x 30, 0, 5
+    addi 5, 5, 16
+    lxvd2x 31, 0, 5
+    addi 5, 5, 16
+    lxvd2x 32, 0, 5
+    addi 5, 5, 16
+    lxvd2x 33, 0, 5
+    addi 5, 5, 16
+    lxvd2x 34, 0, 5
+    addi 5, 5, 16
+    lxvd2x 35, 0, 5
+    addi 5, 5, 16
+    lxvd2x 36, 0, 5
+    addi 5, 5, 16
+    lxvd2x 37, 0, 5
+    addi 5, 5, 16
+    lxvd2x 38, 0, 5
+    addi 5, 5, 16
+    lxvd2x 39, 0, 5
+    addi 5, 5, 16
+    lxvd2x 40, 0, 5
+    addi 5, 5, 16
+    lxvd2x 41, 0, 5
+    addi 5, 5, 16
+    lxvd2x 42, 0, 5
+    addi 5, 5, 16
+    lxvd2x 43, 0, 5
+    addi 5, 5, 16
+    lxvd2x 44, 0, 5
+    addi 5, 5, 16
+    lxvd2x 45, 0, 5
+    addi 5, 5, 16
+    lxvd2x 46, 0, 5
+    addi 5, 5, 16
+    lxvd2x 47, 0, 5
+    addi 5, 5, 16
+    lxvd2x 48, 0, 5
+    addi 5, 5, 16
+    lxvd2x 49, 0, 5
+    addi 5, 5, 16
+    lxvd2x 50, 0, 5
+    addi 5, 5, 16
+    lxvd2x 51, 0, 5
+    addi 5, 5, 16
+    lxvd2x 52, 0, 5
+    addi 5, 5, 16
+    lxvd2x 53, 0, 5
+    addi 5, 5, 16
+    lxvd2x 54, 0, 5
+    addi 5, 5, 16
+    lxvd2x 55, 0, 5
+    addi 5, 5, 16
+    lxvd2x 56, 0, 5
+    addi 5, 5, 16
+    lxvd2x 57, 0, 5
+    addi 5, 5, 16
+    lxvd2x 58, 0, 5
+    addi 5, 5, 16
+    lxvd2x 59, 0, 5
+    addi 5, 5, 16
+    lxvd2x 60, 0, 5
+    addi 5, 5, 16
+    lxvd2x 61, 0, 5
+    addi 5, 5, 16
+    lxvd2x 62, 0, 5
+    addi 5, 5, 16
+    lxvd2x 63, 0, 5
+    mtmsr 6
+    isync
 
     ld 1, 0(4)
     ld 2, 8(4)

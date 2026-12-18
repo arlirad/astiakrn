@@ -454,8 +454,11 @@ namespace astia::arch {
             u64 srr1;
         };
 
-        // MSR for ELFv2 user mode: SF, EE, PR, ME, IR and DR.
-        constexpr u64 user_msr = 0x800000000000d030ULL;
+        // MSR for ELFv2 user mode: SF, EE, PR, ME, IR, DR, FP, VEC and VSX.
+        // OpenSSL/OpenSSH code for POWER8 uses floating point and VSX, so the
+        // register files are enabled for user threads; the context switch
+        // saves and restores the whole VSR file.
+        constexpr u64 user_msr = 0x800000000280f030ULL;
     } // namespace
 
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
