@@ -202,7 +202,9 @@ namespace astia::boot::ppc::fdt {
                 }
                 else if (text_equals(value.name, "stdout-path") ||
                          text_equals(value.name, "linux,stdout-path")) {
-                    if (path_starts_with(path_, "/chosen"))
+                    // /chosen itself only: a prefix match would also take a
+                    // sibling like /chosenfoo or a nested node.
+                    if (text_equals(path_, "/chosen"))
                         copy_property_string(info_.stdout_path, sizeof(info_.stdout_path),
                                              value);
                 }
@@ -211,20 +213,20 @@ namespace astia::boot::ppc::fdt {
                     // QEMU writes a single 32-bit cell on ppce500; other
                     // firmwares describe the address with two cells, so accept
                     // both widths and reject anything else.
-                    if (path_starts_with(path_, "/chosen") &&
+                    if (text_equals(path_, "/chosen") &&
                         (value.length == sizeof(u32) || value.length == sizeof(u64)))
                         info_.initrd_start = read_cells(value.value, value.length / 4);
                 }
                 else if (text_equals(value.name, "linux,initrd-end") ||
                          text_equals(value.name, "initrd-end")) {
-                    if (path_starts_with(path_, "/chosen") &&
+                    if (text_equals(path_, "/chosen") &&
                         (value.length == sizeof(u32) || value.length == sizeof(u64)))
                         info_.initrd_end = read_cells(value.value, value.length / 4);
                 }
                 else if (text_equals(value.name, "rng-seed")) {
                     // /chosen only: raw loader entropy, kept verbatim for the
                     // entropy pool (QEMU injects a fresh seed into every boot).
-                    if (path_starts_with(path_, "/chosen")) {
+                    if (text_equals(path_, "/chosen")) {
                         const u32 copy = value.length < sizeof(info_.rng_seed)
                                              ? value.length
                                              : static_cast<u32>(sizeof(info_.rng_seed));
