@@ -21,4 +21,10 @@ if (ARCH STREQUAL "ppc64")
         )
         target_compile_definitions(arch_ppc64 PUBLIC ASTIA_PPC64_GENERIC=1)
     endif ()
+
+    # Register canaries in the exception entry (see #745); the mm library
+    # turns on the matching heap instrumentation in Debug builds.
+    if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+        target_compile_definitions(arch_ppc64 PRIVATE ASTIA_HEAP_DEBUG=1)
+    endif ()
 endif ()
