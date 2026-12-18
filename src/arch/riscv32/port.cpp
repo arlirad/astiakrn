@@ -66,6 +66,16 @@ namespace astia::arch {
         u64 boot_seed[boot_seed_words]{};
         u32 boot_seed_count = 0;
 
+        /// Wipe seed slots through a volatile pointer so the stores are not
+        /// dead-store eliminated.
+        void wipe_seed(u32 from) {
+            for (u32 index = from; index < boot_seed_words; ++index) {
+                volatile u64* slot = &boot_seed[index];
+
+                *slot = 0;
+            }
+        }
+
         void emit_text(dbg::sink_fn sink, void* context, const char* text) {
             u32 length = 0;
 
@@ -204,17 +214,26 @@ namespace astia::arch {
     // No hardware RNG on this port: the loader seed is the one strong
     // source, and the cycle counter stays weak mixing material only.
     u32 hardware_random(u64* words, u32 capacity) {
+        if (words == nullptr || capacity == 0)
+            return 0;
+
         const u32 count = boot_seed_count < capacity ? boot_seed_count : capacity;
 
         for (u32 index = 0; index < count; ++index) {
             words[index] = boot_seed[index];
         }
 
-        for (u32 index = 0; index < boot_seed_count; ++index) {
-            boot_seed[index] = 0;
+        // Keep the seed words the caller had no room for: they are still
+        // unguessable, so only the consumed ones leave the buffer.
+        const u32 remaining = boot_seed_count - count;
+
+        for (u32 index = 0; index < remaining; ++index) {
+            boot_seed[index] = boot_seed[index + count];
         }
 
-        boot_seed_count = 0;
+        wipe_seed(remaining);
+
+        boot_seed_count = remaining;
 
         return count;
     }
@@ -588,23 +607,32 @@ namespace astia::arch {
 
     namespace riscv32 {
         void install_boot_random_seed(const u8* bytes, usz length) {
-            if (bytes == nullptr)
+            if (bytes == nullptr || length == 0)
                 return;
+
+            constexpr usz bytes_per_word = sizeof(u64);
+
+            wipe_seed(0);
 
             boot_seed_count = 0;
 
-            for (usz index = 0;
-                 index + sizeof(u64) <= length && boot_seed_count < boot_seed_words;
-                 index += sizeof(u64)) {
+            // A trailing partial word is kept too: it is zero-padded, not
+            // dropped.
+            for (usz offset = 0; offset < length && boot_seed_count < boot_seed_words;) {
+                const usz available = length - offset;
+                const usz take = available < bytes_per_word ? available : bytes_per_word;
+
                 u64 word = 0;
 
-                for (usz byte = 0; byte < sizeof(u64); ++byte) {
-                    word |= static_cast<u64>(bytes[index + byte]) << (8 * byte);
+                for (usz byte = 0; byte < take; ++byte) {
+                    word |= static_cast<u64>(bytes[offset + byte]) << (8 * byte);
                 }
 
                 boot_seed[boot_seed_count] = word;
 
                 ++boot_seed_count;
+
+                offset += take;
             }
         }
     } // namespace riscv32
