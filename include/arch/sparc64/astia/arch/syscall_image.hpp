@@ -52,17 +52,21 @@ namespace astia::arch {
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
                           u64 restorer) noexcept {
-            raw_.mode   = static_cast<u64>(return_mode::signal);
-            raw_.o[0]   = signo;
-            raw_.o[1]   = info;
-            raw_.o[2]   = context;
-            raw_.o[3]   = 0;
-            raw_.o[4]   = 0;
-            raw_.o[5]   = 0;
-            raw_.tpc    = handler;
-            raw_.tnpc   = handler + 4;
-            raw_.sp     = stack;
-            raw_.tstate = 0; // User mode, interrupts open for the handler.
+            raw_.mode = static_cast<u64>(return_mode::signal);
+            raw_.o[0] = signo;
+            raw_.o[1] = info;
+            raw_.o[2] = context;
+            raw_.o[3] = 0;
+            raw_.o[4] = 0;
+            raw_.o[5] = 0;
+            raw_.tpc  = handler;
+            raw_.tnpc = handler + 4;
+            raw_.sp   = stack;
+            // Keep the interrupted frame's CWP/ASI: `done` restores them from
+            // TSTATE.  Only the mode bits change - alternate globals off,
+            // interrupts on, user mode - so a zero TSTATE (CWP 0) must not be
+            // written.
+            raw_.tstate = (raw_.tstate & ~u64{0x7}) | 0x2;
 
             for (u64& value : raw_.callee) {
                 value = 0;
