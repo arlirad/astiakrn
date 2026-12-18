@@ -33,6 +33,9 @@ extern "C" volatile astia::u32 astia_mips_switch_target[3]{};
 // Zero during early boot, when the dedicated exception stack is the only
 // stack available.
 extern "C" volatile astia::u32 astia_mips_kernel_stack_top;
+// Exception nesting depth of the running execution, maintained by the
+// exception vector and saved/restored by context_switch.
+extern "C" volatile astia::u32 astia_mips_trap_depth;
 
 namespace astia::arch {
     namespace {
@@ -603,18 +606,24 @@ namespace astia::arch {
     }
 
     void context_abandon(context* value) {
-        // thread::finish() calls this on every MIPS build to drop the trap
-        // depth a dead thread will never resume.  The O32 context keeps no
-        // per-thread trap depth yet (the per-thread trap stack series is
-        // MIPS64-only so far) and context_destroy() has no stack-lifetime
-        // assertion, so there is nothing to abandon: documented no-op until
-        // this port tracks depth.
-        (void) value;
+        if (value == nullptr)
+            return;
+
+        // The thread will never resume its trap: drop the depth it would
+        // restore on resume, and the running depth this switch is about to
+        // park into the abandoned context.
+        value->trap_depth     = 0;
+        astia_mips_trap_depth = 0;
     }
 
     void context_destroy(context* value) {
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (&context_pool[index] == value) {
+                // Stack-lifetime invariant: a context that may still resume
+                // a trap frame must not be destroyed.
+                if (value->trap_depth != 0)
+                    __builtin_trap();
+
                 context_pool_used[index] = false;
                 context_pool[index]      = context{};
 

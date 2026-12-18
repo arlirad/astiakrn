@@ -56,6 +56,7 @@
 .equ CONTEXT_GP, 0x2c
 .equ CONTEXT_HI, 0x30
 .equ CONTEXT_LO, 0x34
+.equ CONTEXT_TRAP_DEPTH, 0x3c
 
 .section .text
 .align 2
@@ -78,6 +79,11 @@ context_switch:
     sw $t0, CONTEXT_HI($a0)
     mflo $t0
     sw $t0, CONTEXT_LO($a0)
+    /* Trap depth travels with the thread: park this thread's depth in its
+       context and resume the next thread's. */
+    la $t0, astia_mips_trap_depth
+    lw $t1, 0($t0)
+    sw $t1, CONTEXT_TRAP_DEPTH($a0)
 
     lw $s0, CONTEXT_S0($a1)
     lw $s1, CONTEXT_S1($a1)
@@ -106,6 +112,9 @@ context_switch:
     lw $t0, CONTEXT_LO($a1)
     mtlo $t0
     lw $gp, CONTEXT_GP($a1)
+    la $t0, astia_mips_trap_depth
+    lw $t1, CONTEXT_TRAP_DEPTH($a1)
+    sw $t1, 0($t0)
     lw $ra, CONTEXT_RA($k0)
     jr $ra
     nop
