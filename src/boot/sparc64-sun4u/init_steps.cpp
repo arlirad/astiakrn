@@ -85,6 +85,95 @@ namespace astia::boot::sparc64::sun4u {
 
             return value;
         }
+
+        /// QEMU exposes extra files through the fw_cfg file directory
+        /// (selector 0x19): a big-endian count, then 64-byte entries of
+        /// {size u32, select u16, reserved u16, name[56]}.  Stream the file
+        /// named `opt/astia/initrd` into `destination`.
+        bool fw_cfg_initrd_file(astia::u8* destination, astia::usz capacity,
+                                astia::u64& copied) {
+            constexpr astia::u16 file_directory = 0x19;
+
+            const astia::u16 swapped =
+                static_cast<astia::u16>((file_directory << 8) | (file_directory >> 8));
+
+            __asm__ volatile("stha %0, [%1] 0x15"
+                             :
+                             : "r"(swapped), "r"(fw_cfg_selector_port)
+                             : "memory");
+
+            auto read_byte = []() {
+                astia::u8 byte = 0;
+
+                __asm__ volatile("lduba [%1] 0x15, %0"
+                                 : "=r"(byte)
+                                 : "r"(fw_cfg_data_port)
+                                 : "memory");
+
+                return byte;
+            };
+
+            astia::u32 count = 0;
+            for (astia::u32 i = 0; i < 4; ++i)
+                count = (count << 8) | read_byte();
+
+            constexpr const char* wanted = "opt/astia/initrd";
+            astia::u16            select = 0;
+            astia::u32            size   = 0;
+
+            for (astia::u32 entry = 0; entry < count; ++entry) {
+                astia::u32 entry_size = 0;
+                for (astia::u32 i = 0; i < 4; ++i)
+                    entry_size = (entry_size << 8) | read_byte();
+
+                astia::u16 entry_select = 0;
+                for (astia::u32 i = 0; i < 2; ++i)
+                    entry_select =
+                        static_cast<astia::u16>((entry_select << 8) | read_byte());
+
+                (void) read_byte();
+                (void) read_byte();
+
+                char name[57]{};
+                for (astia::u32 i = 0; i < 56; ++i)
+                    name[i] = static_cast<char>(read_byte());
+
+                bool matches = true;
+                for (astia::u32 i = 0; wanted[i] != '\0' || name[i] != '\0'; ++i) {
+                    if (wanted[i] != name[i]) {
+                        matches = false;
+                        break;
+                    }
+                }
+
+                if (matches) {
+                    select = entry_select;
+                    size   = entry_size;
+                }
+            }
+
+            if (select == 0 || size == 0 || size > capacity)
+                return false;
+
+            const astia::u16 file_swapped =
+                static_cast<astia::u16>((select << 8) | (select >> 8));
+
+            __asm__ volatile("stha %0, [%1] 0x15"
+                             :
+                             : "r"(file_swapped), "r"(fw_cfg_selector_port)
+                             : "memory");
+
+            for (astia::u32 i = 0; i < size; ++i)
+                destination[i] = read_byte();
+
+            copied = size;
+
+            return true;
+        }
+
+        // QEMU -fw_cfg delivered initrd (test/VM workaround while the
+        // firmware address remains unresolved).
+        alignas(8) astia::u8 initrd_file_buffer[256 * 1024];
     } // namespace
 
     astia::core::task<void> step_boot(astia::init::context& ctx) {
@@ -105,13 +194,27 @@ namespace astia::boot::sparc64::sun4u {
             boot_information.memory.add(image_end, ram_window - image_end,
                                         astia::mm::memory_type::usable);
 
-            // The firmware was handed the initrd through fw_cfg; publish it
-            // so the initrd step can mount it.  The initrd lives in RAM
-            // outside the loaded image.
-            const astia::u32 initrd_size = fw_cfg_read_u32(fw_cfg_initrd_size);
-            if (initrd_size != 0) {
-                boot_information.initrd.paddr = fw_cfg_read_u32(fw_cfg_initrd_addr);
-                boot_information.initrd.size  = initrd_size;
+            // The initrd can arrive two ways.  OpenBIOS publishes one via
+            // fw_cfg entries 0x0a/0x0b, but that address is a firmware
+            // address, not a physical one (see docs/sparc64-sun4u-boot.md).
+            // A named fw_cfg file (QEMU -fw_cfg name=opt/astia/initrd,...)
+            // is streamed by this kernel into a static buffer, which is a
+            // real physical range the initrd step can mount.
+            astia::u64 copied_initrd = 0;
+
+            if (fw_cfg_initrd_file(initrd_file_buffer, sizeof initrd_file_buffer,
+                                   copied_initrd)) {
+                boot_information.initrd.paddr =
+                    reinterpret_cast<astia::u64>(initrd_file_buffer) -
+                    (kernel_virtual_base - 0x400000);
+                boot_information.initrd.size = copied_initrd;
+            }
+            else {
+                const astia::u32 initrd_size = fw_cfg_read_u32(fw_cfg_initrd_size);
+                if (initrd_size != 0) {
+                    boot_information.initrd.paddr = fw_cfg_read_u32(fw_cfg_initrd_addr);
+                    boot_information.initrd.size  = initrd_size;
+                }
             }
 
             boot_information_ready = true;
