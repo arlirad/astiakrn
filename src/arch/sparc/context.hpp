@@ -57,9 +57,17 @@ namespace astia::arch {
         /// one of these (or the boot scratch); the handlers reach it through
         /// `active_spill_state`.
         spill_slot spill[8];
+
+        /// Dedicated trap C stack (top address) and its nesting depth.  The
+        /// dispatch never runs on the interrupted stack, so a thread that
+        /// exits inside a trap keeps its levels to itself: the stack belongs
+        /// to this context and dies with it.  context.S saves and loads both
+        /// fields with the running thread.
+        u32 trap_stack_top;
+        u32 trap_depth;
     };
 
-    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot));
+    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 8);
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);
@@ -68,6 +76,15 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, ring_saved) == 84);
     static_assert(__builtin_offsetof(context, ring) == 88);
     static_assert(__builtin_offsetof(context, spill) == 600);
+    static_assert(__builtin_offsetof(context, trap_stack_top) == 600 + 8 * sizeof(spill_slot));
+    static_assert(__builtin_offsetof(context, trap_depth) ==
+                  600 + 8 * sizeof(spill_slot) + 4);
+
+    /// Trap stack geometry.  trap.S keeps the same numbers as assembly
+    /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 16 KiB slice per
+    /// nesting level, three levels.
+    inline constexpr u32 trap_slice_bytes = 0x4000;
+    inline constexpr u32 trap_max_nest    = 3;
 
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);

@@ -34,6 +34,9 @@
 .equ CTX_SPILL,      600
 /* One window spill_slot is 4096 bytes; eight of them per context. */
 .equ SPILL_STATE_WORDS, 8192
+/* The per-thread trap stack and depth follow the spill area. */
+.equ CTX_TRAP_STACK_TOP, (600 + 8 * 4096)
+.equ CTX_TRAP_DEPTH,     (600 + 8 * 4096 + 4)
 
         .section .text, "ax"
         .align 4
@@ -43,6 +46,28 @@ context_switch:
         /* Save the caller's window into *old (%o0). */
         mov     %o0, %g1
         mov     %o1, %g2
+
+        /*
+         * Trap state is per thread: the trap stack and nesting depth of the
+         * trap this switch runs inside belong to the outgoing context, and
+         * the incoming context resumes with its own.
+         */
+        sethi   %hi(CTX_TRAP_STACK_TOP), %g5
+        or      %g5, %lo(CTX_TRAP_STACK_TOP), %g5
+        add     %g1, %g5, %g6
+        sethi   %hi(trap_nest_depth), %g3
+        ld      [%g3 + %lo(trap_nest_depth)], %g4
+        st      %g4, [%g6 + 4]
+        sethi   %hi(astia_sparc_trap_stack_top), %g3
+        ld      [%g3 + %lo(astia_sparc_trap_stack_top)], %g4
+        st      %g4, [%g6]
+        add     %g2, %g5, %g6
+        ld      [%g6], %g4
+        st      %g4, [%g3 + %lo(astia_sparc_trap_stack_top)]
+        ld      [%g6 + 4], %g4
+        sethi   %hi(trap_nest_depth), %g3
+        st      %g4, [%g3 + %lo(trap_nest_depth)]
+
         st      %o6, [%g1 + CTX_SP]
         st      %o7, [%g1 + CTX_O7]
         rd      %psr, %g3
@@ -287,7 +312,14 @@ context_switch:
         ld      [%g2 + CTX_L + 0x1c], %l7
         ld      [%g2 + CTX_TP], %g7
         mov     %g5, %o6
-        wr      %g3, %psr
+        /*
+         * With the incoming stack pointer installed, traps can be enabled:
+         * the C trampoline's first SAVE may then overflow a window and be
+         * serviced normally instead of halting in error mode.  The user-entry
+         * trampoline clears ET again before its RETT.
+         */
+        or      %g3, 0x20, %g1
+        wr      %g1, %psr
         nop
         nop
         nop

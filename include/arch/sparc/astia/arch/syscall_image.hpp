@@ -32,12 +32,17 @@ namespace astia::arch {
         public:
         static constexpr usz bytes = 29 * sizeof(u64);
 
+        /// Bit 32 of `mode` marks an image whose resume point was moved by the
+        /// dispatcher (execve's set_resume_point): the PC is no longer the
+        /// address of the TA that was interrupted.
+        static constexpr u64 resume_moved = u64{1} << 32;
+
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
         }
 
         return_mode mode() const noexcept {
-            return static_cast<return_mode>(raw_.mode);
+            return static_cast<return_mode>(raw_.mode & 0xffffffffu);
         }
 
         u64 stack_pointer() const noexcept {
@@ -52,9 +57,11 @@ namespace astia::arch {
             raw_.sp  = sp;
             // The return path always executes RETT from supervisor mode:
             // keep S=1, force PS=0 (return to user) and ET=0 (RETT
-            // re-enables traps).  `psr` supplies only user-visible flag
+            // re-enables traps), and leave PIL 0 / EF clear (the kernel owns
+            // both on a user return).  `psr` supplies only user-visible flag
             // bits; CWP is the live trap window's.
-            raw_.psr = (psr & ~(0x20u | 0x40u)) | 0x80u;
+            raw_.psr = (psr & ~(0x20u | 0x40u | 0xf00u | 0x1000u)) | 0x80u;
+            raw_.mode |= resume_moved;
         }
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
@@ -71,8 +78,9 @@ namespace astia::arch {
             raw_.sp   = stack;
             // Pre-RETT PSR: supervisor now, PS=0 (return to user), ET=0
             // (RETT re-enables traps), PIL 0 so the handler runs with
-            // interrupts open.  CWP stays the trap window's.
-            raw_.psr = (raw_.psr & ~(0x20u | 0x40u | 0xf00u)) | 0x80u;
+            // interrupts open, EF clear (no FPU context switching yet).
+            // CWP stays the trap window's.
+            raw_.psr = (raw_.psr & ~(0x20u | 0x40u | 0xf00u | 0x1000u)) | 0x80u;
 
             // The handler returns through %i7 | %o7 and `ret` adds 8, so the
             // restorer function is entered at its first instruction.
@@ -83,7 +91,20 @@ namespace astia::arch {
             if (storage == nullptr)
                 return -1;
 
-            raw_      = *static_cast<const layout*>(storage);
+            raw_ = *static_cast<const layout*>(storage);
+
+            // A syscall-delivered context keeps the interrupted TA address in
+            // the high half of `mode` (%y rides in the unused thread-pointer
+            // slot).  If the handler left the TA address in place, resume
+            // after the syscall instead of executing it again with %g1 still
+            // holding the sigreturn number.
+            const u64 interrupted = raw_.mode >> 32;
+
+            if (interrupted != 0 && raw_.pc == interrupted) {
+                raw_.pc  = raw_.npc;
+                raw_.npc = raw_.npc + 4;
+            }
+
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
 
             return static_cast<i64>(raw_.o[0]);
@@ -113,10 +134,10 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc,
                                           u64 psr, u64 sp, const u64* callee, u64 fp,
-                                          u64 lr, u64 o7);
+                                          u64 lr, u64 o7, u64 y);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& pc,
-                                         u64& psr, u64& sp, u64* callee, u64& fp, u64& lr,
-                                         u64& o7, i64 result);
+                                         u64& npc, u64& psr, u64& sp, u64* callee,
+                                         u64& fp, u64& lr, u64& o7, u64& y, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

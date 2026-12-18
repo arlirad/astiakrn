@@ -331,7 +331,7 @@ namespace astia::arch {
     } // namespace
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
-                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7) {
+                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7, u64 y) {
         auto& out = image.raw_;
 
         out.mode = static_cast<u64>(return_mode::ordinary);
@@ -345,6 +345,10 @@ namespace astia::arch {
         out.psr = psr;
         out.sp  = sp;
         out.o7  = o7;
+        // %y travels to the signal context through the image's unused thread
+        // pointer slot: the syscall-return contract carries no %y, but a
+        // handler must resume with the interrupted value.
+        out.tp = y;
 
         for (u32 index = 0; index < 8; ++index) {
             out.l[index] = callee[index];
@@ -358,9 +362,9 @@ namespace astia::arch {
         out.i[7] = lr;
     }
 
-    void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& psr,
-                              u64& sp, u64* callee, u64& fp, u64& lr, u64& o7,
-                              i64 result) {
+    void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& npc,
+                              u64& psr, u64& sp, u64* callee, u64& fp, u64& lr, u64& o7,
+                              u64& y, i64 result) {
         const return_mode mode = image.mode();
 
         if (mode == return_mode::ordinary) {
@@ -388,13 +392,15 @@ namespace astia::arch {
 
         // The pre-RETT PSR keeps the live trap window's CWP: the window the
         // return installs is CWP+1, whatever ring position the saved image
-        // was captured in.
+        // was captured in.  PIL and EF are kernel-owned on a user return.
         pc  = image.raw_.pc;
-        psr = (image.raw_.psr & ~0x1full) | (psr & 0x1full);
+        npc = image.raw_.npc;
+        psr = (image.raw_.psr & ~0x1full & ~0xf00u & ~0x1000u) | (psr & 0x1full);
         sp  = image.raw_.sp;
         fp  = image.raw_.i[6];
         lr  = image.raw_.i[7];
         o7  = image.raw_.o7;
+        y   = image.raw_.tp;
     }
 
     u64 user_resume_flags() {
@@ -469,6 +475,20 @@ namespace astia::arch {
             out.image.i[index] = image.raw_.i[index];
         }
 
+        // %y has no slot in the prefix; it rides in the unused thread-pointer
+        // slot and syscall_entry_return reads it back into the return frame.
+        out.image.tp = image.raw_.tp;
+
+        // A ring-3 TA carries its final resume point only after the
+        // dispatcher has run; if the handler returns without touching the
+        // context, sigreturn must resume after the TA, not execute it again.
+        // The TA address is kept in the high half of `mode`; an image whose
+        // PC was already moved (execve) stores 0, so no substitution applies.
+        const bool resume_moved = (image.raw_.mode & syscall_return::resume_moved) != 0;
+
+        out.image.mode = static_cast<u64>(return_mode::ordinary) |
+                         ((resume_moved ? 0 : image.raw_.pc) << 32);
+
         out.blocked  = blocked;
         out.flags    = alt_stack ? signal_context_alt_stack : 0;
         out.fault_pc = 0;
@@ -489,8 +509,9 @@ namespace astia::arch {
 
         // Pre-RETT PSR: RETT is privileged, so S stays 1; PS=0 makes it
         // return to user; ET must be 0 (RETT re-enables traps); PIL 0 so the
-        // handler runs with interrupts open.  CWP stays the trap window's.
-        frame->psr = (frame->psr & ~(0x20u | 0x40u | 0xf00u)) | 0x80u;
+        // handler runs with interrupts open; EF clear (no FPU ownership).
+        // CWP stays the trap window's.
+        frame->psr = (frame->psr & ~(0x20u | 0x40u | 0xf00u | 0x1000u)) | 0x80u;
 
         frame->o[0] = static_cast<u32>(signo);
         frame->o[1] = static_cast<u32>(info);
@@ -559,6 +580,8 @@ namespace astia::arch {
             out.image.i[index] = frame.user_i[index];
         }
 
+        out.image.tp = frame.y;
+
         out.blocked  = blocked;
         out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_pc = frame.pc;
@@ -581,12 +604,17 @@ namespace astia::arch {
         const bool psr_valid = (psr & 0x80u) != 0 && (psr & 0x40u) == 0 &&
                                (psr & 0x20u) == 0 && (psr & 0x1fu) < 8;
 
-        // A resumed image must return to user mode at a canonical address.
-        state.valid = in.image.pc != 0 && in.image.sp != 0 && psr_valid &&
-                      in.image.pc < user_layout_policy::address_limit &&
-                      in.image.sp < user_layout_policy::address_limit &&
-                      user_layout_policy::is_canonical(in.image.pc) &&
-                      user_layout_policy::is_canonical(in.image.sp);
+        // A resumed image must return to user mode at address inside the
+        // user image: never below the image base (the kernel's low identity
+        // map and heap live there) and never above the user address limit.
+        const bool address_valid = in.image.pc >= user_layout_policy::image_base &&
+                                   in.image.sp >= user_layout_policy::image_base &&
+                                   in.image.pc < user_layout_policy::address_limit &&
+                                   in.image.sp < user_layout_policy::address_limit &&
+                                   user_layout_policy::is_canonical(in.image.pc) &&
+                                   user_layout_policy::is_canonical(in.image.sp);
+
+        state.valid  = address_valid && psr_valid;
         state.faults = state.valid && (in.flags & signal_context_fault) != 0 &&
                        in.image.pc == in.fault_pc;
         state.blocked   = static_cast<u32>(in.blocked);

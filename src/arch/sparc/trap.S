@@ -1,5 +1,5 @@
 /*
- * SPARC V8 trap table and common trap entry for the sun4m stage.
+ * SPARC V8 trap table and common trap entry for the sun4m port.
  *
  * The V8 trap table has 256 entries of four instructions (16 bytes) each and
  * is selected by TBR: base in bits 31:12, trap type in bits 11:4.  On a trap
@@ -15,13 +15,14 @@
  * a deep call chain fits in eight windows.  Traps are disabled again before
  * the return state is restored and RETT executes.
  *
- * The frame and the C stack live in a dedicated trap area, one slice per
- * nesting level, never on the interrupted stack and never at an address a
- * register-window spill can reach: a trap can be taken while its trap window
- * is the invalid window, and the ring then rotates through the trap window
- * during the C dispatch.  The frame is addressed from .bss at return, not
- * through a window register, because the ring may have reloaded that window
- * in the meantime.
+ * Stack and frame: every trap level runs on its own slice of the thread's
+ * dedicated trap stack (context-owned, carried across switches by context.S),
+ * never on the interrupted stack.  Each level reserves the top of its slice
+ * for a 160-byte frame plus a 96-byte callee area, and the C dispatch grows
+ * down from there.  The frame is addressed through the trap stack base at
+ * return, not through a window register, because the ring may have reloaded
+ * that window in the meantime.  Because the stack belongs to the thread, a
+ * thread that exits inside a trap takes its nesting levels with it.
  *
  * Ring protocol: exactly one WIM bit is invalid.  Window overflow spills the
  * window below the trap window and rotates WIM right; window underflow
@@ -61,9 +62,15 @@ __trap_table:
 
         .include "window_spill.inc"
 
-/* One nesting level of the trap area: a 160-byte frame and 64 KiB of C stack. */
-        .equ TRAP_NEST_SLICE, 0x10000
-        .equ TRAP_MAX_NEST,   3
+/* Bytes reserved per trap level: the 160-byte frame plus the 96-byte area
+ * the C callee's frame bottom may use (64-byte register save area and the
+ * 6-word argument area).  Levels are one 16 KiB slice apart on the thread's
+ * trap stack. */
+        .equ TRAP_FRAME_BYTES,  160
+        .equ TRAP_CALLEE_BYTES, 96
+        .equ TRAP_LEVEL_BYTES,  (TRAP_FRAME_BYTES + TRAP_CALLEE_BYTES)
+        .equ TRAP_SLICE_SHIFT,  14
+        .equ TRAP_MAX_NEST,     3
 
         .global trap_common
 trap_common:
@@ -115,18 +122,24 @@ trap_common:
         st      %l7, [%l4]
 
         /*
-         * Frame = trap_frames + depth * 160.  The frame is a 32-word image
-         * plus padding: trap state, the interrupted %o0-%o7 (they are this
-         * window's %i0-%i7), the callee-saved window's %l0-%l7 and its
-         * %i0-%i7 (the interrupted window's %i snapshot).
+         * Each level runs on its own slice of this thread's trap stack, so a
+         * nested trap can never reuse the slice an outer level (or a thread
+         * exiting inside a trap) is still running on.  The frame sits above
+         * the C stack of the slice; the 96 bytes below the frame are the
+         * callee's register-save and argument area.
          */
-        sll     %l6, 7, %l5
-        sll     %l6, 5, %l4
-        add     %l5, %l4, %l5
-        sethi   %hi(trap_frames), %l4
-        or      %l4, %lo(trap_frames), %l4
-        add     %l4, %l5, %l5
+        sethi   %hi(astia_sparc_trap_stack_top), %l4
+        ld      [%l4 + %lo(astia_sparc_trap_stack_top)], %l4
+        sll     %l6, TRAP_SLICE_SHIFT, %l7
+        sub     %l4, %l7, %l4
+        sub     %l4, TRAP_LEVEL_BYTES, %sp
+        add     %sp, TRAP_CALLEE_BYTES, %l5
 
+        /*
+         * Frame: trap state, the interrupted %o0-%o7 (they are this
+         * window's %i0-%i7), the callee-saved window's %l0-%l7 and its
+         * %i0-%i7 (the interrupted window's %l/%i snapshot).
+         */
         st      %g1, [%l5 + 0x00]
         st      %g2, [%l5 + 0x04]
         st      %g3, [%l5 + 0x08]
@@ -145,27 +158,6 @@ trap_common:
         rd      %wim, %l4
         st      %l4, [%l5 + 0x34]
 
-        /*
-         * C stack for this level: the slice top minus a 64-byte gap.  The
-         * dispatcher's frames grow down from there; a spill of the trap
-         * window lands in the gap, never in the frame.
-         */
-        sll     %l6, 16, %l4
-        sethi   %hi(trap_stack_top), %l7
-        or      %l7, %lo(trap_stack_top), %l7
-        sub     %l7, %l4, %l7
-        sub     %l7, 64, %sp
-
-        /*
-         * Syscall entry state.  %i0-%i5 of this window are the caller's
-         * %o0-%o5, and %i6/%i7 are its %o6/%o7: save all eight (%o6 is also
-         * frame.sp).  For a TA from ring 3 the caller's callee-saved window
-         * is CWP+1: enter it, copy %l0-%l7 and %i0-%i7 out, and come back.
-         * It is valid because the interrupted code was executing in it; the
-         * C dispatch may later spill and refill it, but that preserves its
-         * contents through the user stack, so this snapshot is the reliable
-         * one.
-         */
         st      %i0, [%l5 + 0x38]
         st      %i1, [%l5 + 0x3c]
         st      %i2, [%l5 + 0x40]
@@ -173,13 +165,38 @@ trap_common:
         st      %i4, [%l5 + 0x48]
         st      %i5, [%l5 + 0x4c]
 
-        srl     %l3, 4, %l6
-        and     %l6, 0xff, %l6
-        cmp     %l6, 0x90
-        bne     2f
-        nop
-        andcc   %l0, 0x40, %g0   /* PSR.PS: set when trapped from supervisor */
-        bnz     2f
+        /*
+         * The callee-saved snapshot is only meaningful for a trap from user
+         * mode.  Clear it first: the frame lives on a reused stack, and a
+         * context image must never carry stale registers from whoever ran
+         * there before (cross-process disclosure through a signal context).
+         */
+        st      %g0, [%l5 + 0x50]
+        st      %g0, [%l5 + 0x54]
+        st      %g0, [%l5 + 0x58]
+        st      %g0, [%l5 + 0x5c]
+        st      %g0, [%l5 + 0x60]
+        st      %g0, [%l5 + 0x64]
+        st      %g0, [%l5 + 0x68]
+        st      %g0, [%l5 + 0x6c]
+        st      %g0, [%l5 + 0x70]
+        st      %g0, [%l5 + 0x74]
+        st      %g0, [%l5 + 0x78]
+        st      %g0, [%l5 + 0x7c]
+        st      %g0, [%l5 + 0x80]
+        st      %g0, [%l5 + 0x84]
+        st      %g0, [%l5 + 0x88]
+        st      %g0, [%l5 + 0x8c]
+
+        /*
+         * For a ring-3 trap enter the interrupted window (CWP+1) and copy
+         * its %l0-%l7 / %i0-%i7: it is the window the interrupted code was
+         * executing in, so it is valid, and the C dispatch may spill and
+         * refill it (through the kernel LIFO) later.  %g1 carries the frame
+         * across the SAVE because wof_entry preserves %g1 but not %l5.
+         */
+        andcc   %l0, 0x40, %g0
+        bnz     3f
         nop
         mov     %l5, %g1
         restore
@@ -200,7 +217,8 @@ trap_common:
         st      %i6, [%g1 + 0x88]
         st      %i7, [%g1 + 0x8c]
         save
-2:
+        mov     %g1, %l5
+3:
 
         /*
          * Run the C dispatcher with synchronous traps enabled: window
@@ -227,7 +245,10 @@ trap_common:
         /*
          * Deferred exit boundary: a ring-3 fault may have queued a kill.
          * The C stack is shallow here and the dispatcher has returned, so
-         * the process teardown runs outside the fault dispatch itself.
+         * the process teardown runs outside the fault dispatch itself.  A
+         * thread that exits here abandons its context inside the switch;
+         * the per-context depth below is saved by context.S and the dead
+         * context is destroyed with the thread.
          */
         call    astia_sparc_pending_exit
         nop
@@ -240,19 +261,30 @@ trap_common:
         nop
         nop
 
-        /* Recover this level's frame from .bss: depth is back to entry + 1. */
+        /*
+         * Release this nesting level and recover its frame from the trap
+         * stack: %sp is not used because the C chain may have reused the
+         * trap window's %o6 when the ring wrapped.
+         */
         sethi   %hi(trap_nest_depth), %l4
         or      %l4, %lo(trap_nest_depth), %l4
         ld      [%l4], %l6
         sub     %l6, 1, %l6
         st      %l6, [%l4]
-        sll     %l6, 7, %l5
-        sll     %l6, 5, %l4
-        add     %l5, %l4, %l5
-        sethi   %hi(trap_frames), %l4
-        or      %l4, %lo(trap_frames), %l4
-        add     %l4, %l5, %l5
+        sethi   %hi(astia_sparc_trap_stack_top), %l5
+        ld      [%l5 + %lo(astia_sparc_trap_stack_top)], %l5
+        sll     %l6, TRAP_SLICE_SHIFT, %l7
+        sub     %l5, %l7, %l5
+        sub     %l5, TRAP_LEVEL_BYTES, %l5
+        add     %l5, TRAP_CALLEE_BYTES, %l5
 
+        /*
+         * Recover this level's frame through %l5.  It is not recomputed from
+         * %sp: when the C chain wraps around the ring, this trap window is
+         * spilled and later refilled - %l/%i come back from the kernel LIFO
+         * but %o6 (the stack pointer) is not part of the image and may have
+         * been reused by the C frame that ran here.
+         */
         ld      [%l5 + 0x04], %g2
         ld      [%l5 + 0x08], %g3
         ld      [%l5 + 0x0c], %g4
@@ -266,47 +298,31 @@ trap_common:
         ld      [%l5 + 0x20], %l3
         srl     %l3, 4, %l3
         and     %l3, 0xff, %l3
-        cmp     %l3, 0x80
-        bl      3f
-        nop
-        /*
-         * The generic syscall path rewrote the caller-visible registers in
-         * the frame: %i0-%i5 are the user's %o0-%o5 (%i0 holds the result)
-         * and %i6 is the user stack pointer.
-         */
-        cmp     %l3, 0x90
-        bne     6f
-        nop
-        ld      [%l5 + 0x38], %i0
-        ld      [%l5 + 0x3c], %i1
-        ld      [%l5 + 0x40], %i2
-        ld      [%l5 + 0x44], %i3
-        ld      [%l5 + 0x48], %i4
-        ld      [%l5 + 0x4c], %i5
-        ld      [%l5 + 0x30], %i6
-        ld      [%l5 + 0x90], %i7
-6:
+
         /*
          * A software trap (TA) is a call: resume at the instruction after it
          * by moving the return state one instruction forward.  A ring-3 TA
          * went through the generic dispatcher, which already wrote the final
          * resume state into the frame (and may have moved it, e.g. execve),
-         * so it must not be advanced again.
+         * so it must not be advanced again.  Interrupts keep the convention
+         * the port has always used (the saved PC is the instruction in
+         * flight, resume at nPC); faults resume at the saved PC so the
+         * faulted instruction re-executes.
          */
-        ld      [%l5 + 0x20], %l6
-        srl     %l6, 4, %l6
-        and     %l6, 0xff, %l6
-        cmp     %l6, 0x90
+        cmp     %l3, 0x80
+        bl      4f
+        nop
+        cmp     %l3, 0x90
         bne     9f
         nop
         ld      [%l5 + 0x1c], %l6
         andcc   %l6, 0x40, %g0
-        bz      3f
+        bz      4f
         nop
 9:
         mov     %l2, %l1
         add     %l2, 4, %l2
-3:
+4:
         /*
          * RETT checks the window it will enter (CWP+1) against WIM.  If
          * that window is invalid it must be refilled here: rotate WIM
@@ -321,7 +337,7 @@ trap_common:
         sll     %l7, %l6, %l7
         rd      %wim, %l4
         andcc   %l4, %l7, %g0
-        bz      4f
+        bz      5f
         nop
         sll     %l4, 1, %l7
         srl     %l4, 7, %l4
@@ -341,25 +357,21 @@ trap_common:
         save
         mov     %l3, %g3
         mov     %l0, %g2
-4:
+5:
         /*
-         * Ring-3 TA return: install the interrupted user window's
-         * callee-saved %l/%i snapshot into CWP+1 before RETT enters it.
-         * The window is valid after the refill above.  Enter it with
-         * RESTORE, write its registers, and come back with SAVE.  A SAVE
-         * that finds the trap window invalid is serviced by wof_entry,
-         * which preserves %g1 across the trap but not %l5: reload the
-         * return state from %g1 afterwards.
+         * Ring-3 return: install the interrupted window's callee-saved
+         * register image and the caller-visible %o registers the frame
+         * carries.  The frame holds the values to resume with: a syscall
+         * result, a signal handler's arguments, or the interrupted values
+         * unchanged.  The window is valid after the refill above.  Enter it
+         * with RESTORE, write its registers, and come back with SAVE.  A
+         * SAVE that finds the trap window invalid is serviced by wof_entry,
+         * which preserves %g1 across the trap but not %l5: recover the
+         * frame from %g1 afterwards.
          */
-        ld      [%l5 + 0x20], %l6
-        srl     %l6, 4, %l6
-        and     %l6, 0xff, %l6
-        cmp     %l6, 0x90
-        bne     7f
-        nop
         ld      [%l5 + 0x1c], %l6
         andcc   %l6, 0x40, %g0
-        bnz     7f
+        bnz     6f
         nop
         mov     %l5, %g1
         restore
@@ -380,21 +392,34 @@ trap_common:
         ld      [%g1 + 0x88], %i6
         ld      [%g1 + 0x8c], %i7
         save
-        ld      [%g1 + 0x24], %l1
-        ld      [%g1 + 0x28], %l2
-        ld      [%g1 + 0x1c], %l0
-        ld      [%g1 + 0x00], %g1
-        ba      8f
-        nop
-7:
+        mov     %g1, %l5
+        ld      [%l5 + 0x38], %i0
+        ld      [%l5 + 0x3c], %i1
+        ld      [%l5 + 0x40], %i2
+        ld      [%l5 + 0x44], %i3
+        ld      [%l5 + 0x48], %i4
+        ld      [%l5 + 0x4c], %i5
+        ld      [%l5 + 0x30], %i6
+        ld      [%l5 + 0x90], %i7
+6:
         ld      [%l5 + 0x1c], %l0
         ld      [%l5 + 0x00], %g1
-8:
+
         /*
-         * Restore the interrupted PSR (condition codes, PIL, CWP) with traps
+         * Restore the interrupted PSR (condition codes, CWP) with traps
          * still disabled, then return: RETT advances CWP, restores the
-         * supervisor bit from PS and re-enables traps.
+         * supervisor bit from PS and re-enables traps.  Returning to user
+         * mode masks PSR.PIL and PSR.EF: both are saved user state, but the
+         * kernel owns them - a user context must not return with interrupts
+         * masked (PIL=15 hangs the single-CPU machine) and the FPU is not
+         * context-switched yet, so EF must not enable it.
          */
+        andcc   %l0, 0x40, %g0
+        bnz     7f
+        nop
+        andn    %l0, 0xf00, %l0
+        andn    %l0, 0x1000, %l0
+7:
         wr      %l0, %psr
         nop
         nop
@@ -403,8 +428,8 @@ trap_common:
         rett    %l2
 
 /*
- * Trap nesting exhausted: every slice is owned by an outer trap, so reusing
- * one would corrupt its frame and C stack.  A correctly budgeted path cannot
+ * Trap nesting exhausted: this thread's budget is spent, so reusing a level
+ * would corrupt an outer frame and C stack.  A correctly budgeted path cannot
  * get here; report the condition on ttya and power the machine down.
  */
 trap_nest_overflow:
@@ -452,16 +477,27 @@ trap_nest_message:
 
         .section .bss
         .align 64
+        .global trap_nest_depth
 trap_nest_depth:
         .skip 4
 
+        /*
+         * The boot thread's trap stack.  Heap contexts get their own from
+         * context_create; this one serves the pre-heap contexts (early boot
+         * runs them one at a time) and the lifetime of the boot thread.
+         */
         .align 64
-trap_frames:
-        .skip 160 * TRAP_MAX_NEST
-
-        .align 64
+        .global trap_stack
 trap_stack:
-        .skip TRAP_NEST_SLICE * TRAP_MAX_NEST
+        .skip (1 << TRAP_SLICE_SHIFT) * TRAP_MAX_NEST
+        .global trap_stack_top
 trap_stack_top:
+
+        /* Top of the running thread's trap stack; context.S carries it. */
+        .section .data
+        .align 4
+        .global astia_sparc_trap_stack_top
+astia_sparc_trap_stack_top:
+        .word trap_stack_top
 
         .section .note.GNU-stack,"",@progbits
