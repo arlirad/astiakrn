@@ -3,6 +3,7 @@
 #include <astia/arch/context.hpp>
 #include <astia/arch/exception_frame.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/mm/heap.hpp>
 
 namespace astia::arch {
     namespace {
@@ -140,6 +141,17 @@ namespace astia::arch {
     }
 
     context* context_create() {
+        // The static pool serves early boot, before the heap exists.  Runtime
+        // threads (services, forks) come from the heap: a fixed pool of eight
+        // runs out as soon as a few processes are alive and makes fork fail
+        // with EAGAIN.
+#if defined(ASTIA_ARMV7_GENERIC)
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+#endif
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
@@ -161,6 +173,10 @@ namespace astia::arch {
                 return;
             }
         }
+
+#if defined(ASTIA_ARMV7_GENERIC)
+        delete value;
+#endif
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
