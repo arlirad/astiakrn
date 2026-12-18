@@ -47,7 +47,7 @@ if (NOT ASTIA_RISCV32_LOCAL_FLAGS_APPLIED)
     # Flags for the module custom commands, which invoke the compiler driver
     # directly instead of going through CMake's flag variables.
     set(ASTIA_PORT_MODULE_FLAGS
-            "${ASTIA_CPU_FLAGS} ${_astia_riscv32_cxx_flag_text} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+            "--target=${ASTIA_PORT_TRIPLE} ${ASTIA_CPU_FLAGS} ${_astia_riscv32_cxx_flag_text} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 endif ()
 
 # The bare-metal driver does not consume every flag Compilers.cmake passes to
