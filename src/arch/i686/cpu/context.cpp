@@ -2,6 +2,7 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/hw/uart16550.hpp>
 
 #include "gdt.hpp"
@@ -56,6 +57,7 @@ namespace astia::arch {
         };
 
         static_assert(sizeof(saved_user_image) <= max_user_context_bytes);
+        static_assert(sizeof(astia_i686_signal_context_t) <= max_signal_context_bytes);
 
         const u32 user_code_selector = 0x23; // ring-3 code (0x20 + RPL 3)
         const u32 user_data_selector = 0x1B; // ring-3 data (0x18 + RPL 3)
@@ -275,20 +277,19 @@ namespace astia::arch {
 
         auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
 
-        saved         = {};
-        saved.eax     = static_cast<u32>(result);
-        saved.ebx     = image.raw_.ebx;
-        saved.ecx     = image.raw_.ecx;
-        saved.edx     = image.raw_.edx;
-        saved.esi     = image.raw_.esi;
-        saved.edi     = image.raw_.edi;
-        saved.ebp     = image.raw_.ebp;
-        saved.eip     = image.raw_.eip;
-        saved.esp     = image.raw_.esp;
-        saved.eflags  = image.raw_.eflags;
-        saved.blocked = blocked;
-
-        (void) alt_stack;
+        saved           = {};
+        saved.eax       = static_cast<u32>(result);
+        saved.ebx       = image.raw_.ebx;
+        saved.ecx       = image.raw_.ecx;
+        saved.edx       = image.raw_.edx;
+        saved.esi       = image.raw_.esi;
+        saved.edi       = image.raw_.edi;
+        saved.ebp       = image.raw_.ebp;
+        saved.eip       = image.raw_.eip;
+        saved.esp       = image.raw_.esp;
+        saved.eflags    = image.raw_.eflags;
+        saved.blocked   = blocked;
+        saved.alt_stack = alt_stack ? 1u : 0u;
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -300,21 +301,22 @@ namespace astia::arch {
 
         const bool from_user = (frame.cs & 3u) != 0;
 
-        saved           = {};
-        saved.eax       = frame.eax;
-        saved.ebx       = frame.ebx;
-        saved.ecx       = frame.ecx;
-        saved.edx       = frame.edx;
-        saved.esi       = frame.esi;
-        saved.edi       = frame.edi;
-        saved.ebp       = frame.ebp;
-        saved.eip       = frame.eip;
-        saved.esp       = from_user ? frame.esp_user : frame.esp;
-        saved.eflags    = frame.eflags;
+        saved     = {};
+        saved.eax = frame.eax;
+        saved.ebx = frame.ebx;
+        saved.ecx = frame.ecx;
+        saved.edx = frame.edx;
+        saved.esi = frame.esi;
+        saved.edi = frame.edi;
+        saved.ebp = frame.ebp;
+        saved.eip = frame.eip;
+        saved.esp = from_user ? frame.esp_user : frame.esp;
+        // iret loads EFLAGS straight from the return image: never carry
+        // privileged bits back out, even from a real fault frame.
+        saved.eflags    = frame.eflags & ~privileged_eflags;
         saved.blocked   = blocked;
+        saved.alt_stack = alt_stack ? 1u : 0u;
         saved.fault_eip = frame.eip;
-
-        (void) alt_stack;
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
@@ -325,15 +327,18 @@ namespace astia::arch {
 
         const auto& saved = *static_cast<const astia_i686_signal_context_t*>(storage);
 
-        if (saved.eip == 0 || saved.esp == 0)
+        if (saved.eip == 0 || saved.esp == 0 ||
+            saved.eip >= user_layout_policy::address_limit ||
+            saved.esp >= user_layout_policy::address_limit)
             return state;
 
         state.valid = true;
         // A fault image that still resumes at the faulting instruction has
         // not been handled: sigreturn must take the default action instead
         // of re-executing it forever (compare the armv7/x86_64 ports).
-        state.faults  = saved.fault_eip != 0 && saved.eip == saved.fault_eip;
-        state.blocked = saved.blocked;
+        state.faults    = saved.fault_eip != 0 && saved.eip == saved.fault_eip;
+        state.blocked   = saved.blocked;
+        state.alt_stack = saved.alt_stack != 0;
 
         return state;
     }

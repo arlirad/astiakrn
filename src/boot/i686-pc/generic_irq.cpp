@@ -159,8 +159,9 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
 
         // The return image starts as the interrupted caller: fork copies it
         // into the child, and execve redirects it to the new image.
-        image.capture(frame->eip, from_user ? frame->esp_user : frame->esp,
-                      frame->eflags);
+        image.capture(frame->eip, from_user ? frame->esp_user : frame->esp, frame->eflags,
+                      frame->ebx, frame->ecx, frame->edx, frame->esi, frame->edi,
+                      frame->ebp);
 
         const astia::i64 result =
             astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,

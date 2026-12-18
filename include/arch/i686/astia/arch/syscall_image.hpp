@@ -57,10 +57,20 @@ namespace astia::arch {
         }
 
         /// Record the interrupted caller image at entry, before dispatch.
-        void capture(u64 eip, u64 esp, u64 eflags) noexcept {
+        /// The callee-saved registers are the ones a signal handler must see
+        /// restored after sigreturn; eax is the syscall result, not the
+        /// caller's value, so it is left to the exit path.
+        void capture(u64 eip, u64 esp, u64 eflags, u64 ebx, u64 ecx, u64 edx, u64 esi,
+                     u64 edi, u64 ebp) noexcept {
             raw_.eip    = static_cast<u32>(eip);
             raw_.esp    = static_cast<u32>(esp);
             raw_.eflags = static_cast<u32>(eflags);
+            raw_.ebx    = static_cast<u32>(ebx);
+            raw_.ecx    = static_cast<u32>(ecx);
+            raw_.edx    = static_cast<u32>(edx);
+            raw_.esi    = static_cast<u32>(esi);
+            raw_.edi    = static_cast<u32>(edi);
+            raw_.ebp    = static_cast<u32>(ebp);
         }
 
         /// Redirect the exit path to a new user image (execve).
