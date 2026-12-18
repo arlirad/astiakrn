@@ -223,7 +223,11 @@ ASTIA_VECTOR 7, SRR0, SRR1, RETURN_SRR, 1
  *   0 back chain  4 callee LR save
  *   8 sp   12 nr   16 srr0  20 srr1  24 cr  28 lr
  *   32..55 r3..r8          56..127 r14..r31          128 CTR  132 r13
- *   136..143 padding
+ *   136 r0  140 r2  144 r9  148 r10  152 r11  156 r12  160 XER
+ *   164..175 padding
+ * r0 is the syscall number at entry.  r2, r9..r12, XER and CTR complete the
+ * caller image: the C side puts their saved values back before returning, so
+ * a signal handler that sigreturns resumes the interrupted syscall exactly.
  * SPRG0/SPRG1 are scratch: this port reserves them for the trap path
  * (SPRG2 holds CR in the generic entry below).
  * ------------------------------------------------------------------------ */
@@ -237,7 +241,14 @@ ASTIA_VECTOR 7, SRR0, SRR1, RETURN_SRR, 1
 .set SYSCALL_CALLEE, 56
 .set SYSCALL_CTR,    128
 .set SYSCALL_R13,    132
-.set SYSCALL_FRAME_SIZE, 144
+.set SYSCALL_R0,     136
+.set SYSCALL_R2,     140
+.set SYSCALL_R9,     144
+.set SYSCALL_R10,    148
+.set SYSCALL_R11,    152
+.set SYSCALL_R12,    156
+.set SYSCALL_XER,    160
+.set SYSCALL_FRAME_SIZE, 176
 
 .p2align 4
 .global ppc_vector_8
@@ -247,10 +258,20 @@ ppc_vector_8:
     mfspr %r1, SPRG3
     stwu %r1, -SYSCALL_FRAME_SIZE(%r1)
 
+    stw %r2, SYSCALL_R2(%r1)
+    stw %r9, SYSCALL_R9(%r1)
+    stw %r10, SYSCALL_R10(%r1)
+    stw %r11, SYSCALL_R11(%r1)
+    stw %r12, SYSCALL_R12(%r1)
+
     mfspr %r0, SPRG1
     stw %r0, SYSCALL_NR(%r1)
+    stw %r0, SYSCALL_R0(%r1)
     mfspr %r0, SPRG0
     stw %r0, SYSCALL_SP(%r1)
+
+    mfxer %r0
+    stw %r0, SYSCALL_XER(%r1)
 
     mfsrr0 %r0
     stw %r0, SYSCALL_SRR0(%r1)
@@ -345,6 +366,15 @@ ppc_vector_8:
     lwz %r0, SYSCALL_LR(%r1)
     mtlr %r0
 
+    lwz %r0, SYSCALL_XER(%r1)
+    mtxer %r0
+    lwz %r2, SYSCALL_R2(%r1)
+    lwz %r9, SYSCALL_R9(%r1)
+    lwz %r10, SYSCALL_R10(%r1)
+    lwz %r11, SYSCALL_R11(%r1)
+    lwz %r12, SYSCALL_R12(%r1)
+
+    lwz %r0, SYSCALL_R0(%r1)
     lwz %r1, SYSCALL_SP(%r1)
     rfi
 #else

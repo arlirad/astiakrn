@@ -53,10 +53,51 @@ ASTIA_TEST(ppc_signal_context_layout_matches_the_syscall_image) {
     static_assert(sizeof(ppc::user_image) == syscall_return::bytes);
     static_assert(__builtin_offsetof(ppc::user_image, tp) ==
                   __builtin_offsetof(astia_ppc_signal_context_t, tp));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.r0) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, r0));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.r2) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, r2));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.r9) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, r9));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.r10) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, r10));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.r11) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, r11));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.r12) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, r12));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.xer) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, xer));
+    static_assert(__builtin_offsetof(ppc::user_image, resume.ctr) ==
+                  __builtin_offsetof(astia_ppc_signal_context_t, ctr));
 
     ASTIA_CHECK(sizeof(ppc::user_image) == syscall_return::bytes);
+    ASTIA_CHECK(sizeof(resume_registers) == 8 * sizeof(u32));
     ASTIA_CHECK(__builtin_offsetof(astia_ppc_signal_context_t, blocked) ==
                 sizeof(ppc::user_image));
+}
+
+ASTIA_TEST(ppc_signal_restore_carries_the_resume_registers) {
+    syscall_return image;
+
+    astia_ppc_signal_context_t saved{};
+
+    saved.mode    = static_cast<u32>(return_mode::sigreturn);
+    saved.gpr[0]  = 0x7;
+    saved.r0      = 0x20;
+    saved.r2      = 0x7010;
+    saved.r9      = 0x09090909u;
+    saved.r10     = 0x10101010u;
+    saved.r11     = 0x11111111u;
+    saved.r12     = 0x12121212u;
+    saved.xer     = 0xe0000000u;
+    saved.ctr     = 0xc7c7c7c7u;
+    saved.blocked = 0xdeadbeefu;
+
+    ASTIA_CHECK(image.restore_signal(&saved) == 0x7);
+
+    // The whole syscall image prefix is adopted, not just its GPR window.
+    ASTIA_CHECK(image.tls_base() == saved.r2);
+    ASTIA_CHECK(image.tls_base() != saved.blocked);
 }
 
 ASTIA_TEST(ppc_signal_restore_keeps_the_mask_out_of_the_thread_pointer) {

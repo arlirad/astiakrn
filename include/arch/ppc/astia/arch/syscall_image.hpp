@@ -48,12 +48,32 @@ namespace astia::arch {
         }
     } // namespace ppc
 
+    /// The rest of the caller's integer state that a syscall-exit signal
+    /// can interrupt and sigreturn must resume: the caller-saved GPRs the
+    /// argument window does not cover (r0, r9..r12), the ABI-reserved
+    /// compiler TLS base r2, XER and CTR.  r0 is the syscall number at the
+    /// trap instruction; it is ABI-volatile on return, but the image keeps
+    /// the interrupted value so a resumed context is complete.  r2 is not
+    /// volatile: @tprel codegen addresses the static TLS block through it.
+    struct resume_registers {
+        u32 r0;
+        u32 r2;
+        u32 r9;
+        u32 r10;
+        u32 r11;
+        u32 r12;
+        u32 xer;
+        u32 ctr;
+    };
+
+    static_assert(sizeof(resume_registers) == 8 * sizeof(u32));
+
     /// Return-side register image of a ring-3 caller on ppc32.  The generic
     /// code only selects a return path or adopts a signal context; the entry
     /// owns the byte layout.
     class syscall_return {
         public:
-        static constexpr usz bytes = 31 * sizeof(u32);
+        static constexpr usz bytes = 39 * sizeof(u32);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u32>(mode);
@@ -128,6 +148,15 @@ namespace astia::arch {
             raw_.tp = static_cast<u32>(tp);
         }
 
+        /// r2, the compiler's TLS base derived from the thread pointer.
+        u32 tls_base() const noexcept {
+            return raw_.resume.r2;
+        }
+
+        void set_tls_base(u32 base) noexcept {
+            raw_.resume.r2 = base;
+        }
+
         /// Round-trip the trap frame's r13 save slot through the image.  The
         /// syscall entry captures it, and applies it again on return so
         /// execve can replace the thread pointer of the resumed frame.
@@ -143,15 +172,16 @@ namespace astia::arch {
 
         private:
         struct layout {
-            u32 mode;
-            u32 gpr[6];     ///< r3..r8 (return value / syscall arguments).
-            u32 srr0;       ///< Interrupted NIP.
-            u32 srr1;       ///< Interrupted MSR.
-            u32 sp;         ///< Interrupted r1.
-            u32 callee[18]; ///< r14..r31.
-            u32 lr;
-            u32 cr;
-            u32 tp; ///< Interrupted r13 (thread pointer).
+            u32              mode;
+            u32              gpr[6];     ///< r3..r8 (return value / syscall arguments).
+            u32              srr0;       ///< Interrupted NIP.
+            u32              srr1;       ///< Interrupted MSR.
+            u32              sp;         ///< Interrupted r1.
+            u32              callee[18]; ///< r14..r31.
+            u32              lr;
+            u32              cr;
+            u32              tp; ///< Interrupted r13 (thread pointer).
+            resume_registers resume;
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -164,10 +194,10 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args,
                                           u64 srr0, u64 srr1, u64 sp, const u64* callee,
-                                          u64 lr, u64 cr);
+                                          u64 lr, u64 cr, resume_registers resume);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& srr0,
                                          u64& srr1, u64& sp, u64* callee, u64& lr,
-                                         u64& cr, i64 result);
+                                         u64& cr, resume_registers& resume, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);
