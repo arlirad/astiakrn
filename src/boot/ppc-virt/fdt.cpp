@@ -221,6 +221,21 @@ namespace astia::boot::ppc::fdt {
                         (value.length == sizeof(u32) || value.length == sizeof(u64)))
                         info_.initrd_end = read_cells(value.value, value.length / 4);
                 }
+                else if (text_equals(value.name, "rng-seed")) {
+                    // /chosen only: raw loader entropy, kept verbatim for the
+                    // entropy pool (QEMU injects a fresh seed into every boot).
+                    if (path_starts_with(path_, "/chosen")) {
+                        const u32 copy = value.length < sizeof(info_.rng_seed)
+                                             ? value.length
+                                             : static_cast<u32>(sizeof(info_.rng_seed));
+
+                        for (u32 index = 0; index < copy; ++index) {
+                            info_.rng_seed[index] = value.value[index];
+                        }
+
+                        info_.rng_seed_length = copy;
+                    }
+                }
 
                 return true;
             }

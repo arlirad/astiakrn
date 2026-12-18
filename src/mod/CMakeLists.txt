@@ -127,9 +127,10 @@ target_include_directories(mod PUBLIC
 
 target_link_libraries(mod PUBLIC elf initrd libcore mm dev net log proc fs io sys)
 
-# MIPS has no big-endian ELF64 module loader yet: link the resident devfs
+# MIPS has no big-endian ELF64 module loader, and ppc32 has no ELF32
+# big-endian ET_REL loader with PPC relocations yet: link the resident devfs
 # into the kernel and mount /dev directly (ASTIA_DEVFS_BUILTIN in init.cpp).
-if ((ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64") AND
+if ((ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64" OR ARCH STREQUAL "ppc") AND
         EXISTS ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp)
     target_sources(mod PRIVATE
             ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
