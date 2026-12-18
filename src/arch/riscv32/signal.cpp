@@ -56,6 +56,7 @@ namespace astia::arch {
         saved->s11        = image.raw_.callee[11];
         saved->ra         = image.raw_.ra;
         saved->tp         = image.raw_.tp;
+        saved->gp         = image.raw_.gp;
         saved->blocked    = blocked;
         saved->flags      = alt_stack ? signal_context_alt_stack : 0;
         saved->fault_sepc = 0;
@@ -94,6 +95,7 @@ namespace astia::arch {
         saved->s11     = frame.x[27];
         saved->ra      = frame.x[1];
         saved->tp      = frame.x[4];
+        saved->gp      = frame.x[3];
         saved->blocked = blocked;
         saved->flags = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         saved->fault_sepc = frame.sepc;
