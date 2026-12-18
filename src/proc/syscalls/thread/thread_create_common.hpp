@@ -19,7 +19,7 @@ namespace astia::proc::syscalls::detail {
             !is_user_address_range(stack_top - stack_alignment_bytes,
                                    stack_alignment_bytes) ||
             (stack_top & stack_alignment_mask) != 0 ||
-            !sys::user_ptr<u8>(entry).validate())
+            !sys::user_code_ptr_ok_for(proc::current_process(), entry))
             return false;
 
         // The 16 bytes below the top are the entry linkage area, and the
