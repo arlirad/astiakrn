@@ -1,0 +1,6 @@
+root/
+init
+init.o
+initrd.cpio
+worker
+worker.o

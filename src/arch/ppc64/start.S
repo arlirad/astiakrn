@@ -29,12 +29,16 @@ _start:
     mr 17, 6
     mr 18, 7
 
-    /* Enter 64-bit mode.  r12 is loaded with 1 << 63 through the bridge. */
+    /* Enter 64-bit mode.  r12 is loaded with 1 << 63 through the bridge.
+       FP, VEC and VSX stay enabled for the life of the kernel: user threads
+       own those registers, and the context switch saves the whole file. */
     mfmsr 11
     lis 12, 0x8000
     sldi 12, 12, 32
     or 11, 11, 12
-    mtmsrd 11
+    ori 11, 11, 0x2000
+    oris 11, 11, 0x0280
+    mtmsrd 11, 1
     isync
 
     /* Clear .bss (the stack lives at its end). */
