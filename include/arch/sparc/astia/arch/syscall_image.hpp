@@ -49,6 +49,11 @@ namespace astia::arch {
             return raw_.sp;
         }
 
+        /// Whether the dispatcher moved the resume point (execve).
+        bool resume_point_moved() const noexcept {
+            return (raw_.mode & resume_moved) != 0;
+        }
+
         void set_resume_point(u64 pc, u64 sp, u64 psr) noexcept {
             raw_.pc = pc;
             // A trap resumes at the saved nPC; the ordinary path has no
@@ -133,8 +138,8 @@ namespace astia::arch {
         friend void capture_signal_context(void* storage, const syscall_return& image,
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc,
-                                          u64 psr, u64 sp, const u64* callee, u64 fp,
-                                          u64 lr, u64 o7, u64 y);
+                                          u64 npc, u64 psr, u64 sp, const u64* callee,
+                                          u64 fp, u64 lr, u64 o7, u64 y);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& pc,
                                          u64& npc, u64& psr, u64& sp, u64* callee,
                                          u64& fp, u64& lr, u64& o7, u64& y, i64 result);

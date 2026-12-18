@@ -136,7 +136,7 @@ a user ring the memory-resident part of the chain would live on the user
 stack - a store to a ring-3-chosen address on spill and a supervisor read
 from it on fill.  The sun4m port therefore stores every image in a
 kernel-owned LIFO instead: `context` carries one `spill_slot` per window
-(depth at +0, images at +0x40, 63 incarnations each), `active_spill_state`
+(depth at +0, images at +0x40, 127 incarnations each), `active_spill_state`
 names the running one, and the spill handler, the underflow handler, the
 trap-entry normalization and the pre-RETT refill all push/pop it.  The
 depth is the incarnation counter, so a window spilled twice between fills
@@ -146,6 +146,15 @@ migrated into the first switched-out context, a context that restores a
 captured ring activates its own spill area, and a freshly prepared context
 keeps the live ring's state.  Fills never read user memory, so a lazy or
 unmapped user stack is no longer a window-handler hazard.
+
+A slot that overflows or underflows is a ring violation, not a machine
+fault: the push is dropped or the window is handed back zeroed (never stale
+register data), and the handler resets the ring - empty spill state, one
+invalid window below the trap window - and returns the process to PC 0 when
+the violation came from ring 3.  That address is unmapped in user mode, so
+the ordinary fault path delivers SIGSEGV and kills the thread; a user
+program can neither power the machine off nor read kernel register images
+out of the file.
 
 ## Sources
 

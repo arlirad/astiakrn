@@ -32,11 +32,11 @@
 .equ CTX_RING_SAVED, 0x54
 .equ CTX_RING,       0x58
 .equ CTX_SPILL,      600
-/* One window spill_slot is 4096 bytes; eight of them per context. */
-.equ SPILL_STATE_WORDS, 8192
-/* The per-thread trap stack and depth follow the spill area. */
-.equ CTX_TRAP_STACK_TOP, (600 + 8 * 4096)
-.equ CTX_TRAP_DEPTH,     (600 + 8 * 4096 + 4)
+/* One window spill_slot is 8192 bytes; eight of them per context. */
+.equ SPILL_STATE_WORDS, 16384
+/* The per-thread trap stack, depth and trap-stack ownership follow. */
+.equ CTX_TRAP_STACK_TOP, (600 + 8 * 8192)
+.equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
 
         .section .text, "ax"
         .align 4

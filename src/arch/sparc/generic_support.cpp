@@ -330,8 +330,9 @@ namespace astia::arch {
         constexpr u64 signal_context_fault     = 1u << 1;
     } // namespace
 
-    void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
-                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7, u64 y) {
+    void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 npc,
+                               u64 psr, u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7,
+                               u64 y) {
         auto& out = image.raw_;
 
         out.mode = static_cast<u64>(return_mode::ordinary);
@@ -341,7 +342,7 @@ namespace astia::arch {
         }
 
         out.pc  = pc;
-        out.npc = pc + 4;
+        out.npc = npc;
         out.psr = psr;
         out.sp  = sp;
         out.o7  = o7;
@@ -485,9 +486,10 @@ namespace astia::arch {
         // The TA address is kept in the high half of `mode`; an image whose
         // PC was already moved (execve) stores 0, so no substitution applies.
         const bool resume_moved = (image.raw_.mode & syscall_return::resume_moved) != 0;
+        const bool ordinary     = image.mode() == return_mode::ordinary;
+        const u64  interrupted  = ordinary && !resume_moved ? image.raw_.pc : 0;
 
-        out.image.mode = static_cast<u64>(return_mode::ordinary) |
-                         ((resume_moved ? 0 : image.raw_.pc) << 32);
+        out.image.mode = static_cast<u64>(return_mode::ordinary) | (interrupted << 32);
 
         out.blocked  = blocked;
         out.flags    = alt_stack ? signal_context_alt_stack : 0;
@@ -602,17 +604,23 @@ namespace astia::arch {
         const u64 psr = in.image.psr;
 
         const bool psr_valid = (psr & 0x80u) != 0 && (psr & 0x40u) == 0 &&
-                               (psr & 0x20u) == 0 && (psr & 0x1fu) < 8;
+                               (psr & 0x20u) == 0 && (psr & 0xf00u) == 0 &&
+                               (psr & 0x1000u) == 0 && (psr & 0x1fu) < 8;
 
-        // A resumed image must return to user mode at address inside the
+        // A resumed image must return to user mode at addresses inside the
         // user image: never below the image base (the kernel's low identity
         // map and heap live there) and never above the user address limit.
-        const bool address_valid = in.image.pc >= user_layout_policy::image_base &&
-                                   in.image.sp >= user_layout_policy::image_base &&
-                                   in.image.pc < user_layout_policy::address_limit &&
-                                   in.image.sp < user_layout_policy::address_limit &&
-                                   user_layout_policy::is_canonical(in.image.pc) &&
-                                   user_layout_policy::is_canonical(in.image.sp);
+        // nPC is validated like PC: it is restored verbatim, so a user-crafted
+        // context could otherwise resume at an arbitrary address.
+        const auto in_user_image = [](u64 address) {
+            return address >= user_layout_policy::image_base &&
+                   address < user_layout_policy::address_limit &&
+                   user_layout_policy::is_canonical(address);
+        };
+
+        const bool address_valid = in_user_image(in.image.pc) &&
+                                   in_user_image(in.image.npc) &&
+                                   in_user_image(in.image.sp);
 
         state.valid  = address_valid && psr_valid;
         state.faults = state.valid && (in.flags & signal_context_fault) != 0 &&
