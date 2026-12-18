@@ -17,6 +17,24 @@ namespace astia::arch::riscv32::plic {
         }
     } // namespace
 
+    namespace {
+        u32 route_base    = 0;
+        u32 route_context = 0;
+    } // namespace
+
+    void set_route(u32 base, u32 context) {
+        route_base    = base;
+        route_context = context;
+    }
+
+    void route_irq(u32 irq) {
+        if (route_base == 0)
+            return;
+
+        set_priority(route_base, irq, source_priority);
+        enable(route_base, route_context, irq);
+    }
+
     void set_priority(u32 base, u32 irq, u32 priority) {
         *word(base, priority_base + irq * 4) = priority;
     }
