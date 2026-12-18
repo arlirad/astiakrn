@@ -34,12 +34,15 @@ namespace astia::boot::sparc::sun4m::early {
                              :
                              : "r"(selector), "r"(selector_port)
                              : "memory");
+
             for (u32 index = 0; index < 4; ++index) {
                 u32 byte = 0;
+
                 __asm__ volatile("lduba [%1] 0x2d, %0"
                                  : "=r"(byte)
                                  : "r"(data_port)
                                  : "memory");
+
                 value |= (byte & 0xffu) << (index * 8);
             }
 

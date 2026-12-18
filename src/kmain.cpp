@@ -19,8 +19,8 @@ using logs = astia::log::context<"core">;
 namespace {
     [[noreturn]] void launch_failed(const char* path, astia::error_t error) {
         astia::arch::cpu::nointerrupts();
-        logs::error("unable to launch init path=%s error=%u", path,
-                    static_cast<unsigned>(error));
+        logs::error("unable to launch init path=%s", path);
+        logs::error("init launch error=%u", static_cast<unsigned>(error));
         astia::core::kpanic("init launch failed");
     }
 
