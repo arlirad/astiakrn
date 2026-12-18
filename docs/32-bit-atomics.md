@@ -53,6 +53,6 @@ A 32-bit target that lowers 8-byte atomics to the compiler's generic
   `kernel/scripts/run-frame-allocator-32.sh` (PASS).
 - riscv32: `src/arch/riscv32/atomic64.cpp`.
 - ppc: `src/arch/ppc/runtime.cpp`.
-- **Open item - mips32:** no 64-bit atomic runtime in `src/arch/mips/`.  Any
-  `atomic_ref<u64>` instantiated for mips32 would rely on a libatomic that the
-  port does not link; check before using 8-byte atomics there.
+- mips32: `src/arch/mips/support.cpp` implements every `__atomic_*_8` entry
+  point, now with `sync` barriers, `ehb` after CP0 Status writes, UP-only
+  documentation and a boot-time selftest (#797).
