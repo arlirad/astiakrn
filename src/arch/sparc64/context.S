@@ -33,6 +33,7 @@
 .equ CONTEXT_I7, 0x88
 .equ CONTEXT_TP, 0x90
 .equ CONTEXT_F, 0x98
+.equ CONTEXT_SPILL, 0x198
 
     .section .text, "ax"
     .balign 4
@@ -114,6 +115,13 @@ context_switch:
     ldd   [%o1 + CONTEXT_F + 0xd0], %f26
     ldd   [%o1 + CONTEXT_F + 0xe0], %f28
     ldd   [%o1 + CONTEXT_F + 0xf0], %f30
+
+    /* Point the window spill LIFO at the incoming context.  The FLUSHW
+       above already pushed the outgoing windows into the old state. */
+    sethi %hi(active_spill_state), %g1
+    or    %g1, %lo(active_spill_state), %g1
+    add   %o1, CONTEXT_SPILL, %g2
+    stx   %g2, [%g1]
 
     jmpl  %o7 + 8, %g0
     nop

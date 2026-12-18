@@ -15,6 +15,7 @@
 
 #include "trap_frame_defs.h"
 #include "tsb_defs.h"
+#include "window_spill.inc"
 
     .section .vectors, "ax"
     .balign 32768
@@ -373,22 +374,7 @@ delegate_trap:
 spill_handler:
     SET_NESTED_SCRATCH
     WINDOW_LOG 0
-    stx   %l0, [%sp + 2047]
-    stx   %l1, [%sp + 2055]
-    stx   %l2, [%sp + 2063]
-    stx   %l3, [%sp + 2071]
-    stx   %l4, [%sp + 2079]
-    stx   %l5, [%sp + 2087]
-    stx   %l6, [%sp + 2095]
-    stx   %l7, [%sp + 2103]
-    stx   %i0, [%sp + 2111]
-    stx   %i1, [%sp + 2119]
-    stx   %i2, [%sp + 2127]
-    stx   %i3, [%sp + 2135]
-    stx   %i4, [%sp + 2143]
-    stx   %i5, [%sp + 2151]
-    stx   %i6, [%sp + 2159]
-    stx   %i7, [%sp + 2167]
+    SPILL_PUSH
     sethi %hi(window_spill_count), %g1
     or    %g1, %lo(window_spill_count), %g1
     sethi %hi(KERNEL_LOAD_DELTA), %g2
@@ -403,30 +389,8 @@ spill_handler:
 /* Window fill (TT 0xc0-0xdf): mirror of the spill handler. */
 fill_handler:
     SET_NESTED_SCRATCH
-    /* A fill sources from the window's own %o6: it must be a real, biased
-       stack pointer.  Filling from zero would restore registers that were
-       never saved (and the matching spill faulted unaligned).  Park with
-       the window log intact instead of loading garbage. */
-    and   %sp, 7, %g1
-    cmp   %g1, 1
-    bne   park
-    nop
-    ldx   [%sp + 2047], %l0
-    ldx   [%sp + 2055], %l1
-    ldx   [%sp + 2063], %l2
-    ldx   [%sp + 2071], %l3
-    ldx   [%sp + 2079], %l4
-    ldx   [%sp + 2087], %l5
-    ldx   [%sp + 2095], %l6
-    ldx   [%sp + 2103], %l7
-    ldx   [%sp + 2111], %i0
-    ldx   [%sp + 2119], %i1
-    ldx   [%sp + 2127], %i2
-    ldx   [%sp + 2135], %i3
-    ldx   [%sp + 2143], %i4
-    ldx   [%sp + 2151], %i5
-    ldx   [%sp + 2159], %i6
-    ldx   [%sp + 2167], %i7
+    WINDOW_LOG 1
+    SPILL_POP
     sethi %hi(window_fill_count), %g1
     or    %g1, %lo(window_fill_count), %g1
     sethi %hi(KERNEL_LOAD_DELTA), %g2
@@ -705,44 +669,14 @@ astia_sparc64_miss_handlers_end:
  */
 nested_spill:
     SAVE_AG
-    stx   %l0, [%sp + 2047]
-    stx   %l1, [%sp + 2055]
-    stx   %l2, [%sp + 2063]
-    stx   %l3, [%sp + 2071]
-    stx   %l4, [%sp + 2079]
-    stx   %l5, [%sp + 2087]
-    stx   %l6, [%sp + 2095]
-    stx   %l7, [%sp + 2103]
-    stx   %i0, [%sp + 2111]
-    stx   %i1, [%sp + 2119]
-    stx   %i2, [%sp + 2127]
-    stx   %i3, [%sp + 2135]
-    stx   %i4, [%sp + 2143]
-    stx   %i5, [%sp + 2151]
-    stx   %i6, [%sp + 2159]
-    stx   %i7, [%sp + 2167]
+    SPILL_PUSH
     saved
     RESTORE_AG
     retry
 
 nested_fill:
     SAVE_AG
-    ldx   [%sp + 2047], %l0
-    ldx   [%sp + 2055], %l1
-    ldx   [%sp + 2063], %l2
-    ldx   [%sp + 2071], %l3
-    ldx   [%sp + 2079], %l4
-    ldx   [%sp + 2087], %l5
-    ldx   [%sp + 2095], %l6
-    ldx   [%sp + 2103], %l7
-    ldx   [%sp + 2111], %i0
-    ldx   [%sp + 2119], %i1
-    ldx   [%sp + 2127], %i2
-    ldx   [%sp + 2135], %i3
-    ldx   [%sp + 2143], %i4
-    ldx   [%sp + 2151], %i5
-    ldx   [%sp + 2159], %i6
-    ldx   [%sp + 2167], %i7
+    SPILL_POP
     restored
     RESTORE_AG
     retry
@@ -1217,6 +1151,23 @@ window_log_count:
     .space 8
 window_log:
     .space 0x900
+
+    /* Active spill LIFO: the running context's spill state, or the boot
+       scratch before the first context switch.  Maintained by context.S. */
+    .balign 8
+    .globl active_spill_state
+active_spill_state:
+    .xword boot_spill_state
+
+    /* Boot scratch: 8 depth counters followed by 8 x 16 window images. */
+    .globl boot_spill_state
+boot_spill_state:
+    .space 0x4040
+
+    /* Set when a spill LIFO overflowed or underflowed. */
+    .globl spill_ring_fault
+spill_ring_fault:
+    .xword 0
 
     .globl miss_debug
 miss_debug:
