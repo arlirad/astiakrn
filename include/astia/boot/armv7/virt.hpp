@@ -46,6 +46,14 @@ namespace astia::boot::armv7::virt {
         u32       cpu_count = 0;
         psci_info psci{};
 
+        // PCIe host bridge (pci-host-ecam-generic): configuration space
+        // through the ECAM window, plus the 32-bit MMIO window BARs land in.
+        address_range pci_ecam{};
+        address_range pci_mmio{};
+        u8            pci_bus_start = 0;
+        u8            pci_bus_end   = 0;
+        bool          pci_present   = false;
+
         u32  dtb_size = 0;
         char console_path[console_path_capacity]{};
         char cmdline[cmdline_capacity]{};

@@ -20,6 +20,7 @@
 #include "cpu.hpp"
 #include "gicv2.hpp"
 #include "local_interrupts.hpp"
+#include "pci_config.hpp"
 #include "timer.hpp"
 
 #if defined(ASTIA_ARMV7_GENERIC)
@@ -413,9 +414,16 @@ namespace astia::arch {
         return false;
     }
 
-    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
-        // No PCI host or page map yet on the ARMv7 port.
-        return false;
+    bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
+        // The early identity map covers the whole device window below RAM;
+        // the BAR itself must additionally sit inside the PCI MMIO window
+        // parsed from the device tree and outside the ECAM window.
+        if (!armv7::pci_bar_window_valid(physical, size))
+            return false;
+
+        mapping = {physical, physical, physical, size};
+
+        return true;
     }
 
     void pci_mmio_unmap(u64, u64) {}

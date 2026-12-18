@@ -69,7 +69,7 @@ endif()
 
 add_custom_command(
         OUTPUT ${ASTIA_WIFI_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} -nostdlib -r ${ASTIA_WIFI_OBJECTS}
+        COMMAND ${CMAKE_LINKER} -r ${ASTIA_WIFI_OBJECTS}
                 -o ${ASTIA_WIFI_OBJECT}
         DEPENDS ${ASTIA_WIFI_OBJECTS}
         COMMENT "Linking Wi-Fi loadable module"
