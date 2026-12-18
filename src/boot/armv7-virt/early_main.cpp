@@ -161,11 +161,13 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_hex(interval, 8);
     console.write_line("");
 
-    // QEMU's arm32 virt delivers this PPI only when it is routed to group 0;
-    // as a group 1 interrupt it stays pending and the CPU interface reports
-    // spurious forever.  The IRQ vector is the delivery path either way, so
-    // route it to group 0 and keep both groups enabled.
-    astia::arch::armv7::gicv2::set_group(astia::arch::armv7::gicv2::timer_irq, false);
+    // Private interrupts follow one grouping policy: with the Security
+    // extensions the Non-secure view only receives Group 1, so the timer PPI
+    // joins the SGI path there; without them the group bits are ignored and
+    // Group 0 is the path the interface signals as IRQ.
+    astia::arch::armv7::gicv2::set_group(
+        astia::arch::armv7::gicv2::timer_irq,
+        astia::arch::armv7::gicv2::security_extensions());
     astia::arch::armv7::gicv2::set_priority(astia::arch::armv7::gicv2::timer_irq, 0xa0);
     astia::arch::armv7::gicv2::set_target(astia::arch::armv7::gicv2::timer_irq, 0x01);
     astia::arch::armv7::gicv2::enable_interrupt(astia::arch::armv7::gicv2::timer_irq);
