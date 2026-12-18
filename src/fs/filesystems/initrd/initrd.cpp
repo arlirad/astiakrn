@@ -608,9 +608,8 @@ namespace astia::fs::filesystems {
                                 _entries[_readdir_entries[i]].path_length, current))
                     continue;
 
-                if (unique != 0 &&
-                    names_equal(previous.name, previous.length, current.name,
-                                current.length))
+                if (unique != 0 && names_equal(previous.name, previous.length,
+                                               current.name, current.length))
                     continue;
 
                 _readdir_entries[unique++] = _readdir_entries[i];

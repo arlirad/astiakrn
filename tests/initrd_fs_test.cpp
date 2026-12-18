@@ -293,14 +293,18 @@ ASTIA_TEST(initrd_read_directory_lists_duplicate_names_once) {
     // reverse.  The first occurrence in archive order must win for both, and
     // the listing must stay in archive order ("zeta" is added first even
     // though it sorts last by name).
-    writer.add_regular("tree/zeta", astia::span<const astia::u8>(payload, sizeof payload));
-    writer.add_regular("tree/alpha", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/zeta",
+                       astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/alpha",
+                       astia::span<const astia::u8>(payload, sizeof payload));
     writer.add_regular("tree/alpha/child",
                        astia::span<const astia::u8>(payload, sizeof payload));
     writer.add_regular("tree/beta/inner",
                        astia::span<const astia::u8>(payload, sizeof payload));
-    writer.add_regular("tree/beta", astia::span<const astia::u8>(payload, sizeof payload));
-    writer.add_regular("tree/gamma", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/beta",
+                       astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_regular("tree/gamma",
+                       astia::span<const astia::u8>(payload, sizeof payload));
 
     std::vector<astia::u8> image = writer.finish();
 
@@ -330,15 +334,15 @@ ASTIA_TEST(initrd_read_directory_lists_duplicate_names_once) {
     astia::u64           inode = 1;
 
     for (astia::u32 i = 0; i < sizeof expected / sizeof expected[0]; ++i) {
-        ASTIA_CHECK(mount.read_directory_sync("/tree", i, name, sizeof name, &type,
-                                              &inode) == 1);
+        ASTIA_CHECK(
+            mount.read_directory_sync("/tree", i, name, sizeof name, &type, &inode) == 1);
         ASTIA_CHECK(std::strcmp(name, expected[i].name) == 0);
         ASTIA_CHECK(type == expected[i].type);
         ASTIA_CHECK(inode == 0);
     }
 
-    ASTIA_CHECK(
-        mount.read_directory_sync("/tree", 4, name, sizeof name, &type, &inode) == 0);
+    ASTIA_CHECK(mount.read_directory_sync("/tree", 4, name, sizeof name, &type, &inode) ==
+                0);
 }
 
 ASTIA_TEST(initrd_read_directory_handles_thousands_of_children) {
@@ -376,8 +380,8 @@ ASTIA_TEST(initrd_read_directory_handles_thousands_of_children) {
     astia::u64           inode = 1;
 
     for (astia::u32 i = 0; i < pairs; ++i) {
-        ASTIA_CHECK(mount.read_directory_sync("/big", i, name, sizeof name, &type,
-                                              &inode) == 1);
+        ASTIA_CHECK(
+            mount.read_directory_sync("/big", i, name, sizeof name, &type, &inode) == 1);
 
         char expected[16];
 
