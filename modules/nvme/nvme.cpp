@@ -6,6 +6,7 @@
 #include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
+#include <astia/dev/pci_irq.hpp>
 #include <astia/fs.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/io.hpp>
@@ -93,7 +94,7 @@ namespace {
         dma                 bounce;
     };
 
-    struct controller {
+    struct controller : astia::dev::irqable {
         astia::hw::pci_device*    pci             = nullptr;
         volatile unsigned char*   registers       = nullptr;
         unsigned long long        capability      = 0;
@@ -114,6 +115,7 @@ namespace {
         bool                      recovering         = false;
         bool                      last_reset_stopped = false;
         bool                      msix_active        = false;
+        bool                      irq_claimed        = false;
         bool                      quiescing          = false;
         bool                      quiesce_safe       = true;
         bool                      release_pending    = false;
@@ -122,6 +124,7 @@ namespace {
         bool                      servicing_cq       = false;
         unsigned                  interrupts_seen    = 0;
         unsigned                  stale_completions  = 0;
+        unsigned                  interrupt_line     = 0;
         astia::hw::pci_msix_route msix_route{};
         pci_mmio_region           bar;
         astia::u32                cid_generation = 0;
@@ -160,7 +163,7 @@ namespace {
                 if (observed == ready)
                     return !reject_fatal || (read32(0x1c) & csts_fatal) == 0;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             return false;
@@ -466,7 +469,7 @@ namespace {
                 if (((dw3 >> 16) & 1) == io_cq_phase)
                     return true;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             return false;
@@ -579,9 +582,9 @@ namespace {
 
             fail_async_requests(-5);
 
-            const bool interrupts = msix_active;
-            const bool masked = !interrupts || astia::hw::pci_msix_disable(&msix_route);
-            const bool reset  = masked && controller_reset();
+            const bool own_msix = msix_route.active();
+            const bool masked   = !own_msix || astia::hw::pci_msix_disable(&msix_route);
+            const bool reset    = masked && controller_reset();
 
             last_reset_stopped = reset;
 
@@ -592,8 +595,8 @@ namespace {
             const bool identified = ready && identify();
             const bool queues     = identified && create_io_queues();
             const bool enabled =
-                queues && (!interrupts || (astia::hw::pci_msix_enable(&msix_route) &&
-                                           astia::hw::pci_msix_unmask(&msix_route)));
+                queues && (!own_msix || (astia::hw::pci_msix_enable(&msix_route) &&
+                                         astia::hw::pci_msix_unmask(&msix_route)));
 
             recovering = false;
 
@@ -709,7 +712,7 @@ namespace {
                     return status;
                 }
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             abort_controller();
@@ -908,8 +911,16 @@ namespace {
 
             cq.dword[0] = admin_create_io_cq | (static_cast<unsigned>(admin_cid++) << 16);
             cq.dword[10] = 1 | ((queue_depth - 1) << 16);
+
+            // IEN only when a usable hardware interrupt exists (INTx or
+            // MSI-X); the timer fallback services the queue from its
+            // callback, so the device stays quiet.  IV is meaningful for
+            // MSI-X only.
+            const bool hardware_irq = msix_active || (irq_claimed && !source()->polled());
+
             cq.dword[11] =
-                1 | (msix_active ? (2u | (msix_route.table_index() << 16)) : 0);
+                1 |
+                (hardware_irq ? (2u | ((msix_active ? interrupt_line : 0u) << 16)) : 0);
 
             submit_admin(cq, io_cq.physical());
 
@@ -1117,13 +1128,25 @@ namespace {
             }
         }
 
+        // NVMe has no ISR register: consuming the completion entries is what
+        // deasserts INTx (or retires the MSI-X vector), so the handler only
+        // drains the completion queue.
+        void handle_interrupt() {
+            if (!started || quiescing || recovering)
+                return;
+
+            interrupt_pending = true;
+
+            ++interrupts_seen;
+            service_async();
+        }
+
+        void irq() override {
+            handle_interrupt();
+        }
+
         static void msix_interrupt(void* context) {
-            auto* value = static_cast<controller*>(context);
-
-            value->interrupt_pending = true;
-
-            ++value->interrupts_seen;
-            value->service_async();
+            static_cast<controller*>(context)->handle_interrupt();
         }
 
         bool setup_msix() {
@@ -1145,10 +1168,71 @@ namespace {
                 return false;
             }
 
-            msix_active = true;
+            msix_active    = true;
+            interrupt_line = msix_route.table_index();
 
             return true;
 #endif
+        }
+
+        /// Shared PCI source, used when the controller's own MSI-X setup is
+        /// unavailable: claim_source() tries INTx, then MSI-X, then the
+        /// timer-backed polled_irq.  Only one of the two setups ever succeeds,
+        /// so exactly one interrupt mechanism is active.
+        bool setup_pci_irq() {
+            astia::dev::irq* irq_source = astia::dev::pci_irq_for(*pci);
+            if (irq_source == nullptr)
+                return false;
+
+            use(*irq_source);
+
+            // A refused detach in an earlier teardown left this listener
+            // attached: it is still ours, so reuse it instead of attaching a
+            // duplicate that the source would reject.
+            if (irq_claimed) {
+                if (irq_source->message_signaled()) {
+                    msix_active    = true;
+                    interrupt_line = irq_source->line();
+                }
+
+                return true;
+            }
+
+            if (!claim()) {
+                nvme_controller::warning("pci irq claim failed");
+
+                return false;
+            }
+
+            irq_claimed = true;
+
+            if (irq_source->message_signaled()) {
+                msix_active    = true;
+                interrupt_line = irq_source->line();
+            }
+            else if (irq_source->polled()) {
+                nvme_controller::info("polled irq enabled");
+            }
+            else {
+                nvme_controller::info("%s=%u", "irq line", irq_source->line());
+            }
+
+            return true;
+        }
+
+        /// Detaches the listener from the PCI source.  A refused detach means
+        /// a dispatch is in flight: the listener stays attached (the source
+        /// keeps refusing) and teardown is deferred, exactly like rtl8139.
+        bool detach_irq() {
+            if (!irq_claimed)
+                return true;
+
+            if (!astia::dev::irqable::release())
+                return false;
+
+            irq_claimed = false;
+
+            return true;
         }
 
         bool start() {
@@ -1201,13 +1285,19 @@ namespace {
 
             if (!setup_msix()) {
                 (void) astia::hw::pci_disable_msix(*pci);
+
+#if defined(ASTIA_NVME_FORCE_POLLING)
                 nvme_controller::info("polling fallback");
+#else
+                if (!setup_pci_irq())
+                    nvme_controller::info("polling fallback");
+#endif
             }
 
             if (!create_io_queues())
                 return false;
 
-            if (msix_active) {
+            if (msix_active && msix_route.active()) {
                 if (!astia::hw::pci_msix_unmask(&msix_route))
                     return false;
 
@@ -1306,7 +1396,7 @@ namespace {
             // Slow window: wait for the completion interrupt when it can be
             // delivered here.  cli / check / sti;hlt keeps the wakeup from
             // being lost between the check and the halt.
-            if (msix_active && astia::arch::cpu::check_interrupts() &&
+            if ((msix_active || irq_claimed) && astia::arch::cpu::check_interrupts() &&
                 !astia::arch::cpu::in_interrupt()) {
                 // Each halt returns on the next interrupt: the completion
                 // itself, or the periodic LAPIC tick that bounds the wait
@@ -1505,16 +1595,32 @@ namespace {
                 quiesce_safe = wait_ready(false);
             }
 
-            if (msix_active) {
+            if (msix_route.active())
                 quiesce_safe =
                     astia::hw::pci_msix_release(&msix_route) == 0 && quiesce_safe;
-                msix_active = false;
-            }
+
+            const bool detached = detach_irq();
 
             while (astia::atomic_ref<bool>(servicing_cq)
                        .load(astia::memory_order::acquire)) {
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
+
+            // A dispatch in flight during the first detach keeps the
+            // listener; wait it out briefly before deferring to release(),
+            // which retries and reports EBUSY-style pending teardown.
+            if (!detached) {
+                constexpr unsigned detach_spins = 100000;
+
+                for (unsigned spin = 0; spin < detach_spins; ++spin) {
+                    if (detach_irq())
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+            }
+
+            msix_active = false;
 
             fail_async_requests(-19);
 
@@ -1566,6 +1672,13 @@ namespace {
         }
 
         void release() {
+            // Never tear down state a still-attached callback can reach.
+            if (!detach_irq()) {
+                release_pending = true;
+
+                return;
+            }
+
             const bool bar_released = bar.release();
 
             registers = nullptr;
@@ -1884,8 +1997,9 @@ namespace {
                 device.read(device.namespaces[1], second, sizeof second, 0) !=
                     sizeof second)
                 co_return false;
-            nvme_selftest::info("%s", device.msix_active ? "async completion"
-                                                         : "async polling fallback");
+            nvme_selftest::info("%s", device.msix_active   ? "async completion"
+                                      : device.irq_claimed ? "async irq completion"
+                                                           : "async polling fallback");
             char write_sector[512]{};
             for (unsigned i = 0; i < sizeof write_sector; ++i)
                 write_sector[i] = static_cast<char>("NVME_WRITE_FUA_OK"[i % 17] ^ i);
@@ -1931,12 +2045,13 @@ namespace {
             if (!known(first, "ASTIA_NVME_FIXTURE_SECTOR_000", 29) ||
                 !known(second, "ASTIA_NVME_NAMESPACE_002", 24))
                 co_return false;
-            if (device.msix_active && device.interrupts_seen == 0)
+            if ((device.msix_active || device.irq_claimed) && device.interrupts_seen == 0)
                 co_return false;
             nvme_selftest::info("namespace 1 ok");
             nvme_selftest::info("namespace 2 ok");
-            nvme_selftest::info("%s", device.msix_active ? "msix interrupt path"
-                                                         : "polling fallback");
+            nvme_selftest::info("%s", device.msix_active   ? "msix interrupt path"
+                                      : device.irq_claimed ? "irq interrupt path"
+                                                           : "polling fallback");
             nvme_selftest::info("known sector ok");
             co_return true;
         }

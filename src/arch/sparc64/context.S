@@ -157,4 +157,26 @@ astia_sparc64_user_entry:
     nop
     .size astia_sparc64_user_entry, . - astia_sparc64_user_entry
 
+/*
+ * Install the userspace thread pointer (%g7) from the execve return path.
+ * The caller runs at TL=1, where %g1-%g7 are the alternate globals (AG1) and
+ * the user's globals live in AG0: flip PSTATE.AG around the write.  Only
+ * window registers (%o0/%o1) are used across the flip, so no register of
+ * either bank is clobbered.
+ */
+    .balign 4
+    .globl astia_sparc64_set_user_tp
+    .type astia_sparc64_set_user_tp, @function
+astia_sparc64_set_user_tp:
+    rdpr  %pstate, %o1
+    xor   %o1, 1, %o1
+    wrpr  %o1, %g0, %pstate
+    mov   %o0, %g7
+    rdpr  %pstate, %o1
+    xor   %o1, 1, %o1
+    wrpr  %o1, %g0, %pstate
+    retl
+    nop
+    .size astia_sparc64_set_user_tp, . - astia_sparc64_set_user_tp
+
     .section .note.GNU-stack, "", @progbits

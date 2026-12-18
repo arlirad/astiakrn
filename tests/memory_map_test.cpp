@@ -52,6 +52,23 @@ ASTIA_TEST(memory_map_rejects_unrepresentable_ranges) {
     ASTIA_CHECK(!astia::mm::range_end(0xfffffffffffff000ull, 0x1000, end));
 }
 
+ASTIA_TEST(memory_map_clip_caps_regions_at_limit) {
+    astia::mm::memory_map map;
+
+    map.add(0x100000, 0x100000, astia::mm::memory_type::usable);   // below
+    map.add(0x300000, 0x200000, astia::mm::memory_type::usable);   // straddles
+    map.add(0x500000, 0x100000, astia::mm::memory_type::reserved); // above
+    map.add(0x400000, 0x1000, astia::mm::memory_type::reserved);   // at the limit
+
+    map.clip(0x400000);
+
+    ASTIA_CHECK(map.count() == 2);
+    ASTIA_CHECK(map[0].base == 0x100000);
+    ASTIA_CHECK(map[0].size == 0x100000);
+    ASTIA_CHECK(map[1].base == 0x300000);
+    ASTIA_CHECK(map[1].size == 0x100000);
+}
+
 ASTIA_TEST(memory_map_ignores_overflow) {
     astia::mm::memory_map map;
 
@@ -60,6 +77,48 @@ ASTIA_TEST(memory_map_ignores_overflow) {
     }
 
     ASTIA_CHECK(map.count() == astia::mm::memory_map::max_regions);
+}
+
+ASTIA_TEST(memory_map_coalesced_add_merges_overlap_and_adjacency) {
+    astia::mm::memory_map map;
+
+    ASTIA_CHECK(map.try_add_coalesced(0x1000, 0x1000, astia::mm::memory_type::reserved));
+    ASTIA_CHECK(map.try_add_coalesced(0x3000, 0x1000, astia::mm::memory_type::reserved));
+    // Bridges both earlier regions after extending on each side.
+    ASTIA_CHECK(map.try_add_coalesced(0x2000, 0x1000, astia::mm::memory_type::reserved));
+
+    ASTIA_CHECK(map.count() == 1);
+    ASTIA_CHECK(map[0].base == 0x1000);
+    ASTIA_CHECK(map[0].size == 0x3000);
+}
+
+ASTIA_TEST(memory_map_coalesced_add_keeps_types_apart) {
+    astia::mm::memory_map map;
+
+    ASTIA_CHECK(map.try_add_coalesced(0x1000, 0x1000, astia::mm::memory_type::usable));
+    ASTIA_CHECK(map.try_add_coalesced(0x2000, 0x1000, astia::mm::memory_type::reserved));
+
+    ASTIA_CHECK(map.count() == 2);
+}
+
+ASTIA_TEST(memory_map_coalesced_add_keeps_covering_region) {
+    astia::mm::memory_map map;
+
+    ASTIA_CHECK(map.try_add_coalesced(0x1000, 0x3000, astia::mm::memory_type::reserved));
+    ASTIA_CHECK(map.try_add_coalesced(0x1800, 0x800, astia::mm::memory_type::reserved));
+
+    ASTIA_CHECK(map.count() == 1);
+    ASTIA_CHECK(map[0].base == 0x1000);
+    ASTIA_CHECK(map[0].size == 0x3000);
+}
+
+ASTIA_TEST(memory_map_coalesced_add_rejects_unrepresentable_ranges) {
+    astia::mm::memory_map map;
+
+    ASTIA_CHECK(!map.try_add_coalesced(0xfffffffffffff000ull, 0x1000,
+                                       astia::mm::memory_type::usable));
+    ASTIA_CHECK(!map.try_add_coalesced(0x1000, 0, astia::mm::memory_type::usable));
+    ASTIA_CHECK(map.count() == 0);
 }
 
 // The allocator owns frame granularity. Ingestion must pass the exact bytes

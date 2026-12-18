@@ -1,5 +1,6 @@
 #include "xhci.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
@@ -124,7 +125,7 @@ namespace astia::usb::xhci {
         static_assert(sizeof(erst_entry) == 16, "xHCI event ring segment layout");
 
         void memory_barrier() {
-            asm volatile("mfence" ::: "memory");
+            astia::arch::cpu::full_fence();
         }
 
         void clear_bytes(void* address, unsigned length) {
@@ -396,7 +397,7 @@ namespace astia::usb::xhci {
                     astia::arch::timer_ticks() + (ticks == 0 ? 1 : ticks);
 
                 while (astia::arch::timer_ticks() < deadline) {
-                    asm volatile("pause");
+                    astia::arch::cpu::relax();
                 }
             }
 
@@ -857,7 +858,7 @@ namespace astia::usb::xhci {
                     if ((common_.read<uint32_t>(operational(4)) & mask) == expected)
                         return true;
 
-                    asm volatile("pause");
+                    astia::arch::cpu::relax();
                 }
 
                 return false;
@@ -1274,7 +1275,7 @@ namespace astia::usb::xhci {
                     trb event{};
 
                     if (!next_event(event)) {
-                        asm volatile("pause");
+                        astia::arch::cpu::relax();
                         continue;
                     }
 
@@ -3006,7 +3007,7 @@ namespace astia::usb::xhci {
                     if ((status & port_reset) == 0)
                         break;
 
-                    asm volatile("pause");
+                    astia::arch::cpu::relax();
                 }
 
                 if ((status & port_reset) != 0 || (status & port_enabled) == 0) {
@@ -3135,7 +3136,7 @@ namespace astia::usb::xhci {
                     trb event{};
 
                     if (!next_event(event)) {
-                        asm volatile("pause");
+                        astia::arch::cpu::relax();
                         continue;
                     }
 
@@ -3177,7 +3178,7 @@ namespace astia::usb::xhci {
                         trb event{};
 
                         if (!next_event(event)) {
-                            asm volatile("pause");
+                            astia::arch::cpu::relax();
                             continue;
                         }
 

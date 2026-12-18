@@ -1,13 +1,25 @@
 #include "thread.hpp"
 
+#if defined(__mips__)
+extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
+#endif
+
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../core/panic.hpp"
 #include "proc.hpp"
 #include "scheduler.hpp"
+
+namespace astia::arch {
+    /// Optional: saved trap depth of a suspended context (0 when the port
+    /// does not track one).  Weak so ports without per-thread trap state
+    /// link unchanged.
+    u32 context_saved_trap_depth(const context* value) __attribute__((weak));
+} // namespace astia::arch
 
 namespace astia::proc {
     namespace {
@@ -17,6 +29,7 @@ namespace astia::proc {
         // top of it; a 16 KiB stack overran its heap block. 64 KiB leaves
         // headroom for the deepest path plus interrupt frames.
         constexpr usz kernel_stack_bytes         = 64_kib;
+        constexpr usz kernel_stack_guard_bytes   = 0x100;
         constexpr u8  kernel_stack_fill          = 0xA5;
         constexpr u32 kernel_stack_sample_period = 16;
         constexpr usz kernel_stack_sample_bytes  = 256;
@@ -47,13 +60,32 @@ namespace astia::proc {
         // state protected by locks.
         arch::interrupt_guard gate;
 
-        release_kernel_stack();
+        // Context first: it carries the saved trap depth, and the stack may
+        // only be released once no trap frame can still point into it.
         arch::context_destroy(_context);
+
+        _context = nullptr;
+
+        release_kernel_stack();
+    }
+
+    void thread::check_kernel_stack_guard() const {
+        if (_kernel_stack == nullptr || _kernel_stack_size < kernel_stack_guard_bytes)
+            return;
+
+        const auto* bytes = static_cast<const volatile u8*>(_kernel_stack);
+
+        for (usz offset = 0; offset < kernel_stack_guard_bytes; ++offset) {
+            if (bytes[offset] != kernel_stack_fill)
+                core::kpanic("proc: kernel stack guard overwritten tid=%u", _tid);
+        }
     }
 
     void thread::sample_kernel_stack() {
         if (_kernel_stack == nullptr || _kernel_stack_size == 0)
             return;
+
+        check_kernel_stack_guard();
 
         if (_kernel_stack_sample_count != 0) {
             --_kernel_stack_sample_count;
@@ -123,6 +155,17 @@ namespace astia::proc {
     }
 
     void thread::release_kernel_stack() {
+        // Lifetime invariant: a live thread's kernel stack may only go away
+        // when no trap frame points into it.  A dead thread is different - it
+        // exited without unwinding and its frames are abandoned with it - so
+        // only a context that can still resume is checked.  A trap (not
+        // kpanic) keeps this file linkable in host tests without the logging
+        // stack; the exception report names the faulting pc (astiakrn#690).
+        if (_context != nullptr && state() != thread_state::dead &&
+            arch::context_saved_trap_depth != nullptr &&
+            arch::context_saved_trap_depth(_context) != 0)
+            __builtin_trap();
+
         mm::heap::free(_kernel_stack);
 
         _kernel_stack              = nullptr;
@@ -164,6 +207,15 @@ namespace astia::proc {
             return false;
         }
 
+#if defined(__mips__)
+        astia_mips_thread_prepare_snapshot[0] = 1;
+        astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
+        astia_mips_thread_prepare_snapshot[2] =
+            static_cast<u32>(reinterpret_cast<usz>(_context));
+        astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
+        astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+#endif
+
         return true;
     }
 
@@ -181,6 +233,15 @@ namespace astia::proc {
 
             return false;
         }
+
+#if defined(__mips__)
+        astia_mips_thread_prepare_snapshot[0] = 2;
+        astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
+        astia_mips_thread_prepare_snapshot[2] =
+            static_cast<u32>(reinterpret_cast<usz>(_context));
+        astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
+        astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+#endif
 
         return true;
     }
@@ -213,6 +274,15 @@ namespace astia::proc {
         // final scheduler switch is committed; otherwise a timer can park
         // this dead context before wake(_joiner) and lose the wakeup forever.
         arch::cpu::nointerrupts();
+
+        if constexpr (arch::context_abandon_needed) {
+            // This thread exits from inside its trap, so its last switch-out
+            // saved a non-zero depth.  It will never resume: abandon the saved
+            // value so the stack-lifetime assertion in context_destroy remains
+            // valid.
+            arch::context_abandon(_context);
+        }
+
         state(thread_state::dead);
 
         {

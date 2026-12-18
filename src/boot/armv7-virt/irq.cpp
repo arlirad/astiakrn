@@ -14,6 +14,7 @@ namespace astia::boot::armv7::virt::irq {
         pl011_uart console{pl011_base};
         bool       console_ready        = false;
         u32        timer_interval_ticks = 0;
+        bool       rearm_failure_logged = false;
 
         void ensure_console() {
             if (console_ready)
@@ -35,7 +36,12 @@ namespace astia::boot::armv7::virt::irq {
             console.write_hex(timer_ticks, 8);
             console.write_line("");
 
-            astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
+            if (!astia::arch::armv7::timer::arm(timer_interval_ticks) &&
+                !rearm_failure_logged) {
+                rearm_failure_logged = true;
+
+                console.write_line("irq: timer rearm failed");
+            }
         }
     } // namespace
 
@@ -46,7 +52,8 @@ namespace astia::boot::armv7::virt::irq {
     void handle(u32* frame) {
         (void) frame;
 
-        const u32 interrupt = astia::arch::armv7::gicv2::acknowledge();
+        const u32 iar       = astia::arch::armv7::gicv2::acknowledge();
+        const u32 interrupt = astia::arch::armv7::gicv2::intid(iar);
 
         if (astia::arch::armv7::gicv2::is_spurious(interrupt))
             return;
@@ -61,7 +68,7 @@ namespace astia::boot::armv7::virt::irq {
             console.write_line("");
         }
 
-        astia::arch::armv7::gicv2::end(interrupt);
+        astia::arch::armv7::gicv2::end(iar);
     }
 } // namespace astia::boot::armv7::virt::irq
 

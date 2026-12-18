@@ -16,5 +16,11 @@ namespace astia::arch::i686::paging {
     u64 mapped_bytes();
 
     u32 read_cr0();
+
+    /// Turn on CR0.PG|WP for the page map already in CR3.  The generic entry
+    /// path starts with paging off, so the paging init step calls this once
+    /// its kernel map is installed.
+    void enable();
+
     u32 read_cr3();
 } // namespace astia::arch::i686::paging

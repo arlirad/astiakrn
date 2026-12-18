@@ -122,6 +122,8 @@ namespace astia::boot::pseries {
             u64       reg_size           = 0;
             const u8* reg_value          = nullptr;
             u32       reg_length         = 0;
+            const u8* available_value    = nullptr;
+            u32       available_length   = 0;
             u32       reg_shift          = 0;
             u32       reg_io_width       = 1;
             u32       clock_frequency    = 0;
@@ -169,6 +171,20 @@ namespace astia::boot::pseries {
                         if (!read_string(value, info_.stdout_path, console_path_capacity))
                             return false;
                     }
+
+                    if (text_equals(value.name, "bootargs") &&
+                        !read_string(value, info_.cmdline, console_path_capacity))
+                        return false;
+
+                    // QEMU pseries advertises the initrd in /chosen; the
+                    // registers are only a fallback.
+                    if (text_equals(value.name, "linux,initrd-start") &&
+                        !read_cells(value, info_.initrd_start))
+                        return false;
+
+                    if (text_equals(value.name, "linux,initrd-end") &&
+                        !read_cells(value, info_.initrd_end))
+                        return false;
                 }
 
                 if (text_equals(value.name, "device_type") &&
@@ -191,6 +207,11 @@ namespace astia::boot::pseries {
                     state.reg_length = value.length;
 
                     decode_first_reg(state);
+                }
+
+                if (text_equals(value.name, "available")) {
+                    state.available_value  = value.value;
+                    state.available_length = value.length;
                 }
 
                 if (text_equals(value.name, "ibm,pft-size")) {
@@ -237,7 +258,7 @@ namespace astia::boot::pseries {
                     const devtree::property reg{"reg", state.reg_value, state.reg_length};
 
                     if (state.is_memory)
-                        append_memory(owner, reg);
+                        append_memory(owner, reg, state);
 
                     if (state.is_hvterm || state.is_uart)
                         append_console(value.path, state);
@@ -271,6 +292,24 @@ namespace astia::boot::pseries {
                 destination[index] = '\0';
 
                 return true;
+            }
+
+            /// Decode a big-endian 1- or 2-cell property into an integer.
+            bool read_cells(const devtree::property& value, u64& result) {
+                if (value.length == 4) {
+                    result = core::be<u32>::load(value.value);
+
+                    return true;
+                }
+
+                if (value.length == 8) {
+                    result = (static_cast<u64>(core::be<u32>::load(value.value)) << 32) |
+                             core::be<u32>::load(value.value + 4);
+
+                    return true;
+                }
+
+                return false;
             }
 
             bool compatible_equals(const devtree::property& value, const char* expected) {
@@ -353,13 +392,26 @@ namespace astia::boot::pseries {
                 state.reg_size = ranges[0].size;
             }
 
-            void append_memory(const devtree::node& owner, const devtree::property& reg) {
+            void append_memory(const devtree::node& owner, const devtree::property& reg,
+                               const node_state& state) {
                 devtree::address_range ranges[max_reg_entries]{};
 
                 u32 count = 0;
 
-                if (!devtree::decode_reg(owner, reg, ranges, max_reg_entries, count))
+                // The /memory "available" property already excludes firmware,
+                // the hypervisor HPT and other reserved holes; prefer it over
+                // the raw reg extent when the firmware provides it.
+                const devtree::property available{"available", state.available_value,
+                                                  state.available_length};
+
+                if (available.value != nullptr &&
+                    devtree::decode_reg(owner, available, ranges, max_reg_entries,
+                                        count)) {
+                }
+                else if (!devtree::decode_reg(owner, reg, ranges, max_reg_entries,
+                                              count)) {
                     return;
+                }
 
                 for (u32 index = 0; index < count; ++index) {
                     if (info_.memory_count >= max_memory_ranges)

@@ -21,8 +21,11 @@ namespace astia::boot::riscv32::virt {
         address_range console{};
         address_range plic{};
 
-        u32  timebase_frequency = 0;
-        u32  dtb_size           = 0;
+        u32 timebase_frequency = 0;
+        u32 dtb_size           = 0;
+        /// /chosen/linux,initrd-start and -end, 0 when the loader gave none.
+        u64  initrd_start = 0;
+        u64  initrd_end   = 0;
         char console_path[console_path_capacity]{};
     };
 } // namespace astia::boot::riscv32::virt

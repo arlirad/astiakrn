@@ -33,13 +33,13 @@ namespace astia::elf::loader {
         };
 
         constexpr usz stream_read_chunk_size = 4096;
-        constexpr usz stream_rela_chunk_size = sizeof(elf64_rela) * 170;
+        constexpr usz stream_rela_chunk_size = sizeof(elf_rela) * 170;
 
         struct loader_scratch {
-            elf64_phdr ph[max_program_headers]{};
-            u8         buffer[stream_read_chunk_size]{};
-            u8         zero[stream_read_chunk_size]{};
-            u8         rela_buffer[stream_rela_chunk_size]{};
+            program_header ph[max_program_headers]{};
+            u8             buffer[stream_read_chunk_size]{};
+            u8             zero[stream_read_chunk_size]{};
+            u8             rela_buffer[stream_rela_chunk_size]{};
         };
 
         struct loader_scratch_owner {
@@ -50,7 +50,8 @@ namespace astia::elf::loader {
             }
         };
 
-        bool validate_load_phdr(const elf64_phdr& ph, usz file_size, u64& map_alignment) {
+        bool validate_load_phdr(const program_header& ph, usz file_size,
+                                u64& map_alignment) {
             if (ph.p_memsz < ph.p_filesz || ph.p_vaddr > ~u64{0} - ph.p_memsz ||
                 !in_bounds(ph.p_offset, ph.p_filesz, file_size))
                 return false;
@@ -70,7 +71,7 @@ namespace astia::elf::loader {
             return true;
         }
 
-        bool load_bias_alignment_ok(const elf64_phdr* ph, u16 phnum, u64 mapped_addr,
+        bool load_bias_alignment_ok(const program_header* ph, u16 phnum, u64 mapped_addr,
                                     u64 span_start) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type == pt_load && ph[i].p_align > 1 &&
@@ -82,7 +83,7 @@ namespace astia::elf::loader {
             return true;
         }
 
-        bool vaddr_range_to_off(const elf64_phdr* ph, u16 phnum, u64 vaddr, u64 size,
+        bool vaddr_range_to_off(const program_header* ph, u16 phnum, u64 vaddr, u64 size,
                                 usz len, u64& off) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load ||
@@ -99,7 +100,8 @@ namespace astia::elf::loader {
             return false;
         }
 
-        bool vaddr_range_in_load(const elf64_phdr* ph, u16 phnum, u64 vaddr, u64 size) {
+        bool vaddr_range_in_load(const program_header* ph, u16 phnum, u64 vaddr,
+                                 u64 size) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load || vaddr < ph[i].p_vaddr ||
                     vaddr - ph[i].p_vaddr > ph[i].p_memsz ||
@@ -114,7 +116,7 @@ namespace astia::elf::loader {
 
         /// Inverse of vaddr_range_to_off: the in-memory virtual address a
         /// file range is loaded at (AT_PHDR for the startup vector).
-        bool offset_range_to_vaddr(const elf64_phdr* ph, u16 phnum, u64 off, u64 size,
+        bool offset_range_to_vaddr(const program_header* ph, u16 phnum, u64 off, u64 size,
                                    u64& vaddr) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load || off < ph[i].p_offset ||
@@ -133,8 +135,9 @@ namespace astia::elf::loader {
         /// Record the phdr table address and the interpreter request the
         /// image exposes.  A malformed or duplicated PT_INTERP is a load
         /// error, not something the consumer should have to notice.
-        bool fill_image_tables(const elf64_phdr* ph, u16 phnum, u64 phoff, u64 phbytes,
-                               u64 filesize, u64 bias, image& out) {
+        bool fill_image_tables(const program_header* ph, u16 phnum, u64 phoff,
+                               u64 phbytes, usz phent, u64 filesize, u64 bias,
+                               image& out) {
             bool interp_seen = false;
 
             for (u16 i = 0; i < phnum; ++i) {
@@ -151,7 +154,7 @@ namespace astia::elf::loader {
             }
 
             out.phnum = phnum;
-            out.phent = sizeof(elf64_phdr);
+            out.phent = static_cast<u16>(phent);
 
             u64 phdr_vaddr = 0;
 
@@ -164,7 +167,8 @@ namespace astia::elf::loader {
 
         // Translate a virtual address to a file offset using the PT_LOAD
         // segments (the only segments whose bytes live in the file).
-        bool vaddr_to_off(const elf64_phdr* ph, u16 phnum, u64 vaddr, usz len, u64& off) {
+        bool vaddr_to_off(const program_header* ph, u16 phnum, u64 vaddr, usz len,
+                          u64& off) {
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type != pt_load)
                     continue;
@@ -187,13 +191,15 @@ namespace astia::elf::loader {
             return false;
         }
 
-        // Apply the R_X86_64_RELATIVE dynamic relocations named by .dynamic.
-        // A PIE's link-time absolute pointers are stored link-time-relative;
-        // each needs `*loc = bias + addend` to be usable at its run address.
-        // Any other dynamic relocation type means real dynamic linking, which
-        // this loader deliberately does not do, so we reject it.
-        bool apply_relative_relocs(span<const u8> bytes, const elf64_phdr* ph, u16 phnum,
-                                   u64 mapped_addr, u64 span_start, u64 span_end) {
+        // Apply the native R_*_RELATIVE dynamic relocations named by
+        // .dynamic.  A PIE's link-time absolute pointers are stored
+        // link-time-relative; each needs `*loc = bias + addend` to be usable
+        // at its run address.  Any other dynamic relocation type means real
+        // dynamic linking, which this loader deliberately does not do, so we
+        // reject it.
+        bool apply_relative_relocs(span<const u8> bytes, const view& v,
+                                   const program_header* ph, u16 phnum, u64 mapped_addr,
+                                   u64 span_start, u64 span_end) {
             // With an interpreter, symbol relocations are its job: leave
             // them in place instead of failing the load.
             bool has_interp = false;
@@ -203,22 +209,24 @@ namespace astia::elf::loader {
                     has_interp = true;
             }
 
-            const usz len = bytes.size();
+            const usz len             = bytes.size();
+            const usz dyn_entry       = dyn_entsize(v);
+            const usz rela_size_bytes = rela_entsize(v);
+            const usz ptr_size        = pointer_size(v);
 
             // Find PT_DYNAMIC; a fully static ET_EXEC has none, which is fine.
-            const elf64_dyn* dyn = nullptr;
+            const u8* dyn = nullptr;
 
             u64 dyn_count = 0;
 
             for (u16 i = 0; i < phnum; ++i) {
                 if (ph[i].p_type == pt_dynamic) {
-                    if (ph[i].p_filesz == 0 || ph[i].p_filesz % sizeof(elf64_dyn) != 0 ||
+                    if (ph[i].p_filesz == 0 || ph[i].p_filesz % dyn_entry != 0 ||
                         !in_bounds(ph[i].p_offset, ph[i].p_filesz, len))
                         return false;
 
-                    dyn =
-                        reinterpret_cast<const elf64_dyn*>(bytes.data() + ph[i].p_offset);
-                    dyn_count = ph[i].p_filesz / sizeof(elf64_dyn);
+                    dyn       = bytes.data() + ph[i].p_offset;
+                    dyn_count = ph[i].p_filesz / dyn_entry;
 
                     break;
                 }
@@ -236,30 +244,34 @@ namespace astia::elf::loader {
             bool terminated = false;
 
             for (u64 i = 0; i < dyn_count; ++i) {
-                if (dyn[i].d_tag == dt_null) {
+                const u8* entry = dyn + i * dyn_entry;
+
+                const i64 tag   = dyn_tag(v, entry);
+                const u64 value = dyn_val(v, entry);
+
+                if (tag == dt_null) {
                     terminated = true;
 
                     break;
                 }
 
-                if (dyn[i].d_tag == dt_rela) {
-                    rela_vaddr = dyn[i].d_val;
+                if (tag == dt_rela) {
+                    rela_vaddr = value;
                     rela_tag   = true;
                 }
-                else if (dyn[i].d_tag == dt_relasz) {
-                    rela_size  = dyn[i].d_val;
+                else if (tag == dt_relasz) {
+                    rela_size  = value;
                     relasz_tag = true;
                 }
-                else if (dyn[i].d_tag == dt_relaent) {
-                    if (dyn[i].d_val != sizeof(elf64_rela)) {
+                else if (tag == dt_relaent) {
+                    if (value != rela_size_bytes) {
                         return false; // unexpected RELA entry size
                     }
                 }
             }
 
             if (!terminated || rela_tag != relasz_tag ||
-                rela_size % sizeof(elf64_rela) != 0 ||
-                (rela_size != 0 && rela_vaddr == 0) ||
+                rela_size % rela_size_bytes != 0 || (rela_size != 0 && rela_vaddr == 0) ||
                 (rela_size == 0 && rela_vaddr != 0))
                 return false;
 
@@ -275,15 +287,14 @@ namespace astia::elf::loader {
             if (!in_bounds(rela_off, rela_size, len))
                 return false;
 
-            u64 count = rela_size / sizeof(elf64_rela);
+            u64 count = rela_size / rela_size_bytes;
 
             const u8* rela = bytes.data() + rela_off;
 
             for (u64 k = 0; k < count; ++k) {
-                const u8* entry = rela + k * sizeof(elf64_rela);
+                const u8* entry = rela + k * rela_size_bytes;
 
-                const u64 r_info = read_u64_bytes(entry + 8);
-                const u32 type   = r_type(r_info);
+                const u32 type = rela_type(v, entry);
                 if (type == r_native_none)
                     continue;
 
@@ -295,23 +306,24 @@ namespace astia::elf::loader {
                 }
 
                 // The patched slot lives in the mapped image at vaddr + bias.
-                u64 loc_vaddr = read_u64_bytes(entry);
+                const u64 loc_vaddr = rela_offset(v, entry);
 
                 if (loc_vaddr < span_start || loc_vaddr > span_end ||
-                    sizeof(u64) > span_end - loc_vaddr ||
-                    !vaddr_range_in_load(ph, phnum, loc_vaddr, sizeof(u64)) ||
+                    ptr_size > span_end - loc_vaddr ||
+                    !vaddr_range_in_load(ph, phnum, loc_vaddr, ptr_size) ||
                     loc_vaddr - span_start > ~u64{0} - mapped_addr)
                     return false;
 
-                const u64 addend = read_u64_bytes(entry + 16);
+                const i64 addend = rela_addend(v, entry);
                 u64       value  = 0;
 
-                if (!checked_biased_value(mapped_addr, span_start,
-                                          static_cast<i64>(addend), value))
+                if (!checked_biased_value(mapped_addr, span_start, addend, value) ||
+                    !pointer_fits(v, value))
                     return false;
 
-                write_u64(reinterpret_cast<u8*>(mapped_addr + (loc_vaddr - span_start)),
-                          value);
+                write_pointer(
+                    v, reinterpret_cast<u8*>(mapped_addr + (loc_vaddr - span_start)),
+                    value);
             }
 
             return true;
@@ -326,23 +338,39 @@ namespace astia::elf::loader {
 
         u16 type = 0;
 
-        if (!ident_type(bytes, type) || (type != et_exec && type != et_dyn))
+        view v{};
+
+        if (!ident_executable(bytes, v) ||
+            ((type = eh_type(v)) != et_exec && type != et_dyn))
             return false;
 
-        const auto* eh         = reinterpret_cast<const elf64_ehdr*>(bytes.data());
-        const u8*   base_bytes = bytes.data();
+        const usz phent = phdr_native_size(v);
 
-        if (eh->e_ehsize != sizeof(elf64_ehdr) || eh->e_phnum == 0 ||
-            eh->e_phnum > max_program_headers || eh->e_phentsize != sizeof(elf64_phdr))
+        if (eh_ehsize(v) != ehdr_native_size(v) || eh_phnum(v) == 0 ||
+            eh_phnum(v) > max_program_headers || eh_phentsize(v) != phent)
             return false;
 
-        if (!in_bounds(eh->e_phoff, static_cast<u64>(eh->e_phnum) * sizeof(elf64_phdr),
-                       bytes.size()))
+        if (!in_bounds(eh_phoff(v), static_cast<u64>(eh_phnum(v)) * phent, bytes.size()))
             return false;
 
-        const auto* ph = reinterpret_cast<const elf64_phdr*>(base_bytes + eh->e_phoff);
+        // PPC e_flags: a relocatable executable expects the loader to apply
+        // its dynamic relocations from a section table we do not consume.
+        // Reject it instead of entering an image linked for another base.
+        if (!v.is64 && eh_machine(v) == em_ppc) {
+            constexpr u32 ef_ppc_relocatable     = 0x00010000;
+            constexpr u32 ef_ppc_relocatable_lib = 0x00008000;
 
-        u16 phnum = eh->e_phnum;
+            if ((eh_flags(v) & (ef_ppc_relocatable | ef_ppc_relocatable_lib)) != 0)
+                return false;
+        }
+
+        const u16 phnum = eh_phnum(v);
+
+        program_header ph[max_program_headers]{};
+
+        for (u16 i = 0; i < phnum; ++i) {
+            ph[i] = read_phdr(v, bytes.data() + eh_phoff(v) + i * phent);
+        }
 
         // --- Pass 1: collect PT_LOAD segments and the total span they cover.
         // Mapped as one contiguous reservation so relative vaddr layout is
@@ -467,7 +495,7 @@ namespace astia::elf::loader {
 
             u64 dest = mapped_addr + (ph[i].p_vaddr - span_start);
 
-            const u8* src = base_bytes + ph[i].p_offset;
+            const u8* src = bytes.data() + ph[i].p_offset;
             u8*       d   = nullptr;
 
             for (usz mapped_i = 0; mapped_i < seg_i; ++mapped_i) {
@@ -507,7 +535,8 @@ namespace astia::elf::loader {
 
         // --- Apply R_X86_64_RELATIVE dynamic relocations (a PIE needs them to
         // make its internal pointers valid at the run address).
-        if (!apply_relative_relocs(bytes, ph, phnum, mapped_addr, span_start, span_end))
+        if (!apply_relative_relocs(bytes, v, ph, phnum, mapped_addr, span_start,
+                                   span_end))
             return false;
 
         // --- Static TLS: record the PT_TLS template for whoever
@@ -546,17 +575,18 @@ namespace astia::elf::loader {
             break;
         }
 
-        if (eh->e_entry < span_start || eh->e_entry >= span_end ||
-            !vaddr_range_in_load(ph, phnum, eh->e_entry, 1) ||
-            eh->e_entry - span_start > ~u64{0} - mapped_addr)
+        const u64 entry = eh_entry(v);
+
+        if (entry < span_start || entry >= span_end ||
+            !vaddr_range_in_load(ph, phnum, entry, 1) ||
+            entry - span_start > ~u64{0} - mapped_addr)
             return false;
 
-        if (!fill_image_tables(ph, phnum, eh->e_phoff,
-                               static_cast<u64>(phnum) * sizeof(elf64_phdr),
-                               static_cast<u64>(len), load_bias, out))
+        if (!fill_image_tables(ph, phnum, eh_phoff(v), static_cast<u64>(phnum) * phent,
+                               phent, static_cast<u64>(len), load_bias, out))
             return false;
 
-        out.entry     = reinterpret_cast<void*>(mapped_addr + (eh->e_entry - span_start));
+        out.entry     = reinterpret_cast<void*>(mapped_addr + (entry - span_start));
         out.base      = mapped;
         out.size      = static_cast<usz>(span);
         out.loaded    = (type == et_dyn) ? kind::dyn : kind::executable;
@@ -581,45 +611,70 @@ namespace astia::elf::loader {
 
         auto& ph = scratch.value->ph;
 
-        elf64_ehdr header{};
-        auto       header_read = co_await e.read(
-            e.ctx, span<u8>(reinterpret_cast<u8*>(&header), sizeof header), 0);
+        // The header is at most an ELF64 one (64 bytes); an ELF32 file only
+        // has 52, and the tail is never read through the view accessors.
+        u8        header_bytes[sizeof(elf64_ehdr)]{};
+        const usz header_capacity =
+            file_size < sizeof header_bytes ? file_size : sizeof header_bytes;
+
+        auto header_read =
+            co_await e.read(e.ctx, span<u8>(header_bytes, header_capacity), 0);
         if (!header_read)
             co_return header_read.error == error_t::enone ? error_t::eio
                                                           : header_read.error;
 
-        if (header_read.value != static_cast<i64>(sizeof header))
+        if (header_read.value != static_cast<i64>(header_capacity))
             co_return error_t::eio;
 
-        u16 type = 0;
+        view v{};
 
-        if (!ident_type(
-                span<const u8>(reinterpret_cast<const u8*>(&header), sizeof header),
-                type) ||
-            header.e_ehsize != sizeof(elf64_ehdr) ||
-            (type != et_exec && type != et_dyn) || header.e_phnum == 0 ||
-            header.e_phentsize != sizeof(elf64_phdr) ||
-            header.e_phnum > max_program_headers ||
-            !in_bounds(header.e_phoff,
-                       static_cast<u64>(header.e_phnum) * sizeof(elf64_phdr), file_size))
+        if (!ident_executable(span<const u8>(header_bytes, header_capacity), v) ||
+            file_size < ehdr_native_size(v))
             co_return error_t::einval;
 
-        const usz ph_bytes = static_cast<usz>(header.e_phnum) * sizeof(elf64_phdr);
+        const u16 type       = eh_type(v);
+        const usz phent      = phdr_native_size(v);
+        const usz dyn_entry  = dyn_entsize(v);
+        const usz rela_entry = rela_entsize(v);
 
-        auto ph_read = co_await e.read(
-            e.ctx, span<u8>(reinterpret_cast<u8*>(ph), ph_bytes), header.e_phoff);
+        if ((type != et_exec && type != et_dyn) || eh_ehsize(v) != ehdr_native_size(v) ||
+            eh_phnum(v) == 0 || eh_phnum(v) > max_program_headers ||
+            eh_phentsize(v) != phent ||
+            !in_bounds(eh_phoff(v), static_cast<u64>(eh_phnum(v)) * phent, file_size))
+            co_return error_t::einval;
+
+        if (!v.is64 && eh_machine(v) == em_ppc) {
+            constexpr u32 ef_ppc_relocatable     = 0x00010000;
+            constexpr u32 ef_ppc_relocatable_lib = 0x00008000;
+
+            if ((eh_flags(v) & (ef_ppc_relocatable | ef_ppc_relocatable_lib)) != 0)
+                co_return error_t::einval;
+        }
+
+        const u16 phnum    = eh_phnum(v);
+        const usz ph_bytes = static_cast<usz>(phnum) * phent;
+
+        if (ph_bytes > stream_read_chunk_size)
+            co_return error_t::einval;
+
+        auto ph_read = co_await e.read(e.ctx, span<u8>(scratch.value->buffer, ph_bytes),
+                                       eh_phoff(v));
         if (!ph_read)
             co_return ph_read.error == error_t::enone ? error_t::eio : ph_read.error;
 
         if (ph_read.value != static_cast<i64>(ph_bytes))
             co_return error_t::eio;
 
+        for (u16 i = 0; i < phnum; ++i) {
+            ph[i] = read_phdr(v, scratch.value->buffer + i * phent);
+        }
+
         u64 min_vaddr     = ~u64{0};
         u64 max_end       = 0;
         u64 map_alignment = page_size;
         usz nsegs         = 0;
 
-        for (u16 i = 0; i < header.e_phnum; ++i) {
+        for (u16 i = 0; i < phnum; ++i) {
             if (ph[i].p_type != pt_load)
                 continue;
 
@@ -655,11 +710,11 @@ namespace astia::elf::loader {
         bool rela_tag   = false;
         bool relasz_tag = false;
 
-        for (u16 i = 0; i < header.e_phnum; ++i) {
+        for (u16 i = 0; i < phnum; ++i) {
             if (ph[i].p_type != pt_dynamic)
                 continue;
 
-            if (ph[i].p_filesz == 0 || ph[i].p_filesz % sizeof(elf64_dyn) != 0 ||
+            if (ph[i].p_filesz == 0 || ph[i].p_filesz % dyn_entry != 0 ||
                 !in_bounds(ph[i].p_offset, ph[i].p_filesz, file_size))
                 co_return error_t::einval;
 
@@ -681,13 +736,13 @@ namespace astia::elf::loader {
                 if (read.value != static_cast<i64>(length))
                     co_return error_t::eio;
 
-                const usz count = length / sizeof(elf64_dyn);
+                const usz count = length / dyn_entry;
 
                 for (usz k = 0; k < count; ++k) {
-                    const u8* entry = scratch.value->buffer + k * sizeof(elf64_dyn);
+                    const u8* entry = scratch.value->buffer + k * dyn_entry;
 
-                    const i64 tag   = static_cast<i64>(read_u64_bytes(entry));
-                    const u64 value = read_u64_bytes(entry + 8);
+                    const i64 tag   = dyn_tag(v, entry);
+                    const u64 value = dyn_val(v, entry);
 
                     if (tag == dt_null) {
                         terminated = true;
@@ -704,7 +759,7 @@ namespace astia::elf::loader {
                         relasz_tag = true;
                     }
                     else if (tag == dt_relaent) {
-                        if (value != sizeof(elf64_rela))
+                        if (value != rela_entry)
                             co_return error_t::einval;
                     }
                 }
@@ -721,16 +776,16 @@ namespace astia::elf::loader {
             break;
         }
 
-        if (rela_tag != relasz_tag || rela_size % sizeof(elf64_rela) != 0 ||
+        if (rela_tag != relasz_tag || rela_size % rela_entry != 0 ||
             (rela_size != 0 && rela_vaddr == 0) || (rela_size == 0 && rela_vaddr != 0))
             co_return error_t::einval;
 
-        u64 rela_offset = 0;
+        u64 rela_file_offset = 0;
 
         if (rela_vaddr != 0 && rela_size != 0) {
-            if (!vaddr_range_to_off(ph, header.e_phnum, rela_vaddr, rela_size, file_size,
-                                    rela_offset) ||
-                !in_bounds(rela_offset, rela_size, file_size))
+            if (!vaddr_range_to_off(ph, phnum, rela_vaddr, rela_size, file_size,
+                                    rela_file_offset) ||
+                !in_bounds(rela_file_offset, rela_size, file_size))
                 co_return error_t::einval;
         }
 
@@ -751,7 +806,7 @@ namespace astia::elf::loader {
         const u64 mapped_addr = reinterpret_cast<u64>(mapped);
 
         if ((fixed && mapped_addr != span_start) ||
-            !load_bias_alignment_ok(ph, header.e_phnum, mapped_addr, span_start) ||
+            !load_bias_alignment_ok(ph, phnum, mapped_addr, span_start) ||
             image_span > ~u64{0} - mapped_addr)
             co_return fail(error_t::einval);
 
@@ -783,7 +838,7 @@ namespace astia::elf::loader {
 
         bool has_interp = false;
 
-        for (u16 i = 0; i < header.e_phnum; ++i) {
+        for (u16 i = 0; i < phnum; ++i) {
             if (ph[i].p_type == pt_interp)
                 has_interp = true;
         }
@@ -792,7 +847,7 @@ namespace astia::elf::loader {
 
         usz segment_count = 0;
 
-        for (u16 i = 0; i < header.e_phnum; ++i) {
+        for (u16 i = 0; i < phnum; ++i) {
             if (ph[i].p_type != pt_load)
                 continue;
 
@@ -860,7 +915,7 @@ namespace astia::elf::loader {
 
                 auto read =
                     co_await e.read(e.ctx, span<u8>(scratch.value->rela_buffer, length),
-                                    rela_offset + offset);
+                                    rela_file_offset + offset);
                 if (!read)
                     co_return fail(read.error == error_t::enone ? error_t::eio
                                                                 : read.error);
@@ -868,13 +923,12 @@ namespace astia::elf::loader {
                 if (read.value != static_cast<i64>(length))
                     co_return fail(error_t::eio);
 
-                const usz count = length / sizeof(elf64_rela);
+                const usz count = length / rela_entry;
 
                 for (usz k = 0; k < count; ++k) {
-                    const u8* entry = scratch.value->rela_buffer + k * sizeof(elf64_rela);
+                    const u8* entry = scratch.value->rela_buffer + k * rela_entry;
 
-                    const u64 r_info          = read_u64_bytes(entry + 8);
-                    const u32 relocation_type = r_type(r_info);
+                    const u32 relocation_type = rela_type(v, entry);
                     if (relocation_type == r_native_none)
                         continue;
 
@@ -885,36 +939,34 @@ namespace astia::elf::loader {
                         co_return fail(error_t::einval);
                     }
 
-                    const u64 location_vaddr = read_u64_bytes(entry);
+                    const u64 location_vaddr = rela_offset(v, entry);
+                    const usz ptr_size       = pointer_size(v);
 
                     if (location_vaddr < span_start || location_vaddr > span_end ||
-                        sizeof(u64) > span_end - location_vaddr ||
-                        !vaddr_range_in_load(ph, header.e_phnum, location_vaddr,
-                                             sizeof(u64)) ||
+                        ptr_size > span_end - location_vaddr ||
+                        !vaddr_range_in_load(ph, phnum, location_vaddr, ptr_size) ||
                         location_vaddr - span_start > ~u64{0} - mapped_addr)
                         co_return fail(error_t::einval);
 
                     const u64 location = mapped_addr + (location_vaddr - span_start);
-                    const u64 addend   = read_u64_bytes(entry + 16);
+                    const i64 addend   = rela_addend(v, entry);
                     u64       value    = 0;
 
-                    if (!checked_biased_value(mapped_addr, span_start,
-                                              static_cast<i64>(addend), value))
+                    if (!checked_biased_value(mapped_addr, span_start, addend, value) ||
+                        !pointer_fits(v, value))
                         co_return fail(error_t::einval);
 
                     if (e.copy != nullptr) {
-                        u8 value_bytes[sizeof(value)];
+                        u8 value_bytes[sizeof(u64)]{};
 
-                        for (usz byte = 0; byte < sizeof(value); ++byte) {
-                            value_bytes[byte] = static_cast<u8>(value >> (byte * 8));
-                        }
+                        write_pointer(v, value_bytes, value);
 
                         if (!e.copy(e.ctx, location,
-                                    span<const u8>(value_bytes, sizeof value_bytes)))
+                                    span<const u8>(value_bytes, ptr_size)))
                             co_return fail(error_t::eio);
                     }
                     else {
-                        write_u64(reinterpret_cast<u8*>(location), value);
+                        write_pointer(v, reinterpret_cast<u8*>(location), value);
                     }
                 }
 
@@ -924,7 +976,7 @@ namespace astia::elf::loader {
 
         bool tls_seen = false;
 
-        for (u16 i = 0; i < header.e_phnum; ++i) {
+        for (u16 i = 0; i < phnum; ++i) {
             if (ph[i].p_type != pt_tls)
                 continue;
 
@@ -955,17 +1007,18 @@ namespace astia::elf::loader {
             result.tls_align  = ph[i].p_align;
         }
 
-        if (header.e_entry < span_start || header.e_entry >= span_end ||
-            !vaddr_range_in_load(ph, header.e_phnum, header.e_entry, 1) ||
-            header.e_entry - span_start > ~u64{0} - mapped_addr)
+        const u64 entry = eh_entry(v);
+
+        if (entry < span_start || entry >= span_end ||
+            !vaddr_range_in_load(ph, phnum, entry, 1) ||
+            entry - span_start > ~u64{0} - mapped_addr)
             co_return fail(error_t::einval);
 
-        if (!fill_image_tables(ph, header.e_phnum, header.e_phoff, ph_bytes, file_size,
-                               bias, result))
+        if (!fill_image_tables(ph, phnum, eh_phoff(v), ph_bytes, phent, file_size, bias,
+                               result))
             co_return fail(error_t::einval);
 
-        result.entry =
-            reinterpret_cast<void*>(mapped_addr + (header.e_entry - span_start));
+        result.entry     = reinterpret_cast<void*>(mapped_addr + (entry - span_start));
         result.base      = mapped;
         result.size      = static_cast<usz>(image_span);
         result.loaded    = type == et_dyn ? kind::dyn : kind::executable;

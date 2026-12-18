@@ -11,3 +11,13 @@ set(ASTIA_PORT_MACHINE_FLAGS "-m32 -mno-altivec -mno-vsx")
 set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
+
+# Bare-metal targets have no C library headers of their own, but the host
+# libstdc++ headers still pull in glibc's <features.h> through the target
+# config.  The freestanding shim satisfies it (see the shim's comment).
+set(CMAKE_CXX_FLAGS_INIT
+        "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+
+# The bare-metal driver does not consume every flag Compilers.cmake passes to
+# the link step; -Werror turns that warning into a failure.
+string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")

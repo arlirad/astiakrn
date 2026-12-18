@@ -41,4 +41,11 @@ namespace astia::arch::mips64::cpu {
 
         return value;
     }
+
+    /// CP0 EPC write: a handler uses it to skip the faulting instruction
+    /// (syscall) before returning through ERET.
+    inline void set_epc(u64 value) {
+        __asm__ volatile("dmtc0 %0, $14" : : "r"(value) : "memory");
+        __asm__ volatile("ehb");
+    }
 } // namespace astia::arch::mips64::cpu

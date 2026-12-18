@@ -13,7 +13,7 @@ void operator delete(void*, astia::usz) noexcept {}
 void operator delete[](void*, astia::usz) noexcept {}
 
 // A pure virtual call in the stage has no recovery path.
-extern "C" [[noreturn]] void __cxa_pure_virtual() {
+extern "C" [[noreturn]] __attribute__((weak)) void __cxa_pure_virtual() {
     while (true) {
         __asm__ volatile("wfi");
     }

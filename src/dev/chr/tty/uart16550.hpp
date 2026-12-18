@@ -60,9 +60,14 @@ namespace astia::dev {
         /// phase runs before the PIC exists.
         bool init_uart();
 
-        /// Arm the receive path: register the IRQ handler, bind the
-        /// port to the ring's console fds, enable the data-ready
-        /// interrupt and unmask the PIC line.
+        /// Publish the port as `/dev/console` (+`/dev/tts0`) and make it
+        /// the selected console.  Needs no interrupt controller, so a
+        /// platform with a polled UART still gets console fds.
+        bool init_console();
+
+        /// Arm the receive path: register the IRQ handler, run
+        /// init_console(), enable the data-ready interrupt and unmask
+        /// the PIC line.
         bool init_irq();
 
         /// IRQ body: drain the receive FIFO into the queue, then nudge
@@ -96,6 +101,11 @@ namespace astia::dev {
     /// Bring COM1 up: FIFOs on, 8N1, divisor 1, OUT2, interrupts off.
     /// Called by the `uart16550` init step.
     bool uart16550_init();
+
+    /// Publish COM1 as the console device without an interrupt line.
+    /// Called by the `uart16550_irq` init step when the platform has a
+    /// UART but no IRQ router yet.
+    bool uart16550_init_console();
 
     /// Arm the receive path on COM1: IRQ4 handler, ring fds, IER,
     /// PIC unmask.  Needs both `uart16550` (UART up) and `interrupts`

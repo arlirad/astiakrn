@@ -50,7 +50,7 @@ endforeach()
 
 add_custom_command(
         OUTPUT ${ASTIA_PS2_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} -nostdlib -r ${ASTIA_PS2_OBJECTS}
+        COMMAND ${CMAKE_LINKER} -r ${ASTIA_PS2_OBJECTS}
                 -o ${ASTIA_PS2_OBJECT}
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-imports.sh ${ASTIA_PS2_OBJECT}
         DEPENDS ${ASTIA_PS2_OBJECTS}

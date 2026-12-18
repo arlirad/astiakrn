@@ -18,13 +18,126 @@
     .globl \name
     .type \name, @function
 \name:
+    /* C++ global data is addressed through r2, which still holds the
+       interrupted context's TOC; stash it and load the kernel TOC. */
+    mtsprg 2, 2
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    /* An exception taken from problem state must not use the user stack in
+       real mode: the stack VA is not a physical address.  SRR1[PR] says the
+       interrupted context was user mode. */
+    mfsrr1 12
+    andi. 12, 12, 0x4000
+    beq 1f
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+1:
     li 3, \vector
     b fatal_exception
     .size \name, . - \name
 .endm
 
+
+#ifdef ASTIA_PPC64_GENERIC
+/*
+ * Data storage interrupt: repair a user fault (lazy stack page, CoW) and
+ * return to the interrupted instruction, or report it fatally.  The frame
+ * lives on the static exception stack; the interrupted volatile GPRs, LR,
+ * CTR, XER and CR are saved because the C handler may clobber them.
+ *
+ * The saved state starts at 96, above the ELFv2 linkage area (0..31) and
+ * parameter save area (32..95) that the C callee owns.
+ *
+ * Frame (u64 slots): 96 r0, 104..176 r3..r12, 184 LR, 192 CTR,
+ * 200 interrupted r1, 208 XER, 216 CR, 224 repair result, 232 interrupted r2.
+ */
+    .globl __ppc64_vector_data_storage
+    .type __ppc64_vector_data_storage, @function
+__ppc64_vector_data_storage:
+    mtsprg 1, 12
+    lis 12, __ppc64_exception_stack_end@h
+    ori 12, 12, __ppc64_exception_stack_end@l
+    stdu 12, -256(12)
+    std 1, 200(12)
+    std 2, 232(12)
+    std 0, 96(12)
+    std 3, 104(12)
+    std 4, 112(12)
+    std 5, 120(12)
+    std 6, 128(12)
+    std 7, 136(12)
+    std 8, 144(12)
+    std 9, 152(12)
+    std 10, 160(12)
+    std 11, 168(12)
+    mfsprg 0, 1
+    std 0, 176(12)
+    mflr 0
+    std 0, 184(12)
+    mfctr 0
+    std 0, 192(12)
+    mfxer 0
+    std 0, 208(12)
+    mfcr 0
+    std 0, 216(12)
+
+    mr 1, 12
+    /* Only problem-state faults are repairable; a kernel fault keeps its own
+       fatal diagnostic. */
+    mfsrr1 0
+    andi. 0, 0, 0x4000
+    beq 3f
+    /* The fault handler walks process and heap objects, which only exist in
+       the translated kernel half: turn the MMU back on for the C call. */
+    mfmsr 0
+    ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 0
+    isync
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    mfspr 3, 19 /* DAR */
+    mfspr 4, 18 /* DSISR */
+    bl astia_ppc64_data_fault
+    std 3, 224(1)
+
+    ld 0, 216(1)
+    mtcrf 0xff, 0
+    ld 0, 208(1)
+    mtxer 0
+    ld 0, 192(1)
+    mtctr 0
+    ld 0, 184(1)
+    mtlr 0
+    ld 3, 104(1)
+    ld 4, 112(1)
+    ld 5, 120(1)
+    ld 6, 128(1)
+    ld 7, 136(1)
+    ld 8, 144(1)
+    ld 9, 152(1)
+    ld 10, 160(1)
+    ld 11, 168(1)
+    ld 12, 176(1)
+    ld 0, 224(1)
+    cmpdi 0, 0
+    ld 0, 96(1)
+    beq 3f
+    ld 2, 232(1)
+    ld 1, 200(1)
+    rfid
+3:
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+    li 3, 0x300
+    b fatal_exception
+    .size __ppc64_vector_data_storage, . - __ppc64_vector_data_storage
+#else
 fatal_stub __ppc64_vector_data_storage, 0x300
+#endif
 fatal_stub __ppc64_vector_instruction_storage, 0x400
+/* External interrupts (XICS/IPIs) are not delivered to the guest kernel yet:
+   during M1/M2 bring-up the stage's IVT owns them.  Tracked for the next
+   interrupt milestone. */
 fatal_stub __ppc64_vector_external, 0x500
 fatal_stub __ppc64_vector_program, 0x700
 
@@ -35,19 +148,77 @@ fatal_stub __ppc64_vector_program, 0x700
  * deliberately not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
- *   16 saved r0, 24 saved r3, 32 saved r9, 72 saved CR.
+ *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
  */
     .globl __ppc64_decrementer_handler
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
-    stdu 1, -80(1)
+    /* Do not build the frame on the user stack in real mode.  SPRG1 keeps
+       the interrupted r12 until it is saved; the interrupted r1 is stashed
+       in r12 until it is saved in the frame.  The full volatile set is
+       saved: the handler body is free to use any of these registers, and a
+       returning interrupt must not corrupt the interrupted kernel code. */
+    mtsprg 1, 12
+    /* The PR test needs CR0, but the interrupted CR must survive: park it
+       in SPRG2 until the frame is ready (a few instructions). */
+    mfcr 12
+    mtsprg 2, 12
+    mfsrr1 12
+    andi. 12, 12, 0x4000
+    beq 1f
+    mr 12, 1
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+    b 2f
+1:
+    mr 12, 1
+2:
+    /* 512 bytes of the interrupted stack are the ELFv2 protected zone: the
+       frame starts below it, at SP-688 (512 + 176), and the saved state sits
+       at 8..135 of the frame, i.e. SP-680..SP-553. */
+    stdu 1, -688(1)
+    std 12, 8(1)          /* interrupted r1 */
     std 0, 16(1)
     std 3, 24(1)
-    std 9, 32(1)
-    mfcr 0
-    stw 0, 72(1)
+    std 4, 32(1)
+    std 5, 40(1)
+    std 6, 48(1)
+    std 7, 56(1)
+    std 8, 64(1)
+    std 9, 72(1)
+    std 10, 80(1)
+    std 11, 88(1)
+    mfsprg 0, 1
+    std 0, 96(1)          /* interrupted r12 */
+    mflr 0
+    std 0, 104(1)
+    mfctr 0
+    std 0, 112(1)
+    mfxer 0
+    std 0, 120(1)
+    mfsprg 0, 2
+    std 0, 128(1)         /* interrupted CR */
+
+#if defined(ASTIA_HEAP_DEBUG)
+    /* Canary: dirty every saved volatile register.  A correct restore of
+       the frame makes this invisible; a broken offset corrupts the
+       interrupted context immediately. */
+    li 9, 0x5a5a
+    mr 4, 9
+    mr 5, 9
+    mr 6, 9
+    mr 7, 9
+    mr 8, 9
+    mr 10, 9
+    mr 11, 9
+    mr 0, 9
+    mtlr 0
+    mtctr 0
+    mtxer 0
+    mtcrf 0xff, 0
+#endif
 
     lis 9, __ppc64_dec_state@h
     ori 9, 9, __ppc64_dec_state@l
@@ -71,12 +242,26 @@ __ppc64_decrementer_handler:
     andc 3, 3, 0
     mtsrr1 3
 2:
-    lwz 0, 72(1)
+    ld 0, 128(1)
     mtcrf 0xff, 0
-    ld 0, 16(1)
+    ld 0, 120(1)
+    mtxer 0
+    ld 0, 112(1)
+    mtctr 0
+    ld 0, 104(1)
+    mtlr 0
+    ld 12, 96(1)
+    ld 11, 88(1)
+    ld 10, 80(1)
+    ld 9, 72(1)
+    ld 8, 64(1)
+    ld 7, 56(1)
+    ld 6, 48(1)
+    ld 5, 40(1)
+    ld 4, 32(1)
     ld 3, 24(1)
-    ld 9, 32(1)
-    addi 1, 1, 80
+    ld 0, 16(1)
+    ld 1, 8(1)
     rfid
     .size __ppc64_decrementer_handler, . - __ppc64_decrementer_handler
 
@@ -85,3 +270,127 @@ __ppc64_decrementer_handler:
     .globl __ppc64_dec_state
 __ppc64_dec_state:
     .space 48
+
+/*
+ * User system-call entry (classic IVT 0xC00, installed by the stage).
+ *
+ * User ABI: r0 = number, r3-r8 = arguments, r3 = return, CR0.SO = error.
+ * The generic dispatch is astia_syscall_dispatch(nr, a0..a5, image*).
+ * r2/r13 carry the ELFv2 TOC and thread pointer for user code and are saved
+ * with every other GPR.
+ */
+#ifdef ASTIA_PPC64_GENERIC
+    .section .text
+    .align 2
+    .globl __ppc64_syscall_entry
+    .type __ppc64_syscall_entry, @function
+__ppc64_syscall_entry:
+    mr 12, 1
+    /* The sc exception leaves MSR[IR|DR] clear, but the running thread's
+       kernel stack is a translated heap address.  The entry code itself is
+       in the identity-mapped low segment, so re-enable translation first. */
+    mfmsr 11
+    ori 11, 11, 0x30 /* MSR[IR] | MSR[DR] in the low half of the 64-bit MSR. */
+    mtmsrd 11
+    isync
+    lis 11, __ppc64_syscall_stack_top@h
+    ori 11, 11, __ppc64_syscall_stack_top@l
+    ld 11, 0(11)
+    mr 1, 11
+    stdu 1, -1024(1)
+
+    /* The 32-byte linkage area (0..31) and the parameter save area (32..95)
+       belong to callees, and the syscall image lives at 160: the interrupted
+       state is kept above all of them at 512. */
+    std 12, 520(1)        /* user r1 */
+    std 0, 512(1)         /* syscall number */
+    std 2, 528(1)
+    std 3, 536(1)
+    std 4, 544(1)
+    std 5, 552(1)
+    std 6, 560(1)
+    std 7, 568(1)
+    std 8, 576(1)
+    std 9, 584(1)
+    std 10, 592(1)
+    std 11, 600(1)
+    std 12, 608(1)
+    mfcr 0
+    std 0, 616(1)
+    mflr 0
+    std 0, 624(1)
+    mfctr 0
+    std 0, 632(1)
+    mfxer 0
+    std 0, 640(1)
+    mfsrr0 0
+    std 0, 648(1)
+    mfsrr1 0
+    std 0, 656(1)
+    std 13, 664(1)        /* user thread pointer: restored last */
+
+    /* The C++ dispatcher addresses globals through the kernel TOC. */
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+
+    ld 3, 512(1)
+    ld 4, 536(1)
+    ld 5, 544(1)
+    ld 6, 552(1)
+    ld 7, 560(1)
+    ld 8, 568(1)
+    ld 9, 576(1)
+    addi 10, 1, 160
+    bl astia_syscall_dispatch
+
+    std 3, 536(1)         /* user return value */
+    ld 0, 616(1)
+    mtcrf 0xff, 0
+    cmpdi 3, 0
+    bge 1f
+    crset 3
+    b 2f
+1:
+    crclr 3
+2:
+    ld 0, 512(1)
+    ld 2, 528(1)
+    ld 3, 536(1)
+    ld 4, 544(1)
+    ld 5, 552(1)
+    ld 6, 560(1)
+    ld 7, 568(1)
+    ld 8, 576(1)
+    ld 9, 584(1)
+    ld 10, 592(1)
+    ld 11, 600(1)
+    ld 12, 608(1)
+    ld 0, 624(1)
+    mtlr 0
+    ld 0, 632(1)
+    mtctr 0
+    ld 0, 640(1)
+    mtxer 0
+    ld 0, 648(1)
+    mtsrr0 0
+    ld 0, 656(1)
+    mtsrr1 0
+    ld 13, 664(1)
+    ld 1, 520(1)
+    rfid
+    .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
+
+    .section .bss
+    .align 3
+    .globl __ppc64_syscall_stack_top
+__ppc64_syscall_stack_top:
+    .space 8
+#endif
+
+    /* Kernel stack for exceptions taken from problem state, where the
+       interrupted r1 is a user address and cannot be used in real mode. */
+    .section .bss
+    .align 4
+__ppc64_exception_stack:
+    .space 16384
+__ppc64_exception_stack_end:

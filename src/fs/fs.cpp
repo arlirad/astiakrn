@@ -60,10 +60,16 @@ namespace astia::fs {
             char target[path_max]{};
         };
 
-        type_entry                        types[max_types];
-        mount_entry                       mounts[max_mounts];
-        rcu::vector<mount_snapshot_entry> mount_snapshot;
-        core::spinlock                    mount_registry_lock;
+        type_entry  types[max_types];
+        mount_entry mounts[max_mounts];
+
+        rcu::vector<mount_snapshot_entry>& mount_snapshot_vector() {
+            static rcu::vector<mount_snapshot_entry> value;
+
+            return value;
+        }
+
+        core::spinlock mount_registry_lock;
         // Production keeps the fixed budget; test images raise it before the
         // filesystem init step mounts /tmp, so guest fixture suites do not
         // collide with each other's leftover trees.
@@ -288,7 +294,7 @@ namespace astia::fs {
                     copy_path(mount_snapshot_scratch[i].target, mounts[i].target);
             }
 
-            rcu::vector<mount_snapshot_entry>::writer writer{mount_snapshot};
+            rcu::vector<mount_snapshot_entry>::writer writer{mount_snapshot_vector()};
 
             (void) writer.assign(
                 span<const mount_snapshot_entry>(mount_snapshot_scratch, max_mounts));
@@ -298,7 +304,7 @@ namespace astia::fs {
             u32 best        = max_mounts;
             u32 best_length = 0;
 
-            rcu::vector<mount_snapshot_entry>::reader snapshot{mount_snapshot};
+            rcu::vector<mount_snapshot_entry>::reader snapshot{mount_snapshot_vector()};
 
             for (usz i = 0; i < snapshot.size(); ++i) {
                 const auto& candidate = snapshot[i];
@@ -323,7 +329,8 @@ namespace astia::fs {
             u32 best_len = 0;
 
             {
-                rcu::vector<mount_snapshot_entry>::reader snapshot{mount_snapshot};
+                rcu::vector<mount_snapshot_entry>::reader snapshot{
+                    mount_snapshot_vector()};
 
                 for (usz i = 0; i < snapshot.size(); ++i) {
                     const auto& candidate = snapshot[i];
@@ -1523,7 +1530,10 @@ namespace astia::fs {
 
         mount_operation operation(path);
 
-        if (!operation)
+        // A resolved mount entry can still lack an attached filesystem
+        // instance (a type that was registered but never mounted).  Treat it
+        // like an unresolvable path instead of dereferencing null ops.
+        if (!operation || operation.instance() == nullptr)
             co_return directory_unknown;
 
         mount_entry* entry = operation.entry();

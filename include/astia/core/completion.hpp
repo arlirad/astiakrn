@@ -25,8 +25,8 @@ namespace astia::core {
         optional<T> result_;
         mutable u8  state_             = static_cast<u8>(state::pending);
         u8          deferred_inflight_ = 0;
-        u64         generation_        = 1;
-        void*       continuation_      = nullptr;
+        alignas(8) u64 generation_     = 1;
+        void* continuation_            = nullptr;
 
         bool finished() const {
             u8 value = astia::atomic_ref<u8>(state_).load(astia::memory_order::acquire);

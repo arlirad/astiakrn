@@ -12,7 +12,6 @@ namespace astia::fs {
     namespace {
         /// This module's log source.
         using logs = astia::log::context<"fs">::child<"initrd">;
-
     } // namespace
 
     static core::task<void> step_initrd(init::context& context) {

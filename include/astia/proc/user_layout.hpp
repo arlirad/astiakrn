@@ -1,7 +1,9 @@
 #pragma once
 
 #include <astia/arch/user_layout.hpp>
+#include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
+#include <astia/proc/user_layout_constants.hpp>
 
 namespace astia::proc {
     using user_layout_policy = arch::user_layout_policy;
@@ -16,25 +18,46 @@ namespace astia::proc {
     inline constexpr u64 process_tls_first  = user_layout_policy::process_tls_first;
     inline constexpr u64 process_tls_stride = user_layout_policy::process_tls_stride;
     /// Main-thread stack address-space reservation.  Stack mappings are
-    /// lazy (phys_region::create_lazy), so untouched pages cost no frames.
-    /// The default stays at 256 KiB to keep spawn/frame accounting stable;
-    /// programs that need more (compilers, deeply recursive tools) raise it
-    /// with setrlimit(RLIMIT_STACK) up to this ceiling.
-    inline constexpr u64 user_stack_bytes             = 8_mib;
-    inline constexpr u64 user_stack_default_bytes     = 256_kib;
-    inline constexpr u64 thread_stack_alignment_bytes = 16;
-    inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
+    /// lazy (phys_region::create_lazy) and grow through the fault path, but
+    /// a port whose kernel can touch them without fault handling
+    /// (user_layout_policy::stack_must_be_resident) backs them before the
+    /// thread runs (SPARC register-window spills run with traps disabled).
+    /// The default stays at 256 KiB to keep spawn/frame
+    /// accounting stable; programs that need more (compilers, deeply
+    /// recursive tools) raise it with setrlimit(RLIMIT_STACK) up to this
+    /// ceiling (see user_layout_constants.hpp).
+    inline constexpr u64 user_stack_bytes =
+        user_stack_limit(user_layout_policy::stack_top);
+
+#if defined(__mips64__)
+    // MIPS64 has a dedicated dynamic-loader window in its layout policy.
+    inline constexpr u64 user_dynamic_image_first =
+        user_layout_policy::dynamic_image_first;
+    inline constexpr u64 user_dynamic_image_last = user_layout_policy::dynamic_image_last;
+#else
+    // Other ports have no dedicated window yet: keep the dl allocator's
+    // historical arguments unchanged until their layouts define one.
+    inline constexpr u64 user_dynamic_image_first = user_mmap_top;
+    inline constexpr u64 user_dynamic_image_last  = user_tls_base;
+#endif
+    /// Optional per-policy mmap floor (defaults to 0 when a port does not
+    /// declare one): the lowest address anonymous mappings may take.
+    template <typename Policy>
+    concept policy_has_mmap_floor = requires { Policy::mmap_floor; };
+
+    template <typename Policy>
+    constexpr u64 mmap_floor_of() {
+        if constexpr (policy_has_mmap_floor<Policy>)
+            return static_cast<u64>(Policy::mmap_floor);
+        else
+            return 0;
+    }
+
+    inline constexpr u64 user_mmap_floor = mmap_floor_of<user_layout_policy>();
 
     inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
     inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
     inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;
-
-    /// Space reserved below the payload's static TLS block for the static TLS
-    /// blocks of interpreted shared objects.  The interpreter lays them out
-    /// downward from `user_tls_base`; the kernel keeps the span as address
-    /// space and materialises only the pages a probe or template copy
-    /// touches, so an unused reserve costs no frames.
-    inline constexpr u64 user_dso_tls_reserve = 64_kib;
 
     static_assert(user_tls_base - user_dso_tls_reserve >=
                   user_layout_policy::process_tls_first);
@@ -43,8 +66,14 @@ namespace astia::proc {
         return user_layout_policy::is_canonical(address);
     }
 
+    /// Whether [address, address + bytes) lies inside the user window the
+    /// layout policy reserves: [image_base, address_limit).  The lower bound
+    /// matters on ports whose kernel lives in the same (unified) address
+    /// space - ppc32 keeps its identity window below image_base - so "below
+    /// the limit" alone would admit a free kernel-side address as a userspace
+    /// hint.  The subtraction form rejects a range that wraps.
     constexpr bool is_user_address_range(u64 address, u64 bytes = 1) {
-        return bytes != 0 && address < user_address_limit &&
+        return bytes != 0 && address >= user_image_base && address < user_address_limit &&
                bytes - 1 <= user_address_limit - 1 - address &&
                is_user_address_canonical(address) &&
                is_user_address_canonical(address + bytes - 1);

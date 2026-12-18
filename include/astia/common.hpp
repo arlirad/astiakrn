@@ -106,7 +106,7 @@ namespace astia {
         inline constexpr usz page_size = 4096;
 #elif defined(__i386__)
         inline constexpr usz page_size = 4096;
-#elif defined(__powerpc__)
+#elif defined(__powerpc__) || defined(__PPC__)
         inline constexpr usz page_size = 4096;
 #else
 #error "Astia kernel page geometry is unsupported on this target"

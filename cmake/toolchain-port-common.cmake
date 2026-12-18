@@ -12,6 +12,10 @@
 #   ASTIA_TRIPLE              Target triple. Default: <arch>-unknown-elf.
 #   ASTIA_CPU_FLAGS           Machine/CPU flags for compiler and linker.
 #   ASTIA_ENDIAN              little (default) or big.
+#   ASTIA_PORT_ENDIAN_FLAGS   Optional compiler flags for selecting
+#                             endianness.  Leave unset when the compiler
+#                             or target triple already selects it (for
+#                             example GNU SPARC rejects -mbig-endian).
 #   ASTIA_PORT_ARCH           Port name. Default: first component of the triple.
 #   ASTIA_PORT_C_COMPILER     GNU cross compiler override (skips clang/lld).
 #   ASTIA_PORT_CXX_COMPILER   Matching C++ driver (derived from the C driver).
@@ -138,7 +142,13 @@ if (ASTIA_PORT_MACHINE_FLAGS)
             NATIVE_COMMAND "${ASTIA_PORT_MACHINE_FLAGS}")
     list(APPEND _astia_port_target_flags ${_astia_port_machine_flags})
 endif ()
-list(APPEND _astia_port_target_flags "-m${ASTIA_PORT_ENDIAN}-endian")
+# Endian metadata is always published, but compiler flags are opt-in: GNU
+# SPARC drivers reject the generic -mbig-endian spelling while Clang accepts it.
+if (ASTIA_PORT_ENDIAN_FLAGS)
+    separate_arguments(_astia_port_endian_flags
+            NATIVE_COMMAND "${ASTIA_PORT_ENDIAN_FLAGS}")
+    list(APPEND _astia_port_target_flags ${_astia_port_endian_flags})
+endif ()
 string(JOIN " " _astia_port_target ${_astia_port_target_flags})
 
 string(APPEND CMAKE_C_FLAGS_INIT
@@ -187,6 +197,42 @@ if (ASTIA_PORT_RUNTIME_LIBRARY_DIR)
 endif ()
 
 endif () # ASTIA_PORT_TOOLCHAIN_FLAGS_APPLIED
+
+# Host libstdc++ headers for ports whose target has no C++ standard library.
+# The target config directory (bits/c++config.h) is not always inside
+# /usr/include/c++/<version>: Debian and Ubuntu keep it under
+# /usr/include/<triple>/c++/<version>.  Sets ASTIA_PORT_HOST_CXX_INCLUDES to
+# "-isystem <base> -isystem <target>".
+function(astia_port_find_host_cxx_includes)
+    file(GLOB _astia_host_cxx_versions LIST_DIRECTORIES true "/usr/include/c++/*")
+    list(FILTER _astia_host_cxx_versions INCLUDE REGEX "/[0-9]+(\\.[0-9]+)*$")
+    list(SORT _astia_host_cxx_versions COMPARE NATURAL ORDER DESCENDING)
+
+    foreach (_astia_host_cxx_version IN LISTS _astia_host_cxx_versions)
+        get_filename_component(_astia_host_cxx_number
+                "${_astia_host_cxx_version}" NAME)
+        if (NOT EXISTS "${_astia_host_cxx_version}/type_traits")
+            continue()
+        endif ()
+
+        file(GLOB _astia_host_cxx_inside LIST_DIRECTORIES true
+                "${_astia_host_cxx_version}/*")
+        file(GLOB _astia_host_cxx_triples LIST_DIRECTORIES true
+                "/usr/include/*/c++/${_astia_host_cxx_number}")
+
+        foreach (_astia_host_cxx_candidate IN LISTS _astia_host_cxx_inside
+                _astia_host_cxx_triples)
+            if (EXISTS "${_astia_host_cxx_candidate}/bits/c++config.h")
+                set(ASTIA_PORT_HOST_CXX_INCLUDES
+                        "-isystem ${_astia_host_cxx_version} -isystem ${_astia_host_cxx_candidate}"
+                        PARENT_SCOPE)
+                return()
+            endif ()
+        endforeach ()
+    endforeach ()
+
+    message(FATAL_ERROR "No usable host libstdc++ headers found under /usr/include/c++")
+endfunction()
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

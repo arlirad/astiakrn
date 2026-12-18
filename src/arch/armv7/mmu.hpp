@@ -12,10 +12,20 @@ namespace astia::arch::armv7::mmu {
     /// Map one 1 MiB section as shareable device memory, execute-never.
     void map_device(u32 base);
 
-    /// Build the identity map and enable the MMU.  Everything below
-    /// `device_limit` is device memory; every mapped RAM section is normal
-    /// memory.  Returns false when the section count is out of range.
-    bool enable_identity(u32 device_limit, u32 ram_limit);
+    /// Map every 1 MiB section of [base, limit) as normal memory.  Both
+    /// ends must be section aligned; addresses outside the range stay
+    /// unmapped.
+    bool map_normal_range(u32 base, u32 limit);
+
+    /// Map every 1 MiB section of [base, limit) as device memory.
+    bool map_device_range(u32 base, u32 limit);
+
+    /// Enable the MMU on the identity root assembled by the range helpers.
+    bool enable();
+
+    /// The 16 KiB level-1 table the identity map lives in.  The generic
+    /// page map adopts its entries when it takes over translation.
+    u32* identity_root();
 
     /// SCTLR value, for the post-enable diagnostic.
     u32 read_sctlr();

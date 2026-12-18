@@ -16,7 +16,14 @@ namespace astia::fs {
             gid_t           gid{};
         };
 
-        entry          entries[max_unix_paths];
+        using entry_table = entry[max_unix_paths];
+
+        entry_table& unix_path_entries() {
+            static entry_table value;
+
+            return value;
+        }
+
         core::spinlock lock;
 
         bool parent_of(const char* directory, const char* path, u32& start);
@@ -50,7 +57,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && string_equal(item.path, canonical)) {
                 result = -EADDRINUSE;
 
@@ -61,7 +68,7 @@ namespace astia::fs {
         entry* free = nullptr;
 
         if (!result) {
-            for (auto& item : entries) {
+            for (auto& item : unix_path_entries()) {
                 if (!item.used) {
                     free = &item;
 
@@ -99,7 +106,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && string_equal(item.path, canonical)) {
                 endpoint = item.endpoint;
 
@@ -119,7 +126,7 @@ namespace astia::fs {
         {
             core::spinlock_guard guard(lock);
 
-            for (auto& item : entries) {
+            for (auto& item : unix_path_entries()) {
                 if (item.used && item.endpoint.get() == endpoint) {
                     owner = item.owner;
                     item  = entry{};
@@ -142,7 +149,7 @@ namespace astia::fs {
         {
             core::spinlock_guard guard(lock);
 
-            for (auto& item : entries) {
+            for (auto& item : unix_path_entries()) {
                 if (!item.used || item.owner != owner)
                     continue;
 
@@ -201,7 +208,7 @@ namespace astia::fs {
             bool has_children    = false;
             bool target_occupied = false;
 
-            for (auto& item : entries) {
+            for (auto& item : unix_path_entries()) {
                 if (!item.used || item.owner != owner)
                     continue;
 
@@ -265,7 +272,7 @@ namespace astia::fs {
 
                 char joined[path_max]{};
 
-                for (auto& item : entries) {
+                for (auto& item : unix_path_entries()) {
                     if (!item.used || item.owner != owner)
                         continue;
 
@@ -278,7 +285,7 @@ namespace astia::fs {
                         return -ENAMETOOLONG;
                 }
 
-                for (auto& item : entries) {
+                for (auto& item : unix_path_entries()) {
                     if (!item.used || item.owner != owner)
                         continue;
 
@@ -322,7 +329,7 @@ namespace astia::fs {
             if (!endpoint)
                 continue;
 
-            for (auto& item : entries) {
+            for (auto& item : unix_path_entries()) {
                 if (!item.used || item.owner != owner || item.endpoint.get() != endpoint)
                     continue;
 
@@ -429,7 +436,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && item.owner == owner && string_equal(item.path, canonical))
                 return directory_sock;
         }
@@ -443,7 +450,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && item.owner == owner && string_equal(item.path, canonical))
                 return item.mode;
         }
@@ -457,7 +464,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && item.owner == owner && string_equal(item.path, canonical))
                 return item.uid;
         }
@@ -471,7 +478,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && item.owner == owner && string_equal(item.path, canonical))
                 return item.gid;
         }
@@ -486,7 +493,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && item.owner == owner && string_equal(item.path, canonical)) {
                 item.mode = file_mode(file_type::socket, permissions);
 
@@ -503,7 +510,7 @@ namespace astia::fs {
 
         core::spinlock_guard guard(lock);
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (item.used && item.owner == owner && string_equal(item.path, canonical)) {
                 item.uid = uid;
                 item.gid = gid;
@@ -524,7 +531,7 @@ namespace astia::fs {
 
         u64 ordinal = 0;
 
-        for (auto& item : entries) {
+        for (auto& item : unix_path_entries()) {
             if (!item.used || item.owner != owner)
                 continue;
 

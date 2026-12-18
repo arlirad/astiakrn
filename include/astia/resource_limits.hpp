@@ -36,6 +36,7 @@ namespace astia::resource_limits {
         inline constexpr u32 iovec_segments           = ASTIA_IOV_MAX;
         inline constexpr u32 pci_devices              = 256;
         inline constexpr u32 pci_resources            = 256;
+        inline constexpr u32 pci_windows              = 4;
         inline constexpr u32 registered_drivers       = 32;
         inline constexpr u32 bound_devices            = 64;
         /// Tracked resources (IRQ, MSI-X, MMIO, DMA, device file, async) one

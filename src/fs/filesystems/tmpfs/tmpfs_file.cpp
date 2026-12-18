@@ -6,7 +6,7 @@
 
 namespace astia::fs::filesystems {
     namespace {
-        u64 next_inode = 2;
+        alignas(8) u64 next_inode = 2;
     } // namespace
 
     tmpfs_file::tmpfs_file(usz pages, file_mode mode)

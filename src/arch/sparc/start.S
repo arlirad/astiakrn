@@ -9,6 +9,31 @@
  * about the firmware state.
  */
 
+
+/*
+ * Seed the boot spill LIFO with the running window's image (depth 1).
+ * Clobbers %g1/%g2 and reads %l/%i without touching them.
+ */
+.macro seed_boot_window
+        rd      %psr, %g1
+        and     %g1, 0x1f, %g1
+        sll     %g1, 12, %g1
+        sethi   %hi(boot_spill_state), %g2
+        or      %g2, %lo(boot_spill_state), %g2
+        add     %g1, %g2, %g1
+        mov     1, %g2
+        st      %g2, [%g1]
+        add     %g1, 0x40, %g1
+        std     %l0, [%g1 + 0x00]
+        std     %l2, [%g1 + 0x08]
+        std     %l4, [%g1 + 0x10]
+        std     %l6, [%g1 + 0x18]
+        std     %i0, [%g1 + 0x20]
+        std     %i2, [%g1 + 0x28]
+        std     %i4, [%g1 + 0x30]
+        std     %i6, [%g1 + 0x38]
+.endm
+
         .section .text.boot, "ax"
         .align 4
         .global _start
@@ -46,25 +71,47 @@ _start:
         nop
 2:
         /*
+         * The spill LIFO starts in the boot scratch; context.S migrates it
+         * into the first switched-out context and then follows the running
+         * context.
+         */
+        sethi   %hi(boot_spill_state), %g1
+        or      %g1, %lo(boot_spill_state), %g1
+        sethi   %hi(active_spill_state), %g2
+        st      %g1, [%g2 + %lo(active_spill_state)]
+
+        /*
          * Flush the window ring from a scratch depth: seven saves write a
          * fresh %o6 into every other window, and seven restores return.  The
-         * spill handler later stores each window at that seeded address, so
-         * it can never overwrite a live frame.  No traps are taken because
-         * the window mask is still zero.
+         * seeded %o6 keeps each window's frame inside the stage stack while
+         * the ring is live.  Each window is also seeded into the boot spill
+         * LIFO (depth 1) as it is visited, so an early fill of any window
+         * pops a defined image.  No traps are taken because the window mask
+         * is still zero.
          */
         wr      %g0, %wim
         nop
         nop
         nop
         set     __stack_top, %sp
-        sub     %sp, 0x4000, %sp
+        sethi   %hi(0x4000), %g1
+        or      %g1, %lo(0x4000), %g1
+        sub     %sp, %g1, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         save    %sp, -96, %sp
+        seed_boot_window
         restore %g0, %g0, %g0
         restore %g0, %g0, %g0
         restore %g0, %g0, %g0

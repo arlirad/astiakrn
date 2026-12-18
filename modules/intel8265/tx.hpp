@@ -17,8 +17,8 @@ namespace astia::intel8265 {
 
         static constexpr u32 queue_id       = 0;
         static constexpr u32 fifo           = 7;
-        static constexpr usz slots          = 32;
-        static constexpr usz tfd_bytes      = 168;
+        static constexpr usz slots          = 256;
+        static constexpr usz tfd_bytes      = 128;
         static constexpr usz bc_entry_bytes = 4;
         static constexpr usz queue_count    = 31;
         static constexpr usz bc_entries     = 256 + 64;

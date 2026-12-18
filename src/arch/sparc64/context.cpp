@@ -91,8 +91,25 @@ namespace astia::arch {
         }
     }
 
-    void context_set_fs_base(context*, u64) {
-        // SPARC V9 keeps the thread pointer in %g7; there is no FS base.
+    void context_set_fs_base(context* value, u64 fs_base) {
+        // SPARC V9 keeps the thread pointer in %g7; the saved value travels
+        // with the context and is installed by context_activate_fs_base or
+        // the ring-3 trampoline.
+        if (value != nullptr)
+            value->tp = fs_base;
+    }
+
+    // %g7 lives in the caller's global bank (AG0), while a trap runs with the
+    // alternate globals (AG1): the helper flips PSTATE.AG around the write.
+    extern "C" void astia_sparc64_set_user_tp(u64 tp);
+
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // execve resumes the caller's saved frame directly, so the thread
+        // pointer must be in %g7 before the ta return swaps the bank back.
+        astia_sparc64_set_user_tp(value->tp);
     }
 
     u64 user_context::stack_pointer() const noexcept {

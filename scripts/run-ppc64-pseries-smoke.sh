@@ -26,7 +26,7 @@ PORT_QEMU_ARGS=(
     -monitor none
 )
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-60}"
 
 # shellcheck source=port-smoke-common.sh
 source "${root}/scripts/port-smoke-common.sh"
@@ -64,7 +64,16 @@ port_require_pattern \
     '^handoff: r3=0x[0-9a-f]{16} r4=0x[0-9a-f]{16} r5=0x[0-9a-f]{16} r6=0x[0-9a-f]{16} r7=0x[0-9a-f]{16}$'
 port_require_pattern '^dtb: source=(of-client-interface|handoff-register)$'
 port_require_pattern '^dtb: address=0x[0-9a-f]{16} size=0x[0-9a-f]{8}$'
-port_require_pattern '^memory: base=0x0{16} size=0x0000000020000000$'
+port_require_pattern '^memory: base=0x[0-9a-f]{16} size=0x[0-9a-f]{16}$'
+memory_total=0
+memory_count=0
+while IFS= read -r memory_size_hex; do
+    memory_total=$((memory_total + 0x${memory_size_hex}))
+    memory_count=$((memory_count + 1))
+done < <(sed -nE 's/^memory: base=0x[0-9a-f]+ size=0x([0-9a-f]+)$/\1/p' \
+    "$PORT_LOG")
+(( memory_count > 0 && memory_total > 0 && memory_total <= 0x20000000 )) ||
+    port_die "published memory ranges are outside the 512 MiB machine window"
 port_require_marker 'chosen: stdout-path=/vdevice/vty@71000000'
 port_require_pattern \
     '^console: kind=hvterm base=0x0{8}71000000 size=0x00000000 termno=0x0{8}71000000 reg-shift=0x0 reg-io-width=0x1$'

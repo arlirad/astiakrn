@@ -12,6 +12,7 @@ set(ASTIA_WIFI_SOURCES
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware_loader.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/alive.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/mvm.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/rx.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/tx.cpp
         module_main.cpp)
@@ -68,7 +69,7 @@ endif()
 
 add_custom_command(
         OUTPUT ${ASTIA_WIFI_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} -nostdlib -r ${ASTIA_WIFI_OBJECTS}
+        COMMAND ${CMAKE_LINKER} -r ${ASTIA_WIFI_OBJECTS}
                 -o ${ASTIA_WIFI_OBJECT}
         DEPENDS ${ASTIA_WIFI_OBJECTS}
         COMMENT "Linking Wi-Fi loadable module"

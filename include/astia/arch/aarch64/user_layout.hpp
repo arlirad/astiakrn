@@ -22,6 +22,10 @@ namespace astia::arch::aarch64 {
         inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
+        // Exception entry switches to the kernel stack, so user stack pages
+        // can stay demand-paged and grow through a repaired write fault.
+        inline static constexpr bool stack_must_be_resident = false;
+
         static constexpr bool is_canonical(u64 address) {
             constexpr u64 low_mask = (u64{1} << virtual_address_bits) - 1;
             constexpr u64 sign_bit = u64{1} << (virtual_address_bits - 1);

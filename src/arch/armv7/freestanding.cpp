@@ -55,4 +55,29 @@ void __aeabi_memmove4(void* destination, const void* source, astia::usz count) {
 void __aeabi_memmove8(void* destination, const void* source, astia::usz count) {
     memmove(destination, source, count);
 }
+
+/* libgcc's helper members reference a few C library entry points that the
+   freestanding kernel image does not carry.  Nothing calls them on a working
+   path: they are the failure and TLS-emulation edges of the runtime. */
+[[noreturn]] __attribute__((weak)) void abort() {
+    while (true) {
+        __asm__ volatile("wfi");
+    }
+}
+
+__attribute__((weak)) int fflush(void*) {
+    return 0;
+}
+
+__attribute__((weak)) int fprintf(void*, const char*, ...) {
+    return -1;
+}
+
+__attribute__((weak)) void* _impure_ptr = nullptr;
+
+__attribute__((weak)) void* malloc(astia::usz) {
+    // No general-purpose allocator in the kernel image: callers must use the
+    // typed heap.  A null result is the honest answer.
+    return nullptr;
+}
 }

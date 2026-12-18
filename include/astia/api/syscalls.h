@@ -19,8 +19,8 @@
  *
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
- * The table is contiguous 0..85; uname lives at 70 and new public calls append
- * from 84.  The API_VERSION constant below versions the AIO ring layout, not
+ * The table is contiguous 0..96; uname lives at 70 and new public calls append
+ * from 97.  The API_VERSION constant below versions the AIO ring layout, not
  * the syscall table.
  *
  * Naming: constants are unprefixed — the astia/api/ include path is the
@@ -39,9 +39,19 @@
 
 #include <stdint.h>
 
-#if (!defined(__x86_64__) && !defined(__aarch64__) && !defined(__sparc64__)) || \
-    UINTPTR_MAX != UINT64_MAX
-#error "Astia userspace ABI requires a 64-bit x86_64, aarch64 or sparc64 target"
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__sparc64__) || \
+    defined(__powerpc64__) || (defined(__riscv) && __riscv_xlen == 64) || \
+    (defined(__mips__) && defined(__mips64))
+#if UINTPTR_MAX != UINT64_MAX
+#error "Astia userspace ABI requires a 64-bit pointer width on this target"
+#endif
+#elif defined(__arm__) || defined(__i386__) || defined(__mips__) || \
+    defined(__powerpc__) || defined(__riscv) || defined(__sparc__)
+#if UINTPTR_MAX != UINT32_MAX
+#error "Astia userspace ABI requires a 32-bit pointer width on this target"
+#endif
+#else
+#error "Astia userspace ABI is unsupported on this target"
 #endif
 
 #if defined(__cplusplus)
@@ -69,7 +79,7 @@ extern "C" {
 enum { API_VERSION = 1 };
 
 /* ------------------------------------------------------------------ */
-/* syscall numbers — architecture-independent, contiguous 0..85.      */
+/* syscall numbers — architecture-independent, contiguous 0..96.      */
 /* ------------------------------------------------------------------ */
 
 enum {
@@ -167,6 +177,13 @@ enum {
     SYS_EPOLL_CTL             = 88,
     SYS_EPOLL_WAIT            = 89,
     SYS_EPOLL_PWAIT           = 90,
+    /* memory residency: validated and accepted; without swap there is
+     * nothing to evict, so they never change page contents */
+    SYS_MLOCK      = 92,
+    SYS_MUNLOCK    = 93,
+    SYS_MLOCKALL   = 94,
+    SYS_MUNLOCKALL = 95,
+    SYS_MADVISE    = 96,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -458,6 +475,29 @@ enum {
     MS_SYNC       = 0x04,
 };
 
+/* mlockall() flags */
+#ifndef MCL_CURRENT
+#define MCL_CURRENT 1
+#define MCL_FUTURE 2
+#define MCL_ONFAULT 4
+#endif
+
+/* madvise() advice.  The kernel validates the range and treats every
+ * accepted advice as a hint: with no swap, pages are never reclaimed and
+ * keeping their contents is always permitted. */
+#ifndef MADV_NORMAL
+#define MADV_NORMAL 0
+#define MADV_RANDOM 1
+#define MADV_SEQUENTIAL 2
+#define MADV_WILLNEED 3
+#define MADV_DONTNEED 4
+#define MADV_FREE 8
+#define MADV_DOFORK 10
+#define MADV_DONTFORK 11
+#define MADV_DONTDUMP 16
+#define MADV_DODUMP 17
+#endif
+
 /* clocks */
 enum {
     CLOCK_MONOTONIC = 0,
@@ -511,6 +551,31 @@ static inline long astia_mprotect(void* addr, uint64_t len, uint32_t prot) {
 
 static inline long astia_msync(void* addr, uint64_t len, uint32_t flags) {
     return astia_raw6(SYS_MSYNC, (long) addr, (long) len, (long) flags, 0, 0, 0);
+}
+
+/* Memory residency.  mlock/mlockall validate the named range (or flags) and
+ * succeed: the kernel has no swap, so a present page cannot be evicted
+ * anyway.  A range with an unmapped hole fails with -ENOMEM, as POSIX
+ * specifies, and a finite RLIMIT_MEMLOCK bounds mlock.  madvise accepts the
+ * hint advices (MADV_*) and rejects unknown ones with -EINVAL. */
+static inline long astia_mlock(const void* addr, uint64_t len) {
+    return astia_raw6(SYS_MLOCK, (long) addr, (long) len, 0, 0, 0, 0);
+}
+
+static inline long astia_munlock(const void* addr, uint64_t len) {
+    return astia_raw6(SYS_MUNLOCK, (long) addr, (long) len, 0, 0, 0, 0);
+}
+
+static inline long astia_mlockall(uint32_t flags) {
+    return astia_raw6(SYS_MLOCKALL, (long) flags, 0, 0, 0, 0, 0);
+}
+
+static inline long astia_munlockall(void) {
+    return astia_raw6(SYS_MUNLOCKALL, 0, 0, 0, 0, 0, 0);
+}
+
+static inline long astia_madvise(void* addr, uint64_t len, uint32_t advice) {
+    return astia_raw6(SYS_MADVISE, (long) addr, (long) len, (long) advice, 0, 0, 0);
 }
 
 static inline long astia_umask(uint32_t mode) {

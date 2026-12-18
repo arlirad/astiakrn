@@ -4,6 +4,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/common.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/mmio.hpp>
@@ -189,10 +190,18 @@ namespace astia::hw {
         pci_device_info*       at_info(u32 index);
         const pci_device_info* at_info(u32 index) const;
 
+        /// Shared reference to one slot, so a holder can keep a device
+        /// alive across clear() (the IRQ slot table does).
+        mm::shptr<pci_device_info> shared_at(u32 index);
+
         pci_device*       at(u32 index);
         const pci_device* at(u32 index) const;
 
         private:
+        /// Serialises the slot table: enumeration adds, drivers look up.
+        /// Only process context touches it, and no method holds it across
+        /// the device teardown in clear() (which takes the PCI state lock).
+        mutable core::spinlock     _lock{};
         mm::shptr<pci_device_info> devices_[max_devices]{};
     };
 
@@ -202,6 +211,25 @@ namespace astia::hw {
     bus& pci_bus();
 
     using pci_filter_fn = bool (*)(const pci_device&);
+
+    /// One host-bridge memory window BARs may be assigned from. `limit` is
+    /// exclusive. 32-bit BARs only use non-64-bit windows; a 64-bit BAR
+    /// prefers a 64-bit window and falls back to a 32-bit one when it fits.
+    struct pci_bar_window {
+        u64  base     = 0;
+        u64  limit    = 0;
+        bool is_64bit = false;
+    };
+
+    /// Advertise a memory window for BAR assignment during enumeration.
+    /// A window needs a nonzero base below its exclusive limit; an exact
+    /// duplicate is kept once. Returns false for an invalid window or a
+    /// full table (`resource_limits::policy::pci_windows`).
+    bool pci_add_bar_window(const pci_bar_window& window);
+
+    /// Drop every advertised window. Assignment then leaves BARs untouched,
+    /// which is the behavior platforms without a PCI memory window had.
+    void pci_reset_bar_windows();
 
     core::task<u32> pci_enumerate(pci_filter_fn filter = nullptr);
     bool            pci_probe_bar(pci_device& device, u8 index);
@@ -226,7 +254,11 @@ namespace astia::hw {
     using pci_mmio_map_fn   = bool (*)(u64 physical, u64 size, bool prefetchable,
                                      arch::pci_mmio_mapping& mapping);
     using pci_mmio_unmap_fn = void (*)(u64 virtual_address, u64 size);
+    /// Reject a programmed BAR address the platform cannot route (outside
+    /// its MMIO window, aliasing ECAM or another reserved device window).
+    using pci_bar_validate_fn = bool (*)(u64 address, u64 size);
 
+    bool pci_set_bar_validator(pci_bar_validate_fn validate);
     bool pci_set_mmio_mapper(pci_mmio_map_fn map, pci_mmio_unmap_fn unmap);
     bool pci_map_bar(pci_device& device, u8 index);
     bool pci_unmap_bar(pci_device& device, u8 index);

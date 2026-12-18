@@ -15,9 +15,10 @@ namespace astia::arch {
         u64 pc;
         u64 l0, l1, l2, l3, l4, l5, l6, l7;
         u64 i0, i1, i2, i3, i4, i5, i6, i7;
+        u64 tp; // Userspace thread pointer (%g7, TLS variant I).
     };
 
-    static_assert(sizeof(context) == 18 * sizeof(u64));
+    static_assert(sizeof(context) == 19 * sizeof(u64));
 
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);

@@ -1,12 +1,51 @@
-# ARMv7-A bring-up stage.  The image is deliberately self-contained: it links
-# the arch and platform libraries only, not the generic kernel graph.
-add_executable(astia_armv7_bringup
+# ARMv7 boot support.
+#
+# boot_armv7_virt carries the pieces the generic kernel image needs (generic
+# entry, exception dispatch, FDT interpretation, IRQ routing, runtime stubs).
+# astia_armv7_bringup is the self-contained early-boot proof image.
+add_library(boot_armv7_virt STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
-        early_main.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
         exception.cpp
         fdt.cpp
-        irq.cpp
+        generic_boot.cpp
         runtime.cpp
+)
+
+target_include_directories(boot_armv7_virt PUBLIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+)
+
+target_include_directories(boot_armv7_virt PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
+)
+
+target_link_libraries(boot_armv7_virt PUBLIC libcore)
+
+# Generic-graph platform steps live apart from the shared boot library: the
+# bring-up proof image must not pull the heap or page map in.
+if (ASTIA_ARMV7_GENERIC)
+    add_library(boot_armv7_init STATIC
+            generic_irq.cpp
+            init_steps.cpp
+            smp.cpp
+            smp_entry.S
+    )
+
+    target_include_directories(boot_armv7_init PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+    )
+
+    target_link_libraries(boot_armv7_init PUBLIC libcore)
+endif ()
+
+add_executable(astia_armv7_bringup
+        bringup_heap_stub.cpp
+        early_main.cpp
+        irq.cpp
         scheduler.cpp
         user.cpp
 )
@@ -17,7 +56,8 @@ target_include_directories(astia_armv7_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
 )
 
-target_link_libraries(astia_armv7_bringup PRIVATE arch_armv7 plat_armv7_virt libcore gcc)
+target_link_libraries(astia_armv7_bringup PRIVATE
+        arch_armv7 boot_armv7_virt gcc plat_armv7_virt)
 
 target_compile_options(astia_armv7_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>

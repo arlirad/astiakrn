@@ -1,3 +1,4 @@
+#include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
 
@@ -10,6 +11,7 @@
 #include "psci.hpp"
 #include "scheduler.hpp"
 #include "timer.hpp"
+#include "timer_source.hpp"
 #include "user.hpp"
 
 extern "C" char __vector_table[];
@@ -95,11 +97,16 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write(" console=");
     console.write_line(info.console_path);
 
-    // Identity-map every device section below RAM and the RAM window above
-    // it.  The image, stack, and DTB all live in RAM.
-    if (!astia::arch::armv7::mmu::enable_identity(
+    // Identity-map the device windows below RAM and the RAM window above
+    // it.  The user address range below the first device section stays
+    // unmapped; the image, stack, and DTB all live in RAM.
+    if (!astia::arch::armv7::mmu::map_device_range(
+            static_cast<astia::u32>(astia::arch::user_layout_policy::kernel_window_base),
+            static_cast<astia::u32>(ram_base)) ||
+        !astia::arch::armv7::mmu::map_normal_range(
             static_cast<astia::u32>(ram_base),
-            static_cast<astia::u32>(ram_base + ram_window))) {
+            static_cast<astia::u32>(ram_base + ram_window)) ||
+        !astia::arch::armv7::mmu::enable()) {
         console.write_line("mmu: error");
         halt();
     }
@@ -132,9 +139,15 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_line("");
     console.write_line("ASTIA ARMV7 VIRT BOOT: GIC READY");
 
+    if (!astia::arch::armv7::timer::install_source(
+            astia::plat::armv7_virt::timer_source())) {
+        console.write_line("timer: error no platform timer source");
+        halt();
+    }
+
     const astia::u32 frequency = astia::arch::armv7::timer::frequency();
     if (frequency == 0) {
-        console.write_line("timer: error no generic timer");
+        console.write_line("timer: error no platform timer source");
         halt();
     }
 
@@ -148,17 +161,18 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_hex(interval, 8);
     console.write_line("");
 
-    // QEMU's arm32 virt delivers this PPI only when it is routed to group 0;
-    // as a group 1 interrupt it stays pending and the CPU interface reports
-    // spurious forever.  The IRQ vector is the delivery path either way, so
-    // route it to group 0 and keep both groups enabled.
-    astia::arch::armv7::gicv2::set_group(astia::arch::armv7::gicv2::timer_irq, false);
+    // Private interrupts follow one grouping policy: with the Security
+    // extensions the Non-secure view only receives Group 1, so the timer PPI
+    // joins the SGI path there; without them the group bits are ignored and
+    // Group 0 is the path the interface signals as IRQ.
+    astia::arch::armv7::gicv2::set_group(
+        astia::arch::armv7::gicv2::timer_irq,
+        astia::arch::armv7::gicv2::security_extensions());
     astia::arch::armv7::gicv2::set_priority(astia::arch::armv7::gicv2::timer_irq, 0xa0);
     astia::arch::armv7::gicv2::set_target(astia::arch::armv7::gicv2::timer_irq, 0x01);
     astia::arch::armv7::gicv2::enable_interrupt(astia::arch::armv7::gicv2::timer_irq);
 
-    astia::arch::armv7::timer::set_physical_interval(interval);
-    astia::arch::armv7::timer::enable_physical_interrupt();
+    astia::arch::armv7::timer::arm(interval);
 
     console.write_line("ASTIA ARMV7 VIRT BOOT: TIMER ARMED");
 
@@ -169,13 +183,12 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     }
 
     astia::arch::armv7::cpu::nointerrupts();
-    astia::arch::armv7::timer::disable_physical_interrupt();
 
     console.write("timer: delivered=0x");
     console.write_hex(astia::boot::armv7::virt::irq::timer_ticks, 8);
     console.write(" count=0x");
-    console.write_hex(astia::arch::armv7::timer::physical_count() >> 32, 8);
-    console.write_hex(astia::arch::armv7::timer::physical_count() & 0xffffffffu, 8);
+    console.write_hex(astia::arch::armv7::timer::count() >> 32, 8);
+    console.write_hex(astia::arch::armv7::timer::count() & 0xffffffffu, 8);
     console.write_line("");
     console.write_line("ASTIA ARMV7 VIRT BOOT: TIMER TICK OK");
 
@@ -193,7 +206,9 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     // Synchronous-exception proof: the SVC dispatch must run and RFEIA must
     // return to the instruction after the probe.
     console.write_line("ASTIA ARMV7 VIRT BOOT: SVC PROBE");
+
     __asm__ volatile("svc #0x42" ::: "memory");
+
     console.write_line("ASTIA ARMV7 VIRT BOOT: SVC RETURNED");
 
     // Final stage: drop to unprivileged mode; its exit SVC stops the boot.

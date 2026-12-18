@@ -29,7 +29,23 @@ def configure(root):
     global CPP_ALLOWLIST, OUT_OF_SCOPE_ALLOWLIST, ALLOWLIST, SCAN_ROOTS
 
     if (root / "kernel").is_dir():
-        CPP_ALLOWLIST = (("kernel/include/astia/atomic.hpp", "kernel", ".hpp"),)
+        CPP_ALLOWLIST = (
+            ("kernel/include/astia/atomic.hpp", "kernel", ".hpp"),
+            # The 32-bit x86 runtime implements the generic __atomic_* ABI
+            # entry points the compiler lowers to.
+            ("kernel/src/arch/i686/support.cpp", "kernel", ".cpp"),
+            # The RV32 64-bit atomic runtime is implemented on top of the
+            # compiler's __atomic builtins.
+            ("kernel/src/arch/riscv32/atomic64.cpp", "kernel", ".cpp"),
+            ("kernel/src/arch/ppc/runtime.cpp", "kernel", ".cpp"),
+            # The MIPS32 runtime has no 64-bit atomic instruction, so the
+            # generic __atomic_* ABI entry points are emulated on interrupt
+            # masking here.
+            ("kernel/src/arch/mips/support.cpp", "kernel", ".cpp"),
+            # SPARC V8 has no compare-and-swap either: the generic __atomic_*
+            # ABI entry points are serialized by a test-and-set lock.
+            ("kernel/src/arch/sparc/runtime.cpp", "kernel", ".cpp"),
+        )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("kernel/include/astia/api/aio.h", "kernel", ".h"),
             ("kernel/tests/init_libc.c", "kernel", ".c"),
@@ -39,7 +55,23 @@ def configure(root):
         )
         SCAN_ROOTS = ("kernel", "modules")
     else:
-        CPP_ALLOWLIST = (("include/astia/atomic.hpp", "include", ".hpp"),)
+        CPP_ALLOWLIST = (
+            ("include/astia/atomic.hpp", "include", ".hpp"),
+            # The 32-bit x86 runtime implements the generic __atomic_* ABI
+            # entry points the compiler lowers to.
+            ("src/arch/i686/support.cpp", "src", ".cpp"),
+            # The RV32 64-bit atomic runtime is implemented on top of the
+            # compiler's __atomic builtins.
+            ("src/arch/riscv32/atomic64.cpp", "src", ".cpp"),
+            ("src/arch/ppc/runtime.cpp", "src", ".cpp"),
+            # The MIPS32 runtime has no 64-bit atomic instruction, so the
+            # generic __atomic_* ABI entry points are emulated on interrupt
+            # masking here.
+            ("src/arch/mips/support.cpp", "src", ".cpp"),
+            # SPARC V8 has no compare-and-swap either: the generic __atomic_*
+            # ABI entry points are serialized by a test-and-set lock.
+            ("src/arch/sparc/runtime.cpp", "src", ".cpp"),
+        )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("include/astia/api/aio.h", "include", ".h"),
             ("tests/init_libc.c", "tests", ".c"),
@@ -157,7 +189,12 @@ def self_test():
             "int allowed() { return __atomic_load_n(nullptr, __ATOMIC_RELAXED); }\n",
         )
         write_fixture(root, "kernel/include/astia/api/aio.h")
+        write_fixture(root, "kernel/src/arch/i686/support.cpp")
         write_fixture(root, "kernel/tests/init_libc.c")
+        write_fixture(root, "kernel/src/arch/riscv32/atomic64.cpp")
+        write_fixture(root, "kernel/src/arch/ppc/runtime.cpp")
+        write_fixture(root, "kernel/src/arch/mips/support.cpp")
+        write_fixture(root, "kernel/src/arch/sparc/runtime.cpp")
         write_fixture(root, "libc/src/process/pthread.c")
         write_fixture(root, "libc/src/process/semaphore.c")
         (root / "user" / "gnulib").mkdir(parents=True)

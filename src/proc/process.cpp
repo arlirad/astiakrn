@@ -3,10 +3,12 @@
 #include <astia/api/signal.h>
 #include <astia/api/syscalls.h>
 #include <astia/api/termios.h>
+#include <astia/arch/auxv.hpp>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
@@ -23,8 +25,11 @@
 #include "scheduler.hpp"
 #include "search_permission.hpp"
 #include "tls_clone.hpp"
+#include "tls_slot.hpp"
 
 void* operator new[](astia::usz size, void* where) noexcept;
+
+using logs = astia::log::context<"proc">;
 
 namespace astia::proc {
     core::task<bool>
@@ -356,6 +361,12 @@ namespace astia::proc {
             const auto* bytes = static_cast<const u8*>(src);
 
             while (length != 0) {
+#if defined(__mips__)
+                if (vaddr < base || vaddr >= top || length > top - vaddr)
+                    logs::error("user stack range vaddr=%llx base=%llx top=%llx len=%llu",
+                                vaddr, base, top, length);
+#endif
+
                 if (vaddr < base || vaddr >= top || length > top - vaddr)
                     return false;
 
@@ -364,14 +375,25 @@ namespace astia::proc {
                 if (owner == nullptr || owner->address_space() == nullptr ||
                     (owner->address_space()->translate(page) ==
                          mm::address_space::invalid &&
-                     !owner->cow_fault(page, false)))
+                     !owner->cow_fault(page, false))) {
+#if defined(__mips__)
+                    logs::error("user stack map missing page=%llx", page);
+#endif
+
                     return false;
+                }
 
                 const u64 phys = owner->address_space()->translate(page);
 
                 auto* target = static_cast<u8*>(mm::kernel_frames().to_virt(phys));
-                if (target == nullptr)
+                if (target == nullptr) {
+#if defined(__mips__)
+                    logs::error("user stack phys invalid page=%llx phys=%llx", page,
+                                phys);
+#endif
+
                     return false;
+                }
 
                 const usz within = static_cast<usz>(vaddr - page);
                 usz       chunk  = mm::allocator::frame_size - within;
@@ -390,7 +412,9 @@ namespace astia::proc {
             return true;
         }
 
-        bool write_user_u64(process* owner, u64 base, u64 top, u64 vaddr, u64 value) {
+        // The initial stack is a native-word ABI: argc, pointers, auxv
+        // entries and the AT_NULL terminator are all sizeof(usz) slots.
+        bool write_user_word(process* owner, u64 base, u64 top, u64 vaddr, usz value) {
             return write_user(owner, base, top, vaddr, &value, sizeof(value));
         }
 
@@ -476,29 +500,41 @@ namespace astia::proc {
 
             // A spawn always starts from a freshly loaded image; never emit
             // auxv from a process that has no image.
-            if (info.entry == 0)
+            if (info.entry == 0) {
+#if defined(__mips__)
+                logs::error("user stack missing exec entry");
+#endif
+
                 return false;
+            }
 
             const struct {
-                u64 type;
-                u64 value;
+                usz type;
+                usz value;
             } auxv[] = {
-                {3, info.phdr},         // AT_PHDR
-                {4, info.phent},        // AT_PHENT
-                {5, info.phnum},        // AT_PHNUM
-                {7, info.interp},       // AT_BASE
-                {9, info.entry},        // AT_ENTRY
-                {0x41, info.tls_base},  // AT_ASTIA_TLS_BASE
-                {0x42, info.tls_tp},    // AT_ASTIA_TLS_TP
-                {0x43, info.tls_limit}, // AT_ASTIA_TLS_LIMIT
-                {0x44, info.base},      // AT_ASTIA_PAYLOAD_BASE
+                {3, static_cast<usz>(info.phdr)},   // AT_PHDR
+                {4, static_cast<usz>(info.phent)},  // AT_PHENT
+                {5, static_cast<usz>(info.phnum)},  // AT_PHNUM
+                {7, static_cast<usz>(info.interp)}, // AT_BASE
+                {9, static_cast<usz>(info.entry)},  // AT_ENTRY
+                {arch::at_astia_tls_base, static_cast<usz>(info.tls_base)},
+                {arch::at_astia_tls_tp, static_cast<usz>(info.tls_tp)},
+                {arch::at_astia_tls_limit, static_cast<usz>(info.tls_limit)},
+                {arch::at_astia_payload_base, static_cast<usz>(info.base)},
             };
 
             const u64 block =
-                sizeof(u64) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(u64);
+                sizeof(usz) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(usz);
 
-            if (cursor < base + block)
+            if (cursor < base + block) {
+#if defined(__mips__)
+                logs::error(
+                    "user stack startup block too large base=%llx top=%llx block=%llu",
+                    base, top, block);
+#endif
+
                 return false;
+            }
 
             cursor = (cursor - block) & ~u64{15};
             if (cursor < base)
@@ -506,44 +542,46 @@ namespace astia::proc {
 
             u64 at = cursor;
 
-            if (!write_user_u64(owner, base, top, at, argc))
+            if (!write_user_word(owner, base, top, at, argc))
                 return false;
 
-            at += sizeof(u64);
+            at += sizeof(usz);
 
-            for (u32 i = 0; i < argc; ++i, at += sizeof(u64)) {
-                if (!write_user_u64(owner, base, top, at, argv_address[i]))
+            for (u32 i = 0; i < argc; ++i, at += sizeof(usz)) {
+                if (!write_user_word(owner, base, top, at,
+                                     static_cast<usz>(argv_address[i])))
                     return false;
             }
 
-            if (!write_user_u64(owner, base, top, at, 0)) { // argv NULL
+            if (!write_user_word(owner, base, top, at, 0)) { // argv NULL
                 return false;
             }
 
-            at += sizeof(u64);
+            at += sizeof(usz);
 
-            for (u32 i = 0; i < envc; ++i, at += sizeof(u64)) {
-                if (!write_user_u64(owner, base, top, at, envp_address[i]))
+            for (u32 i = 0; i < envc; ++i, at += sizeof(usz)) {
+                if (!write_user_word(owner, base, top, at,
+                                     static_cast<usz>(envp_address[i])))
                     return false;
             }
 
-            if (!write_user_u64(owner, base, top, at, 0)) { // envp NULL
+            if (!write_user_word(owner, base, top, at, 0)) { // envp NULL
                 return false;
             }
 
-            at += sizeof(u64);
+            at += sizeof(usz);
 
             for (const auto& entry : auxv) {
-                if (!write_user_u64(owner, base, top, at, entry.type) ||
-                    !write_user_u64(owner, base, top, at + sizeof(u64), entry.value))
+                if (!write_user_word(owner, base, top, at, entry.type) ||
+                    !write_user_word(owner, base, top, at + sizeof(usz), entry.value))
                     return false;
 
-                at += sizeof(u64) * 2;
+                at += sizeof(usz) * 2;
             }
 
             // AT_NULL terminator (type = 0, value = 0).
-            if (!write_user_u64(owner, base, top, at, 0) ||
-                !write_user_u64(owner, base, top, at + sizeof(u64), 0))
+            if (!write_user_word(owner, base, top, at, 0) ||
+                !write_user_word(owner, base, top, at + sizeof(usz), 0))
                 return false;
 
             *rsp_out = cursor;
@@ -1807,12 +1845,23 @@ namespace astia::proc {
     }
 
     bool process::build_user_stack(char* const argv[], char* const envp[], u64* rsp_out) {
-        if (!_address_space.attached() || rsp_out == nullptr)
+        if (!_address_space.attached() || rsp_out == nullptr) {
+#if defined(__mips__)
+            logs::error("user stack unavailable attached=%d out=%p",
+                        _address_space.attached(), rsp_out);
+#endif
+
             return false;
+        }
 
         const u64 stack_bytes = stack_mapping_bytes();
-        if (stack_bytes == 0)
+        if (stack_bytes == 0) {
+#if defined(__mips__)
+            logs::error("user stack bytes zero");
+#endif
+
             return false;
+        }
 
         process*                 caller = current_process();
         const mm::address_space* caller_map =
@@ -1831,6 +1880,17 @@ namespace astia::proc {
             map_flags::priv | map_flags::anonymous | map_flags::stack |
                 map_flags::fixed);
         if (stack != stack_base) {
+#if defined(__mips__)
+            if (stack >= user_address_limit ||
+                stack + stack_bytes >= user_address_limit) {
+                logs::error("user stack map outside USEG result=%llx", stack);
+
+                if (stack < user_address_limit)
+                    unmap(stack, stack_bytes);
+
+                return false;
+            }
+#else
             if (stack < user_address_limit)
                 unmap(stack, stack_bytes);
 
@@ -1840,6 +1900,66 @@ namespace astia::proc {
                 mm::address_space::kernel().activate();
 
             return false;
+#endif
+        }
+
+        /*
+         * Back the whole stack eagerly.  A register-window overflow handler
+         * spills the interrupted window at its %sp with traps disabled: it
+         * cannot take a page fault, so a lazily absent stack page under a
+         * live user window is a fatal kernel fault (a first touch of a
+         * grown stack is exactly such a fault).  The stack VMA is small
+         * (RLIMIT_STACK) and short-lived compared to the kernel's window
+         * traffic, so paying for it up front keeps the ring protocol able to
+         * trust every spill address.
+         */
+        for (mmap_region* region = _mmap_regions; region != nullptr;
+             region              = region->next) {
+            if (!region->stack || region->pending || !region->covers(stack_base))
+                continue;
+
+            if (!grow_stack(region, stack_base, true)) {
+                unmap(stack_base, stack_bytes);
+
+                if (caller_map != nullptr)
+                    caller_map->activate();
+                else
+                    mm::address_space::kernel().activate();
+
+                return false;
+            }
+
+            break;
+        }
+
+        /*
+         * Windowed ports ask for a resident stack.  A register-window
+         * overflow handler spills the interrupted window at its %sp with
+         * traps disabled: it cannot take a page fault, so a lazily absent
+         * stack page under a live user window is a fatal kernel fault (a
+         * first touch of a grown stack is exactly such a fault).  The stack
+         * VMA is bounded by RLIMIT_STACK, so backing it up front is cheap;
+         * every other port keeps demand-paged growth.
+         */
+        if constexpr (arch::stack_must_be_resident<arch::user_layout_policy>()) {
+            for (mmap_region* region = _mmap_regions; region != nullptr;
+                 region              = region->next) {
+                if (!region->stack || region->pending || !region->covers(stack_base))
+                    continue;
+
+                if (!grow_stack(region, stack_base, true)) {
+                    unmap(stack_base, stack_bytes);
+
+                    if (caller_map != nullptr)
+                        caller_map->activate();
+                    else
+                        mm::address_space::kernel().activate();
+
+                    return false;
+                }
+
+                break;
+            }
         }
 
         const char* argv_list[max_argv_entries]{};
@@ -1847,13 +1967,21 @@ namespace astia::proc {
 
         u32 argc = 0, envc = 0;
 
-        if (!stage_vector(argv, argv_list, argc) || !stage_vector(envp, envp_list, envc))
+        if (!stage_vector(argv, argv_list, argc) ||
+            !stage_vector(envp, envp_list, envc)) {
+#if defined(__mips__)
+            logs::error("user stack vector staging failed");
+#endif
+
             return false;
+        }
 
         if (argc == 0)
             argv_list[argc++] = _name;
 
-        const bool built = build_initial_stack(this, stack_base, user_stack_top,
+        const u64  actual_stack_base = stack == stack_base ? stack_base : stack;
+        const u64  actual_stack_top  = actual_stack_base + stack_bytes;
+        const bool built = build_initial_stack(this, actual_stack_base, actual_stack_top,
                                                argv_list, argc, envp_list, envc, rsp_out);
 
         if (caller_map != nullptr)
@@ -1864,7 +1992,7 @@ namespace astia::proc {
         if (!built) {
             // The VMA owns the frame run after register_mapping succeeds.
             // Remove it on a malformed or oversized startup vector.
-            unmap(stack_base, stack_bytes);
+            unmap(actual_stack_base, stack_bytes);
         }
 
         return built;
@@ -1896,6 +2024,7 @@ namespace astia::proc {
             if (value) {
                 value->signal_stack(0, 0, ASTIA_SS_DISABLE);
                 value->signal_stack_on_alt(false);
+                value->signal_frames().reset();
             }
         }
     }
@@ -2012,8 +2141,11 @@ namespace astia::proc {
         if (!loaded)
             co_return loaded.error;
 
+        // A plain false carries no error: returning loaded.error (enone)
+        // here would make the caller see a successful exec with a zero
+        // entry point and resume the process at address zero.
         if (!loaded.value)
-            co_return loaded.error;
+            co_return error_t::enoexec;
 
         if (!staging.build_user_stack(exec_argv, envp, &stack))
             co_return error_t::e2big;
@@ -2057,12 +2189,21 @@ namespace astia::proc {
 
         u64 user_entry_stack = user_stack_top;
 
-        if (!build_user_stack(argv, envp, &user_entry_stack))
+        if (!build_user_stack(argv, envp, &user_entry_stack)) {
+#if defined(__mips__)
+            logs::error("mips user stack build failed top=%llx", user_stack_top);
+#endif
+
             return {};
+        }
 
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
         if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tp)) {
+#if defined(__mips__)
+            logs::error("mips user context failed entry=%llx sp=%llx tls=%llx", entry,
+                        user_entry_stack, _tls_tp);
+#endif
             unmap(user_stack_top - stack_bytes, stack_bytes);
 
             return {};
@@ -2143,69 +2284,72 @@ namespace astia::proc {
 
         const u64 page_bytes = mm::phys_region::frame_size;
 
-        mmap_region* source = nullptr;
+        u64 base         = 0;
+        u64 new_fs_base  = 0;
+        usz source_pages = 0;
 
-        for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-            if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
-                source = it;
+        mm::phys_region* copy = nullptr;
 
-                break;
-            }
-        }
+        // The VMA list and the template backing are owned by _mmap_lock:
+        // scan, place and copy under it, then install (which reserves the
+        // address itself) once it is released.  If another thread takes the
+        // chosen base in between, install_mapping fails cleanly.
+        {
+            arch::interrupt_spinlock_guard guard(_mmap_lock);
 
-        if (source == nullptr)
-            return false;
-
-        u64 base = process_tls_first -
-                   (static_cast<u64>(id % max_threads_per_process) * process_tls_stride);
-        bool free = false;
-
-        for (u32 attempt = 0; attempt < max_threads_per_process; ++attempt) {
-            free = true;
+            mmap_region* source = nullptr;
 
             for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (base < it->end() && it->base < base + source->size()) {
-                    free = false;
+                if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
+                    source = it;
 
                     break;
                 }
             }
 
-            if (free)
-                break;
+            if (source == nullptr)
+                return false;
 
-            base -= process_tls_stride;
-        }
+            const tls_slot_layout layout{process_tls_first, process_tls_stride,
+                                         max_threads_per_process};
 
-        if (!free)
-            return false;
+            if (!place_tls_slot(
+                    layout, id, source->size(),
+                    [this](u64 candidate, u64 bytes) {
+                        return tls_slot_range_free(_mmap_regions, candidate, bytes);
+                    },
+                    base))
+                return false;
 
-        tls_thread_pointer tp{};
+            tls_thread_pointer tp{};
 
-        if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
-            return false;
+            if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
+                return false;
 
-        // Give the thread its own lazy TLS image: only pages the process has
-        // already materialised are copied, the unused reserve stays
-        // demand-zero.  Sharing the region itself would require lazy page
-        // references, and each thread needs a private copy of the template
-        // anyway for its own errno and TLS variables.
-        auto* copy = mm::phys_region::create_lazy(source->pages);
-        if (copy == nullptr)
-            return false;
+            // Give the thread its own lazy TLS image: only pages the process
+            // has already materialised are copied, the unused reserve stays
+            // demand-zero.  Sharing the region itself would require lazy page
+            // references, and each thread needs a private copy of the
+            // template anyway for its own errno and TLS variables.
+            source_pages = source->pages;
+            copy         = mm::phys_region::create_lazy(source_pages);
 
-        const u64 new_fs_base =
-            base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
+            if (copy == nullptr)
+                return false;
 
-        if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
-            copy->release();
+            new_fs_base =
+                base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
 
-            return false;
+            if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
+                copy->release();
+
+                return false;
+            }
         }
 
         u64 installed = 0;
 
-        if (!install_mapping(base, source->pages,
+        if (!install_mapping(base, source_pages,
                              map_protection::read | map_protection::write, copy, {}, 0,
                              installed, 0, false, false, base, /*cow=*/false)) {
             copy->release();
@@ -2214,7 +2358,7 @@ namespace astia::proc {
         }
 
         mapping_base  = base;
-        mapping_pages = source->pages;
+        mapping_pages = source_pages;
         fs_base       = new_fs_base;
 
         return true;

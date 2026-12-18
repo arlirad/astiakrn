@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/endian.hpp>
 #include <astia/core/name.hpp>
@@ -6,6 +7,7 @@
 #include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
+#include <astia/dev/pci_irq.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/hw/pci.hpp>
@@ -16,6 +18,7 @@
 #include <astia/mm/share.hpp>
 #include <astia/module.hpp>
 
+#include "../../src/sys/aio.hpp"
 #include "virtio_blk_protocol.hpp"
 
 namespace {
@@ -42,6 +45,7 @@ namespace {
     constexpr unsigned virtio_capability  = 0x09;
     constexpr unsigned cap_common         = 1;
     constexpr unsigned cap_notify         = 2;
+    constexpr unsigned cap_isr            = 3;
     constexpr unsigned cap_device         = 4;
     constexpr unsigned feature_version_1  = 32;
     constexpr unsigned feature_ring_reset = 40;
@@ -231,7 +235,7 @@ namespace {
     };
 
     void memory_barrier() {
-        asm volatile("mfence" ::: "memory");
+        astia::arch::cpu::full_fence();
     }
 
     long device_status_error(unsigned status) {
@@ -313,9 +317,11 @@ namespace {
         mmio                   common{};
         mmio                   notify{};
         mmio                   device_config{};
+        mmio                   isr{};
         capability_region      common_cap{};
         capability_region      notify_cap{};
         capability_region      device_cap{};
+        capability_region      isr_cap{};
         uint32_t               device_features_low  = 0;
         uint32_t               device_features_high = 0;
         uint64_t               capacity             = 0;
@@ -368,6 +374,7 @@ namespace {
             common_cap = {};
             notify_cap = {};
             device_cap = {};
+            isr_cap    = {};
 
             const uint8_t pointer = pci_byte(pci, 0x34);
 
@@ -399,6 +406,7 @@ namespace {
                         pci_dword(pci, static_cast<uint16_t>(current + 12));
                     capability_region* destination = type == cap_common   ? &common_cap
                                                      : type == cap_notify ? &notify_cap
+                                                     : type == cap_isr    ? &isr_cap
                                                      : type == cap_device ? &device_cap
                                                                           : nullptr;
 
@@ -429,7 +437,7 @@ namespace {
                 if (common.read<uint8_t>(0x14) == expected)
                     return true;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             return false;
@@ -584,7 +592,7 @@ namespace {
                         break;
                     }
 
-                    asm volatile("pause");
+                    astia::arch::cpu::relax();
                 }
             }
 
@@ -720,6 +728,11 @@ namespace {
                 notify_multiplier == ~uint32_t{0})
                 return false;
 
+            // The ISR status is optional; when present, reading it clears the
+            // device's interrupt (required for level-triggered INTx).
+            if (isr_cap.present && !map_region(isr_cap, isr))
+                return false;
+
             if (!reset_device())
                 return false;
 
@@ -744,6 +757,13 @@ namespace {
                             static_cast<unsigned long long>(capacity));
 
             return true;
+        }
+
+        /// Acknowledge the device's interrupt: reading the ISR status clears
+        /// it, which a level-triggered INTx line requires.
+        void acknowledge_irq() {
+            if (isr.mapped())
+                (void) isr.read<uint8_t>(0);
         }
 
         bool reset_queue_after_timeout() {
@@ -1085,7 +1105,7 @@ namespace {
                 if (unexpected_completion)
                     return desync_sync();
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             if (!observed)
@@ -1463,10 +1483,26 @@ namespace {
         astia::dev::blk::partition_set* _partitions = nullptr;
     };
 
-    class virtio_driver final : public astia::hw::driver {
+    class virtio_driver final : public astia::hw::driver, public astia::dev::irqable {
         public:
         const char* name() const override {
             return "virtio-blk";
+        }
+
+        /// Runs in interrupt context (a real vector or the timer-backed
+        /// source): acknowledge the device and wake the file's queue, which
+        /// drives the parked request from task context.  The file is only
+        /// cleared after the listener is detached, so this never touches a
+        /// released object.
+        void irq() override {
+            device.acknowledge_irq();
+
+            astia::fs::file* file = _file.get();
+
+            // The source may be the timer-backed one, so stay cheap when
+            // nothing is waiting: no queue wake for an idle device.
+            if (file != nullptr && !file->pending().empty())
+                astia::sys::io_device_ready_context(file);
         }
 
         bool match_pci(const astia::hw::pci_device& value) const {
@@ -1481,6 +1517,15 @@ namespace {
                 return false;
 
             device.pci = &value;
+
+            // The interrupt source owns the fallback chain (legacy INTx,
+            // MSI-X, then a timer-backed source).  This driver does not
+            // configure MSI-X, so it asks for the timer-backed source rather
+            // than a vector the device would never signal.
+            if (astia::dev::irq* source = astia::dev::pci_irq_for(value)) {
+                source->prefer_polled(true);
+                use(*source);
+            }
 
             return device.start() || (device.release(), false);
         }
@@ -1580,6 +1625,11 @@ namespace {
             if (_partitions.count() != 0)
                 vblk_logs::info("%s=%llu", "partitions",
                                 static_cast<unsigned long long>(_partitions.count()));
+
+            _irq_claimed = claim();
+
+            if (!_irq_claimed)
+                vblk_logs::warning("%s", "no irq source");
 
             co_return 0;
         }
@@ -1739,6 +1789,7 @@ namespace {
         }
 
         private:
+        static constexpr astia::u32 irq_detach_spins         = 1000000;
         static constexpr astia::u64 teardown_claiming        = 1;
         static constexpr astia::u64 teardown_waiting         = 2;
         static constexpr astia::u64 teardown_complete        = 4;
@@ -1832,9 +1883,34 @@ namespace {
                 return;
             }
 
+            // Leave the interrupt source before clearing the file the
+            // listener wakes: detach refuses while a dispatch is in flight,
+            // so retry briefly, and keep the file if it never releases.
+            bool irq_released = true;
+
+            if (_irq_claimed) {
+                irq_released = false;
+
+                for (astia::u32 spin = 0; spin < irq_detach_spins; ++spin) {
+                    if (astia::dev::irqable::release()) {
+                        _irq_claimed = false;
+                        irq_released = true;
+
+                        break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                if (!irq_released)
+                    vblk_logs::warning("%s", "irq detach deferred: dispatch in flight");
+            }
+
             device.stop();
 
-            _file    = {};
+            if (irq_released)
+                _file = {};
+
             _product = {};
 
             astia::atomic_ref<astia::u64>(_teardown_token)
@@ -1850,6 +1926,7 @@ namespace {
         astia::fs::device_node_handle             _handle{};
         astia::dev::blk::partition_set            _partitions{};
         astia::u64                                _teardown_token = 0;
+        bool                                      _irq_claimed    = false;
     };
 
     virtio_driver driver;

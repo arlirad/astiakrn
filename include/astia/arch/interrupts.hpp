@@ -68,6 +68,16 @@ namespace astia::arch {
 
     /// One node of the callback list attached to an interrupt line.  The
     /// owner embeds it and keeps it alive until unregister returns true.
+    ///
+    /// Concurrency contract for the registration family below:
+    /// - Registration, unregistration, mask and unmask run in process context
+    ///   on the boot CPU, never from interrupt context.
+    /// - Dispatch may run concurrently on any CPU.  Implementations publish
+    ///   callback links atomically and refuse unregistration while a dispatch
+    ///   is in flight, so the owner retries after references drain.  The
+    ///   callback storage must stay alive until unregister returns true.
+    /// - A line is shared: dispatch calls every registered callback in
+    ///   registration order, and the handler table entry once.
     struct irq_callback {
         irq_context_handler handler = nullptr;
         void*               context = nullptr;
@@ -88,6 +98,10 @@ namespace astia::arch {
     /// shared-line schemes must be built on top, not underneath.
     /// Registration does not unmask anything: the driver unmasks its
     /// own PIC line when it is ready to service (pic::unmask).
+    ///
+    /// Line ownership is exclusive by design (one handler plus the callback
+    /// list), so there is no line refcount: a second listener registers a
+    /// callback instead of sharing the claim.
     bool register_irq_handler(u8 irq, irq_handler handler);
 
     /// Guarded claim for a handler in module image memory: every dispatch
@@ -101,7 +115,9 @@ namespace astia::arch {
     bool register_irq_callback(u8 irq, irq_callback& callback);
 
     /// Unlink a callback.  Refused while a dispatch is in flight, so the
-    /// owner can retry once references drain.
+    /// owner can retry once references drain.  The caller must have masked or
+    /// otherwise disabled the line first: the refusal closes the window on a
+    /// dispatch already running, not on one that starts during the call.
     bool unregister_irq_callback(u8 irq, irq_callback& callback);
 
     /// Route a legacy PCI line through the IOAPIC: program redirection entry
@@ -110,7 +126,8 @@ namespace astia::arch {
     bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi);
 
     /// Mask one claimed line at the PIC while keeping the claim. Safe in
-    /// callback context.
+    /// callback context.  Dispatch also skips a masked line, so ports whose
+    /// controller cannot mask a line still gate the handler on the flag.
     bool mask_irq_handler(u8 irq);
 
     /// Unmask a claimed line and reopen its handler table entry.
@@ -118,6 +135,8 @@ namespace astia::arch {
 
     /// Clear a claimed line's handler and guard pointers. Refuses while a
     /// dispatch is in flight, so the caller can retry after references drain.
+    /// The caller must have masked or otherwise disabled the line first (see
+    /// unregister_irq_callback).
     bool unregister_irq_handler(u8 irq);
 
     struct interrupt_vector {
@@ -133,7 +152,13 @@ namespace astia::arch {
 
     bool register_interrupt_vector(interrupt_vector_handler handler, void* context,
                                    interrupt_vector& route);
+    /// Release a vector route.  Refused while any dispatch is in flight; the
+    /// caller must have quiesced the device that raises it first.
     bool unregister_interrupt_vector(interrupt_vector route);
+
+    /// Mask/unmask a vector route.  These only track state: an MSI vector has
+    /// no per-vector hardware mask here (the MSI capability's mask bits are
+    /// not programmed), so the flag gates future dispatch only.
     bool mask_interrupt_vector(interrupt_vector route);
     bool unmask_interrupt_vector(interrupt_vector route);
 

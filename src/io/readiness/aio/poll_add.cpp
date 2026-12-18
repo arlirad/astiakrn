@@ -14,7 +14,7 @@ namespace astia::io::aio::operations {
             if (!handle)
                 co_return POLLNVAL;
 
-            const u64 generation = ready_generation();
+            const u32 generation = ready_generation();
             const u32 ready      = handle->poll(view.aux());
             if (ready != 0)
                 co_return static_cast<i32>(ready);

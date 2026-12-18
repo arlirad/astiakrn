@@ -15,6 +15,8 @@ namespace astia::arch::ppc64 {
         volatile u64* state() {
             return __ppc64_dec_state;
         }
+
+        u64 published_timebase_frequency = 0;
     } // namespace
 
     void decrementer_start(u32 interval, u32 budget) {
@@ -29,6 +31,14 @@ namespace astia::arch::ppc64 {
 
     u32 decrementer_count() {
         return static_cast<u32>(state()[state_count]);
+    }
+
+    void set_timebase_frequency(u64 frequency_hz) {
+        published_timebase_frequency = frequency_hz;
+    }
+
+    u64 timebase_frequency() {
+        return published_timebase_frequency;
     }
 
     u64 timebase_read() {

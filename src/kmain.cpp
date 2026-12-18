@@ -17,9 +17,10 @@ using logs = astia::log::context<"core">;
 #include "sys/syscall.hpp"
 
 namespace {
-    [[noreturn]] void launch_failed(const char* path) {
+    [[noreturn]] void launch_failed(const char* path, astia::error_t error) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);
+        logs::error("init launch error=%u", static_cast<unsigned>(error));
         astia::core::kpanic("init launch failed");
     }
 
@@ -68,16 +69,22 @@ namespace {
 
         const char* path = selected.path;
 
-        auto opened = co_await astia::fs::open_path(path);
+        long open_error = 0;
 
-        if (!opened || !opened.value)
-            launch_failed(path);
+        auto opened = co_await astia::fs::open_path(path, 0, &open_error);
+
+        if (!opened || !opened.value) {
+            logs::error("unable to open init path=%s error=%ld", path, open_error);
+            launch_failed(path, opened ? astia::error_t::enoent : opened.error);
+        }
 
         auto file = opened.value;
 
         const long size = file->size();
-        if (size <= 0)
-            launch_failed(path);
+        if (size <= 0) {
+            logs::error("init image is empty path=%s size=%ld", path, size);
+            launch_failed(path, astia::error_t::einval);
+        }
 
         char* argv[] = {const_cast<char*>(path), nullptr};
         char* envp[] = {const_cast<char*>("HOME=/"), nullptr};
@@ -87,8 +94,11 @@ namespace {
         auto result =
             co_await astia::proc::spawnve(astia::proc::kernel_process(), file,
                                           static_cast<astia::usz>(size), argv, envp);
-        if (!result)
-            launch_failed(path);
+        if (!result) {
+            logs::error("spawnve failed path=%s error=%d", path,
+                        static_cast<int>(result.error));
+            launch_failed(path, result.error);
+        }
 
         astia::mm::shptr<astia::proc::process> init_process =
             static_cast<astia::mm::shptr<astia::proc::process>&&>(result.value);

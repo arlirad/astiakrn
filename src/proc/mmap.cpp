@@ -7,6 +7,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "mmap_chunk.hpp"
+#include "mmap_place.hpp"
 #include "process.hpp"
 #include "scheduler.hpp"
 
@@ -60,24 +61,30 @@ namespace astia::proc {
         /// backing: a surviving neighbour of the same region (split
         /// siblings are adjacent) inherits it, otherwise the last
         /// mapping of that region is going away.
-        void drop_backing(mmap_region* prev, mmap_region* victim) {
+        void drop_backing(mmap_region* head, mmap_region* victim) {
             if (!victim->holds_ref)
                 return;
 
+            // Siblings split from a single mapping hold one reference
+            // between them, so a surviving reference-less sibling inherits
+            // it.  The search spans the whole list: a CoW split separates
+            // its flanks with the copied page's own node, so the survivor
+            // need not be adjacent to the node that carried the reference.
             mmap_region* heir = nullptr;
 
-            if (prev != nullptr && prev->backing == victim->backing)
-                heir = prev;
-            else if (victim->next != nullptr && victim->next->backing == victim->backing)
-                heir = victim->next;
+            for (mmap_region* it = head; it != nullptr; it = it->next) {
+                if (it == victim || it->backing != victim->backing || it->holds_ref)
+                    continue;
 
-            // An heir that already carries a reference means each
-            // surviving sibling owns one — the per-reference siblings a
-            // fork clones — so this node's own reference dies with its
-            // coverage.  Only a reference-less heir inherits the shared
-            // one (siblings split from a single mapping hold one
-            // reference between them).
-            if (heir != nullptr && !heir->holds_ref)
+                heir = it;
+
+                break;
+            }
+
+            // No reference-less survivor: every remaining sibling already
+            // owns one (the per-reference siblings a fork clones), so this
+            // node's reference dies with its coverage.
+            if (heir != nullptr)
                 heir->holds_ref = true;
             else
                 victim->backing->release_ref();
@@ -136,6 +143,19 @@ namespace astia::proc {
             node->file_offset = source.file_offset + (base - source.base);
         }
 
+        /// The AIO ring slots are mapped directly, bypassing the VMA list, so
+        /// no ordinary mapping (placed or fixed) may cover their window even
+        /// though no region describes it.  The window follows the ring's own
+        /// slot count, not the smaller ABI hint.
+        bool in_aio_ring_window(u64 at, u64 want) {
+            const u64 ring_first = user_ring_base;
+            const u64 ring_last =
+                ring_first + static_cast<u64>(resource_limits::queue::aio_ring_slots) *
+                                 user_ring_slot_span;
+
+            return at < ring_last && ring_first < at + want;
+        }
+
         /// Placement over a base-sorted list: an aligned, free hint
         /// wins (a busy hint is ignored, Linux-style); otherwise the
         /// highest hole that fits below the ceiling — first-fit from
@@ -143,64 +163,72 @@ namespace astia::proc {
         /// room.  Thread stacks are ordinary mmap regions too: the area
         /// above user_mmap_top holds the process TLS blocks, so a stack
         /// placed there would overwrite them.
+        ///
+        /// The floor never drops below the layout policy's user window:
+        /// a caller passing 0 (the stack, to escape the mmap arena floor)
+        /// must still not place a mapping under image_base, where the
+        /// kernel's own identity window lives on unified-address-space
+        /// ports and where the range-taking syscalls would refuse to
+        /// touch the mapping afterwards.
         u64 place(mmap_region* list, u64 hint, u64 want,
-                  const mm::address_space* space = nullptr) {
-            const u64 page_bytes = mm::phys_region::frame_size;
+                  const mm::address_space* space = nullptr, u64 floor = 0) {
+            const u64 page_bytes  = mm::phys_region::frame_size;
+            const u64 arena_floor = floor > user_image_base ? floor : user_image_base;
 
-            auto overlaps = [&](u64 at) -> bool {
-                for (mmap_region* it = list; it != nullptr; it = it->next) {
-                    if (at < it->end() && it->base < at + want)
-                        return true;
-                }
-                return false;
-            };
+            // The mmap syscalls validate their lengths, but placement is
+            // shared with kernel-internal callers (stack builder, TLS clone)
+            // that pass a region size straight through.  A span that wraps
+            // at the arena ceiling would defeat place_mapping's hint check
+            // and the page probe's `at + offset` arithmetic.
+            if (page_bytes == 0 || !span_fits_below(user_mmap_top, want))
+                return 0;
 
-            /* The VMA list and the page tables can disagree (a range may be
-             * reserved without an entry, or entries may outlive the node).
-             * Never hand out a span whose ends are already present. */
-            auto available = [&](u64 at) -> bool {
-                if (at == 0)
+            return place_mapping(
+                list, hint, want, user_mmap_top, arena_floor, page_bytes,
+                [&](u64 at) -> bool {
+                    for (mmap_region* it = list; it != nullptr; it = it->next) {
+                        if (at < it->end() && it->base < at + want)
+                            return true;
+                    }
+
                     return false;
+                },
+                [&](u64 at) -> bool {
+                    /* The AIO ring slots are mapped directly, bypassing the
+                     * VMA list, so placement must keep their whole window
+                     * free even though no region describes it.  The VMA list
+                     * and the page tables can disagree (a range may be
+                     * reserved without an entry, or entries may outlive the
+                     * node): never hand out a span with a translated page. */
+                    if (at == 0)
+                        return false;
 
-                if (space == nullptr)
-                    return true;
+                    if (in_aio_ring_window(at, want))
+                        return false;
 
-                return space->translate(at) == mm::address_space::invalid &&
-                       space->translate(at + want - page_bytes) ==
-                           mm::address_space::invalid;
-            };
+                    if (space == nullptr)
+                        return true;
 
-            const u64 ceiling = user_mmap_top;
+                    // The bounded probe below only stays correct inside the
+                    // user window, where the VMA list and ring window above
+                    // are the authority: check that premise instead of
+                    // assuming place_mapping kept the candidate in range.
+                    // valid_user_range takes a usz length, so reject a span
+                    // that does not round-trip through it (32-bit ports).
+                    const usz length = static_cast<usz>(want);
 
-            if (hint != 0 && (hint % page_bytes) == 0 && hint + want >= hint &&
-                hint + want <= ceiling && !overlaps(hint) && available(hint))
-                return hint;
+                    if (static_cast<u64>(length) != want ||
+                        !space->valid_user_range(at, length))
+                        return false;
 
-            // Top-down first-fit over every hole, base-ascending: each
-            // candidate is the top slice of one hole — [previous end,
-            // this base) — and the last hole runs to the placement
-            // ceiling.  Keeping the highest slice that fits preserves
-            // first-fit-from-the-top, and — unlike a slice taken
-            // against a ceiling that later entries were never checked
-            // against — can never hand out an address a live mapping
-            // already occupies.
-            u64 best  = 0;
-            u64 lower = 0;
-
-            for (mmap_region* it = list; it != nullptr; it = it->next) {
-                const u64 upper = it->base < ceiling ? it->base : ceiling;
-
-                if (upper >= lower && upper - lower >= want && available(upper - want))
-                    best = upper - want;
-
-                lower = it->end();
-            }
-
-            if (user_mmap_top >= lower && user_mmap_top - lower >= want &&
-                available(user_mmap_top - want))
-                best = user_mmap_top - want;
-
-            return best;
+                    return pages_absent(
+                        at, want, page_bytes,
+                        [&](u64 page) {
+                            return space->translate(page) != mm::address_space::invalid;
+                        },
+                        placement_probe_pages,
+                        [&](u64 page) { return space->absent_slot_bytes(page); });
+                });
         }
 
         /// A range may gain write access only when every shared file
@@ -393,8 +421,14 @@ namespace astia::proc {
                                   mm::phys_region*                region,
                                   const mm::shptr<fs::open_file>& file, u64 file_offset,
                                   u64& base_out, usz region_page, bool shared, bool stack,
-                                  u64 fixed_base, bool cow, bool beyond_eof) {
+                                  u64 fixed_base, bool cow, bool beyond_eof, u64 floor) {
         const u64 page_bytes = mm::phys_region::frame_size;
+
+        // `pages` is a validated syscall length or an internal region size;
+        // converting it to bytes must not wrap before placement and the
+        // rlimit accounting below ever see it.
+        if (!pages_fit_in_bytes(static_cast<u64>(pages), page_bytes))
+            return false;
 
         // A copy-on-write range is writable as a VMA but starts read-only in
         // the page tables, so the first store faults into a private copy.
@@ -423,7 +457,9 @@ namespace astia::proc {
                 base = fixed_base;
 
                 if ((base % page_bytes) != 0 || base + want < base ||
-                    base + want > user_address_limit)
+                    base + want > user_address_limit ||
+                    !is_user_address_canonical(base) ||
+                    !is_user_address_canonical(base + want - 1))
                     base = 0;
 
                 for (mmap_region* it = _mmap_regions; base != 0 && it != nullptr;
@@ -433,7 +469,7 @@ namespace astia::proc {
                 }
             }
             else {
-                base = place(_mmap_regions, hint, want, &_address_space);
+                base = place(_mmap_regions, hint, want, &_address_space, floor);
             }
 
             astia_rlimit address_limit{};
@@ -682,9 +718,14 @@ namespace astia::proc {
 
         const u64 want  = pages * page_bytes;
         const int fixed = has(flags, map_flags::fixed);
+        // The main stack lives below the TLS arena floor on purpose; only
+        // ordinary anonymous mappings are kept above it.
+        const bool stack = has(flags, map_flags::stack);
+        const u64  floor = stack ? 0 : user_mmap_floor;
 
-        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit))
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr < floor ||
+                      addr + want < addr || addr + want > user_address_limit ||
+                      in_aio_ring_window(addr, want)))
             return -EINVAL;
 
         astia_rlimit address_limit{};
@@ -707,8 +748,8 @@ namespace astia::proc {
 
         u64        base = 0;
         const bool installed =
-            install_mapping(addr, pages, prot, region, {}, 0, base, 0, false,
-                            has(flags, map_flags::stack), fixed ? addr : 0);
+            install_mapping(addr, pages, prot, region, {}, 0, base, 0, false, stack,
+                            fixed ? addr : 0, false, false, floor);
         if (!installed) {
             region->release();
 
@@ -757,7 +798,7 @@ namespace astia::proc {
         const int fixed = has(flags, map_flags::fixed);
 
         if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit))
+                      addr + want > user_address_limit || in_aio_ring_window(addr, want)))
             co_return -EINVAL;
 
         astia_rlimit address_limit{};
@@ -952,7 +993,6 @@ namespace astia::proc {
                                            : fixed    ? addr
                                                       : 0,
                                            false);
-
             if (tail_base == 0) {
                 if (valid != 0)
                     (void) unmap(base, valid * page_bytes);
@@ -1169,7 +1209,7 @@ namespace astia::proc {
                     continue;
                 }
 
-                drop_backing(prev, it);
+                drop_backing(_mmap_regions, it);
 
                 if (prev == nullptr)
                     _mmap_regions = next;
@@ -1516,7 +1556,8 @@ namespace astia::proc {
             (modes != MS_SYNC && modes != MS_ASYNC))
             co_return -EINVAL;
 
-        if (len == 0 || (addr % page_bytes) != 0 || len > ~u64{0} - mm::page_mask)
+        if (len == 0 || (addr % page_bytes) != 0 ||
+            static_cast<u64>(len) > ~u64{0} - mm::page_mask)
             co_return -EINVAL;
 
         const u64 pages = (static_cast<u64>(len) + mm::page_mask) / page_bytes;
@@ -2080,8 +2121,7 @@ namespace astia::proc {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         arch::interrupt_spinlock_guard guard(_mmap_lock);
-        mmap_region*                   vma  = nullptr;
-        mmap_region*                   prev = nullptr; // heir search needs the left
+        mmap_region*                   vma = nullptr;
 
         for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
             if (!it->pending && it->covers(addr)) {
@@ -2089,8 +2129,6 @@ namespace astia::proc {
 
                 break;
             }
-
-            prev = it;
         }
 
         if (vma == nullptr) {
@@ -2270,14 +2308,19 @@ namespace astia::proc {
                 // with this node's coverage of `back`.
                 mmap_region* heir = nullptr;
 
-                if (right != nullptr && right->backing == back)
-                    heir = right;
-                else if (prev != nullptr && prev->backing == back)
-                    heir = prev;
-                else if (old_next != nullptr && old_next->backing == back)
-                    heir = old_next;
+                // Every survivor, not just the neighbours: a split
+                // separates the flanks of one backing with the copied
+                // page's node (see drop_backing).
+                for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+                    if (it->backing != back || it->holds_ref)
+                        continue;
 
-                if (heir != nullptr && !heir->holds_ref)
+                    heir = it;
+
+                    break;
+                }
+
+                if (heir != nullptr)
                     heir->holds_ref = true;
                 else
                     back->release_ref();

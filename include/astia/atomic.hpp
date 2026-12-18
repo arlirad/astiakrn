@@ -203,7 +203,13 @@ namespace astia {
         static_assert(sizeof(storage) <= sizeof(u64),
                       "astia::atomic covers at most 64-bit values");
 
-        storage value_{};
+        /// 8-byte atomics must be 8-byte aligned even where the ABI only
+        /// aligns u64 to 4 bytes (i386), otherwise the compiler lowers them
+        /// to libatomic calls or emits a misaligned cmpxchg8b.
+        static constexpr usz storage_alignment =
+            sizeof(storage) == sizeof(u64) ? 8 : alignof(storage);
+
+        alignas(storage_alignment) storage value_{};
 
         public:
         constexpr atomic() = default;
@@ -282,6 +288,11 @@ namespace astia {
 
     /// The same operations on an object owned elsewhere (ABI layouts and
     /// otherwise plain fields), so the layout stays untouched.
+    ///
+    /// Precondition: the referenced object is aligned for its size.  In
+    /// particular an 8-byte value must be 8-byte aligned on ILP32 targets,
+    /// where the ABI may otherwise place it at 4 bytes; declare such fields
+    /// alignas(8).
     template <typename T>
     class atomic_ref {
         using storage = detail::atomic_storage<T>;

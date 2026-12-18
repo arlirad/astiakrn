@@ -21,18 +21,22 @@ void* calloc(size_t count, size_t size);
 void* realloc(void* pointer, size_t size);
 void  free(void* pointer);
 
+/* The C++ standard library headers reference these even when a freestanding
+ * kernel never calls them. */
 typedef struct {
-    long int quot;
-    long int rem;
+    long quot;
+    long rem;
 } ldiv_t;
 
 typedef struct {
-    long long int quot;
-    long long int rem;
+    long long quot;
+    long long rem;
 } lldiv_t;
 
-ldiv_t  ldiv(long int numerator, long int denominator);
-lldiv_t lldiv(long long int numerator, long long int denominator);
+ldiv_t   ldiv(long numerator, long denominator);
+lldiv_t  lldiv(long long numerator, long long denominator);
+long     labs(long value);
+long long llabs(long long value);
 
 #ifdef __cplusplus
 }

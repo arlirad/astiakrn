@@ -74,6 +74,84 @@ namespace astia::mm {
             (void) try_add(base, size, type);
         }
 
+        /// Append a region, absorbing every stored region of the same type
+        /// that overlaps or touches it. The union is stored once, so a map
+        /// spends a slot only on a genuinely distinct range; a range already
+        /// covered by one region leaves that region untouched. False when
+        /// the range is empty, wraps, or no slot can be made for it.
+        bool try_add_coalesced(u64 base, u64 size, memory_type type) {
+            u64 end = 0;
+
+            if (size == 0 || !range_end(base, size, end))
+                return false;
+
+            // Keeping a covering region in place avoids a pointless
+            // remove-and-append when the map is already at capacity.
+            for (const auto& region : *this) {
+                u64 region_stop = 0;
+
+                if (region.type == type && region_end(region, region_stop) &&
+                    region.base <= base && end <= region_stop)
+                    return true;
+            }
+
+            // A merge can extend the range into a region already scanned, so
+            // restart after every absorbed region instead of tracking indices.
+            for (bool merged = true; merged;) {
+                merged = false;
+
+                for (usz i = 0; i < _count; ++i) {
+                    u64 region_stop = 0;
+
+                    if (_regions[i].type != type || !region_end(_regions[i], region_stop))
+                        continue;
+
+                    if (region_stop < base || end < _regions[i].base)
+                        continue;
+
+                    if (_regions[i].base < base)
+                        base = _regions[i].base;
+
+                    if (region_stop > end)
+                        end = region_stop;
+
+                    _regions[i] = _regions[--_count];
+                    merged      = true;
+
+                    break;
+                }
+            }
+
+            return try_add(base, end - base, type);
+        }
+
+        /// Drop every stored region, keeping the fixed storage.
+        void clear() {
+            _count = 0;
+        }
+
+        /// Clip every region to [0, limit): regions at or above the limit are
+        /// dropped and a region spanning it is shortened.  A 32-bit kernel
+        /// uses this to keep memory it cannot address out of the frame pool
+        /// and the direct map.
+        void clip(u64 limit) {
+            usz kept = 0;
+
+            for (usz i = 0; i < _count; ++i) {
+                memory_region region = _regions[i];
+
+                if (region.base >= limit)
+                    continue;
+
+                if (region.size > limit - region.base)
+                    region.size = limit - region.base;
+
+                _regions[kept++] = region;
+            }
+
+            _count = kept;
+        }
+
         usz count() const {
             return _count;
         }

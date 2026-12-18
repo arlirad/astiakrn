@@ -1,5 +1,7 @@
 #pragma once
 
+#include <astia/arch/cpu.hpp>
+#include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -7,6 +9,12 @@
 
 #include <cassert>
 #include <cstdlib>
+
+namespace astia::arch {
+    void cpu::relax() noexcept {}
+
+    void cpu::full_fence() noexcept {}
+} // namespace astia::arch
 
 namespace nvme_test {
     inline unsigned    dma_release_count = 0;
@@ -190,6 +198,14 @@ namespace astia::hw {
         return true;
     }
 }
+
+namespace astia::dev {
+    // Host tests never route a real PCI interrupt: the controller sees no
+    // source and stays on its direct/polling path.
+    irq* pci_irq_for(astia::hw::pci_device&) {
+        return nullptr;
+    }
+} // namespace astia::dev
 
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, u32) {}

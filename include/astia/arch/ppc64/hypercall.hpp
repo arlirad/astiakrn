@@ -9,4 +9,8 @@ namespace astia::arch::ppc64 {
     /// Invoke `sc 1` with four arguments.  Returns r3.
     u64 hypercall(u64 opcode, u64 argument1 = 0, u64 argument2 = 0, u64 argument3 = 0,
                   u64 argument4 = 0);
+
+    /// H_READ with the four-entry flag: read four HPTE pairs into `output`
+    /// (v0, r0, v1, r1, ...).  Returns the hcall status.
+    u64 hypercall_read4(u64 hpte_group, u64 output[8]);
 } // namespace astia::arch::ppc64

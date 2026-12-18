@@ -46,21 +46,36 @@ namespace astia::arch::armv7::mmu {
         level1_table[base / section_size] = section_descriptor(base, device_attributes);
     }
 
-    bool enable_identity(u32 device_limit, u32 ram_limit) {
-        if ((device_limit % section_size) != 0 || (ram_limit % section_size) != 0 ||
-            device_limit > ram_limit)
+    namespace {
+        bool valid_range(u32 base, u32 limit) {
+            return (base % section_size) == 0 && (limit % section_size) == 0 &&
+                   base <= limit;
+        }
+    } // namespace
+
+    bool map_normal_range(u32 base, u32 limit) {
+        if (!valid_range(base, limit))
             return false;
 
-        // Sections below the RAM base are device memory; the RAM window is
-        // normal memory.  Everything else stays unmapped and faults.
-        for (u32 address = 0; address < device_limit; address += section_size) {
-            map_device(address);
-        }
-
-        for (u32 address = device_limit; address < ram_limit; address += section_size) {
+        for (u32 address = base; address < limit; address += section_size) {
             map_normal(address);
         }
 
+        return true;
+    }
+
+    bool map_device_range(u32 base, u32 limit) {
+        if (!valid_range(base, limit))
+            return false;
+
+        for (u32 address = base; address < limit; address += section_size) {
+            map_device(address);
+        }
+
+        return true;
+    }
+
+    bool enable() {
         u32 sctlr = 0;
 
         __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
@@ -87,6 +102,10 @@ namespace astia::arch::armv7::mmu {
         __asm__ volatile("isb");
 
         return true;
+    }
+
+    u32* identity_root() {
+        return level1_table;
     }
 
     u32 read_sctlr() {

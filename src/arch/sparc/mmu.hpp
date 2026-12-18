@@ -28,4 +28,15 @@ namespace astia::arch::sparc::mmu {
 
     /// Read the fault address register.
     u32 read_fault_address();
+
+    /// Context table installed by enable_identity().  The generic page map
+    /// shares it: the SRMMU has one context table and switches address
+    /// spaces through the context register.
+    u32* kernel_context_table();
+
+    /// Context number the identity map runs in.
+    u32 kernel_context();
+
+    /// Level-0 table of the identity map.
+    u32* kernel_level0();
 } // namespace astia::arch::sparc::mmu

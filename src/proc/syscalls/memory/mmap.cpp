@@ -3,10 +3,10 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
-#include <astia/arch/layout.hpp>
 #include <astia/fs.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/proc/user_layout.hpp>
 
 #include "../../../ipc/futex.hpp"
 #include "../../../ipc/mapping.hpp"
@@ -29,22 +29,29 @@ namespace astia::proc::syscalls {
             if (len <= 0)
                 co_return -EINVAL;
 
-            // The address is a userspace hint.  Never let a high-half hint
-            // flow into the VMA placer (which may otherwise ignore it and
-            // make boundary mistakes look like a successful mapping).
+            // The address is a userspace hint (0 = no hint).  Never let a
+            // non-user hint flow into the VMA placer (which may otherwise
+            // ignore it and make boundary mistakes look like a successful
+            // mapping).  The user half comes from the layout policy, not
+            // kernel_base: a unified-address-space port (ppc32, riscv32) has
+            // kernel_base == 0 and would otherwise reject every request.
             const bytes_t length = static_cast<bytes_t>(len);
 
             if (length > ~bytes_t{0} - mm::page_mask)
                 co_return -EINVAL;
 
-            if (addr >= astia::arch::kernel_base ||
-                (addr != 0 && length > astia::arch::kernel_base - addr))
+            if (addr != 0 && !is_user_address_range(addr, length))
                 co_return -EINVAL;
 
             if ((flags & MAP_ANONYMOUS) != 0) {
-                // The anonymous form mandates fd = -1, offset = 0.
-                if (fd != -1 || off != 0)
-                    co_return -EINVAL;
+                // fd and offset name nothing for an anonymous mapping and
+                // are ignored, as Linux ignores them: portable callers pass
+                // -1/0, but rejecting anything else turns a valid mapping
+                // into EINVAL.  (A libc trap shim that marshals the fifth
+                // and sixth arguments through the stack can leave unrelated
+                // values in those slots.)
+                (void) fd;
+                (void) off;
 
                 auto mapped_prot  = mapper<map_protection>::from(prot);
                 auto mapped_flags = mapper<map_flags>::from(flags);

@@ -760,7 +760,11 @@ namespace astia::dev {
     } // namespace
 
     bool uart16550::init_irq() {
-        if (!_irq.claim(uart16550_irq_handler))
+        // A polled-only port still publishes its device nodes and becomes the
+        // diagnostic console; only the receive interrupt is skipped.
+        const bool interrupt_line = _irq.valid();
+
+        if (interrupt_line && !_irq.claim(uart16550_irq_handler))
             return false;
 
         if (!register_uart_node("tts0") || !register_uart_node("console"))
@@ -770,6 +774,9 @@ namespace astia::dev {
 
         if (!register_console(console_path, &com1))
             return false;
+
+        if (!interrupt_line)
+            return true;
 
         if (!_ports.write8(reg_ier, ier_rx_ready)) // data-ready interrupts on
             return false;
