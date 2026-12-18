@@ -65,8 +65,8 @@ namespace astia::proc {
         };
 
         futex_bucket buckets[futex_bucket_count]{};
-        u32          waiter_count = 0;
-        u64          next_ticket  = 0;
+        u32          waiter_count  = 0;
+        alignas(8) u64 next_ticket = 0;
 
         bool publish_waiter(futex_bucket& bucket, futex_waiter&& value,
                             futex_registration& registration) {

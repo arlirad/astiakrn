@@ -10,7 +10,7 @@ namespace astia::mm::heap::detail {
     // AIO ring slots (16 x ~950 KiB) and other boot-time large allocations.
     inline constexpr usz slab_arena_target = 4_mib;
 
-    inline constexpr usz slab_bits_per_word = sizeof(u64) * 8;
+    inline constexpr usz slab_bits_per_word = sizeof(usz) * 8;
     inline constexpr u32 slab_bitmap_words =
         slab_bytes / (slab_object_align * slab_bits_per_word);
     inline constexpr u64 slab_magic_value    = 0x5341425f41535431ull;
@@ -58,7 +58,7 @@ namespace astia::mm::heap::detail {
     struct slab {
         u32   free_count;
         u32   cursor;
-        u64   bitmap[slab_bitmap_words];
+        usz   bitmap[slab_bitmap_words];
         u16   capacity;
         u16   bitmap_words;
         u8    class_index;
