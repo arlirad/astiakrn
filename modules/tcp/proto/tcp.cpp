@@ -325,7 +325,7 @@ namespace astia::tcp {
     bool tcp_protocol::accept_cookie(const endpoint& local, const endpoint& remote,
                                      u32 value) const {
         const u8 flags   = static_cast<u8>(value & 0x3fu);
-        const u8 current = static_cast<u8>(arch::timer_ticks() / 60000);
+        const u8 current = static_cast<u8>(cookie_epoch(arch::timer_ticks()));
 
         for (u8 back = 0; back < 2; ++back) {
             if (cookie(local, remote, static_cast<u8>(current - back), flags) == value)
@@ -459,9 +459,12 @@ namespace astia::tcp {
         const u16 parent = static_cast<u16>(&listener - _connections);
 
         for (connection& value : _connections) {
+            // Only a completed handshake may leave the accept queue: a
+            // half-open child is still in syn_received and closing it from
+            // the accepted socket tears the handshake down before the
+            // peer's final ACK can arrive.
             if (!value.used || value.parent != parent || value.accepted ||
-                value.state == connection_state::listen ||
-                value.state == connection_state::closed)
+                value.state != connection_state::established)
                 continue;
 
             value.accepted = true;
@@ -729,7 +732,7 @@ namespace astia::tcp {
             if ((header.flags() & (flag_ece | flag_cwr)) == (flag_ece | flag_cwr))
                 negotiation |= 0x20;
 
-            const u8  epoch = static_cast<u8>(arch::timer_ticks() / 60000);
+            const u8  epoch = static_cast<u8>(cookie_epoch(arch::timer_ticks()));
             const u32 iss   = cookie(local, remote, epoch, negotiation);
 
             connection temporary{};
@@ -963,7 +966,9 @@ namespace astia::tcp {
                         const u64 now = arch::timer_ticks();
 
                         sample_rtt(value,
-                                   now > segment.sent_at ? now - segment.sent_at : 0);
+                                   now > segment.sent_at
+                                       ? ticks_to_milliseconds(now - segment.sent_at)
+                                       : 0);
                     }
 
                     segment.used = false;
@@ -975,7 +980,7 @@ namespace astia::tcp {
                     const u64 now = arch::timer_ticks();
 
                     if (now > options.tsecr)
-                        sample_rtt(value, now - options.tsecr);
+                        sample_rtt(value, ticks_to_milliseconds(now - options.tsecr));
                 }
 
                 // RFC 5681, section 3.2: leave fast recovery once the ACK
@@ -1087,6 +1092,12 @@ namespace astia::tcp {
                     value.rto_ticks = 3000;
 
                 notify(value, event_established);
+
+                // An async accept() waits on the listener, so the child
+                // becoming acceptable has to wake it.
+                if (value.parent != connection::no_parent)
+                    notify(_connections[value.parent], event_child);
+
                 restart_keepalive(value);
             }
 
@@ -1162,7 +1173,7 @@ namespace astia::tcp {
 
             if (core::detail::arm_timer_callback(
                     &value, time_wait_trampoline,
-                    core::ticks_to_nanoseconds(connection::time_wait_ticks)))
+                    milliseconds_to_nanoseconds(connection::time_wait_ticks)))
                 value.timer_armed = true;
             else
                 abort_locked(value);
@@ -1432,8 +1443,9 @@ namespace astia::tcp {
         if (!outstanding)
             return;
 
-        if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
-                                             core::ticks_to_nanoseconds(value.rto_ticks)))
+        if (core::detail::arm_timer_callback(
+                &value, retransmit_trampoline,
+                milliseconds_to_nanoseconds(value.rto_ticks)))
             value.timer_armed = true;
     }
 
@@ -1571,7 +1583,7 @@ namespace astia::tcp {
         // releasing the TCB beats keeping a stale endpoint forever.
         if (core::detail::arm_timer_callback(
                 &value, time_wait_trampoline,
-                core::ticks_to_nanoseconds(connection::time_wait_ticks)))
+                milliseconds_to_nanoseconds(connection::time_wait_ticks)))
             value.timer_armed = true;
         else
             abort_locked(value);
@@ -1600,7 +1612,7 @@ namespace astia::tcp {
 
         if (core::detail::arm_timer_callback(
                 &value, persist_trampoline,
-                core::ticks_to_nanoseconds(value.persist_ticks)))
+                milliseconds_to_nanoseconds(value.persist_ticks)))
             value.timer_armed = true;
         else
             value.persisting = false;
@@ -1644,7 +1656,7 @@ namespace astia::tcp {
 
         if (core::detail::arm_timer_callback(
                 &value, persist_trampoline,
-                core::ticks_to_nanoseconds(value.persist_ticks)))
+                milliseconds_to_nanoseconds(value.persist_ticks)))
             value.timer_armed = true;
         else
             value.persisting = false;
@@ -1680,7 +1692,7 @@ namespace astia::tcp {
 
         if (!core::detail::arm_timer_callback(
                 &value, delayed_ack_trampoline,
-                core::ticks_to_nanoseconds(connection::delayed_ack_ticks)))
+                milliseconds_to_nanoseconds(connection::delayed_ack_ticks)))
             return false;
 
         value.timer_armed     = true;
@@ -1739,7 +1751,7 @@ namespace astia::tcp {
 
         if (core::detail::arm_timer_callback(
                 &value, keepalive_trampoline,
-                core::ticks_to_nanoseconds(value.keepalive_idle_ticks))) {
+                milliseconds_to_nanoseconds(value.keepalive_idle_ticks))) {
             value.timer_armed     = true;
             value.keepalive_armed = true;
         }
@@ -1798,7 +1810,7 @@ namespace astia::tcp {
 
         if (core::detail::arm_timer_callback(
                 &value, keepalive_trampoline,
-                core::ticks_to_nanoseconds(value.keepalive_interval_ticks))) {
+                milliseconds_to_nanoseconds(value.keepalive_interval_ticks))) {
             value.timer_armed     = true;
             value.keepalive_armed = true;
         }
@@ -2599,7 +2611,7 @@ namespace astia::tcp {
 
             if (!value.timer_armed && core::detail::arm_timer_callback(
                                           &value, retransmit_trampoline,
-                                          core::ticks_to_nanoseconds(value.rto_ticks)))
+                                          milliseconds_to_nanoseconds(value.rto_ticks)))
                 value.timer_armed = true;
         }
 
