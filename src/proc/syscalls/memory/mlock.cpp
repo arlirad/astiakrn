@@ -13,25 +13,39 @@ namespace astia::proc::syscalls {
         /// mlock and munlock share everything but the residency bookkeeping,
         /// and this kernel has none to do: without swap every present page is
         /// already unevictable, so a validated range is the whole operation.
+        /// Linux rounds the range to pages, so the helpers in
+        /// memory_advice.hpp produce the same span the kernel would.
         /// The range is still checked page by page - a hole must fail the
         /// call (ENOMEM, as POSIX specifies) rather than silently succeed -
-        /// and mlock honours a finite RLIMIT_MEMLOCK.
+        /// and mlock honours a finite RLIMIT_MEMLOCK.  munlock never requires
+        /// the pages to be locked (there is no lock state to consult) and
+        /// never charges the limit: it only validates the range.
         i64 lock_range(u64 addr, i64 len, bool lock) {
             auto* process = current_process();
             if (process == nullptr)
                 return -ESRCH;
 
+            u64 first = 0;
+            u64 last  = 0;
+
+            if (!mlock_range(addr, len, first, last))
+                return -EINVAL;
+
+            // A page-aligned zero length names no pages: Linux returns 0
+            // without validating or charging anything.
+            if (first == last)
+                return 0;
+
             span<u8> range;
 
-            if (!user_memory_range(process, addr, len, range))
+            if (!user_memory_range(process, first, static_cast<i64>(last - first), range))
                 return -EINVAL;
 
             if (lock) {
                 astia_rlimit limit{};
 
                 if (process->get_rlimit(RLIMIT_MEMLOCK, &limit) == 0 &&
-                    limit.current != rlimit_infinity &&
-                    static_cast<u64>(len) > limit.current)
+                    limit.current != rlimit_infinity && last - first > limit.current)
                     return -ENOMEM;
             }
 
