@@ -322,6 +322,17 @@ ASTIA_TEST(fault_takes_default_action_when_its_signal_is_blocked) {
     ignored.action = signal_action::ignore;
 
     ASTIA_CHECK(fault_takes_default_action(ignored, 0, signal_number::segv));
+
+    // SA_NODEFER: the signal stays unblocked, but the chain of fault handler
+    // frames is bounded.  The first re-entry is allowed (Linux recurses too);
+    // once max_nested_fault_deliveries frames are active the next fault is
+    // fatal.
+    ASTIA_CHECK(max_nested_fault_deliveries >= 2);
+    ASTIA_CHECK(!fault_takes_default_action(handled, 0, signal_number::segv, 0));
+    ASTIA_CHECK(!fault_takes_default_action(handled, 0, signal_number::segv,
+                                            max_nested_fault_deliveries - 1));
+    ASTIA_CHECK(fault_takes_default_action(handled, 0, signal_number::segv,
+                                           max_nested_fault_deliveries));
 }
 
 ASTIA_TEST(signal_state_preserves_user_signal_metadata) {
@@ -639,6 +650,7 @@ ASTIA_TEST(x86_64_signal_abi_keeps_register_order_and_frame_size) {
     ASTIA_CHECK(ASTIA_SA_NOCLDSTOP == 8);
     ASTIA_CHECK(ASTIA_SA_NODEFER == 0x40000000);
     ASTIA_CHECK(ASTIA_SA_RESETHAND == 0x80000000u);
+    ASTIA_CHECK(ASTIA_MAX_NESTED_FAULTS == astia::max_nested_fault_deliveries);
     ASTIA_CHECK(ASTIA_CLD_STOPPED == 5);
     ASTIA_CHECK(ASTIA_CLD_CONTINUED == 6);
 }

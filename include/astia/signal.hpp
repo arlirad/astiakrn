@@ -117,10 +117,22 @@ namespace astia {
     /// runs, which is what bounds a handler that faults again - the second
     /// fault terminates the process rather than re-entering the handler.
     /// An ignored or defaulted fault signal is fatal regardless of the mask.
+    ///
+    /// SA_NODEFER omits the automatic mask, so a faulting handler can
+    /// re-enter itself; `nested_deliveries` is the number of fault handler
+    /// frames already active on the thread.  Past the bound below the fault
+    /// takes the default action too, so a handler that always faults dies
+    /// predictably instead of exhausting the user stack.  Linux has no such
+    /// bound (its recursion ends when the stack fault is fatal); the first
+    /// re-entries are the same, only the tail is capped.
+    inline constexpr u32 max_nested_fault_deliveries = 3;
+
     constexpr bool fault_takes_default_action(signal_disposition disposition,
-                                              signal_mask blocked, signal_number signal) {
+                                              signal_mask blocked, signal_number signal,
+                                              u32 nested_deliveries = 0) {
         return disposition.action != signal_action::handler ||
-               (blocked & signal_bit(signal)) != 0;
+               (blocked & signal_bit(signal)) != 0 ||
+               nested_deliveries >= max_nested_fault_deliveries;
     }
 
     constexpr signal_default default_action(signal_number signal) {

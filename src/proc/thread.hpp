@@ -299,6 +299,27 @@ namespace astia::proc {
             _signal_restore_armed = false;
         }
 
+        /// Number of fault-delivered handler frames this thread currently has
+        /// stacked.  SA_NODEFER lets a faulting handler re-enter itself, so
+        /// the fault path caps the chain at max_nested_fault_deliveries and a
+        /// successful sigreturn releases one slot.
+        u32 fault_handler_depth() const {
+            return _fault_handler_depth;
+        }
+
+        void enter_fault_handler() {
+            ++_fault_handler_depth;
+        }
+
+        void leave_fault_handler() {
+            if (_fault_handler_depth > 0)
+                --_fault_handler_depth;
+        }
+
+        void reset_fault_handler_depth() {
+            _fault_handler_depth = 0;
+        }
+
         signal_state& signals() {
             return _signals;
         }
@@ -481,6 +502,7 @@ namespace astia::proc {
         u32                     _run_slot             = ~u32{0};
         u32                     _signal_restore_mask  = 0;
         bool                    _signal_restore_armed = false;
+        u32                     _fault_handler_depth  = 0;
         signal_state            _signals{};
         uintptr_t               _signal_stack_sp     = 0;
         u64                     _signal_stack_size   = 0;
