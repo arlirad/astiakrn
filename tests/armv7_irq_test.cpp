@@ -14,10 +14,38 @@
 // The host test has no GIC: the controller half of mask/unmask is verified on
 // QEMU, the line-table contract is what runs here.
 namespace astia::arch::armv7 {
-    bool set_pci_intx_line_enabled(u8, bool) {
-        return false;
+    u32  pci_line_enable_calls  = 0;
+    u32  pci_line_disable_calls = 0;
+    bool pci_line_enabled       = false;
+
+    bool set_pci_intx_line_enabled(u8, bool enabled) {
+        if (enabled) {
+            ++pci_line_enable_calls;
+
+            pci_line_enabled = true;
+        }
+        else {
+            ++pci_line_disable_calls;
+
+            pci_line_enabled = false;
+        }
+
+        return true;
     }
 } // namespace astia::arch::armv7
+
+// The interrupt guard around the line lock asks the CPU for its IRQ state.
+// Provide it here so the test support library's generic IRQ stubs (which would
+// collide with the real ARMv7 line table) are not pulled in.
+namespace astia::arch::cpu {
+    bool check_interrupts() {
+        return true;
+    }
+
+    void nointerrupts() {}
+
+    void interrupts() {}
+} // namespace astia::arch::cpu
 
 namespace {
     using namespace astia;
@@ -66,6 +94,15 @@ namespace {
 
     arch::irq_callback first{&first_listener, nullptr, nullptr};
     arch::irq_callback second{&second_listener, nullptr, nullptr};
+
+    u8   mask_from_callback_line   = 0;
+    bool mask_from_callback_result = false;
+
+    void masking_listener(void*) {
+        mask_from_callback_result = arch::mask_irq_handler(mask_from_callback_line);
+    }
+
+    arch::irq_callback masking{&masking_listener, nullptr, nullptr};
 
     void reset(u8 line) {
         current_line      = line;
@@ -153,6 +190,65 @@ ASTIA_TEST(armv7_irq_dispatch_runs_handler_then_listeners_in_order) {
     ASTIA_CHECK(arch::unregister_irq_callback(line, first));
     ASTIA_CHECK(arch::unregister_irq_callback(line, second));
     ASTIA_CHECK(arch::unregister_irq_handler(line));
+}
+
+ASTIA_TEST(armv7_irq_mask_from_callback_does_not_deadlock) {
+    constexpr u8 line = 70;
+
+    mask_from_callback_line   = line;
+    mask_from_callback_result = false;
+
+    ASTIA_CHECK(arch::register_irq_callback(line, masking));
+    ASTIA_CHECK(arch::unmask_irq_handler(line));
+    ASTIA_CHECK(arch::dispatch_irq_handler(line));
+
+    ASTIA_CHECK(mask_from_callback_result);
+
+    // The dispatch dropped the line lock before the callback, so the line is
+    // now masked and its callback can be unlinked.
+    ASTIA_CHECK(arch::unregister_irq_callback(line, masking));
+}
+
+ASTIA_TEST(armv7_irq_unregister_handler_keeps_foreign_callbacks) {
+    constexpr u8 line = 69;
+
+    reset(line);
+
+    ASTIA_CHECK(arch::register_irq_handler(line, handler, nullptr, nullptr, nullptr));
+    ASTIA_CHECK(arch::register_irq_callback(line, first));
+    ASTIA_CHECK(arch::mask_irq_handler(line));
+
+    // The handler entry is not the callback list owner: refusing keeps the
+    // foreign callback linked instead of orphaning it.
+    ASTIA_CHECK(!arch::unregister_irq_handler(line));
+    ASTIA_CHECK(arch::unregister_irq_callback(line, first));
+    ASTIA_CHECK(arch::unregister_irq_handler(line));
+}
+
+ASTIA_TEST(armv7_irq_masks_nest_and_drive_the_controller_once) {
+    constexpr u8 line = 71;
+
+    astia::arch::armv7::pci_line_enable_calls  = 0;
+    astia::arch::armv7::pci_line_disable_calls = 0;
+
+    ASTIA_CHECK(arch::register_irq_callback(line, first));
+
+    ASTIA_CHECK(arch::mask_irq_handler(line));
+    ASTIA_CHECK(arch::mask_irq_handler(line));
+    ASTIA_CHECK(astia::arch::armv7::pci_line_disable_calls == 1);
+
+    // One unmask leaves the second mask in place.
+    ASTIA_CHECK(arch::unmask_irq_handler(line));
+    ASTIA_CHECK(astia::arch::armv7::pci_line_enable_calls == 0);
+    ASTIA_CHECK(!arch::dispatch_irq_handler(line));
+
+    // The last unmask reopens the controller and dispatch.
+    ASTIA_CHECK(arch::unmask_irq_handler(line));
+    ASTIA_CHECK(astia::arch::armv7::pci_line_enable_calls == 1);
+    ASTIA_CHECK(arch::dispatch_irq_handler(line));
+
+    ASTIA_CHECK(arch::mask_irq_handler(line));
+    ASTIA_CHECK(arch::unregister_irq_callback(line, first));
 }
 
 ASTIA_TEST(armv7_irq_outer_service_depth_refuses_teardown) {
