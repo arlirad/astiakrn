@@ -105,45 +105,6 @@ namespace astia::boot::pseries::early {
 
             return mapped_ok;
         }
-#if defined(ASTIA_HEAP_DEBUG)
-        // Canary for #745: a returning decrementer interrupt must preserve
-        // every volatile register it does not own.
-        core::task<void> step_dec_canary(init::context&) {
-            register astia::u64 v4 asm("r4")   = 0x4444444444444444;
-            register astia::u64 v5 asm("r5")   = 0x5555555555555555;
-            register astia::u64 v6 asm("r6")   = 0x6666666666666666;
-            register astia::u64 v7 asm("r7")   = 0x7777777777777777;
-            register astia::u64 v8 asm("r8")   = 0x8888888888888888;
-            register astia::u64 v9 asm("r9")   = 0x9999999999999999;
-            register astia::u64 v10 asm("r10") = 0xaaaaaaaaaaaaaaaa;
-            register astia::u64 v11 asm("r11") = 0xbbbbbbbbbbbbbbbb;
-
-            asm volatile(""
-                         : "+r"(v4), "+r"(v5), "+r"(v6), "+r"(v7), "+r"(v8), "+r"(v9),
-                           "+r"(v10), "+r"(v11));
-
-            const astia::u64 before = astia::arch::ppc64::decrementer_count();
-
-            while (astia::arch::ppc64::decrementer_count() == before) {
-                asm volatile("" ::: "memory");
-            }
-
-            asm volatile(""
-                         : "+r"(v4), "+r"(v5), "+r"(v6), "+r"(v7), "+r"(v8), "+r"(v9),
-                           "+r"(v10), "+r"(v11));
-
-            const bool ok = v4 == 0x4444444444444444 && v5 == 0x5555555555555555 &&
-                            v6 == 0x6666666666666666 && v7 == 0x7777777777777777 &&
-                            v8 == 0x8888888888888888 && v9 == 0x9999999999999999 &&
-                            v10 == 0xaaaaaaaaaaaaaaaa && v11 == 0xbbbbbbbbbbbbbbbb;
-
-            astia::plat::pseries::console{0}.write_line(
-                ok ? "ppc64-init: decrementer register canary=ok"
-                   : "ppc64-init: decrementer register canary=FAIL");
-
-            co_return astia::error_t::enone;
-        }
-#endif
     } // namespace
 
     core::task<void> step_boot(init::context& ctx) {
@@ -251,7 +212,3 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::pseries::early::step_console,
                 "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::pseries::early::step_smp, "boot_info",
                 "interrupts")
-#if defined(ASTIA_HEAP_DEBUG)
-ASTIA_INIT_STEP(subsystems, dec_canary, astia::boot::pseries::early::step_dec_canary,
-                "interrupts")
-#endif

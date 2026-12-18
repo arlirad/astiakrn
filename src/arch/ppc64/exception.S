@@ -161,6 +161,10 @@ __ppc64_decrementer_handler:
        saved: the handler body is free to use any of these registers, and a
        returning interrupt must not corrupt the interrupted kernel code. */
     mtsprg 1, 12
+    /* The PR test needs CR0, but the interrupted CR must survive: park it
+       in SPRG2 until the frame is ready (a few instructions). */
+    mfcr 12
+    mtsprg 2, 12
     mfsrr1 12
     andi. 12, 12, 0x4000
     beq 1f
@@ -171,7 +175,10 @@ __ppc64_decrementer_handler:
 1:
     mr 12, 1
 2:
-    stdu 1, -176(1)
+    /* 512 bytes of the interrupted stack are the ELFv2 protected zone: the
+       frame starts below it, at SP-688 (512 + 176), and the saved state sits
+       at 8..135 of the frame, i.e. SP-680..SP-553. */
+    stdu 1, -688(1)
     std 12, 8(1)          /* interrupted r1 */
     std 0, 16(1)
     std 3, 24(1)
@@ -191,8 +198,27 @@ __ppc64_decrementer_handler:
     std 0, 112(1)
     mfxer 0
     std 0, 120(1)
-    mfcr 0
-    std 0, 128(1)
+    mfsprg 0, 2
+    std 0, 128(1)         /* interrupted CR */
+
+#if defined(ASTIA_HEAP_DEBUG)
+    /* Canary: dirty every saved volatile register.  A correct restore of
+       the frame makes this invisible; a broken offset corrupts the
+       interrupted context immediately. */
+    li 9, 0x5a5a
+    mr 4, 9
+    mr 5, 9
+    mr 6, 9
+    mr 7, 9
+    mr 8, 9
+    mr 10, 9
+    mr 11, 9
+    mr 0, 9
+    mtlr 0
+    mtctr 0
+    mtxer 0
+    mtcrf 0xff, 0
+#endif
 
     lis 9, __ppc64_dec_state@h
     ori 9, 9, __ppc64_dec_state@l
