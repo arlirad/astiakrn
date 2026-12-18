@@ -17,39 +17,26 @@ namespace astia::mm {
         /// option; boot_reservations() clears it on every call.
         memory_map boot_reserved;
 
-        /// True when `reserved` already holds one region covering
-        /// [base, base + size).
-        bool already_reserved(const memory_map& reserved, u64 base, u64 size) {
+        /// Add a boot-owned range, coalescing it with reservations it
+        /// overlaps or touches.  Loaders commonly describe the same extent
+        /// both in the memory map and in a dedicated field, and partial
+        /// overlaps must not each cost a slot of the fixed-capacity map.
+        ///
+        /// A zero-size range carries no bytes: it is how absent optional
+        /// fields (no boot data, initrd or module) are represented, so there
+        /// is nothing to reserve and it is skipped.  A non-empty range that
+        /// wraps the address space is a malformed handoff: fail the boot
+        /// instead of reserving a silently truncated range.
+        bool add_boot_range(memory_map& reserved, u64 physical, u64 size) {
             u64 end = 0;
 
-            if (!range_end(base, size, end))
+            if (size == 0)
+                return true;
+
+            if (!range_end(physical, size, end))
                 return false;
 
-            for (const auto& region : reserved) {
-                u64 region_stop = 0;
-
-                if (!region_end(region, region_stop))
-                    continue;
-
-                if (region.base <= base && end <= region_stop)
-                    return true;
-            }
-
-            return false;
-        }
-
-        /// Add a boot-owned range unless an earlier reservation already
-        /// covers it.  Overlapping entries are legal but each one costs a
-        /// slot of the fixed-capacity map, and loaders commonly describe the
-        /// same range both in the memory map and in a dedicated field.
-        bool add_boot_range(memory_map& reserved, u64 physical, u64 size) {
-            if (size == 0 || physical > ~u64{0} - size)
-                return true;
-
-            if (already_reserved(reserved, physical, size))
-                return true;
-
-            return reserved.try_add(physical, size, memory_type::reserved);
+            return reserved.try_add_coalesced(physical, size, memory_type::reserved);
         }
     } // namespace
 
@@ -94,7 +81,8 @@ namespace astia::mm {
             co_return astia::error_t::eio;
 
         if (!boot_reservations(*ctx.info, boot_reserved)) {
-            logs::error("frame allocator: boot reservation map is full");
+            logs::error("frame allocator: boot reservations failed (map full or "
+                        "range invalid)");
 
             astia::log::flush();
 
