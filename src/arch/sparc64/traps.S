@@ -931,7 +931,10 @@ astia_sparc64_seed_windows:
     mov   %o0, %g3              ! report array (globals survive window rotation)
     sethi %hi(seed_stack_top), %g1
     or    %g1, %lo(seed_stack_top), %g1
-    sub   %g1, 0x7ff, %g1
+    /* The window save area is [%sp + 2047, %sp + 2175): leave 0x100 of
+       headroom so it stays inside the seed stack and cannot overwrite the
+       data placed after seed_stack_top. */
+    sub   %g1, 0x8ff, %g1
     mov   %g1, %sp
     save  %sp, -0x40, %sp
     save  %sp, -0x40, %sp
