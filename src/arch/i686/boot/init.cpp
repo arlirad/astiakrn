@@ -1,7 +1,9 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/boot.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
+#include <astia/memory.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -32,6 +34,54 @@ namespace astia::arch::i686 {
 
         u64 align_up_2m(u64 value) {
             return (value + block_2m - 1) & ~(block_2m - 1);
+        }
+
+        // PCI BARs live above the RAM the identity map covers, so their
+        // physical extent is mapped on demand at the same virtual address.
+        // Every driver MMIO access then uses the BAR address unchanged.
+        bool map_pci_mmio(u64 physical, u64 size, bool, arch::pci_mmio_mapping& mapping) {
+            mapping = {};
+
+            if (size == 0 || physical + size < physical)
+                return false;
+
+            const u64 first = physical & ~static_cast<u64>(mm::page_mask);
+            const u64 last =
+                (physical + size + mm::page_size - 1) & ~static_cast<u64>(mm::page_mask);
+
+            constexpr page_flags flags = page_flags::present | page_flags::writable |
+                                         page_flags::cache_disable |
+                                         page_flags::no_execute;
+
+            u64 page = first;
+
+            for (; page < last; page += mm::page_size) {
+                if (kernel_map.map_4k(page, page, flags))
+                    continue;
+
+                for (u64 undo = first; undo < page; undo += mm::page_size) {
+                    (void) kernel_map.unmap(undo);
+                }
+
+                return false;
+            }
+
+            mapping.physical        = physical;
+            mapping.virtual_address = physical;
+            mapping.mapped_base     = first;
+            mapping.size            = size;
+
+            return true;
+        }
+
+        void unmap_pci_mmio(u64 virtual_address, u64 size) {
+            const u64 first = virtual_address & ~static_cast<u64>(mm::page_mask);
+            const u64 last  = (virtual_address + size + mm::page_size - 1) &
+                             ~static_cast<u64>(mm::page_mask);
+
+            for (u64 page = first; page < last; page += mm::page_size) {
+                (void) kernel_map.unmap(page);
+            }
         }
 
         core::task<void> step_paging(init::context& ctx) {
@@ -84,6 +134,8 @@ namespace astia::arch::i686 {
             kernel_map = static_cast<page_map&&>(map);
 
             kernel_map.activate();
+
+            hw::pci_set_mmio_mapper(map_pci_mmio, unmap_pci_mmio);
 
             // The generic Multiboot entry starts with paging off (the early
             // bring-up stage owns the PSE identity map only in its own
