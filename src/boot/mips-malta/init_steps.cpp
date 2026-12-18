@@ -1,5 +1,6 @@
 // Init steps for the generic MIPS32 Malta kernel graph.
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/entropy.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mips/cp0.hpp>
@@ -323,6 +324,19 @@ namespace astia::boot::mips::malta {
         co_return resolved&& routed&& claimed&& released ? astia::error_t::enone
                                                          : astia::error_t::eio;
     }
+
+    /// The CSPRNG needs a strong source before sshd/login can run
+    /// (arc4random aborts unseeded): the PIIX4 RTC is the only one on Malta.
+    astia::core::task<void> step_wall_clock(astia::init::context&) {
+        astia::u64 stamp = 0;
+
+        const bool readable = astia::arch::wall_clock(stamp);
+
+        logs::info("wall clock selftest readable=%d stamp=%llu", readable,
+                   static_cast<unsigned long long>(stamp));
+
+        co_return readable ? astia::error_t::enone : astia::error_t::eio;
+    }
 } // namespace astia::boot::mips::malta
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::mips::malta::step_boot)
@@ -336,3 +350,4 @@ ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch,
 ASTIA_INIT_STEP(late, atomic64, astia::boot::mips::malta::step_atomic64, "smp")
 ASTIA_INIT_STEP(late, isa_irq, astia::boot::mips::malta::step_isa_irq, "smp")
 ASTIA_INIT_STEP(late, intx_route, astia::boot::mips::malta::step_intx_route, "pci")
+ASTIA_INIT_STEP(late, wall_clock, astia::boot::mips::malta::step_wall_clock, "smp")
