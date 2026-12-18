@@ -68,6 +68,7 @@ namespace astia::proc::syscalls {
                 self->signals().set_blocked(state.blocked);
                 self->clear_signal_restore_mask();
                 self->signal_stack_on_alt(state.alt_stack);
+                self->leave_fault_handler();
             }
 
             return resumed;

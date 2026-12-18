@@ -27,6 +27,9 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::proc {
+    static_assert(max_nested_fault_deliveries == ASTIA_MAX_NESTED_FAULTS,
+                  "the published fault nesting bound must match the delivery policy");
+
     void apply_signal_state_transition(process& target, signal_number signal,
                                        signal_action action) {
         if (signal == signal_number::cont || is_uncatchable(signal) ||
@@ -258,8 +261,10 @@ namespace astia::proc {
             // a blocked fault takes the default action.  In particular the
             // automatic mask blocks SIGSEGV while its own handler runs: a
             // handler that faults again dies here instead of recursing.
-            if (fault_takes_default_action(disposition, self->signals().blocked(),
-                                           signal))
+            // SA_NODEFER skips that block, so the active fault frame count
+            // bounds the re-entry instead.
+            if (fault_takes_default_action(disposition, self->signals().blocked(), signal,
+                                           self->fault_handler_depth()))
                 return fatal_signal();
 
             constexpr usz capacity    = arch::max_signal_context_bytes;
@@ -331,6 +336,8 @@ namespace astia::proc {
                 (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
 
             self->signals().block(automatic_mask | disposition.mask);
+            // This frame is fault-delivered; sigreturn releases its slot.
+            self->enter_fault_handler();
             // The context slot is always the saved context: the restorer
             // locates it from there even for a plain handler.
             arch::interrupt_enter_signal(
