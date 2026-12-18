@@ -193,8 +193,10 @@ if [[ -n "$fault_initrd" ]]; then
         port_die "fault QEMU exited with status $fault_status"
 
     sed -E 's/\x1b\[[0-9;]*m//g' <"$fault_log" >"${fault_log}.plain"
-    grep -Fq 'init exited pid=1' "${fault_log}.plain" ||
-        port_die "the faulting init was not reaped with a signal status"
+    # status=11 is the SIGSEGV wait status: the signal was delivered, not a
+    # plain exit.
+    grep -Fq 'init exited pid=1 status=11' "${fault_log}.plain" ||
+        port_die "the faulting init was not reaped with SIGSEGV"
     if grep -Eq 'REFILL HALT|EXCEPTION HALT' "${fault_log}.plain"; then
         port_die "the kernel halted on the user fault instead of delivering a signal"
     fi

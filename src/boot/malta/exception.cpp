@@ -18,7 +18,8 @@
 
 // Weak: the self-contained bring-up image links no syscall layer.
 // Weak: the self-contained bring-up image links no scheduler.
-// Weak: the self-contained bring-up image links no process layer.
+// Both hooks below are weak: the bring-up links neither the process layer
+// nor the scheduler.
 namespace astia::proc {
     void terminate_current_if_killed() __attribute__((weak));
 } // namespace astia::proc
