@@ -471,7 +471,7 @@ ppc_exception_common:
     stw %r9, FRAME_GPR3 + 24(%r1)
     stw %r10, FRAME_GPR3 + 28(%r1)
     stw %r11, FRAME_GPR3 + 32(%r1)
-    stw %r12, FRAME_GPR3 + 36(%r1)
+    stw %r12, FRAME_GPR12(%r1)
 
     mr %r3, %r1
     bl ppc_exception_dispatch
@@ -504,7 +504,7 @@ ppc_exception_common:
     lwz %r9, FRAME_GPR3 + 24(%r1)
     lwz %r10, FRAME_GPR3 + 28(%r1)
     lwz %r11, FRAME_GPR3 + 32(%r1)
-    lwz %r12, FRAME_GPR3 + 36(%r1)
+    lwz %r12, FRAME_GPR12(%r1)
 
     /* Leave through the same pair that saved the image.  A critical or
      * debug interrupt can arrive while a normal handler is running, and
@@ -541,7 +541,7 @@ ppc_exception_common:
     lis %r12, ppc_trap_record@ha
     li %r0, 0
     stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r12)
-    lwz %r12, FRAME_GPR3 + 36(%r1)
+    lwz %r12, FRAME_GPR12(%r1)
     lwz %r0, FRAME_R0(%r1)
     lwz %r1, FRAME_SP(%r1)
     rfi
@@ -564,7 +564,7 @@ ppc_exception_common:
     lis %r12, ppc_trap_record@ha
     li %r0, 0
     stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r12)
-    lwz %r12, FRAME_GPR3 + 36(%r1)
+    lwz %r12, FRAME_GPR12(%r1)
     lwz %r0, FRAME_R0(%r1)
     lwz %r1, FRAME_SP(%r1)
     rfmci

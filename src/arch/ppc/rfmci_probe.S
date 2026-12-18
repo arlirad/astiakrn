@@ -15,6 +15,10 @@
  *     exception; the temporary IVOR6 handler in exception.cpp redirects the
  *     return to ppc_rfmci_probe_recovery, which returns 0.
  *
+ * The IVOR6 redirection window is a few instructions at boot with interrupts
+ * masked (before the scheduler exists), so no unrelated program exception can
+ * be misrouted there in practice; the handler is restored immediately.
+ *
  * Both endings restore SRR0/SRR1 and MCSRR0/MCSRR1, so the probe leaves no
  * image behind.  ppc_rfmci_available is read by the machine-check restore
  * path in vectors.S; zero (the rfi fallback) is the safe default.
