@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Build the ppc64 cross-switch FP/vector payload and its initrd.
 #
-# The payload runs as /sbin/init: a worker thread pins values in f14/v20,
-# main joins it and checks its own values survived the context switches.
+# The payload runs as /sbin/init: it pins values in f14/v20, spawns
+# /sbin/worker (which pins different values) and blocks in waitpid, then
+# checks its own values survived the context switches.
 # Exit 0x5a = pass, 0x5b = FP clobbered, 0x5c = vector clobbered,
-# 0x61 = pthread_create failed.
+# 0x61 = spawnve failed, 0x62 = waitpid failed.
 #
-# Current status (WIP): the payload faults in libc's pthread/TLS setup with a
-# store at mmap_top + 0x10 (0x7fffe0000010) before the checks run, so it is
-# not wired into the smoke yet.
+# Current status (WIP): the boot dies in libc during the spawn path - a user
+# DSI in the dynamic-loading window followed by the firmware MCHECK, before
+# the checks run (the same MCE signature as the earlier pthread variant,
+# which faulted storing at mmap_top + 0x10).  Not wired into the smoke yet.
 set -Eeuo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 port_root="$(cd -- "$here/../../../.." && pwd)"
@@ -24,9 +26,17 @@ target=powerpc64-unknown-linux-gnu
     -Wl,--dynamic-linker=/lib/ld.astia.so \
     -o "$here/init" "$here/init.o" "$sysroot/lib/crt0.o" "$sysroot/lib/libc.so"
 
+"$clang_bin" --target=$target -mcpu=power8 -mabi=elfv2 --sysroot="$sysroot" \
+    -O1 -fPIE -fno-stack-protector -c "$here/worker.c" -o "$here/worker.o"
+"$clang_bin" --target=$target -mcpu=power8 -mabi=elfv2 --sysroot="$sysroot" \
+    -fPIE -pie -nostdlib -fuse-ld=lld -Wl,-e,_start \
+    -Wl,--dynamic-linker=/lib/ld.astia.so \
+    -o "$here/worker" "$here/worker.o" "$sysroot/lib/crt0.o" "$sysroot/lib/libc.so"
+
 rm -rf "$here/root"
 mkdir -p "$here/root/sbin" "$here/root/lib" "$here/root/dev" "$here/root/tmp"
 cp "$here/init" "$here/root/sbin/init"
+cp "$here/worker" "$here/root/sbin/worker"
 cp "$loader" "$here/root/lib/ld.astia.so"
 cp "$sysroot/lib/libc.so" "$here/root/lib/libc.so"
 (cd "$here/root" && find . | cpio -o -H newc --quiet > "$here/initrd.cpio")
