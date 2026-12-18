@@ -37,6 +37,13 @@ namespace astia::plat::sparc_sun4m {
     /// Slavio power-down register used to stop QEMU.
     inline constexpr u32 powerdown_base = 0x71910000;
 
+    /// Mostek M48T08 timekeeper/NVRAM (IDPROM and time-of-day clock).
+    /// The clock registers are the last eight bytes of the 8 KiB part.
+    inline constexpr u32 nvram_base       = 0x71200000;
+    inline constexpr u32 nvram_tod_offset = 0x1ff8;
+    /// Sun timekeepers count their two BCD year digits from 1968.
+    inline constexpr i32 nvram_base_year = 1968;
+
     /// System timer interrupt bit in the Slavio master interrupt register.
     inline constexpr u32 timer_irq_bit = 19;
     /// CPU interrupt level the timer bit is routed to.
