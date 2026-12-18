@@ -98,6 +98,10 @@ namespace astia::arch {
     /// shared-line schemes must be built on top, not underneath.
     /// Registration does not unmask anything: the driver unmasks its
     /// own PIC line when it is ready to service (pic::unmask).
+    ///
+    /// Line ownership is exclusive by design (one handler plus the callback
+    /// list), so there is no line refcount: a second listener registers a
+    /// callback instead of sharing the claim.
     bool register_irq_handler(u8 irq, irq_handler handler);
 
     /// Guarded claim for a handler in module image memory: every dispatch
@@ -122,7 +126,8 @@ namespace astia::arch {
     bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi);
 
     /// Mask one claimed line at the PIC while keeping the claim. Safe in
-    /// callback context.
+    /// callback context.  Dispatch also skips a masked line, so ports whose
+    /// controller cannot mask a line still gate the handler on the flag.
     bool mask_irq_handler(u8 irq);
 
     /// Unmask a claimed line and reopen its handler table entry.
@@ -150,6 +155,10 @@ namespace astia::arch {
     /// Release a vector route.  Refused while any dispatch is in flight; the
     /// caller must have quiesced the device that raises it first.
     bool unregister_interrupt_vector(interrupt_vector route);
+
+    /// Mask/unmask a vector route.  These only track state: an MSI vector has
+    /// no per-vector hardware mask here (the MSI capability's mask bits are
+    /// not programmed), so the flag gates future dispatch only.
     bool mask_interrupt_vector(interrupt_vector route);
     bool unmask_interrupt_vector(interrupt_vector route);
 
