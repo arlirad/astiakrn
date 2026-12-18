@@ -1085,14 +1085,16 @@ syscall_entry:
     /* The call number travels in the caller's %g1, which lives in the other
        global bank (AG0); at TL=1 %g1-%g7 are the alternate globals.  Flip
        PSTATE.AG around the read and park the number in %o7 (already saved).
-       PSTATE itself is bank-independent, so each side re-reads it. */
+       PSTATE itself is bank-independent, so each side re-reads it - and the
+       second re-read must not use a %g register, which would be the user's
+       bank by then: %o6 is already saved in the image and is free here. */
     rdpr  %pstate, %g4
     xor   %g4, 1, %g4
     wrpr  %g4, %g0, %pstate
     mov   %g1, %o7
-    rdpr  %pstate, %g4
-    xor   %g4, 1, %g4
-    wrpr  %g4, %g0, %pstate
+    rdpr  %pstate, %o6
+    xor   %o6, 1, %o6
+    wrpr  %o6, %g0, %pstate
 
     sethi %hi(trap_stack_top), %g3
     or    %g3, %lo(trap_stack_top), %g3

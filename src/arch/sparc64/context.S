@@ -145,6 +145,11 @@ astia_sparc64_user_entry:
     mov   %g0, %o4
     mov   %g0, %o5
     mov   %g0, %o7
+    /* The globals are not saved by a context switch either: clear the ones
+       the trampoline no longer needs. */
+    mov   %g0, %g4
+    mov   %g0, %g5
+    mov   %g0, %g6
 
     rdpr  %pstate, %g3
     andn  %g3, 0x7, %g3       ! AG, IE, PRIV

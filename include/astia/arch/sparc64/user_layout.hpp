@@ -22,6 +22,12 @@ namespace astia::arch::sparc64 {
         inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
+        // A window spill runs in the kernel with traps disabled and writes the
+        // user's %sp, so it cannot take a page fault on a lazily absent stack
+        // page.  The user stack is the spill area and must be resident before
+        // the thread runs (same hazard as the SPARC V8 port).
+        inline static constexpr bool stack_must_be_resident = true;
+
         static constexpr bool is_canonical(u64 address) {
             constexpr u64 low_mask = (u64{1} << virtual_address_bits) - 1;
             constexpr u64 sign_bit = u64{1} << (virtual_address_bits - 1);
