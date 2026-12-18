@@ -106,3 +106,53 @@ astia_riscv32_user_start:
     csrs sstatus, t0
     sret
 .size astia_riscv32_user_start, . - astia_riscv32_user_start
+
+/* Forked child entry: s0 points at the user_image copied onto this kernel
+   stack.  Restore the parent's frame, make fork() read 0, drop to U-mode. */
+.balign 4
+.global astia_riscv32_user_fork_bootstrap
+.type astia_riscv32_user_fork_bootstrap, @function
+astia_riscv32_user_fork_bootstrap:
+    mv t0, s0
+    csrw sscratch, sp
+    /* Same handoff as user_start: the frame below never reaches the x0
+       slot, so tp parks there. */
+    addi t1, sp, -RISCV32_TRAP_FRAME_BYTES
+    sw tp, 0(t1)
+
+    lw t1, 28(t0)              /* sepc */
+    csrw sepc, t1
+
+    lw t1, 32(t0)              /* sstatus */
+    li t2, ~0x2               /* SIE stays closed until sret */
+    and t1, t1, t2
+    li t2, 0x6000             /* FP is scoped out: clear FS */
+    not t2, t2
+    and t1, t1, t2
+    csrw sstatus, t1
+
+    lw x8, 40(t0)
+    lw x9, 44(t0)
+    lw x18, 48(t0)
+    lw x19, 52(t0)
+    lw x20, 56(t0)
+    lw x21, 60(t0)
+    lw x22, 64(t0)
+    lw x23, 68(t0)
+    lw x24, 72(t0)
+    lw x25, 76(t0)
+    lw x26, 80(t0)
+    lw x27, 84(t0)
+
+    lw x4, 92(t0)             /* tp */
+    lw x3, 96(t0)             /* gp */
+    lw x1, 88(t0)             /* ra */
+    lw x11, 8(t0)
+    lw x12, 12(t0)
+    lw x13, 16(t0)
+    lw x14, 20(t0)
+    lw x15, 24(t0)
+    lw x2, 36(t0)             /* sp */
+    li x10, 0                 /* fork() returns 0 in the child */
+    sret
+.size astia_riscv32_user_fork_bootstrap, . - astia_riscv32_user_fork_bootstrap
