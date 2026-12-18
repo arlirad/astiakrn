@@ -1483,6 +1483,9 @@ namespace astia::arch {
             // (the generic paging step's enable() is then a no-op).
             const u32 cr0 = read_cr0();
 
+            // As in the PAE switch above: WP is forced on together with
+            // paging (CoW splitting and text protection rely on the kernel
+            // not writing through read-only mappings), not preserved.
             if ((cr0 & cr0_paging) == 0)
                 write_cr0(cr0 | cr0_paging | cr0_write_protect);
         }
