@@ -1,4 +1,5 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/ppc/entropy.hpp>
 #include <astia/boot/ppc/virt.hpp>
 #include <astia/common.hpp>
 #include <astia/core/endian.hpp>
@@ -1135,6 +1136,15 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     uart.write_line("ASTIA PPC BOOT: EXCEPTION VECTORS");
 
 #if defined(ASTIA_PPC_GENERIC)
+    // Hand the loader seed to the entropy source before any userspace can
+    // ask for random bytes: getrandom() is EAGAIN until a strong source
+    // seeds the CSPRNG, and libc's arc4random aborts on that failure.
+    uart.write("rng-seed: length=0x");
+    uart.write_hex(info.rng_seed_length, 2);
+    uart.write_line("");
+
+    astia::arch::ppc::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
+
     // Hand the NS16550 window to the platform pio bus before the generic
     // 16550 tty driver initializes, then enter the generic kernel.
     astia::plat::ppc_e500::set_console_base(uart_base);
