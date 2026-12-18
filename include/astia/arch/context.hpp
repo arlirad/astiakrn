@@ -82,5 +82,11 @@ namespace astia::arch {
     bool context_prepare_fork(context*, u64 kernel_stack_top, const user_context* image);
     void context_destroy(context*);
 
+    /// Mark a context that will never resume (a thread that finished inside a
+    /// trap).  Ports that keep trap state in the context clear it here so the
+    /// stack-lifetime invariant stays meaningful.  Only defined by ports that
+    /// need it, and only called from those ports.
+    void context_abandon(context*);
+
     extern "C" void context_switch(context* old_context, const context* next_context);
 } // namespace astia::arch
