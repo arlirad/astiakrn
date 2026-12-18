@@ -1492,6 +1492,8 @@ namespace {
 
             offset += static_cast<usz>(sent.value);
         }
+
+        co_return astia::error_t::enone;
     }
 
     astia::core::task<void> receive_all(astia::tcp::connection& value, u8* data,
@@ -1507,6 +1509,8 @@ namespace {
 
             offset += static_cast<usz>(received.value);
         }
+
+        co_return astia::error_t::enone;
     }
 
     /// Mirrors an ssh userauth exchange: several application-level
@@ -1539,6 +1543,8 @@ namespace {
                 }
             }
         }
+
+        co_return astia::error_t::enone;
     }
 
     astia::core::task<void> session_server(astia::tcp::connection& value, u32 rounds,
@@ -1556,6 +1562,8 @@ namespace {
                 co_await send_all(value, buffer, length);
             }
         }
+
+        co_return astia::error_t::enone;
     }
 
     void test_tcp_over_loopback() {
