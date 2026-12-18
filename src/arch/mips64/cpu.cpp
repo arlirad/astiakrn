@@ -15,8 +15,23 @@ namespace astia::arch {
     extern "C" u64 astia_mips64_trap_depth = 0;
 
     namespace {
-        volatile bool local_reschedule = false;
-        volatile bool yielded          = false;
+        // Scheduling flags belong to a CPU, not a thread: a reschedule
+        // request describes what the hart must do next, like riscv32's
+        // per-hart reschedule_pending/should_yield.
+        constexpr u32 per_cpu_slots = 64;
+
+        struct scheduling_state {
+            volatile bool local_reschedule = false;
+            volatile bool yielded          = false;
+        };
+
+        scheduling_state scheduling[per_cpu_slots]{};
+
+        scheduling_state& local_scheduling() {
+            const u32 index = cpu::current_index();
+
+            return scheduling[index < per_cpu_slots ? index : 0];
+        }
     } // namespace
 
     void cpu::halt() {
@@ -71,15 +86,17 @@ namespace astia::arch {
     }
 
     bool cpu::consume_should_yield() {
-        const bool value = yielded;
+        scheduling_state& state = local_scheduling();
 
-        yielded = false;
+        const bool value = state.yielded;
+
+        state.yielded = false;
 
         return value;
     }
 
     void cpu::request_reschedule() {
-        yielded = true;
+        local_scheduling().yielded = true;
     }
 
     void cpu::note_online(u32) {}
@@ -87,13 +104,15 @@ namespace astia::arch {
     void cpu::note_offline(u32) {}
 
     void cpu::request_local_reschedule() {
-        local_reschedule = true;
+        local_scheduling().local_reschedule = true;
     }
 
     bool cpu::consume_reschedule() {
-        const bool value = local_reschedule;
+        scheduling_state& state = local_scheduling();
 
-        local_reschedule = false;
+        const bool value = state.local_reschedule;
+
+        state.local_reschedule = false;
 
         return value;
     }
@@ -104,8 +123,11 @@ namespace astia::arch {
 
     bool init_scheduler() {
         astia_mips64_trap_depth = 0;
-        local_reschedule        = false;
-        yielded                 = false;
+
+        for (u32 index = 0; index < per_cpu_slots; ++index) {
+            scheduling[index].local_reschedule = false;
+            scheduling[index].yielded          = false;
+        }
 
         return true;
     }
