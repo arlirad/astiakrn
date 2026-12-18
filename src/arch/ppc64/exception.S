@@ -148,7 +148,7 @@ fatal_stub __ppc64_vector_program, 0x700
  * deliberately not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
- *   8 saved r1, 16 saved r0, 24 saved r3, 32 saved r9, 72 saved CR.
+ *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
  */
@@ -156,9 +156,15 @@ fatal_stub __ppc64_vector_program, 0x700
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
     /* Do not build the frame on the user stack in real mode.  SPRG1 keeps
-       the interrupted r12, which the handler does not otherwise use; the
-       interrupted r1 is stashed in r12 until it is saved in the frame. */
+       the interrupted r12 until it is saved; the interrupted r1 is stashed
+       in r12 until it is saved in the frame.  The full volatile set is
+       saved: the handler body is free to use any of these registers, and a
+       returning interrupt must not corrupt the interrupted kernel code. */
     mtsprg 1, 12
+    /* The PR test needs CR0, but the interrupted CR must survive: park it
+       in SPRG2 until the frame is ready (a few instructions). */
+    mfcr 12
+    mtsprg 2, 12
     mfsrr1 12
     andi. 12, 12, 0x4000
     beq 1f
@@ -169,13 +175,50 @@ __ppc64_decrementer_handler:
 1:
     mr 12, 1
 2:
-    stdu 1, -80(1)
-    std 12, 8(1)
+    /* 512 bytes of the interrupted stack are the ELFv2 protected zone: the
+       frame starts below it, at SP-688 (512 + 176), and the saved state sits
+       at 8..135 of the frame, i.e. SP-680..SP-553. */
+    stdu 1, -688(1)
+    std 12, 8(1)          /* interrupted r1 */
     std 0, 16(1)
     std 3, 24(1)
-    std 9, 32(1)
-    mfcr 0
-    stw 0, 72(1)
+    std 4, 32(1)
+    std 5, 40(1)
+    std 6, 48(1)
+    std 7, 56(1)
+    std 8, 64(1)
+    std 9, 72(1)
+    std 10, 80(1)
+    std 11, 88(1)
+    mfsprg 0, 1
+    std 0, 96(1)          /* interrupted r12 */
+    mflr 0
+    std 0, 104(1)
+    mfctr 0
+    std 0, 112(1)
+    mfxer 0
+    std 0, 120(1)
+    mfsprg 0, 2
+    std 0, 128(1)         /* interrupted CR */
+
+#if defined(ASTIA_HEAP_DEBUG)
+    /* Canary: dirty every saved volatile register.  A correct restore of
+       the frame makes this invisible; a broken offset corrupts the
+       interrupted context immediately. */
+    li 9, 0x5a5a
+    mr 4, 9
+    mr 5, 9
+    mr 6, 9
+    mr 7, 9
+    mr 8, 9
+    mr 10, 9
+    mr 11, 9
+    mr 0, 9
+    mtlr 0
+    mtctr 0
+    mtxer 0
+    mtcrf 0xff, 0
+#endif
 
     lis 9, __ppc64_dec_state@h
     ori 9, 9, __ppc64_dec_state@l
@@ -199,12 +242,25 @@ __ppc64_decrementer_handler:
     andc 3, 3, 0
     mtsrr1 3
 2:
-    lwz 0, 72(1)
+    ld 0, 128(1)
     mtcrf 0xff, 0
-    ld 0, 16(1)
+    ld 0, 120(1)
+    mtxer 0
+    ld 0, 112(1)
+    mtctr 0
+    ld 0, 104(1)
+    mtlr 0
+    ld 12, 96(1)
+    ld 11, 88(1)
+    ld 10, 80(1)
+    ld 9, 72(1)
+    ld 8, 64(1)
+    ld 7, 56(1)
+    ld 6, 48(1)
+    ld 5, 40(1)
+    ld 4, 32(1)
     ld 3, 24(1)
-    ld 9, 32(1)
-    mfsprg 12, 1
+    ld 0, 16(1)
     ld 1, 8(1)
     rfid
     .size __ppc64_decrementer_handler, . - __ppc64_decrementer_handler
