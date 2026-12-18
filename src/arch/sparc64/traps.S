@@ -62,6 +62,36 @@ astia_sparc64_trap_table:
     nop
     .endm
 
+    /* Append {kind, cwp, %sp, %i7} of one window spill (kind 0) or fill
+       (kind 1) to a ring in .data.  %sp is the window's own stack pointer:
+       a fill must read from the same address its spill wrote to.  Bypass
+       ASI only; clobbers %g1-%g4 (AG scratch). */
+    .macro WINDOW_LOG kind
+    sethi %hi(window_log_count), %g1
+    or    %g1, %lo(window_log_count), %g1
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    ldxa  [%g1] 0x15, %g3
+    add   %g3, 1, %g3
+    stxa  %g3, [%g1] 0x15
+    and   %g3, 0x1f, %g3
+    sllx  %g3, 5, %g3
+    sethi %hi(window_log), %g1
+    or    %g1, %lo(window_log), %g1
+    sub   %g1, %g2, %g1
+    add   %g1, %g3, %g1
+    mov   \kind, %g4
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    rdpr  %cwp, %g4
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %sp, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %i7, [%g1] 0x15
+    .endm
+
     /* %g7 := physical base of the nested-trap scratch area.  At TL=1 the
        alternate globals are scratch, so a handler may reserve it before it
        touches memory; a nested trap can then save them there. */
@@ -327,6 +357,7 @@ delegate_trap:
  */
 spill_handler:
     SET_NESTED_SCRATCH
+    WINDOW_LOG 0
     stx   %l0, [%sp + 2047]
     stx   %l1, [%sp + 2055]
     stx   %l2, [%sp + 2063]
@@ -382,27 +413,7 @@ fill_handler:
     add   %g2, 1, %g2
     stxa  %g2, [%g1] 0x15
 
-    /* Record (cwp, %i7) of every filled window in a ring, so the monitor can
-       check whether a fill ever restores registers into a different window
-       than they were saved from.  Bypass ASI only. */
-    sethi %hi(fill_log_count), %g1
-    or    %g1, %lo(fill_log_count), %g1
-    sethi %hi(KERNEL_LOAD_DELTA), %g2
-    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
-    sub   %g1, %g2, %g1
-    ldxa  [%g1] 0x15, %g3
-    add   %g3, 1, %g3
-    stxa  %g3, [%g1] 0x15
-    and   %g3, 0x3f, %g3
-    sllx  %g3, 4, %g3
-    sethi %hi(fill_log), %g1
-    or    %g1, %lo(fill_log), %g1
-    sub   %g1, %g2, %g1
-    add   %g1, %g3, %g1
-    rdpr  %cwp, %g4
-    stxa  %g4, [%g1] 0x15
-    add   %g1, 8, %g1
-    stxa  %i7, [%g1] 0x15
+    WINDOW_LOG 1
     restored
     retry
 
@@ -1144,11 +1155,11 @@ seed_stack:
     .space 0x1000
 seed_stack_top:
 
-    /* (cwp, %i7) of the last 64 window fills. */
+    /* {kind, cwp, %sp, %i7} of the last 32 window spills/fills. */
     .balign 8
-fill_log_count:
+window_log_count:
     .space 8
-fill_log:
+window_log:
     .space 0x400
 
     .globl miss_debug
