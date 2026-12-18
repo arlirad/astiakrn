@@ -338,9 +338,30 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     if (code == exception_code_interrupt) {
         astia::arch::cpu::interrupt_enter();
 
-        timer::rearm();
-        timer::note_tick();
-        timer::notify_tick_hook(false);
+        // The Compare timer is CP0 interrupt 7: only that line re-arms and
+        // advances the tick.
+        if ((cause & (1u << (8 + 7))) != 0) {
+            timer::rearm();
+            timer::note_tick();
+            timer::notify_tick_hook(false);
+        }
+
+        // Device lines 0-6: dispatch whatever is pending and enabled.  The
+        // line's handler acks the source; dispatch_irq skips a masked line.
+        // A masked pending line would otherwise re-enter forever, so its
+        // saved status bit is cleared too: the eret then leaves the CPU mask
+        // off until unmask_irq_handler re-enables it.
+        for (astia::u32 line = 0; line < 7; ++line) {
+            const astia::u32 bit = 1u << (8 + line);
+
+            if ((cause & bit) == 0 || (frame->status & bit) == 0)
+                continue;
+
+            if (astia::arch::irq_line_masked(static_cast<astia::u8>(line)))
+                frame->status &= ~bit;
+            else
+                astia::arch::dispatch_irq(static_cast<astia::u8>(line));
+        }
 
         astia::arch::cpu::interrupt_exit();
 
