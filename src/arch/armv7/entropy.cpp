@@ -23,6 +23,16 @@ namespace astia::arch {
 
             return value ^ (value >> 31);
         }
+
+        /// Wipe seed slots through a volatile pointer so the stores are not
+        /// dead-store eliminated.
+        void wipe_seed(u32 from) {
+            for (u32 index = from; index < boot_seed_words; ++index) {
+                volatile u64* slot = &boot_seed[index];
+
+                *slot = 0;
+            }
+        }
     } // namespace
 
     u32 hardware_random(u64* words, u32 capacity) {
@@ -40,10 +50,16 @@ namespace astia::arch {
                 mix(boot_seed[index] ^ stamp ^ (static_cast<u64>(index) << 32));
         }
 
-        for (u32 index = 0; index < boot_seed_count; ++index)
-            boot_seed[index] = 0;
+        // Keep the seed words the caller had no room for: they are still
+        // unguessable, so only the consumed ones leave the buffer.
+        const u32 remaining = boot_seed_count - count;
 
-        boot_seed_count = 0;
+        for (u32 index = 0; index < remaining; ++index)
+            boot_seed[index] = boot_seed[index + count];
+
+        wipe_seed(remaining);
+
+        boot_seed_count = remaining;
 
         // Without a loader seed the port has no unmodellable source: the
         // cycle counter and timer ticks are already mixed as weak material
@@ -54,22 +70,11 @@ namespace astia::arch {
     }
 
     bool wall_clock(u64& stamp) {
-        if (wall_clock_base != 0) {
-            // PL031DR: seconds since the Unix epoch, 32 bits wide.
-            stamp = *reinterpret_cast<volatile const u32*>(wall_clock_base);
-
-            return true;
-        }
-
-        const u32 hz = astia::arch::armv7::timer::frequency();
-
-        if (hz == 0)
+        if (wall_clock_base == 0)
             return false;
 
-        // No RTC on the machine: the monotonic timer keeps the generic
-        // clock usable.  It is modelled by an observer, so it is only the
-        // fallback, never the preferred seed material.
-        stamp = astia::arch::armv7::timer::count() / hz;
+        // PL031DR: seconds since the Unix epoch, 32 bits wide.
+        stamp = *reinterpret_cast<volatile const u32*>(wall_clock_base);
 
         return true;
     }
@@ -92,17 +97,23 @@ namespace astia::arch::armv7 {
 
         constexpr usz bytes_per_word = sizeof(u64);
 
+        wipe_seed(0);
+
         boot_seed_count = 0;
 
-        for (usz offset = 0;
-             offset + bytes_per_word <= length && boot_seed_count < boot_seed_words;
-             offset += bytes_per_word) {
+        // A trailing partial word is kept too: it is zero-padded, not
+        // dropped.
+        for (usz offset = 0; offset < length && boot_seed_count < boot_seed_words;) {
+            const usz available = length - offset;
+            const usz take      = available < bytes_per_word ? available : bytes_per_word;
+
             u64 word = 0;
 
-            for (usz byte = 0; byte < bytes_per_word; ++byte)
+            for (usz byte = 0; byte < take; ++byte)
                 word |= static_cast<u64>(bytes[offset + byte]) << (8 * byte);
 
             boot_seed[boot_seed_count++] = word;
+            offset += take;
         }
     }
 
