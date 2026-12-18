@@ -24,8 +24,12 @@ namespace astia::boot::riscv32::virt {
         u32 timebase_frequency = 0;
         u32 dtb_size           = 0;
         /// /chosen/linux,initrd-start and -end, 0 when the loader gave none.
-        u64  initrd_start = 0;
-        u64  initrd_end   = 0;
+        u64 initrd_start = 0;
+        u64 initrd_end   = 0;
+        /// /chosen/rng-seed raw bytes (QEMU injects one per boot), 0 length
+        /// when the loader provided none.
+        u8   rng_seed[32]{};
+        u32  rng_seed_length = 0;
         char console_path[console_path_capacity]{};
     };
 } // namespace astia::boot::riscv32::virt
