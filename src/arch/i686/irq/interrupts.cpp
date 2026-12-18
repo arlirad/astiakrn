@@ -363,6 +363,11 @@ namespace astia::arch {
         slots[2] = static_cast<u32>(info);
         slots[3] = static_cast<u32>(context);
 
+        // %ebx carries the context to the libc trampoline's SYS_SIGRETURN
+        // (callee-saved across the handler); sigreturn restores the
+        // interrupted value.
+        frame->ebx = static_cast<u32>(context);
+
         // iret takes the ring-3 stack from the SS:ESP pair, not the pushal
         // slot (which popal discards).
         frame->esp_user = static_cast<u32>(stack);

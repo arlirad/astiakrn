@@ -15,6 +15,10 @@ target_include_directories(initrd_decoders
 
 target_compile_options(initrd_decoders PRIVATE -w)
 target_compile_definitions(initrd_decoders PRIVATE
+        # Strict-alignment ports (SPARC, MIPS) trap on the unaligned word
+        # loads of the packed-struct fast path; force the byte-safe paths.
+        MEM_FORCE_MEMORY_ACCESS=0
+        XXH_FORCE_MEMORY_ACCESS=3
         MINIZ_NO_MALLOC
         MINIZ_NO_STDIO
         MINIZ_NO_TIME

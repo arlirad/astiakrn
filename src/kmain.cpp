@@ -17,9 +17,10 @@ using logs = astia::log::context<"core">;
 #include "sys/syscall.hpp"
 
 namespace {
-    [[noreturn]] void launch_failed(const char* path) {
+    [[noreturn]] void launch_failed(const char* path, astia::error_t error) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);
+        logs::error("init launch error=%u", static_cast<unsigned>(error));
         astia::core::kpanic("init launch failed");
     }
 
@@ -74,7 +75,7 @@ namespace {
 
         if (!opened || !opened.value) {
             logs::error("unable to open init path=%s error=%ld", path, open_error);
-            launch_failed(path);
+            launch_failed(path, opened ? astia::error_t::enoent : opened.error);
         }
 
         auto file = opened.value;
@@ -82,7 +83,7 @@ namespace {
         const long size = file->size();
         if (size <= 0) {
             logs::error("init image is empty path=%s size=%ld", path, size);
-            launch_failed(path);
+            launch_failed(path, astia::error_t::einval);
         }
 
         char* argv[] = {const_cast<char*>(path), nullptr};
@@ -96,7 +97,7 @@ namespace {
         if (!result) {
             logs::error("spawnve failed path=%s error=%d", path,
                         static_cast<int>(result.error));
-            launch_failed(path);
+            launch_failed(path, result.error);
         }
 
         astia::mm::shptr<astia::proc::process> init_process =

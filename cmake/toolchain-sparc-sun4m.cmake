@@ -11,7 +11,11 @@
 
 set(ASTIA_PORT_ARCH sparc)
 set(ASTIA_PORT_TRIPLE sparc-unknown-elf)
-set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=v8 -DASTIA_PAGE_SIZE_OVERRIDE=4096")
+# 64-bit atomics lower to libatomic-style calls on 32-bit SPARC; the port
+# provides those in src/arch/sparc/atomic.cpp, so the access-size warning is
+# expected rather than a mistake.
+set(ASTIA_PORT_MACHINE_FLAGS
+        "-mcpu=v8 -DASTIA_PAGE_SIZE_OVERRIDE=4096 -Wno-atomic-alignment")
 set(ASTIA_PORT_ENDIAN big)
 # GNU SPARC selects big-endian by default and rejects -mbig-endian.
 set(ASTIA_PORT_ENDIAN_FLAGS "")

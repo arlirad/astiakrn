@@ -19,8 +19,8 @@
  *
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
- * The table is contiguous 0..85; uname lives at 70 and new public calls append
- * from 84.  The API_VERSION constant below versions the AIO ring layout, not
+ * The table is contiguous 0..91; uname lives at 70 and new public calls append
+ * from 92.  The API_VERSION constant below versions the AIO ring layout, not
  * the syscall table.
  *
  * Naming: constants are unprefixed — the astia/api/ include path is the
@@ -78,7 +78,7 @@ extern "C" {
 enum { API_VERSION = 1 };
 
 /* ------------------------------------------------------------------ */
-/* syscall numbers — architecture-independent, contiguous 0..85.      */
+/* syscall numbers — architecture-independent, contiguous 0..91.      */
 /* ------------------------------------------------------------------ */
 
 enum {
