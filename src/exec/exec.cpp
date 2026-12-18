@@ -19,6 +19,10 @@ namespace astia::arch {
     [[gnu::weak]] i64 tls_thread_pointer_delta(u64 lead, u64 tls_span) {
         return lead == 0 ? static_cast<i64>(tls_span) : -static_cast<i64>(lead);
     }
+
+    [[gnu::weak]] u64 tls_auxv_thread_pointer(u64 loader_tp) {
+        return loader_tp;
+    }
 } // namespace astia::arch
 
 namespace astia::proc {
@@ -731,7 +735,7 @@ namespace astia::proc {
 
             _tls_tp               = tp;
             _exec_image.tls_base  = user_tls_base;
-            _exec_image.tls_tp    = tp;
+            _exec_image.tls_tp    = arch::tls_auxv_thread_pointer(tp);
             _exec_image.tls_limit = user_tls_base - user_dso_tls_reserve;
 
             const u64 tls_pages = tls_region->pages();
@@ -1038,7 +1042,7 @@ namespace astia::proc {
 
             _tls_tp               = tp;
             _exec_image.tls_base  = user_tls_base;
-            _exec_image.tls_tp    = tp;
+            _exec_image.tls_tp    = arch::tls_auxv_thread_pointer(tp);
             _exec_image.tls_limit = user_tls_base - user_dso_tls_reserve;
         }
 
