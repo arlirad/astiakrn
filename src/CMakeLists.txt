@@ -724,6 +724,75 @@ if (ARCH STREQUAL "sparc")
     add_subdirectory(arch)
     add_subdirectory(plat/sparc-sun4m)
     add_subdirectory(boot/sparc-sun4m)
+
+    option(ASTIA_SPARC_GENERIC "Build the generic kernel graph for SPARC" OFF)
+    if (NOT ASTIA_SPARC_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph for the SPARC V8 sun4m port, mirroring the AArch64
+    # composition.  The arch contract is filled in src/arch/sparc; the boot
+    # layer enters the generic kernel from the Sun romvec handoff.
+    add_subdirectory(dbg)
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    # The SPARC link rule invokes GNU ld directly (no LLVM linker implements
+    # SPARC), so the whole-archive switches are ld options, not -Wl, passthrough.
+    set(_astia_kernel_libs
+            --whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_sparc_sun4m
+            acpi
+            plat_sparc_sun4m
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            --no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 

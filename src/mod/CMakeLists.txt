@@ -7,6 +7,16 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "sparc")
+    # The module command invokes the compiler directly, so the target
+    # identity comes from the port flags rather than CMake's compile rule.
+    set(_astia_mod_arch_flags --target=sparc-unknown-elf -mcpu=v8 -mbig-endian
+            -DASTIA_PAGE_SIZE_OVERRIDE=4096)
+    # Clang finds no target C++ standard library for sparc-unknown-elf; the
+    # toolchain borrows the host's freestanding headers.
+    foreach (_astia_mod_std_include IN LISTS ASTIA_CXX_STD_INCLUDE)
+        list(APPEND _astia_mod_arch_flags -isystem ${_astia_mod_std_include})
+    endforeach ()
 elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
     # clang is the compiler here (there is no MIPS GNU cross driver), so the
     # target triple and CPU flags must be passed explicitly to every manual
@@ -126,4 +136,3 @@ if ((ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64") AND
     )
     target_compile_definitions(mod PRIVATE ASTIA_DEVFS_BUILTIN=1)
 endif ()
-

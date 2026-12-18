@@ -185,4 +185,16 @@ namespace astia::arch::sparc::mmu {
     u32 read_fault_address() {
         return read_register(fault_address_register);
     }
+
+    u32* kernel_context_table() {
+        return context_table;
+    }
+
+    u32 kernel_context() {
+        return 1;
+    }
+
+    u32* kernel_level0() {
+        return level0_table;
+    }
 } // namespace astia::arch::sparc::mmu

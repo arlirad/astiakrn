@@ -1,4 +1,5 @@
-if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc64" OR
+if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "sparc" OR
+        ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc64" OR
         ARCH STREQUAL "ppc" OR ARCH STREQUAL "riscv32" OR
         ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
     # No ACPI firmware interface on these ports yet: the generic graph links

@@ -54,6 +54,31 @@ _binary_aex2_font_psf_start:
 _binary_aex2_font_psf_end:
 ")
     target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_SOURCE})
+elseif (ARCH STREQUAL "sparc")
+    # The font object must match the kernel's ELF class and machine: the host
+    # objcopy emits x86-64 objects, which sparc-elf GNU ld rejects.  Prefer
+    # the SPARC binutils objcopy when the port toolchain provides it.
+    find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
+    find_program(ASTIA_TTV0_SPARC_OBJCOPY
+            NAMES sparc-elf-objcopy
+            HINTS "$ENV{ASTIA_SPARC_BINUTILS}/bin")
+    if (ASTIA_TTV0_SPARC_OBJCOPY)
+        set(ASTIA_TTV0_OBJCOPY "${ASTIA_TTV0_SPARC_OBJCOPY}")
+    endif ()
+    set(ASTIA_TTV0_FONT_ARCH sparc)
+    set(ASTIA_TTV0_FONT_FORMAT elf32-sparc)
+
+    set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
+    add_custom_command(
+            OUTPUT ${ASTIA_TTV0_FONT_OBJECT}
+            COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty
+                    ${ASTIA_TTV0_OBJCOPY} -B ${ASTIA_TTV0_FONT_ARCH}
+                    -O ${ASTIA_TTV0_FONT_FORMAT} -I binary
+                    aex2_font.psf ${ASTIA_TTV0_FONT_OBJECT}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf
+            VERBATIM
+    )
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
 else ()
     find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
 

@@ -299,6 +299,7 @@ typedef struct astia_reg_buf {
 // unconditional; only the structs with pointer members are guarded.
 ASTIA_STATIC_ASSERT(sizeof(astia_timespec) == 16, "timespec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_dirent) == 272, "dirent ABI");
+
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sq_ring) == 128, "sq ring ABI");
