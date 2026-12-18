@@ -4,7 +4,7 @@
 #include "timer.hpp"
 #include "trap_frame_defs.h"
 
-extern "C" volatile astia::u64 miss_debug[4];
+extern "C" volatile astia::u64 miss_debug[16];
 
 #ifdef ASTIA_SPARC64_GENERIC
 namespace astia::arch {

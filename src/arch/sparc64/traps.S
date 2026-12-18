@@ -584,17 +584,20 @@ fast_instruction_miss:
        TL and TT keep nested entries from being confused with the outer one. */
     rdpr  %tpc, %g4
     rdpr  %tl, %g5
+    sllx  %g5, 5, %g5           ! one 32-byte record per trap level
     sethi %hi(miss_debug), %g1
     or    %g1, %lo(miss_debug), %g1
     sub   %g1, %g6, %g1
-    stxa  %g4, [%g1] 0x15
+    add   %g1, %g5, %g1
+    stxa  %g4, [%g1] 0x15       ! %tpc
     add   %g1, 8, %g1
-    stxa  %g3, [%g1] 0x15
+    stxa  %g3, [%g1] 0x15       ! raw Tag Target
     add   %g1, 8, %g1
-    stxa  %g5, [%g1] 0x15
+    rdpr  %tl, %g4
+    stxa  %g4, [%g1] 0x15       ! %tl
     add   %g1, 8, %g1
     rdpr  %tt, %g4
-    stxa  %g4, [%g1] 0x15
+    stxa  %g4, [%g1] 0x15       ! TT
     sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
     or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
     sub   %g2, %g4, %g2         ! physical address of the tag
@@ -1202,6 +1205,8 @@ window_log:
 
     .globl miss_debug
 miss_debug:
+    /* Four records of {%tpc, Tag Target, %tl, TT}, one per trap level. */
+    .xword 0, 0, 0, 0, 0, 0, 0, 0
     .xword 0, 0, 0, 0, 0, 0, 0, 0
 
     /*
