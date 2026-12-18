@@ -497,6 +497,32 @@ else ()
     add_test(NAME astia_armv7_signal_test COMMAND astia_armv7_signal_test)
 endif ()
 astia_add_test_label(astia_armv7_signal_test "armv7;signal;host;deterministic")
+
+# armv7 IRQ line table: the shipping support unit compiled against the armv7
+# arch headers, driven without a GIC.  Pins the in-flight refusal, the masked
+# claim, and listener ordering.
+add_executable(astia_armv7_irq_test
+        armv7_irq_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7/generic_support.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_armv7_irq_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_armv7_irq_test PRIVATE c astia_test_support)
+target_include_directories(astia_armv7_irq_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/armv7
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7)
+target_include_directories(astia_armv7_irq_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_armv7_irq_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_armv7_irq_test PRIVATE -Wl,--gc-sections)
+astia_apply_host_sanitizers(astia_armv7_irq_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_armv7_irq_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_armv7_irq_test>)
+else ()
+    add_test(NAME astia_armv7_irq_test COMMAND astia_armv7_irq_test)
+endif ()
+astia_add_test_label(astia_armv7_irq_test "armv7;irq;host;deterministic")
+
 # riscv32 user-fault dispatch: the plumbing lives in its own shipping TU so a
 # host test can drive it against the riscv32 arch headers.
 add_executable(astia_riscv32_user_fault_test

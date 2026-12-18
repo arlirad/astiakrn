@@ -1,5 +1,6 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/mmio.hpp>
+#include <astia/atomic.hpp>
 #include <astia/common.hpp>
 
 #include "irq_dispatch.hpp"
@@ -9,18 +10,71 @@ namespace astia::arch {
         constexpr u32 irq_lines = 256;
 
         /// One interrupt line's claim plus its shared callback list.  The
-        // GICv2 dispatch in the boot stage calls into this table; masking is
-        // tracked here until the distributor is wired to it.
+        /// GICv2 dispatch in the boot stage calls into this table; masking is
+        /// tracked here and the owning controller is told through its own
+        /// route table (PCI INTx), so a level line can be quieted.
         struct irq_route {
-            bool               used      = false;
             irq_handler        handler   = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
             void*              context   = nullptr;
             irq_callback*      callbacks = nullptr;
+            bool               used      = false;
+            bool               masked    = false;
         };
 
         irq_route routes[irq_lines]{};
+
+        /// Nesting depth of line dispatch.  Dispatch may run concurrently on
+        /// every CPU the GIC targets while registration and teardown run in
+        /// process context, so the depth guard, the mask flag, and the
+        /// callback links are accessed atomically.
+        u32 irq_dispatch_depth = 0;
+
+        [[nodiscard]] u32 dispatch_depth_value() {
+            return astia::atomic_ref<u32>(irq_dispatch_depth)
+                .load(astia::memory_order::acquire);
+        }
+
+        void enter_line_dispatch() {
+            (void) astia::atomic_ref<u32>(irq_dispatch_depth)
+                .fetch_add(1, astia::memory_order::acq_rel);
+        }
+
+        void leave_line_dispatch() {
+            (void) astia::atomic_ref<u32>(irq_dispatch_depth)
+                .fetch_sub(1, astia::memory_order::release);
+        }
+
+        [[nodiscard]] irq_callback* callback_head(irq_route& route) {
+            return astia::atomic_ref<irq_callback*>(route.callbacks)
+                .load(astia::memory_order::acquire);
+        }
+
+        [[nodiscard]] irq_callback* callback_next(irq_callback& node) {
+            return astia::atomic_ref<irq_callback*>(node.next).load(
+                astia::memory_order::acquire);
+        }
+
+        void publish_next(irq_callback& node, irq_callback* value) {
+            astia::atomic_ref<irq_callback*>(node.next).store(
+                value, astia::memory_order::release);
+        }
+
+        void publish_head(irq_route& route, irq_callback* value) {
+            astia::atomic_ref<irq_callback*>(route.callbacks)
+                .store(value, astia::memory_order::release);
+        }
+
+        [[nodiscard]] bool line_masked(irq_route& route) {
+            return astia::atomic_ref<bool>(route.masked)
+                .load(astia::memory_order::acquire);
+        }
+
+        void set_line_masked(irq_route& route, bool value) {
+            astia::atomic_ref<bool>(route.masked)
+                .store(value, astia::memory_order::release);
+        }
 
         constexpr usz max_mmio_reservations = 64;
 
@@ -107,27 +161,61 @@ namespace astia::arch {
     }
 
     bool register_irq_callback(u8 irq, irq_callback& callback) {
-        if (callback.handler == nullptr || callback.next != nullptr)
+        if (callback.handler == nullptr || callback_next(callback) != nullptr)
             return false;
 
-        callback.next         = routes[irq].callbacks;
-        routes[irq].callbacks = &callback;
+        irq_route& route = routes[irq];
 
-        return true;
-    }
+        irq_callback* node = callback_head(route);
 
-    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
-        irq_callback** link = &routes[irq].callbacks;
+        if (node == nullptr) {
+            publish_head(route, &callback);
 
-        while (*link != nullptr) {
-            if (*link == &callback) {
-                *link         = callback.next;
-                callback.next = nullptr;
+            return true;
+        }
+
+        // Append: the contract dispatches listeners in registration order.
+        while (node != nullptr) {
+            if (node == &callback)
+                return false;
+
+            irq_callback* next = callback_next(*node);
+            if (next == nullptr) {
+                publish_next(*node, &callback);
 
                 return true;
             }
 
-            link = &(*link)->next;
+            node = next;
+        }
+
+        return false;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        // A dispatch in flight may be walking the list; unlinking would free
+        // the callback under it.  The owner retries once references drain.
+        if (dispatch_depth_value() != 0)
+            return false;
+
+        irq_route& route = routes[irq];
+
+        if (callback_head(route) == &callback) {
+            publish_head(route, callback_next(callback));
+            publish_next(callback, nullptr);
+
+            return true;
+        }
+
+        for (irq_callback* node = callback_head(route); node != nullptr;
+             node               = callback_next(*node)) {
+            if (callback_next(*node) != &callback)
+                continue;
+
+            publish_next(*node, callback_next(callback));
+            publish_next(callback, nullptr);
+
+            return true;
         }
 
         return false;
@@ -139,15 +227,29 @@ namespace astia::arch {
     }
 
     bool mask_irq_handler(u8 irq) {
-        return routes[irq].used;
+        irq_route& route = routes[irq];
+
+        if (!route.used && callback_head(route) == nullptr)
+            return false;
+
+        set_line_masked(route, true);
+
+        return true;
     }
 
     bool unmask_irq_handler(u8 irq) {
-        return routes[irq].used;
+        irq_route& route = routes[irq];
+
+        if (!route.used && callback_head(route) == nullptr)
+            return false;
+
+        set_line_masked(route, false);
+
+        return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
-        if (!routes[irq].used)
+        if (!routes[irq].used || dispatch_depth_value() != 0)
             return false;
 
         routes[irq] = irq_route{};
@@ -155,22 +257,38 @@ namespace astia::arch {
         return true;
     }
 
+    void enter_irq_dispatch() {
+        enter_line_dispatch();
+    }
+
+    void leave_irq_dispatch() {
+        leave_line_dispatch();
+    }
+
     bool dispatch_irq_handler(u8 irq) {
         irq_route& route = routes[irq];
 
-        if (!route.used || route.handler == nullptr)
+        if (!route.used && callback_head(route) == nullptr)
+            return false;
+
+        if (line_masked(route))
             return false;
 
         if (route.enter != nullptr && !route.enter(route.context))
             return false;
 
-        route.handler();
+        enter_line_dispatch();
 
-        for (irq_callback* callback = route.callbacks; callback != nullptr;
-             callback               = callback->next) {
+        if (route.handler != nullptr)
+            route.handler();
+
+        for (irq_callback* callback = callback_head(route); callback != nullptr;
+             callback               = callback_next(*callback)) {
             if (callback->handler != nullptr)
                 callback->handler(callback->context);
         }
+
+        leave_line_dispatch();
 
         if (route.leave != nullptr)
             route.leave(route.context);

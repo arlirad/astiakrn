@@ -190,6 +190,10 @@ namespace astia::hw {
         pci_device_info*       at_info(u32 index);
         const pci_device_info* at_info(u32 index) const;
 
+        /// Shared reference to one slot, so a holder can keep a device
+        /// alive across clear() (the IRQ slot table does).
+        mm::shptr<pci_device_info> shared_at(u32 index);
+
         pci_device*       at(u32 index);
         const pci_device* at(u32 index) const;
 

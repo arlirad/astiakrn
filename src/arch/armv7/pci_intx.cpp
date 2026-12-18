@@ -35,16 +35,17 @@ namespace astia::arch::armv7 {
         core::spinlock route_lock;
 
         struct spi_route {
-            u32  intid = 0;
-            u8   line  = 0;
+            u32 intid = 0;
+            u8  line  = 0;
+            /// Live route() claims.  The SPI is unmasked while this is
+            /// nonzero and torn down when the last claim is released.
+            u32  users = 0;
             bool used  = false;
         };
 
-        /// One entry per routed INTID, never evicted: a route stays
-        /// registered for the kernel lifetime (its line's callback list
-        /// belongs to the devices), so max_pci_intx_entries is the hard
-        /// bound and exhaustion fails the claim instead of stealing a live
-        /// route.
+        /// One entry per routed INTID.  Entries are reused once their last
+        /// claim is released; max_pci_intx_entries is the hard bound and
+        /// exhaustion fails the claim instead of stealing a live route.
         spi_route routes[max_pci_intx_entries]{};
 
         astia::atomic<u32> delivered;
@@ -113,8 +114,14 @@ namespace astia::arch::armv7 {
 
             astia::arch::interrupt_spinlock_guard guard(route_lock);
 
-            if (route_of(intid) != nullptr)
+            if (spi_route* existing = route_of(intid); existing != nullptr) {
+                if (existing->line != line)
+                    return false;
+
+                ++existing->users;
+
                 return true;
+            }
 
             spi_route* free_entry = nullptr;
 
@@ -139,22 +146,67 @@ namespace astia::arch::armv7 {
             if (!register_irq_handler(line, line_entry))
                 return false;
 
-            // Publish the INTID -> line route before enabling the SPI: the
+            // Publish the INTID -> line route before the SPI is enabled: the
             // first interrupt may arrive as soon as the GIC accepts it.
-            *free_entry = {intid, line, true};
+            *free_entry = {intid, line, 1, true};
 
             // Shared SPI configuration: Group 1 when the GIC has Security
             // extensions (the port runs Non-secure), priority below the
-            // timer, boot-CPU target, trigger type from the DT flags.
+            // timer, boot-CPU target, trigger type from the DT flags.  The
+            // SPI stays disabled until the claiming listener is linked and
+            // calls enable(), so a pending INTx cannot dispatch an empty
+            // callback list.
             gicv2::set_group(intid, gicv2::security_extensions());
             gicv2::set_priority(intid, intx_priority);
             gicv2::set_target(intid, target);
             gicv2::set_config(intid, (trigger & 1u) != 0);
             gicv2::clear_pending(intid);
-            gicv2::enable_interrupt(intid);
 
             logs::info("route intid=%u line=%u trigger=%u", static_cast<unsigned>(intid),
                        static_cast<unsigned>(line), static_cast<unsigned>(trigger));
+
+            return true;
+        }
+
+        bool enable(u8 line, u32 intid) {
+            astia::arch::interrupt_spinlock_guard guard(route_lock);
+
+            const spi_route* entry = route_of(intid);
+
+            if (entry == nullptr || entry->line != line || entry->users == 0)
+                return false;
+
+            gicv2::enable_interrupt(intid);
+
+            return true;
+        }
+
+        bool release(u8 line, u32 intid) {
+            astia::arch::interrupt_spinlock_guard guard(route_lock);
+
+            spi_route* entry = route_of(intid);
+
+            if (entry == nullptr)
+                return true;
+
+            if (entry->line != line)
+                return false;
+
+            if (entry->users != 0)
+                --entry->users;
+
+            if (entry->users != 0)
+                return true;
+
+            // Last user: a still-asserted level line must stop reaching the
+            // CPU before the handler behind it goes away.
+            gicv2::disable_interrupt(intid);
+            gicv2::clear_pending(intid);
+
+            // A dispatch in flight keeps the line handler; the entry stays
+            // with zero users and the next claim or release retries.
+            if (astia::arch::unregister_irq_handler(line))
+                *entry = {};
 
             return true;
         }
@@ -178,7 +230,7 @@ namespace astia::arch::armv7 {
                               static_cast<unsigned>(max_intid));
         }
 
-        set_pci_intx_ops({resolve, route});
+        set_pci_intx_ops({resolve, route, enable, release});
     }
 
     bool dispatch_pci_intx(u32 intid) {

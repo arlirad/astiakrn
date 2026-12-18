@@ -2,6 +2,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/pci_intx.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dev/pci_irq.hpp>
@@ -14,6 +15,9 @@ namespace astia::dev {
         struct irq_slot {
             alignas(pci_irq) u8 storage[sizeof(pci_irq)];
             bool used = false;
+            /// A rebind is running outside the slot lock; another lookup
+            /// must not touch the same slot until it finishes.
+            bool busy = false;
 
             pci_irq* value() {
                 return reinterpret_cast<pci_irq*>(storage);
@@ -32,7 +36,8 @@ namespace astia::dev {
 
         /// Serialises the slot table.  Only process context claims slots;
         /// dispatch reaches an already published pci_irq through its callback
-        /// context, never through this table.
+        /// context, never through this table.  A slot rebound runs outside
+        /// this lock, guarded by irq_slot::busy.
         core::spinlock slots_lock;
     } // namespace
 
@@ -41,11 +46,14 @@ namespace astia::dev {
     }
 
     void pci_irq::dispatch() {
-        if (!_active)
+        // The lock is IRQ-safe: dispatch runs in interrupt context, while
+        // attach/detach run in process context.  A detach waits here instead
+        // of compacting the array under a running listener.
+        astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+        if (_closing || !_active.load())
             return;
 
-        // Prototype: the list changes only from teardown, which the arch
-        // in-flight refusal keeps off this window for the last listener.
         for (u32 index = 0; index < _listener_count; ++index) {
             if (_listeners[index] != nullptr)
                 _listeners[index]->irq();
@@ -71,74 +79,147 @@ namespace astia::dev {
     }
 
     bool pci_irq::attach(irqable& listener) {
-        if (_device == nullptr || _listener_count == max_listeners)
-            return false;
+        bool first = false;
 
-        for (u32 index = 0; index < _listener_count; ++index) {
-            if (_listeners[index] == &listener)
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            if (_closing || _device == nullptr || _listener_count == max_listeners)
                 return false;
+
+            for (u32 index = 0; index < _listener_count; ++index) {
+                if (_listeners[index] == &listener)
+                    return false;
+            }
+
+            first    = _listener_count == 0;
+            _closing = true;
         }
 
-        const bool first = _listener_count == 0;
+        // Claim outside the listener lock: it programs the controller and
+        // may retry an unregister, and dispatch skips the list meanwhile.
+        if (first && !claim_source()) {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-        if (first && !claim_source())
+            _closing = false;
+
             return false;
+        }
 
-        _listeners[_listener_count++] = &listener;
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            _listeners[_listener_count++] = &listener;
+        }
 
         // All-or-nothing: the listener is linked before the gate opens (so
         // the interrupt finds it), and a refused unmask unwinds the attach.
-        if (!unmask()) {
-            _listeners[--_listener_count] = nullptr;
+        // _closing stays set until the gate is open, so a dispatch cannot
+        // reach the listener while attach can still fail and the caller may
+        // destroy it.
+        const bool opened = unmask();
+        if (!opened) {
+            {
+                astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+                for (u32 index = 0; index < _listener_count; ++index) {
+                    if (_listeners[index] != &listener)
+                        continue;
+
+                    for (u32 next = index + 1; next < _listener_count; ++next) {
+                        _listeners[next - 1] = _listeners[next];
+                    }
+
+                    _listeners[--_listener_count] = nullptr;
+
+                    break;
+                }
+            }
 
             if (first)
                 (void) release_source();
-
-            return false;
         }
 
-        return true;
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            _closing = false;
+        }
+
+        return opened;
     }
 
     bool pci_irq::detach(irqable& listener) {
-        u32 index = 0;
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-        while (index < _listener_count && _listeners[index] != &listener) {
-            ++index;
+            if (_closing)
+                return false;
+
+            u32 index = 0;
+
+            while (index < _listener_count && _listeners[index] != &listener) {
+                ++index;
+            }
+
+            if (index == _listener_count)
+                return false;
+
+            // Other listeners keep the source; the array is compacted under
+            // the lock dispatch holds while it calls them.
+            if (_listener_count != 1) {
+                for (u32 next = index + 1; next < _listener_count; ++next) {
+                    _listeners[next - 1] = _listeners[next];
+                }
+
+                _listeners[--_listener_count] = nullptr;
+
+                return true;
+            }
+
+            _closing = true;
         }
 
-        if (index == _listener_count)
-            return false;
+        // Release outside the listener lock: the arch layer may retry until a
+        // running dispatch drains.  A refused release keeps the listener so
+        // teardown can retry.
+        const bool released = release_source();
 
-        // The last listener releases the source; a refused release (dispatch
-        // in flight) keeps the listener so teardown can retry.
-        if (_listener_count == 1 && !release_source())
-            return false;
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-        for (u32 next = index + 1; next < _listener_count; ++next) {
-            _listeners[next - 1] = _listeners[next];
+            _closing = false;
+
+            if (released) {
+                _listeners[0]   = nullptr;
+                _listener_count = 0;
+            }
         }
 
-        _listeners[--_listener_count] = nullptr;
-
-        return true;
+        return released;
     }
 
     bool pci_irq::claim_source() {
         const bool legacy = claim_legacy();
 
         if (legacy || (!_prefer_polled && claim_msix())) {
-            _active = true;
+            _active.store(true);
 
             return true;
         }
+
+        // A failed MSI-X claim that could not release itself keeps its
+        // route: do not hide it behind the polled fallback.
+        if (_route.registered() || _route.active())
+            return false;
 
         // No hardware source: the platform (not the device) is at fault, so
         // fall back to the timer-backed source and keep the listener list.
         _polled.configure(&pci_irq::poll_entry, this);
 
         _polled_mode = true;
-        _active      = true;
+
+        _active.store(true);
 
         return true;
     }
@@ -192,8 +273,10 @@ namespace astia::dev {
         if (!astia::arch::register_irq_callback(line, _callback))
             return false;
 
-        _line   = line;
-        _legacy = true;
+        _line          = line;
+        _intid         = intid;
+        _platform_line = platform_routed;
+        _legacy        = true;
 
         const u16 command = astia::hw::pci_read16(*_device, 0x04);
 
@@ -208,7 +291,7 @@ namespace astia::dev {
             // Unregister refuses a live line: mask it first (no route means
             // no interrupt is delivered), then drain a dispatch that raced
             // the mask so the callback node cannot stay linked to this
-            // object.  release_source() retries if the drain gives up.
+            // object.
             (void) astia::arch::mask_irq_handler(line);
 
             bool removed = astia::arch::unregister_irq_callback(line, _callback);
@@ -222,8 +305,12 @@ namespace astia::dev {
             if (!removed)
                 return false;
 
-            _line   = 0;
-            _legacy = false;
+            (void) astia::hw::pci_write16(*_device, 0x04, command);
+
+            _line          = 0;
+            _intid         = 0;
+            _platform_line = false;
+            _legacy        = false;
 
             return false;
         }
@@ -239,7 +326,11 @@ namespace astia::dev {
             return false;
 
         if (!_route.program() || !_route.enable()) {
-            (void) _route.release();
+            // Only forget the route once it really released; otherwise keep
+            // it so a later release_source/rebind retries the teardown
+            // instead of leaking the vector and its BAR mapping.
+            if (!_route.release())
+                return false;
 
             _route = {};
 
@@ -253,7 +344,11 @@ namespace astia::dev {
     }
 
     bool pci_irq::release_source() {
-        if (!_active)
+        // A failed claim can leave a registered route behind even though the
+        // source never became active; it still owns a vector and a mapping.
+        const bool has_route = _route.registered() || _route.active();
+
+        if (!_active.load() && !has_route)
             return true;
 
         bool released = true;
@@ -267,6 +362,8 @@ namespace astia::dev {
         }
 
         if (_legacy) {
+            // The unregister contract requires a masked line, and masking
+            // really disables the SPI (or the PIC) on this port.
             (void) astia::arch::mask_irq_handler(static_cast<u8>(_line));
 
             released =
@@ -280,55 +377,117 @@ namespace astia::dev {
             }
 
             if (released) {
-                _line   = 0;
-                _legacy = false;
+                // Drop this claim's route.  The last claim keeps the SPI
+                // masked and drops its handler; while another claim remains,
+                // reopen the line for it - one device detaching must not
+                // silence the others sharing the INTx line.
+                u32 remaining = 0;
+
+                if (_platform_line)
+                    (void) astia::arch::release_pci_intx(static_cast<u8>(_line), _intid,
+                                                         remaining);
+
+                if (remaining != 0)
+                    (void) astia::arch::unmask_irq_handler(static_cast<u8>(_line));
+
+                // Shut INTx off at this function so a still asserted level
+                // line cannot keep signalling for the released device.
+                const u16 command = astia::hw::pci_read16(*_device, 0x04);
+
+                (void) astia::hw::pci_write16(*_device, 0x04,
+                                              static_cast<u16>(command | (1u << 10)));
+
+                _line          = 0;
+                _intid         = 0;
+                _platform_line = false;
+                _legacy        = false;
             }
         }
-        else if (!was_polled) {
+        else if (!was_polled || has_route) {
             (void) _route.disable();
 
             released = _route.release();
-            _route   = {};
+            if (released)
+                _route = {};
         }
 
         if (!released)
             return false;
 
-        _active = false;
-        _line   = 0;
-        _legacy = false;
+        _active.store(false);
+
+        _line          = 0;
+        _intid         = 0;
+        _platform_line = false;
+        _legacy        = false;
 
         return true;
     }
 
     bool pci_irq::unmask() {
-        if (!_active)
+        if (!_active.load())
             return false;
 
         if (_polled_mode)
             return _polled.start(1);
 
+        // The arch unmask opens the controller line (the ARMv7 INTx route
+        // enables its SPI here), and attach calls it only after the listener
+        // is linked, so a pending INTx always finds its callback.
         if (_legacy)
             return astia::arch::unmask_irq_handler(static_cast<u8>(_line));
 
         return _route.unmask();
     }
 
-    bool pci_irq::rebind(astia::hw::pci_device& device) {
+    bool pci_irq::rebind(const astia::mm::shptr<astia::hw::pci_device_info>& info) {
         // Re-enumeration rebuilds the registry from scratch; a slot that
         // outlived its device is only reusable once every listener and the
         // in-flight dispatch are gone (release_source refuses the latter).
-        if (_device == &device)
-            return true;
-
-        if (_listener_count != 0)
+        // The slot keeps a reference to the old device, so the release below
+        // never runs against freed memory.
+        if (!info)
             return false;
 
-        if (!release_source())
-            return false;
+        astia::hw::pci_device& device = info->mutable_device();
 
-        _device        = &device;
-        _prefer_polled = false;
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            if (_closing)
+                return false;
+
+            if (_device == &device) {
+                _device_ref = info;
+
+                return true;
+            }
+
+            if (_listener_count != 0)
+                return false;
+
+            _closing = true;
+        }
+
+        const bool released = release_source();
+
+        // Keep the old device alive until the listener lock is released.
+        astia::mm::shptr<astia::hw::pci_device_info> retired;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            _closing = false;
+
+            if (!released)
+                return false;
+
+            retired     = _device_ref;
+            _device_ref = info;
+            _device     = &device;
+
+            _prefer_polled = false;
+        }
 
         return true;
     }
@@ -337,27 +496,52 @@ namespace astia::dev {
         // Every slot, not count(): the registry may have holes after a
         // failed add, and count() only counts the live entries.
         for (u32 index = 0; index < astia::hw::pci_registry::max_devices; ++index) {
-            auto* info = astia::hw::pci_devices().at_info(index);
+            auto info = astia::hw::pci_devices().shared_at(index);
 
-            if (info == nullptr || &info->mutable_device() != &device)
+            if (!info || &info->mutable_device() != &device)
                 continue;
 
-            core::spinlock_guard guard(slots_lock);
+            pci_irq* value = nullptr;
 
-            irq_slot& slot = slots()[index];
+            bool rebind = false;
 
-            if (slot.used && !slot.value()->rebind(device))
-                return nullptr;
+            {
+                // The slot lock only guards slot state.  Releasing the old
+                // source (vector unregister, BAR unmap, config writes) runs
+                // outside it, so a slow teardown cannot block the table.
+                core::spinlock_guard guard(slots_lock);
 
-            if (!slot.used) {
-                auto* value = ::new (static_cast<void*>(slot.storage)) pci_irq{};
+                irq_slot& slot = slots()[index];
 
-                value->reset(device);
+                if (slot.busy)
+                    return nullptr;
 
-                slot.used = true;
+                if (slot.used) {
+                    slot.busy = true;
+                    rebind    = true;
+                    value     = slot.value();
+                }
+                else {
+                    value = ::new (static_cast<void*>(slot.storage)) pci_irq{};
+
+                    value->reset(info);
+
+                    slot.used = true;
+                }
             }
 
-            return slot.value();
+            if (!rebind)
+                return value;
+
+            const bool rebound = value->rebind(info);
+
+            {
+                core::spinlock_guard guard(slots_lock);
+
+                slots()[index].busy = false;
+            }
+
+            return rebound ? value : nullptr;
         }
 
         return nullptr;
