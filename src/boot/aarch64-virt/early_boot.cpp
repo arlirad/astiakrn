@@ -7,6 +7,7 @@
 
 #include "../../arch/aarch64/entropy.hpp"
 #include "../../arch/aarch64/pci_config.hpp"
+#include "../../arch/aarch64/pci_mmio.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
@@ -258,6 +259,18 @@ namespace astia::boot::aarch64::virt::early {
 
         if (parse_error != fdt::error::none)
             return false;
+
+        // Publish the host bridge windows and the ECAM backend before any
+        // BAR or config access: the mapper accepts a BAR only inside a
+        // window, and PCI config needs the ECAM base.
+        if (st.parsed.pci.present) {
+            astia::arch::aarch64::set_pci_mmio_windows(st.parsed.pci.mmio,
+                                                       st.parsed.pci.mmio_count);
+
+            astia::arch::aarch64::set_pci_ecam(st.parsed.pci.base, st.parsed.pci.size,
+                                               st.parsed.pci.bus_start,
+                                               st.parsed.pci.bus_end);
+        }
 
         pl011_uart console{st.parsed.console.base != 0 ? st.parsed.console.base
                                                        : pl011_base};
