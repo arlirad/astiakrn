@@ -43,6 +43,7 @@ if (ASTIA_ARMV7_GENERIC)
 endif ()
 
 add_executable(astia_armv7_bringup
+        bringup_heap_stub.cpp
         early_main.cpp
         irq.cpp
         scheduler.cpp
