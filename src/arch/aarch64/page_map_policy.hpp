@@ -17,25 +17,24 @@ namespace astia::arch::aarch64::page_map_policy {
     // Inner Shareable and WBWA translation-table walks. TTBR1 starts
     // disabled (EPD1) and is enabled only once the kernel installs its
     // high-half direct map.
-    inline constexpr u64 tcr_t0sz_48bit  = 16;
-    inline constexpr u64 tcr_t1sz_48bit  = 16;
-    inline constexpr u64 tcr_irgn0_wbwa  = 1ull << 8;
-    inline constexpr u64 tcr_orgn0_wbwa  = 1ull << 10;
-    inline constexpr u64 tcr_sh0_inner   = 3ull << 12;
-    inline constexpr u64 tcr_tg0_4k      = 0ull << 14;
-    inline constexpr u64 tcr_epd1        = 1ull << 23;
-    inline constexpr u64 tcr_irgn1_wbwa  = 1ull << 24;
-    inline constexpr u64 tcr_orgn1_wbwa  = 1ull << 26;
-    inline constexpr u64 tcr_sh1_inner   = 3ull << 28;
-    inline constexpr u64 tcr_tg1_4k      = 2ull << 30;
-    inline constexpr u64 tcr_ips_40bit   = 2ull << 32;
+    inline constexpr u64 tcr_t0sz_48bit = 16;
+    inline constexpr u64 tcr_t1sz_48bit = 16;
+    inline constexpr u64 tcr_irgn0_wbwa = 1ull << 8;
+    inline constexpr u64 tcr_orgn0_wbwa = 1ull << 10;
+    inline constexpr u64 tcr_sh0_inner  = 3ull << 12;
+    inline constexpr u64 tcr_tg0_4k     = 0ull << 14;
+    inline constexpr u64 tcr_epd1       = 1ull << 23;
+    inline constexpr u64 tcr_irgn1_wbwa = 1ull << 24;
+    inline constexpr u64 tcr_orgn1_wbwa = 1ull << 26;
+    inline constexpr u64 tcr_sh1_inner  = 3ull << 28;
+    inline constexpr u64 tcr_tg1_4k     = 2ull << 30;
+    inline constexpr u64 tcr_ips_40bit  = 2ull << 32;
     inline constexpr u64 tcr_value = tcr_t0sz_48bit | (tcr_t1sz_48bit << 16) | tcr_epd1 |
                                      tcr_irgn0_wbwa | tcr_orgn0_wbwa | tcr_sh0_inner |
                                      tcr_tg0_4k | tcr_ips_40bit;
     /// The same configuration with TTBR1 walks enabled.
-    inline constexpr u64 tcr_value_ttbr1 =
-        (tcr_value & ~tcr_epd1) | tcr_irgn1_wbwa | tcr_orgn1_wbwa | tcr_sh1_inner |
-        tcr_tg1_4k;
+    inline constexpr u64 tcr_value_ttbr1 = (tcr_value & ~tcr_epd1) | tcr_irgn1_wbwa |
+                                           tcr_orgn1_wbwa | tcr_sh1_inner | tcr_tg1_4k;
 
     inline constexpr u64 page_size            = 4096;
     inline constexpr u64 block_size_2m        = 2_mib;
@@ -48,7 +47,6 @@ namespace astia::arch::aarch64::page_map_policy {
     constexpr bool address_region_fits(u64 address) {
         return address <= max_virtual_address || address >= high_virtual_base;
     }
-
 
     inline constexpr usz table_capacity = 256;
     inline constexpr usz table_entries  = 512;

@@ -31,7 +31,6 @@ namespace astia::arch {
         paddr_t direct_map_root = 0;
         u64     direct_map_base = 0;
 
-
         paddr_t table_frame(usz index) {
             return reinterpret_cast<paddr_t>(arena.entries[index]);
         }
