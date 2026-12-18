@@ -2,11 +2,13 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../arch/armv7/mmu.hpp"
+#include "../../arch/armv7/pci_config.hpp"
 #include "../../dev/console.hpp"
 #include "generic_boot.hpp"
 #include "smp.hpp"
@@ -30,6 +32,30 @@ namespace astia::boot::armv7::virt::early {
 
     astia::core::task<void> step_boot(astia::init::context& ctx) {
         ctx.info = &astia::boot::armv7::virt::generic_info();
+
+        const auto& platform = astia::boot::armv7::virt::platform_info();
+
+        if (platform.pci_present) {
+            astia::arch::armv7::set_pci_ecam(
+                platform.pci_ecam.base, platform.pci_ecam.size,
+                platform.pci_bus_start, platform.pci_bus_end);
+            astia::arch::armv7::set_pci_mmio_window(platform.pci_mmio.base,
+                                                   platform.pci_mmio.size);
+
+            (void) astia::hw::pci_set_bar_allocator(astia::arch::armv7::assign_pci_bar);
+
+            const bool mapped =
+                astia::hw::pci_set_mmio_mapper(astia::arch::pci_mmio_map,
+                                               astia::arch::pci_mmio_unmap);
+
+            astia::log::context<"boot">::child<"pci">::info(
+                "ecam=%llx size=%llx bus=%u..%u mmio=%llx+%llx mapper=%d",
+                static_cast<unsigned long long>(platform.pci_ecam.base),
+                static_cast<unsigned long long>(platform.pci_ecam.size),
+                platform.pci_bus_start, platform.pci_bus_end,
+                static_cast<unsigned long long>(platform.pci_mmio.base),
+                static_cast<unsigned long long>(platform.pci_mmio.size), mapped);
+        }
 
         co_return astia::error_t::enone;
     }

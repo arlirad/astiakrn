@@ -127,11 +127,16 @@ namespace astia::boot::armv7::fdt {
             bool      is_chosen         = false;
             bool      is_cpu            = false;
             bool      is_psci           = false;
+            bool      is_pci            = false;
             bool      disabled          = false;
             const u8* reg               = nullptr;
             u32       reg_length        = 0;
             bool      enable_psci       = false;
             bool      has_enable_method = false;
+            const u8* ranges            = nullptr;
+            u32       ranges_length     = 0;
+            const u8* bus_range         = nullptr;
+            u32       bus_range_length  = 0;
 
             bool has_initrd_start = false;
             bool has_initrd_end   = false;
@@ -172,6 +177,20 @@ namespace astia::boot::armv7::fdt {
                     return true;
                 }
 
+                if (equal_text(value.name, "ranges")) {
+                    state.ranges        = value.value;
+                    state.ranges_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "bus-range")) {
+                    state.bus_range        = value.value;
+                    state.bus_range_length = value.length;
+
+                    return true;
+                }
+
                 if (equal_text(value.name, "compatible")) {
                     const astia::boot::fdt::property compatible{value.name, value.value,
                                                                 value.length};
@@ -187,6 +206,10 @@ namespace astia::boot::armv7::fdt {
                                                               "arm,cortex-a9-gic") ||
                         astia::boot::fdt::compatible_contains(compatible, "arm,gic"))
                         state.is_gic = true;
+
+                    if (astia::boot::fdt::compatible_contains(compatible,
+                                                              "pci-host-ecam-generic"))
+                        state.is_pci = true;
 
                     return true;
                 }
@@ -370,6 +393,9 @@ namespace astia::boot::armv7::fdt {
                 if (state.is_gic)
                     return finish_gic(state, value);
 
+                if (state.is_pci)
+                    return finish_pci(state, value);
+
                 return true;
             }
 
@@ -531,6 +557,92 @@ namespace astia::boot::armv7::fdt {
                 return true;
             }
 
+            /// PCIe host bridge: `reg` is the ECAM window (root bus cells),
+            /// `bus-range` the configured buses and `ranges` the MMIO window
+            /// BARs are assigned from.  Only a 32-bit reachable ECAM is
+            /// accepted: the ARMv7 port runs in a 32-bit address space.
+            bool finish_pci(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32 count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 1 || ranges[0].base == 0 || ranges[0].size == 0 ||
+                    ranges[0].base > 0xffffffffull ||
+                    ranges[0].size > 0x100000000ull - ranges[0].base) {
+                    status_ = error::bad_pci;
+
+                    return false;
+                }
+
+                u8 bus_start = 0;
+                u8 bus_end   = 0;
+
+                if (state.bus_range != nullptr) {
+                    if (state.bus_range_length != 8) {
+                        status_ = error::bad_pci;
+
+                        return false;
+                    }
+
+                    const u32 first = core::be<u32>::load(state.bus_range);
+                    const u32 last  = core::be<u32>::load(state.bus_range + 4);
+
+                    if (first > 255 || last > 255 || first > last) {
+                        status_ = error::bad_pci;
+
+                        return false;
+                    }
+
+                    bus_start = static_cast<u8>(first);
+                    bus_end   = static_cast<u8>(last);
+                }
+
+                // ranges entries: one space cell, two child address cells,
+                // two parent address cells, two size cells.  The 32-bit
+                // memory window is the one BARs are assigned from.
+                astia::boot::fdt::address_range mmio{};
+
+                if (state.ranges != nullptr) {
+                    constexpr u32 entry_cells = 7;
+
+                    if (state.ranges_length % (entry_cells * 4) != 0) {
+                        status_ = error::bad_pci;
+
+                        return false;
+                    }
+
+                    for (u32 offset = 0; offset < state.ranges_length;
+                         offset += entry_cells * 4) {
+                        const u8* cell = state.ranges + offset;
+                        const u32 space = core::be<u32>::load(cell);
+
+                        if ((space & 0x03000000u) != 0x02000000u)
+                            continue;
+
+                        const u64 cpu =
+                            (static_cast<u64>(core::be<u32>::load(cell + 12)) << 32) |
+                            core::be<u32>::load(cell + 16);
+                        const u64 size =
+                            (static_cast<u64>(core::be<u32>::load(cell + 20)) << 32) |
+                            core::be<u32>::load(cell + 24);
+
+                        if (size != 0 && cpu <= 0xffffffffull &&
+                            size <= 0x100000000ull - cpu)
+                            mmio = {cpu, size};
+                    }
+                }
+
+                info_.pci_ecam      = {ranges[0].base, ranges[0].size};
+                info_.pci_mmio      = {mmio.base, mmio.size};
+                info_.pci_bus_start = bus_start;
+                info_.pci_bus_end   = bus_end;
+                info_.pci_present   = true;
+
+                return true;
+            }
+
             console_policy   console_{};
             virt::boot_info& info_;
 
@@ -614,6 +726,8 @@ namespace astia::boot::armv7::fdt {
             return "invalid GIC node";
         case error::bad_psci:
             return "unsupported PSCI conduit";
+        case error::bad_pci:
+            return "invalid PCIe host bridge node";
         }
 
         return "unknown";

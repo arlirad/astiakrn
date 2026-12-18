@@ -84,6 +84,7 @@ namespace astia::hw {
         using logs = astia::log::context<"hw">::child<"pci">;
         pci_config_backend backend{};
         pci_mmio_map_fn    mmio_map   = nullptr;
+        pci_bar_assign_fn  bar_assign = nullptr;
         pci_mmio_unmap_fn  mmio_unmap = nullptr;
 
         struct resource {
@@ -1241,6 +1242,24 @@ namespace astia::hw {
                                                  : static_cast<u64>(0u - (mask & ~0xfu)));
         }
 
+        // Bare-metal platforms without firmware leave the BAR at zero: ask
+        // the platform allocator for an address inside its MMIO window and
+        // program it while memory decoding is still off.
+        if (!result.io && result.address == 0 && result.size != 0 &&
+            bar_assign != nullptr) {
+            u64 assigned = 0;
+
+            if (bar_assign(result.size, assigned) && assigned != 0 &&
+                (assigned & ~0xfu) == assigned &&
+                write_dword(device.bdf, offset, static_cast<u32>(assigned))) {
+                if (result.is_64bit)
+                    (void) write_dword(device.bdf, static_cast<u16>(offset + 4),
+                                       static_cast<u32>(assigned >> 32));
+
+                result.address = assigned;
+            }
+        }
+
         result.present     = result.size != 0;
         device.bars[index] = result;
 
@@ -1333,6 +1352,12 @@ namespace astia::hw {
 
     pci_interrupt_blocker pci_interrupt_status(const pci_device& device) {
         return device.interrupt_blocker;
+    }
+
+    bool pci_set_bar_allocator(pci_bar_assign_fn assign) {
+        bar_assign = assign;
+
+        return true;
     }
 
     bool pci_set_mmio_mapper(pci_mmio_map_fn map, pci_mmio_unmap_fn unmap) {
