@@ -17,7 +17,10 @@ set(ASTIA_TRIPLE powerpc64-unknown-linux-gnu)
 # The pseries hash MMU uses the 4 KiB base page size.  common.hpp now has a
 # __powerpc__ default, but the ppc64 hash-map page is kept explicit so it cannot
 # silently inherit another PowerPC port's geometry.
-set(ASTIA_CPU_FLAGS "-mcpu=power8 -mabi=elfv2 -DASTIA_PAGE_SIZE_OVERRIDE=4096")
+# -msoft-float keeps the kernel out of the FPR file: user threads own the
+# floating-point and vector registers, and only the context switch may touch
+# them (arch/ppc64/context.S).
+set(ASTIA_CPU_FLAGS "-mcpu=power8 -mabi=elfv2 -msoft-float -DASTIA_PAGE_SIZE_OVERRIDE=4096")
 set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
