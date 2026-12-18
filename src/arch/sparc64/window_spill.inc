@@ -36,6 +36,16 @@
     sub   \reg, %g5, \reg
 .endm
 
+/* Redirect the trap return to an unmapped PC after a ring violation: the
+   ordinary user fault path then delivers the fault and kills the thread
+   instead of the handler continuing with a wrong image.  A kernel ring
+   violation parks in the nested handler, which is the documented outcome. */
+.macro SPILL_CONTAIN
+    wrpr  %g0, %tpc
+    mov   4, %g2
+    wrpr  %g2, %g0, %tnpc
+.endm
+
 .macro SPILL_FLAG
     sethi %hi(spill_ring_fault), %g2
     or    %g2, %lo(spill_ring_fault), %g2
@@ -101,6 +111,7 @@
     nop
 9:
     SPILL_FLAG
+    SPILL_CONTAIN
 8:
 .endm
 
@@ -115,6 +126,7 @@
     bg    9f
     nop
     SPILL_FLAG
+    SPILL_CONTAIN
     mov   %g0, %l0
     mov   %g0, %l1
     mov   %g0, %l2
