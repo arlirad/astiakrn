@@ -52,42 +52,33 @@ __mips_exception_vector:
 .global __mips_exception_handler
 .type __mips_exception_handler, @function
 __mips_exception_handler:
-    /* Reentrancy: a nested exception (kernel code already running with EXL
-       set) must keep the interrupted $sp, or it overwrites the outer frame.
-       User exceptions run on the current thread's 64 KiB kernel stack; early
-       boot (no thread yet) falls back to the dedicated exception stack.
-       $sp is user-controlled until a switch, so it never decides alone:
-       - KSU must name user mode.
-       - A $sp already in (top - 64 KiB, top) is a nested handler frame and
-         is kept.  This also covers a nested exception taken while handling
-         a USER-origin exception: EPC is not updated when EXL is already 1,
-         so it still names user space and cannot distinguish that case.
-       - Otherwise EPC decides the origin: user code runs below 0x80000000,
-         kernel code above it.  A user-origin entry switches to the stack top.
-       A user-chosen $sp inside the window is bounded by the thread's own
-       stack and its guard. */
+    /* Reentrancy: a nested exception (kernel code already running, EXL set)
+       must keep the interrupted $sp, or it overwrites the outer frame.
+       astia_mips_trap_depth counts exception levels and travels with the
+       thread across context switches (context.S saves/restores it), so a
+       non-zero depth means nested - including a nested exception taken while
+       handling a USER-origin exception, where EPC is stale (not updated when
+       EXL is already set) and KSU still names user mode.  Only a first-level
+       exception from user code switches to the thread's kernel stack; $sp is
+       user-controlled and never decides.  Early boot (no thread yet) falls
+       back to the dedicated exception stack. */
     move $k1, $sp
+    lui $k0, %hi(astia_mips_trap_depth)
+    lw $k0, %lo(astia_mips_trap_depth)($k0)
+    bnez $k0, 8f
+    nop
     mfc0 $k0, $12, 0
     andi $k0, $k0, 0x18
     beqz $k0, 8f
     nop
-    lui $k0, %hi(astia_mips_kernel_stack_top)
-    lw $k0, %lo(astia_mips_kernel_stack_top)($k0)
-    beqz $k0, 7f
-    nop
-    subu $k0, $k0, $k1
-    blez $k0, 5f
-    nop
-    srl $k0, $k0, 16
-    beqz $k0, 8f
-    nop
-5:
     mfc0 $k0, $14, 0
     srl $k0, $k0, 31
     bnez $k0, 8f
     nop
     lui $k0, %hi(astia_mips_kernel_stack_top)
     lw $k0, %lo(astia_mips_kernel_stack_top)($k0)
+    beqz $k0, 7f
+    nop
     move $sp, $k0
     b 8f
     nop
@@ -98,6 +89,12 @@ __mips_exception_handler:
     addiu $sp, $sp, -EXC_FRAME_SIZE
 
     sw $k1, EXC_FRAME_SP($sp)
+    /* Count this exception level; the matching decrement is on the exit
+       path.  $k1 was just saved, so both reserved registers are free. */
+    lui $k0, %hi(astia_mips_trap_depth)
+    lw $k1, %lo(astia_mips_trap_depth)($k0)
+    addiu $k1, $k1, 1
+    sw $k1, %lo(astia_mips_trap_depth)($k0)
     sw $at, EXC_FRAME_AT($sp)
     sw $v0, EXC_FRAME_V0($sp)
     sw $v1, EXC_FRAME_V1($sp)
@@ -167,6 +164,16 @@ __mips_exception_handler:
     nop
 11:
 
+    /* Leave this exception level.  Clamped because context_abandon() may
+       have zeroed it for a thread that never resumes. */
+    lui $k0, %hi(astia_mips_trap_depth)
+    lw $k1, %lo(astia_mips_trap_depth)($k0)
+    beqz $k1, 12f
+    nop
+    addiu $k1, $k1, -1
+    sw $k1, %lo(astia_mips_trap_depth)($k0)
+12:
+
     lw $k0, EXC_FRAME_EPC($sp)
     mtc0 $k0, $14, 0
     lw $k0, EXC_FRAME_STATUS($sp)
@@ -230,6 +237,14 @@ __exception_stack_top:
 .global astia_mips_kernel_stack_top
 .type astia_mips_kernel_stack_top, @object
 astia_mips_kernel_stack_top:
+    .space 4
+
+/* Exception nesting depth of the running execution, saved and restored with
+   the thread context (context.S) and maintained by the handler above. */
+.align 2
+.global astia_mips_trap_depth
+.type astia_mips_trap_depth, @object
+astia_mips_trap_depth:
     .space 4
 
 .set pop
