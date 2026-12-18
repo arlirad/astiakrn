@@ -203,6 +203,9 @@ namespace astia::boot::armv7::fdt {
             bool      has_child_address_cells = false;
             bool      has_child_size_cells    = false;
             u32       interrupt_cells         = 0;
+            u32       interrupt_type          = 0;
+            u32       interrupt_number        = 0;
+            bool      has_interrupt           = false;
             u32       phandle                 = 0;
             bool      has_phandle             = false;
             const u8* intx_map                = nullptr;
@@ -288,6 +291,19 @@ namespace astia::boot::armv7::fdt {
                     }
 
                     state.interrupt_cells = core::be<u32>::load(value.value);
+
+                    return true;
+                }
+
+                // Interrupt specifiers are resolved after the walk: the
+                // parent's #interrupt-cells may appear on a later node.  Keep
+                // the first specifier (the console is the only consumer).
+                if (equal_text(value.name, "interrupts")) {
+                    if (value.length >= 8) {
+                        state.interrupt_type   = core::be<u32>::load(value.value);
+                        state.interrupt_number = core::be<u32>::load(value.value + 4);
+                        state.has_interrupt    = true;
+                    }
 
                     return true;
                 }
@@ -576,6 +592,17 @@ namespace astia::boot::armv7::fdt {
                     return false;
                 }
 
+                // The console's interrupt specifier is a GIC one when the
+                // tree declared the standard three cells.  An unroutable or
+                // foreign specifier leaves the console write-only.
+                if (console_has_interrupt_ && gic_interrupt_cells_ == 3) {
+                    if (console_interrupt_type_ == 0 && console_interrupt_number_ <= 987)
+                        info_.console_irq = 32 + console_interrupt_number_;
+                    else if (console_interrupt_type_ == 1 &&
+                             console_interrupt_number_ <= 15)
+                        info_.console_irq = 16 + console_interrupt_number_;
+                }
+
                 const error intx = resolve_pci_intx();
 
                 if (intx != error::none) {
@@ -724,6 +751,12 @@ namespace astia::boot::armv7::fdt {
 
                 info_.console  = {ranges[0].base, ranges[0].size};
                 found_console_ = true;
+
+                if (state.has_interrupt) {
+                    console_interrupt_type_   = state.interrupt_type;
+                    console_interrupt_number_ = state.interrupt_number;
+                    console_has_interrupt_    = true;
+                }
 
                 return true;
             }
@@ -1133,6 +1166,12 @@ namespace astia::boot::armv7::fdt {
             u32 gic_phandle_              = 0;
             u32 gic_parent_address_cells_ = 0;
             u32 gic_interrupt_cells_      = 0;
+
+            // Console interrupt specifier, resolved once the GIC's cell
+            // count is known (node order is arbitrary).
+            u32  console_interrupt_type_   = 0;
+            u32  console_interrupt_number_ = 0;
+            bool console_has_interrupt_    = false;
 
             error status_ = error::none;
         };

@@ -5,6 +5,7 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
+#include <astia/dev/tty_input.hpp>
 #include <astia/memory.hpp>
 
 #include "../../arch/armv7/module_layout.hpp"
@@ -28,6 +29,9 @@ namespace {
 
     constexpr astia::u32 pl011_tx_full   = 1u << 5;
     constexpr astia::u32 pl011_fr_offset = 0x18;
+    // Bound one IRQ's FIFO drain so a stuck RXFE bit cannot wedge the
+    // handler; the PL011 FIFO holds 16 bytes, the margin covers refills.
+    constexpr astia::u32 receive_drain_limit = 64;
 
     class pl011_console_backend final : public astia::dev::console_backend {
         public:
@@ -46,6 +50,35 @@ namespace {
             }
 
             *data = byte;
+
+            return true;
+        }
+
+        /// Drain the receive FIFO into the virtual terminal input path and
+        /// drop the level-sensitive interrupt sources afterwards.
+        void handle_interrupt() {
+            if (base_ == 0)
+                return;
+
+            const pl011_uart uart{base_};
+            const astia::u32 status = uart.interrupt_status();
+
+            if ((status & pl011_uart::receive_interrupt_bits) == 0)
+                return;
+
+            for (astia::u32 drained = 0;
+                 drained < receive_drain_limit && !uart.receive_empty(); ++drained) {
+                (void) astia::dev::tty_input_write(uart.read_byte());
+            }
+
+            uart.clear_interrupts(pl011_uart::receive_interrupt_bits);
+        }
+
+        bool enable_receive() {
+            if (base_ == 0)
+                return false;
+
+            pl011_uart{base_}.enable_receive_interrupt();
 
             return true;
         }
@@ -97,6 +130,14 @@ namespace astia::boot::armv7::virt {
 
     astia::dev::console_backend* serial_console_backend() {
         return &console_backend;
+    }
+
+    bool serial_console_enable_receive() {
+        return console_backend.enable_receive();
+    }
+
+    void serial_console_irq() {
+        console_backend.handle_interrupt();
     }
 
     void publish_handoff(const boot_info& parsed, astia::u64 dtb_base) {
