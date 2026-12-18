@@ -1,4 +1,6 @@
 #include <astia/arch/entropy.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
 
 #include "board.hpp"
 #include "timer.hpp"
@@ -6,9 +8,10 @@
 // sun4m has no hardware random source.  The Slavio system counter is exposed
 // as the cycle counter, which the CSPRNG only mixes as weak material.  The
 // SS-5's Mostek M48T08 timekeeper keeps a battery-backed time-of-day clock:
-// it is the platform wall clock and the one strong, boot-varying source, the
-// same role the i686 CMOS RTC plays.  The IDPROM bytes in the same part are
-// constants per machine and are deliberately not offered as entropy.
+// it is the platform wall clock, and the seed policy counts a platform clock
+// as strong because it varies per boot - it is not a cryptographic RNG.  The
+// IDPROM bytes in the same part are constants per machine and are
+// deliberately not offered as entropy.
 namespace astia::arch {
     namespace {
         constexpr u32 nvram_tod = astia::plat::sparc_sun4m::nvram_base +
@@ -27,6 +30,11 @@ namespace astia::arch {
         /// Control register: bit 7 freezes the clock registers for a read,
         /// bit 6 stops the oscillator (writes are only reliable while it is
         /// stopped), bits 5-0 are the calibration field.
+        /// Serializes the frozen READ snapshot against the stopped-oscillator
+        /// write sequence: a second reader restoring a control register with
+        /// READ still set would leave the clock frozen.
+        astia::core::spinlock clock_lock;
+
         constexpr u8 tod_read             = 0x80;
         constexpr u8 tod_stop             = 0x40;
         constexpr u8 tod_calibration_mask = 0x3f;
@@ -35,8 +43,31 @@ namespace astia::arch {
             return reinterpret_cast<volatile u8*>(static_cast<usz>(nvram_tod + index));
         }
 
+        /// Decode one BCD byte, or 0xff when a nibble is not decimal.
         u8 from_bcd(u8 value) {
-            return static_cast<u8>((value >> 4) * 10 + (value & 0x0f));
+            const u8 high = static_cast<u8>(value >> 4);
+            const u8 low  = static_cast<u8>(value & 0x0f);
+
+            if (high > 9 || low > 9)
+                return 0xff;
+
+            return static_cast<u8>(high * 10 + low);
+        }
+
+        bool leap_year(i32 year) {
+            return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        }
+
+        u8 days_in_month(i32 year, u32 month) {
+            constexpr u8 lengths[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+
+            if (month < 1 || month > 12)
+                return 0;
+
+            if (month == 2 && leap_year(year))
+                return 29;
+
+            return lengths[month - 1];
         }
 
         u8 to_bcd(u8 value) {
@@ -117,14 +148,19 @@ namespace astia::arch {
     }
 
     bool wall_clock(u64& stamp) {
+        astia::arch::interrupt_spinlock_guard guard(clock_lock);
+
         const time_of_day now = read_time_of_day();
 
         // The Sun timekeeper counts two BCD year digits from 1968, so the
         // century is unambiguous (1968-2067).
         const i32 year = astia::plat::sparc_sun4m::nvram_base_year + now.year;
 
-        if (now.month < 1 || now.month > 12 || now.day < 1 || now.day > 31 ||
-            now.hour > 23 || now.minute > 59 || now.second > 60)
+        // 1968-1969 wrap below the epoch and the BCD decode reports invalid
+        // nibbles as 0xff; both are rejected.
+        if (year < 1970 || now.month < 1 || now.month > 12 || now.day < 1 ||
+            now.day > days_in_month(year, now.month) || now.hour > 23 ||
+            now.minute > 59 || now.second > 60)
             return false;
 
         const i32 days = days_from_civil(year, now.month, now.day);
@@ -137,8 +173,12 @@ namespace astia::arch {
     }
 
     bool set_wall_clock(u64 stamp) {
-        // 32-bit split keeps the freestanding image free of 64-bit division
-        // helpers; the clock is only two BCD year digits wide anyway.
+        // The two BCD year digits can express 1968-2067 only, and the 32-bit
+        // split keeps the freestanding image free of 64-bit division
+        // helpers.  Anything outside is rejected rather than truncated.
+        if (stamp > 0xffffffffull)
+            return false;
+
         const u32 total = static_cast<u32>(stamp);
         const i32 days  = static_cast<i32>(total / 86400u);
         const u32 rest  = total % 86400u;
@@ -148,6 +188,11 @@ namespace astia::arch {
         u32 day   = 0;
 
         civil_from_days(days, year, month, day);
+
+        if (year < 1970 || year > 2067)
+            return false;
+
+        astia::arch::interrupt_spinlock_guard guard(clock_lock);
 
         volatile u8* control = tod_register(tod_control);
         const u8     saved   = *control;
