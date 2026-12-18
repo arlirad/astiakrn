@@ -54,8 +54,9 @@ namespace astia::arch {
         // unguessable, so only the consumed ones leave the buffer.
         const u32 remaining = boot_seed_count - count;
 
-        for (u32 index = 0; index < remaining; ++index)
+        for (u32 index = 0; index < remaining; ++index) {
             boot_seed[index] = boot_seed[index + count];
+        }
 
         wipe_seed(remaining);
 
@@ -109,8 +110,9 @@ namespace astia::arch::armv7 {
 
             u64 word = 0;
 
-            for (usz byte = 0; byte < take; ++byte)
+            for (usz byte = 0; byte < take; ++byte) {
                 word |= static_cast<u64>(bytes[offset + byte]) << (8 * byte);
+            }
 
             boot_seed[boot_seed_count++] = word;
             offset += take;
