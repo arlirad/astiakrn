@@ -649,7 +649,17 @@ namespace astia::mod {
                 }
             }
 
+            // Module text executes from this identity mapping (made
+            // executable just above), so the image address handed to the
+            // loader stays the identity address, not the high-half alias.
+#if defined(__aarch64__)
+            void* image = reinterpret_cast<void*>(phys);
+#else
+            // Other ports have no kernel direct map tied to the identity
+            // window: the canonical RAM mapping is the only alias valid in
+            // every address space.
             void* image = mm::kernel_frames().to_virt(phys);
+#endif
             if (image == nullptr) {
                 mm::kernel_frames().release(phys, frames);
 
