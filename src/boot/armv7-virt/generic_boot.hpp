@@ -19,4 +19,12 @@ namespace astia::boot::armv7::virt {
 
     /// Diagnostic serial console backend (the PL011), for the tty step.
     astia::dev::console_backend* serial_console_backend();
+
+    /// Unmask the PL011 receive interrupts.  Called after the console IRQ
+    /// route is installed.
+    bool serial_console_enable_receive();
+
+    /// PL011 interrupt body: drain the receive FIFO into the tty input path
+    /// and acknowledge the level-sensitive sources.
+    void serial_console_irq();
 } // namespace astia::boot::armv7::virt
