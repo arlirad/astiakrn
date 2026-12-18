@@ -11,8 +11,8 @@ namespace astia::arch::sparc64::mmu {
         constexpr astia::u32 dmmu_demap = 0x5f;
         constexpr astia::u32 immu_demap = 0x57;
 
-        constexpr astia::u64 tag_access_address      = 0x30;
-        constexpr astia::u64 tsb_register_address    = 0x28;
+        constexpr astia::u64 tag_access_address   = 0x30;
+        constexpr astia::u64 tsb_register_address = 0x28;
 
         // TTE data fields (section 15.2).
         constexpr astia::u64 tte_valid          = 1ull << 63;
@@ -368,8 +368,8 @@ namespace astia::arch::sparc64::mmu {
                 if (index >= tlb_entries)
                     return false;
 
-                const astia::u64 tte =
-                    make_tte(address - load_delta, page_size_8k, page_kind::normal, false);
+                const astia::u64 tte = make_tte(address - load_delta, page_size_8k,
+                                                page_kind::normal, false);
 
                 if (mmu_index == 0) {
                     asi_store<dmmu>(tag_access_address, address);

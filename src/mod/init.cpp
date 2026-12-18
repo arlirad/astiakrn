@@ -22,8 +22,8 @@
 // Depends on `frames` (the frame allocator places section contents) and
 // `boot_info` (the ramdisk and the module list).
 
-extern unsigned char  astia_devfs_module_image[];
-extern unsigned int   astia_devfs_module_image_len;
+extern unsigned char astia_devfs_module_image[];
+extern unsigned int  astia_devfs_module_image_len;
 
 bool astia_devfs_builtin_mount();
 #if defined(__powerpc64__)

@@ -53,7 +53,7 @@ namespace astia::arch {
             entry == 0)
             return false;
 
-        *value = context{};
+        *value    = context{};
         value->sp = kernel_stack_top - 0x87f;
         value->pc = reinterpret_cast<u64>(astia_sparc64_user_entry) - 8;
         value->i0 = entry;
@@ -133,10 +133,9 @@ namespace astia::arch {
         if (image == nullptr)
             return -14; // -EFAULT
 
-        const i64 result =
-            astia_syscall_dispatch(nr, image->argument(0), image->argument(1),
-                                   image->argument(2), image->argument(3),
-                                   image->argument(4), image->argument(5), image);
+        const i64 result = astia_syscall_dispatch(
+            nr, image->argument(0), image->argument(1), image->argument(2),
+            image->argument(3), image->argument(4), image->argument(5), image);
 
         image->set_result(result);
 

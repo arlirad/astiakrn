@@ -180,10 +180,10 @@ namespace astia::elf::loader::detail {
     // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).
     // SPARC V9 relocation types; the numbers shared with V8 are listed in
     // the SPARC block below.
-    inline constexpr u32 r_sparc_64      = 32;
-    inline constexpr u32 r_sparc_h44     = 50;
-    inline constexpr u32 r_sparc_m44     = 51;
-    inline constexpr u32 r_sparc_l44     = 52;
+    inline constexpr u32 r_sparc_64  = 32;
+    inline constexpr u32 r_sparc_h44 = 50;
+    inline constexpr u32 r_sparc_m44 = 51;
+    inline constexpr u32 r_sparc_l44 = 52;
 
     inline constexpr u32 r_aarch64_none               = 256;
     inline constexpr u32 r_aarch64_abs64              = 257;

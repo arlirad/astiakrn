@@ -109,9 +109,8 @@ namespace astia::boot::sparc64::sun4u {
             // outside the loaded image.
             const astia::u32 initrd_size = fw_cfg_read_u32(fw_cfg_initrd_size);
             if (initrd_size != 0) {
-                boot_information.initrd.paddr =
-                    fw_cfg_read_u32(fw_cfg_initrd_addr);
-                boot_information.initrd.size = initrd_size;
+                boot_information.initrd.paddr = fw_cfg_read_u32(fw_cfg_initrd_addr);
+                boot_information.initrd.size  = initrd_size;
             }
 
             boot_information_ready = true;

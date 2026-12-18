@@ -1875,10 +1875,9 @@ namespace astia::proc {
         // initial frame all assume that address.  A plain hint would be
         // ignored (the stack sits above the mmap placement ceiling) and the
         // caller's stack != stack_base check would fail.
-        const u64 stack      = map_anonymous(
+        const u64 stack = map_anonymous(
             stack_base, stack_bytes, map_protection::read | map_protection::write,
-            map_flags::priv | map_flags::anonymous | map_flags::stack |
-                map_flags::fixed);
+            map_flags::priv | map_flags::anonymous | map_flags::stack | map_flags::fixed);
         if (stack != stack_base) {
 #if defined(__mips__)
             if (stack >= user_address_limit ||

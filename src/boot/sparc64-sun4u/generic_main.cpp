@@ -6,8 +6,8 @@
 
 #include "board.hpp"
 #include "mmu.hpp"
-#include "tsb_defs.h"
 #include "serial.hpp"
+#include "tsb_defs.h"
 
 extern "C" void kmain_entry(void* start_info);
 namespace astia::boot::sparc64::sun4u {
@@ -150,10 +150,9 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
         });
 
     {
-        const astia::u64 va =
-            mmu::tsb_address() + ((0x100100000ull >> 13) & 0xffff) * 16;
-        astia::u64 tag = 0;
-        astia::u64 tte = 0;
+        const astia::u64 va = mmu::tsb_address() + ((0x100100000ull >> 13) & 0xffff) * 16;
+        astia::u64       tag = 0;
+        astia::u64       tte = 0;
 
         __asm__ volatile("ldxa [%1] 0x15, %0" : "=r"(tag) : "r"(va - kernel_load_delta));
         __asm__ volatile("ldxa [%1] 0x15, %0"

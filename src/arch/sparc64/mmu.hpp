@@ -33,8 +33,7 @@ namespace astia::arch::sparc64::mmu {
     /// filling it never depends on its own mappings.  Returns false when
     /// both ways are taken.
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
-                         page_kind kind, astia::u64 load_delta,
-                         bool user = false);
+                         page_kind kind, astia::u64 load_delta, bool user = false);
 
     /// Remove both TSB entries for `virtual_address` and demap the page from
     /// the I/D TLBs.  `load_delta` is virtual minus physical for the image.
