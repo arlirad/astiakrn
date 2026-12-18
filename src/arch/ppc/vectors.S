@@ -17,6 +17,15 @@
  * DSRR0/DSRR1 with rfdi are the enhanced-debug pair of e500mc and later;
  * the e500v2 this port targets does not implement them.
  *
+ * Masking follows the same classes (e500 manual, "Interrupt Processing"
+ * step 4 and "Interrupt Ordering and Masking"): every interrupt clears
+ * MSR[EE]; a critical-class interrupt (critical input, watchdog, debug and
+ * machine check) also clears MSR[CE] and MSR[DE], while a noncritical one
+ * leaves CE and DE unchanged.  The stubs therefore mask all three classes
+ * on entry and again before the return image is restored - see
+ * ASTIA_MASK_INTERRUPTS - and the return instruction puts back whatever
+ * the interrupted image had.
+ *
  * Each IVOR points at a 16-byte stub that records the exception number on
  * the stack; the common path saves the volatile register set, calls the C
  * dispatcher, restores it and returns through the pair that saved it.
@@ -104,11 +113,24 @@
  *     straight to the user entry with a kernel r1, skipping the rest of the
  *     restore.
  *
+ * All three software-maskable classes are closed here, not just EE:
+ * MSR[EE] (external input, decrementer, fixed interval), MSR[CE]
+ * (critical input, watchdog) and MSR[DE] (debug).  A noncritical
+ * interrupt leaves CE/DE unchanged (e500 manual, Section 5.10), so a
+ * handler can run with them set even though it did not enable anything
+ * itself; a critical or debug interrupt nesting on the restore path would
+ * reproduce exactly the two failures above through the CSRR pair.
+ *
  * The return instruction restores MSR from the saved image anyway, so
- * masking here loses nothing.  r0 is scratch at both call sites. */
+ * masking here loses nothing.  r0 is scratch at both call sites.
+ *
+ * The rlwinm bit numbers are MSB-first within the 32-bit value: MSR[CE]
+ * (ISA bit 46) is 14, MSR[EE] (48) is 16 and MSR[DE] (54) is 22. */
 .macro ASTIA_MASK_INTERRUPTS
     mfmsr %r0
+    rlwinm %r0, %r0, 0, 15, 13
     rlwinm %r0, %r0, 0, 17, 15
+    rlwinm %r0, %r0, 0, 23, 21
     mtmsr %r0
     isync
 .endm
@@ -123,7 +145,8 @@
  *
  * Book E enters the handler with MSR[IS] (and possibly MSR[DS]) cleared, so
  * the handler runs in translation space 0; the boot map covers the kernel
- * there.  MSR[EE] stays clear - handlers never nest.
+ * there.  MSR[EE, CE and DE] are masked on entry and stay clear - handlers
+ * never nest - and the return instruction restores them from the pair.
  *
  * srr0_spr/srr1_spr are the pair that this IVOR's interrupt class saves,
  * and return_kind records it in the frame for the restore path.
@@ -140,6 +163,13 @@
 ppc_vector_\number:
     mtspr SPRG0, %r0
     mtspr SPRG1, %r1
+    /* r0/r1 are parked, so r0 is scratch: close every software-maskable
+     * class before the prologue touches memory.  Critical-class hardware
+     * entry has already cleared CE/DE, but a noncritical entry leaves them
+     * as the interrupted context had them (e500 manual, Section 5.10), and
+     * a critical or debug interrupt could otherwise land before this
+     * vector saved its own return pair.  The saved image is untouched. */
+    ASTIA_MASK_INTERRUPTS
 .if \guarded
     /* Nesting guard, before a frame is pushed: r0/r1 are already parked in
      * SPRG0/SPRG1, so they are free scratch here.  r1 (not r0) is the base:

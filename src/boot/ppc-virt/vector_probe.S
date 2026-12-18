@@ -15,6 +15,20 @@
 .section .text
 .p2align 2
 
+/* Enter the vector with MSR[CE] and MSR[DE] set.  A branch into the stub is
+ * not an interrupt, so the hardware does not clear them: this is what makes
+ * the vector prologue's own masking observable (the C side checks the MSR
+ * the handler sees), and the primed pair restores them on return.
+ * No critical source is armed and DBCR0[IDM] is clear at the call sites, so
+ * neither bit can actually trigger an interrupt here. */
+.macro ASTIA_PROBE_OPEN_CE_DE
+    mfmsr %r6
+    oris %r6, %r6, 0x0002 /* MSR[CE], bit 17 from the LSB */
+    ori %r6, %r6, 0x0200  /* MSR[DE], bit 9 from the LSB */
+    mtmsr %r6
+    isync
+.endm
+
 .global astia_ppc_probe_lr
 astia_ppc_probe_lr:
     .long 0
@@ -36,6 +50,7 @@ astia_ppc_probe_csrr:
     stw %r1, astia_ppc_probe_sp@l(%r6)
     mtspr 58, %r4 /* CSRR0 */
     mtspr 59, %r5 /* CSRR1 */
+    ASTIA_PROBE_OPEN_CE_DE
     mtctr %r3
     bctrl
     lis %r6, astia_ppc_probe_lr@ha
@@ -55,6 +70,7 @@ astia_ppc_probe_mcsrr:
     stw %r1, astia_ppc_probe_sp@l(%r6)
     mtspr 570, %r4 /* MCSRR0 */
     mtspr 571, %r5 /* MCSRR1 */
+    ASTIA_PROBE_OPEN_CE_DE
     mtctr %r3
     bctrl
     lis %r6, astia_ppc_probe_lr@ha

@@ -327,8 +327,16 @@ namespace {
     volatile astia::u32 critical_srr1       = 0;
     volatile astia::u32 critical_stack      = 0;
     volatile astia::u32 critical_handler_sp = 0;
+    volatile astia::u32 critical_entry_msr  = 0;
+
+    constexpr astia::u32 mask_critical_debug_external =
+        msr_critical_interrupt | msr_debug_interrupt |
+        astia::arch::ppc::msr_external_interrupt; // CE|DE|EE
 
     void critical_input_handler(astia::arch::ppc::exception_frame& frame) {
+        // Book E enters a critical-class interrupt with CE, DE and EE clear
+        // (e500 manual, Section 5.6 step 4); the prologue masks them again.
+        critical_entry_msr  = astia::arch::ppc::read_msr();
         critical_exception  = frame.exception;
         critical_srr0       = frame.srr0;
         critical_srr1       = frame.srr1;
@@ -403,6 +411,8 @@ namespace {
         const bool ok = critical_count == 1 && critical_exception == 0 &&
                         (critical_srr1 & msr_problem_state) == 0 &&
                         (critical_srr1 & msr_critical_interrupt) != 0 &&
+                        (critical_entry_msr & mask_critical_debug_external) == 0 &&
+                        (seen_msr & msr_critical_interrupt) != 0 &&
                         in_kernel_text(critical_srr0) && critical_stack == wait_sp &&
                         critical_handler_sp != 0;
 
@@ -412,6 +422,10 @@ namespace {
         uart.write_hex(critical_srr0, 8);
         uart.write(" srr1=0x");
         uart.write_hex(critical_srr1, 8);
+        uart.write(" entry=0x");
+        uart.write_hex(critical_entry_msr & mask_critical_debug_external, 2);
+        uart.write(" ce=0x");
+        uart.write_hex((seen_msr & msr_critical_interrupt) != 0 ? 1 : 0, 1);
         uart.write_line("");
 
         if (!ok) {
@@ -440,8 +454,12 @@ namespace {
     volatile astia::u32 debug_exception = 0;
     volatile astia::u32 debug_srr0      = 0;
     volatile astia::u32 debug_srr1      = 0;
+    volatile astia::u32 debug_entry_msr = 0;
 
     void debug_handler(astia::arch::ppc::exception_frame& frame) {
+        // Debug is a critical-class interrupt on the e500 (CSRR pair), so
+        // entry clears DE, CE and EE (e500 manual, Section 5.6 step 4).
+        debug_entry_msr = astia::arch::ppc::read_msr();
         debug_exception = frame.exception;
         debug_srr0      = frame.srr0;
         debug_srr1      = frame.srr1;
@@ -463,7 +481,8 @@ namespace {
 
         const astia::u32 saved_dbcr0 = ppc::read_spr<spr_dbcr0>();
 
-        debug_count = 0;
+        debug_count     = 0;
+        debug_entry_msr = 0;
 
         uart.write_line("ASTIA PPC BOOT: DEBUG INTERRUPT");
 
@@ -473,12 +492,17 @@ namespace {
         ppc::write_spr<spr_dbcr0>(saved_dbcr0 | dbcr0_idm | dbcr0_icmp);
         ppc::write_msr(ppc::read_msr() | msr_debug_interrupt);
 
-        // Execution only reaches this point through the handler's rfci.
-        ppc::write_msr(ppc::read_msr() & ~msr_debug_interrupt);
+        // Execution only reaches this point through the handler's rfci,
+        // which restores MSR[DE] from CSRR1.
+        const astia::u32 seen_msr = ppc::read_msr();
+
+        ppc::write_msr(seen_msr & ~msr_debug_interrupt);
         ppc::write_spr<spr_dbcr0>(saved_dbcr0);
 
         const bool ok = debug_count == 1 && debug_exception == 15 &&
                         (debug_srr1 & msr_problem_state) == 0 &&
+                        (debug_entry_msr & mask_critical_debug_external) == 0 &&
+                        (seen_msr & msr_debug_interrupt) != 0 &&
                         in_kernel_text(debug_srr0);
 
         uart.write("debug: count=0x");
@@ -487,6 +511,10 @@ namespace {
         uart.write_hex(debug_srr0, 8);
         uart.write(" srr1=0x");
         uart.write_hex(debug_srr1, 8);
+        uart.write(" entry=0x");
+        uart.write_hex(debug_entry_msr & mask_critical_debug_external, 2);
+        uart.write(" de=0x");
+        uart.write_hex((seen_msr & msr_debug_interrupt) != 0 ? 1 : 0, 1);
         uart.write_line("");
 
         if (!ok) {
@@ -496,6 +524,72 @@ namespace {
         }
 
         uart.write_line("ASTIA PPC BOOT: DEBUG INTERRUPT OK");
+    }
+
+    volatile astia::u32 noncritical_entry_msr = 0;
+    volatile astia::u32 noncritical_count     = 0;
+
+    void noncritical_probe_handler(astia::arch::ppc::exception_frame&) {
+        noncritical_entry_msr = astia::arch::ppc::read_msr();
+
+        astia::arch::ppc::timer::disable_decrementer();
+
+        noncritical_count = noncritical_count + 1;
+    }
+
+    /// The noncritical class leaves MSR[CE]/[DE] unchanged on entry, unlike
+    /// the critical class (e500 manual, Section 5.6 step 4).  Take one
+    /// decrementer tick with MSR[CE] set: the vector prologue must have
+    /// masked it before the handler, and rfi must restore it from SRR1.
+    void noncritical_mask_check(astia::hw::uart16550& uart) {
+        namespace ppc = astia::arch::ppc;
+
+        uart.write_line("ASTIA PPC BOOT: NONCRITICAL MASK");
+
+        ppc::set_handler(static_cast<astia::u32>(ppc::exception_number::decrementer),
+                         noncritical_probe_handler);
+
+        noncritical_entry_msr = 0;
+        noncritical_count     = 0;
+
+        ppc::timer::acknowledge(timer_reload);
+        ppc::timer::enable_decrementer();
+        ppc::write_msr(ppc::read_msr() | msr_critical_interrupt);
+        ppc::timer::enable_external_interrupt();
+
+        // The tick is taken at the mtmsr above; the bound only keeps a lost
+        // interrupt from hanging the boot.
+        for (astia::u32 spins = 0; noncritical_count == 0 && spins < 100000000u;
+             ++spins) {
+        }
+
+        ppc::timer::disable_external_interrupt();
+
+        const astia::u32 seen_msr = ppc::read_msr();
+
+        ppc::write_msr(seen_msr & ~msr_critical_interrupt);
+
+        const astia::u32 entry =
+            noncritical_entry_msr & (msr_critical_interrupt | msr_debug_interrupt);
+
+        const bool ok = noncritical_count == 1 && entry == 0 &&
+                        (seen_msr & msr_critical_interrupt) != 0;
+
+        uart.write("noncritical: count=0x");
+        uart.write_hex(noncritical_count, 2);
+        uart.write(" entry=0x");
+        uart.write_hex(entry, 2);
+        uart.write(" ce=0x");
+        uart.write_hex((seen_msr & msr_critical_interrupt) != 0 ? 1 : 0, 1);
+        uart.write_line("");
+
+        if (!ok) {
+            uart.write_line("ASTIA PPC BOOT: NONCRITICAL MASK FAILED");
+
+            ppc::halt();
+        }
+
+        uart.write_line("ASTIA PPC BOOT: NONCRITICAL MASK OK");
     }
 
     enum probe_stage : astia::u32 {
@@ -514,9 +608,13 @@ namespace {
     volatile astia::u32 probe_srr1              = 0;
     volatile astia::u32 probe_interrupted_stack = 0;
     volatile astia::u32 probe_handler_sp        = 0;
+    volatile astia::u32 probe_entry_msr         = 0;
     volatile astia::u32 probe_continued         = 0;
 
     void probe_handler(astia::arch::ppc::exception_frame& frame) {
+        // The stub enters with MSR[CE,DE] set; the vector prologue must have
+        // masked both before any handler code runs.
+        probe_entry_msr         = astia::arch::ppc::read_msr();
         probe_exception         = frame.exception;
         probe_srr0              = frame.srr0;
         probe_srr1              = frame.srr1;
@@ -534,10 +632,14 @@ namespace {
         probe_continued = 1;
     }
 
+    /// The primed image for a synthetic entry.  CE and DE stay in it so the
+    /// vector's entry mask is observable (the stub sets them in the live MSR
+    /// too) and the return instruction's restore can be checked; EE is
+    /// dropped so the continuation does not open external interrupts.
     astia::u32 probe_msr() {
-        return astia::arch::ppc::read_msr() &
-               ~(astia::arch::ppc::msr_external_interrupt | msr_critical_interrupt |
-                 msr_debug_interrupt);
+        return (astia::arch::ppc::read_msr() &
+                ~astia::arch::ppc::msr_external_interrupt) |
+               msr_critical_interrupt | msr_debug_interrupt;
     }
 
     /// Enter the CSRR vector stub synthetically, as a critical interrupt
@@ -565,13 +667,23 @@ namespace {
         astia_ppc_probe_csrr(ppc_vector_0, reinterpret_cast<astia::u32>(&probe_continue),
                              image_msr);
 
-        bool ok = probe_count == 1 && probe_exception == 0 &&
-                  probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
-                  probe_srr1 == image_msr && probe_continued != 0 &&
-                  ppc::read_spr<spr_csrr0>() == probe_srr0 &&
-                  ppc::read_spr<spr_csrr1>() == msr &&
-                  ppc::read_spr<spr_srr0>() == saved_srr0 &&
-                  ppc::read_spr<spr_srr1>() == saved_srr1;
+        // rfci restored the image: CE/DE are live again.  Check that, then
+        // close them before the next probe.
+        const astia::u32 returned_msr = ppc::read_msr();
+
+        ppc::write_msr(returned_msr & ~(msr_critical_interrupt | msr_debug_interrupt));
+
+        bool ok =
+            probe_count == 1 && probe_exception == 0 &&
+            probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
+            probe_srr1 == image_msr && probe_continued != 0 &&
+            (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
+            (returned_msr & (msr_critical_interrupt | msr_debug_interrupt)) ==
+                (image_msr & (msr_critical_interrupt | msr_debug_interrupt)) &&
+            ppc::read_spr<spr_csrr0>() == probe_srr0 &&
+            ppc::read_spr<spr_csrr1>() == msr &&
+            ppc::read_spr<spr_srr0>() == saved_srr0 &&
+            ppc::read_spr<spr_srr1>() == saved_srr1;
 
         if (user) {
             const astia::u32 stack_base = reinterpret_cast<astia::u32>(probe_stack);
@@ -635,9 +747,16 @@ namespace {
         astia_ppc_probe_mcsrr(ppc_vector_1, reinterpret_cast<astia::u32>(&probe_continue),
                               msr);
 
+        const astia::u32 returned_msr = ppc::read_msr();
+
+        ppc::write_msr(returned_msr & ~(msr_critical_interrupt | msr_debug_interrupt));
+
         return probe_count == 1 && probe_exception == 1 &&
                probe_srr0 == reinterpret_cast<astia::u32>(&probe_continue) &&
                probe_srr1 == msr && probe_continued != 0 &&
+               (probe_entry_msr & (msr_critical_interrupt | msr_debug_interrupt)) == 0 &&
+               (returned_msr & (msr_critical_interrupt | msr_debug_interrupt)) ==
+                   (msr & (msr_critical_interrupt | msr_debug_interrupt)) &&
                ppc::read_spr<spr_mcsrr0>() == probe_srr0 &&
                ppc::read_spr<spr_mcsrr1>() == msr &&
                ppc::read_spr<spr_srr0>() == probe_srr0 &&
@@ -991,6 +1110,7 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
 
     ppc_timer::disable_external_interrupt();
 
+    noncritical_mask_check(uart);
     critical_input_check(uart, uart_base);
     debug_interrupt_check(uart);
     return_pair_check(uart);
