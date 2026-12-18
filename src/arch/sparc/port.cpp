@@ -25,7 +25,14 @@
 #include "mmu.hpp"
 #include "power.hpp"
 
-extern "C" char trap_stack_top[];
+extern "C" char         trap_stack_top[];
+extern "C" unsigned int astia_sparc_trap_stack_top;
+
+namespace {
+    /// The static boot trap stack can be claimed once: the context running on
+    /// it must never release it through the heap.
+    bool boot_trap_stack_claimed = false;
+} // namespace
 #include "timer.hpp"
 
 namespace astia::arch {
@@ -183,6 +190,19 @@ namespace astia::arch {
             if (value != nullptr) {
                 clear_context(value);
 
+                const u32 static_top =
+                    static_cast<u32>(reinterpret_cast<usz>(trap_stack_top));
+
+                if (!boot_trap_stack_claimed &&
+                    astia_sparc_trap_stack_top == static_top) {
+                    // The boot thread is running on the static stack right
+                    // now: it keeps it, and no context may free it.
+                    boot_trap_stack_claimed = true;
+                    value->trap_stack_top   = static_top;
+
+                    return value;
+                }
+
                 auto stack = mm::heap::alloc(trap_slice_bytes * trap_max_nest);
                 if (!stack) {
                     delete value;
@@ -190,9 +210,11 @@ namespace astia::arch {
                     return nullptr;
                 }
 
+                value->trap_stack_base =
+                    static_cast<u32>(reinterpret_cast<usz>(stack.value));
                 value->trap_stack_top =
-                    static_cast<u32>(reinterpret_cast<usz>(stack.value) +
-                                     trap_slice_bytes * trap_max_nest);
+                    value->trap_stack_base + trap_slice_bytes * trap_max_nest;
+                value->trap_stack_owned = 1;
 
                 return value;
             }
@@ -206,7 +228,8 @@ namespace astia::arch {
 
                 // Pre-heap contexts run one at a time and share the boot
                 // trap stack; context.S migrates the live state into the
-                // first switched-out context.
+                // first switched-out context.  It is never heap-owned.
+                boot_trap_stack_claimed = true;
                 context_pool[index].trap_stack_top =
                     static_cast<u32>(reinterpret_cast<usz>(trap_stack_top));
 
@@ -224,11 +247,13 @@ namespace astia::arch {
 
         const u32 trap_stack_top   = value->trap_stack_top;
         const u32 trap_stack_owned = value->trap_stack_owned;
+        const u32 trap_stack_base  = value->trap_stack_base;
 
         clear_context(value);
 
         value->trap_stack_top   = trap_stack_top;
         value->trap_stack_owned = trap_stack_owned;
+        value->trap_stack_base  = trap_stack_base;
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
 
@@ -262,11 +287,13 @@ namespace astia::arch {
 
         const u32 trap_stack_top   = value->trap_stack_top;
         const u32 trap_stack_owned = value->trap_stack_owned;
+        const u32 trap_stack_base  = value->trap_stack_base;
 
         clear_context(value);
 
         value->trap_stack_top   = trap_stack_top;
         value->trap_stack_owned = trap_stack_owned;
+        value->trap_stack_base  = trap_stack_base;
 
         // The user window is two above the invalid one, so RETT into it is
         // always a valid restore.
@@ -330,8 +357,13 @@ namespace astia::arch {
         if (value == nullptr || !mm::heap::ready())
             return;
 
-        mm::heap::free(reinterpret_cast<void*>(static_cast<usz>(value->trap_stack_top) -
-                                               trap_slice_bytes * trap_max_nest));
+        // Only the recorded allocation may be released: trap_stack_top can
+        // have been replaced by the boot thread's static stack on the first
+        // switch.
+        if (value->trap_stack_owned)
+            mm::heap::free(
+                reinterpret_cast<void*>(static_cast<usz>(value->trap_stack_base)));
+
         delete value;
     }
 

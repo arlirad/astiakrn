@@ -59,17 +59,19 @@ namespace astia::arch {
         /// `active_spill_state`.
         spill_slot spill[8];
 
-        /// Dedicated trap C stack (top address) and its nesting depth.  The
-        /// dispatch never runs on the interrupted stack, so a thread that
-        /// exits inside a trap keeps its levels to itself: the stack belongs
-        /// to this context and dies with it.  context.S saves and loads the
-        /// live top and depth with the running thread; `trap_stack_owned`
-        /// records whether `context_destroy` must release the stack through
-        /// the heap (the boot thread runs on the static boot stack).
+        /// Dedicated trap C stack and its nesting depth.  The dispatch never
+        /// runs on the interrupted stack, so a thread that exits inside a
+        /// trap keeps its levels to itself: the stack belongs to this
+        /// context and dies with it.  context.S saves and loads only the
+        /// live `trap_stack_top` and `trap_depth` with the running thread.
+        /// `trap_stack_base` is the heap allocation the context owns (never
+        /// derived from the live top, which the first switch may replace
+        /// with the boot thread's static stack) and `trap_stack_owned` says
+        /// whether `context_destroy` may release it.
         u32 trap_stack_top;
         u32 trap_depth;
         u32 trap_stack_owned;
-        u32 trap_reserved;
+        u32 trap_stack_base;
     };
 
     static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 16);
@@ -87,6 +89,8 @@ namespace astia::arch {
                   600 + 8 * sizeof(spill_slot) + 4);
     static_assert(__builtin_offsetof(context, trap_stack_owned) ==
                   600 + 8 * sizeof(spill_slot) + 8);
+    static_assert(__builtin_offsetof(context, trap_stack_base) ==
+                  600 + 8 * sizeof(spill_slot) + 12);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
     /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per
