@@ -44,10 +44,16 @@ ASTIA_TEST(uart16550_rounds_the_divisor_to_the_nearest_latch) {
 
     ASTIA_CHECK(uart.divisor() == 1);
 
-    // 3_686_400 / (16 * 115200) = 2 exactly.
+    // 3_686'400 / (16 * 115200) = 2 exactly.
     driver.initialize(3'686'400, 115'200);
 
     ASTIA_CHECK(uart.divisor() == 2);
+
+    // A clock too slow for the baud rate rounds to 0: the transmitter
+    // needs the shortest divisor instead.
+    driver.initialize(1'600, 115'200);
+
+    ASTIA_CHECK(uart.divisor() == 1);
 }
 
 ASTIA_TEST(uart16550_clamps_the_divisor_to_16_bits) {
