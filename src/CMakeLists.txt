@@ -120,6 +120,37 @@ if (ARCH STREQUAL "ppc64")
                 ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp)
     endif ()
 
+    # The ET_REL loader cannot run modules on ppc64 yet (#422), so the SSH MVP
+    # links the network stack resident.  Each module keeps its own entry name
+    # (they all define `module_main`) and is called from mod/init.cpp.
+    function(astia_link_module_resident name entry)
+        set(_paths "")
+
+        foreach(_source IN LISTS ARGN)
+            list(APPEND _paths ${ASTIA_KERNEL_SOURCE_DIR}/modules/${name}/${_source})
+        endforeach ()
+
+        target_sources(astiakrn PRIVATE ${_paths})
+        target_include_directories(astiakrn PRIVATE
+                ${ASTIA_KERNEL_SOURCE_DIR}/modules/${name})
+        set_source_files_properties(${_paths} PROPERTIES
+                COMPILE_DEFINITIONS "module_main=${entry}")
+    endfunction()
+
+    astia_link_module_resident(rtl8139 astia_rtl8139_module_main
+            rtl8139.cpp rtl8139_selftest.cpp drivers/rtl8139_driver.cpp)
+    astia_link_module_resident(eth astia_eth_module_main
+            eth.cpp link/link.cpp link/driver.cpp)
+    astia_link_module_resident(ip astia_ip_module_main
+            ip.cpp loopback.cpp proto/ipv4.cpp proto/igmp.cpp
+            raw/raw_table.cpp raw/raw_socket.cpp raw/raw_socketer.cpp
+            proto/reassembly.cpp proto/icmp.cpp discoverers/arp.cpp
+            types/address_helper.cpp)
+    astia_link_module_resident(udp astia_udp_module_main
+            udp.cpp socket.cpp udp_socket.cpp socketer.cpp proto/udp.cpp)
+    astia_link_module_resident(tcp astia_tcp_module_main
+            tcp.cpp socket.cpp socketer.cpp proto/tcp.cpp)
+
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)
 
