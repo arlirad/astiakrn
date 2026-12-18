@@ -69,13 +69,19 @@ namespace astia::arch {
         /// never used to restore the trap path.  `trap_stack_owned` says
         /// whether `context_destroy` may release `trap_stack_base` (the boot
         /// context's base is the static .bss stack and is never owned).
+        ///
+        /// `trap_abandon` marks a context that will never resume.  It is set
+        /// by context_abandon() and honoured by context.S at switch-out: the
+        /// outgoing context records depth 0 while the live trap_nest_depth
+        /// stays truthful until the incoming context is loaded.
         u32 trap_stack_top;
         u32 trap_depth;
         u32 trap_stack_owned;
         u32 trap_stack_base;
+        u32 trap_abandon;
     };
 
-    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 16);
+    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 24);
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);
@@ -92,6 +98,8 @@ namespace astia::arch {
                   600 + 8 * sizeof(spill_slot) + 8);
     static_assert(__builtin_offsetof(context, trap_stack_base) ==
                   600 + 8 * sizeof(spill_slot) + 12);
+    static_assert(__builtin_offsetof(context, trap_abandon) ==
+                  600 + 8 * sizeof(spill_slot) + 16);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
     /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per

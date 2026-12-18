@@ -67,6 +67,11 @@ namespace astia::mm::heap {
 
     bool ready();
 
+    /// Whether `ptr` lies inside the configured heap window.  Callers use it
+    /// to validate an address before dereferencing it; it says nothing about
+    /// whether an allocation starts there.
+    bool contains(const void* ptr);
+
     /// Walk the large allocator's block list and report the first
     /// inconsistency.  A no-op unless the heap debug canary is enabled.
     void debug_audit(const char* where);
