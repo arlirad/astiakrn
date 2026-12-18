@@ -25,21 +25,22 @@
 // spilled again before its next fill when the ring wraps inside one C call
 // chain, and each incarnation keeps its own image.
 namespace astia::arch {
-    /// Images kept per window.  The live count is bounded by the deepest C
-    /// call chain divided by the eight windows, plus one per nested trap;
-    /// overflow is a loud fatal report, never silent corruption.
-    inline constexpr u32 window_spill_capacity = 63;
+    /// Images kept per window.  Ordinary ring-3 call depth is the bound
+    /// (a 256 KiB user stack holds on the order of a thousand SAVEs, i.e.
+    /// over a hundred spills per window); a ring that exceeds it is not
+    /// allowed to power the machine off - see window_spill.inc.
+    inline constexpr u32 window_spill_capacity = 127;
 
     /// One window's spill LIFO, laid out so the window's slot is a power-of-two
-    /// stride from the state base: depth at +0, images at +0x40 (63 images
-    /// fill the remaining 4096 - 64 bytes).
+    /// stride from the state base: depth at +0, images at +0x40 (127 images
+    /// fill the remaining 8192 - 64 bytes).
     struct spill_slot {
         u32 depth;                            ///< Live incarnations of this window.
         u32 reserved[15];                     ///< Keeps images at +0x40.
         u32 image[window_spill_capacity][16]; ///< %l0-%l7 at +0, %i0-%i7 at +0x20.
     };
 
-    static_assert(sizeof(spill_slot) == 4096);
+    static_assert(sizeof(spill_slot) == 8192);
     static_assert(__builtin_offsetof(spill_slot, image) == 0x40);
 
     struct alignas(8) context {
@@ -61,13 +62,17 @@ namespace astia::arch {
         /// Dedicated trap C stack (top address) and its nesting depth.  The
         /// dispatch never runs on the interrupted stack, so a thread that
         /// exits inside a trap keeps its levels to itself: the stack belongs
-        /// to this context and dies with it.  context.S saves and loads both
-        /// fields with the running thread.
+        /// to this context and dies with it.  context.S saves and loads the
+        /// live top and depth with the running thread; `trap_stack_owned`
+        /// records whether `context_destroy` must release the stack through
+        /// the heap (the boot thread runs on the static boot stack).
         u32 trap_stack_top;
         u32 trap_depth;
+        u32 trap_stack_owned;
+        u32 trap_reserved;
     };
 
-    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 8);
+    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 16);
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);
@@ -76,14 +81,18 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, ring_saved) == 84);
     static_assert(__builtin_offsetof(context, ring) == 88);
     static_assert(__builtin_offsetof(context, spill) == 600);
-    static_assert(__builtin_offsetof(context, trap_stack_top) == 600 + 8 * sizeof(spill_slot));
+    static_assert(__builtin_offsetof(context, trap_stack_top) ==
+                  600 + 8 * sizeof(spill_slot));
     static_assert(__builtin_offsetof(context, trap_depth) ==
                   600 + 8 * sizeof(spill_slot) + 4);
+    static_assert(__builtin_offsetof(context, trap_stack_owned) ==
+                  600 + 8 * sizeof(spill_slot) + 8);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
-    /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 16 KiB slice per
-    /// nesting level, three levels.
-    inline constexpr u32 trap_slice_bytes = 0x4000;
+    /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per
+    /// nesting level, three levels.  The deepest kernel path measured about
+    /// 15.2 KiB, so a 16 KiB slice left too little margin.
+    inline constexpr u32 trap_slice_bytes = 0x8000;
     inline constexpr u32 trap_max_nest    = 3;
 
     /// Switch from `old_context` to `next_context`.

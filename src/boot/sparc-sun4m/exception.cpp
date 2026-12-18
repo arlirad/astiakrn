@@ -12,9 +12,9 @@
 // contract around it, so every entry point is a weak reference and the trap
 // dispatcher falls back to the ring-3 proof when they are absent.
 namespace astia::arch {
-    void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
-                               u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7, u64 y)
-        __attribute__((weak));
+    void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 npc,
+                               u64 psr, u64 sp, const u64* callee, u64 fp, u64 lr, u64 o7,
+                               u64 y) __attribute__((weak));
     void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& npc,
                               u64& psr, u64& sp, u64* callee, u64& fp, u64& lr, u64& o7,
                               u64& y, i64 result) __attribute__((weak));
@@ -79,8 +79,8 @@ namespace {
 
         astia::arch::syscall_return image{};
 
-        astia::arch::syscall_entry_capture(image, args, resume_pc, resume_psr, sp, callee,
-                                           fp, lr, o7, resume_y);
+        astia::arch::syscall_entry_capture(image, args, resume_pc, resume_npc, resume_psr,
+                                           sp, callee, fp, lr, o7, resume_y);
 
         const astia::i64 result = astia_syscall_dispatch(
             number, args[0], args[1], args[2], args[3], args[4], args[5], &image);
@@ -88,12 +88,20 @@ namespace {
         astia::arch::syscall_entry_return(image, args, resume_pc, resume_npc, resume_psr,
                                           sp, callee, fp, lr, o7, resume_y, result);
 
-        // An ordinary return resumes after the TA, unless the dispatcher moved
-        // the resume point (execve).  Signal and sigreturn images already
-        // carry the complete position.
-        if (image.mode() == astia::arch::return_mode::ordinary && resume_pc == trap_pc) {
-            resume_pc += 4;
-            resume_npc += 4;
+        // An ordinary return resumes after the TA.  When the saved nPC is not
+        // PC+4 the TA sat in a branch delay slot, so the branch target is the
+        // resume point.  A resume point moved by the dispatcher (execve) and
+        // the signal/sigreturn images already carry the complete position.
+        if (image.mode() == astia::arch::return_mode::ordinary &&
+            !image.resume_point_moved()) {
+            if (resume_npc == trap_pc + 4) {
+                resume_pc += 4;
+                resume_npc += 4;
+            }
+            else {
+                resume_pc = resume_npc;
+                resume_npc += 4;
+            }
         }
 
         for (astia::u32 index = 0; index < 6; ++index) {

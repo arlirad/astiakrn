@@ -320,6 +320,32 @@ Fixed and verified:
   so the old user-`%sp` base/alignment validation is moot; what remains is the
   LIFO index (CWP, 0-7) and the bounded depth (`window_spill_capacity`).
 
+Fourth review round (same branch):
+
+- Ring-3 ring violations are no longer fatal machine errors: spill slots hold
+  127 images each (covers on the order of a thousand SAVE levels), a full or
+  empty slot drops/zeroes the image instead of loading stale data, and the
+  handler rebuilds a consistent ring and returns the process to PC 0, which
+  the ordinary fault path turns into SIGSEGV.  Verified with two freestanding
+  attack inits - a 2000-deep SAVE chain and a hand-driven RESTORE walk - both
+  now die with status 11 while the machine stays up.
+- Boot-thread trap-stack ownership: the first context claims the static boot
+  stack and is marked non-freeable, so context_destroy can never hand .bss to
+  the heap and the heap slice is not leaked at the first switch.
+- Signal validation now checks nPC with the same user-image bounds as PC and
+  rejects PSR.PIL/PSR.EF; a syscall-delivered signal only records the TA
+  marker for an ordinary, non-moved resume (a nested signal during sigreturn
+  no longer advances PC twice); a TA in a branch delay slot resumes at the
+  branch target.
+- Trap C slices are 32 KiB each (the measured exec path was 15.2 KiB, too
+  close to the old 16 KiB slice).
+
+Still open from the fourth review (documented, not fixed): the spill LIFO is
+not sized from the full user stack limit (a malicious program can still force
+the recovery path, which is now contained); %g1-%g6 are absent from the
+signal context; a fault context whose handler edits PC is treated as a normal
+restore; the boot scratch can carry a spill baseline between fresh contexts.
+
 Deferred:
 
 - Timer source (blocker 4).  The source keeps the previous proof behaviour:

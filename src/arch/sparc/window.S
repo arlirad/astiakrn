@@ -50,6 +50,7 @@ wof_entry:
         mov     %l6, %g3
         mov     %l5, %g2
         mov     %l4, %g1
+        ring_fault_check astia_sparc_ring_kernel_fault
         jmp     %l1
         rett    %l2
 
@@ -76,27 +77,20 @@ wuf_entry:
         save
         mov     %l7, %g3
         mov     %l6, %g2
+        ring_fault_check astia_sparc_ring_kernel_fault
         jmp     %l1
         rett    %l2
 
-        .global astia_sparc_spill_overflow
-astia_sparc_spill_overflow:
-        sethi   %hi(spill_overflow_message), %g2
+        .global astia_sparc_ring_kernel_fault
+astia_sparc_ring_kernel_fault:
+        sethi   %hi(ring_kernel_message), %g2
         ba      astia_sparc_fatal_report
-        or      %g2, %lo(spill_overflow_message), %g2
-
-        .global astia_sparc_spill_underflow
-astia_sparc_spill_underflow:
-        sethi   %hi(spill_underflow_message), %g2
-        ba      astia_sparc_fatal_report
-        or      %g2, %lo(spill_underflow_message), %g2
+        or      %g2, %lo(ring_kernel_message), %g2
 
         .section .rodata
         .align 4
-spill_overflow_message:
-        .asciz "\nWINDOW SPILL OVERFLOW\n"
-spill_underflow_message:
-        .asciz "\nWINDOW SPILL UNDERFLOW\n"
+ring_kernel_message:
+        .asciz "\nKERNEL WINDOW RING FAULT\n"
 
         /*
          * The active spill state: pointer to the running context's spill[0]
@@ -113,5 +107,12 @@ active_spill_state:
         .global boot_spill_state
 boot_spill_state:
         .skip 8 * SPILL_SLOT_STRIDE
+
+        /// Set when a spill slot overflowed or underflowed; consumed by the
+        /// trap handlers to turn a user ring violation into SIGSEGV.
+        .align 4
+        .global astia_sparc_ring_fault
+astia_sparc_ring_fault:
+        .skip 4
 
         .section .note.GNU-stack,"",@progbits

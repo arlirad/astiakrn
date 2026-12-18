@@ -69,7 +69,7 @@ __trap_table:
         .equ TRAP_FRAME_BYTES,  160
         .equ TRAP_CALLEE_BYTES, 96
         .equ TRAP_LEVEL_BYTES,  (TRAP_FRAME_BYTES + TRAP_CALLEE_BYTES)
-        .equ TRAP_SLICE_SHIFT,  14
+        .equ TRAP_SLICE_SHIFT,  15
         .equ TRAP_MAX_NEST,     3
 
         .global trap_common
@@ -110,6 +110,25 @@ trap_common:
         mov     %l6, %g2
         mov     %l5, %g1
 1:
+
+        /*
+         * A ring fault during normalization: a user ring is turned into a
+         * normal user fault (PC 0 is unmapped, reported as an alignment
+         * fault), a kernel ring is a kernel bug.
+         */
+        sethi   %hi(astia_sparc_ring_fault), %l4
+        ld      [%l4 + %lo(astia_sparc_ring_fault)], %l6
+        cmp     %l6, 0
+        be      2f
+        nop
+        st      %g0, [%l4 + %lo(astia_sparc_ring_fault)]
+        andcc   %l0, 0x40, %g0
+        bnz     trap_ring_kernel_fault_entry
+        nop
+        mov     %g0, %l1
+        mov     4, %l2
+        mov     0x70, %l3
+2:
 
         /* Reserve this nesting level: depth = trap_nest_depth++. */
         sethi   %hi(trap_nest_depth), %l4
@@ -357,6 +376,12 @@ trap_common:
         save
         mov     %l3, %g3
         mov     %l0, %g2
+        /* An empty pop on the kernel-driven refill path is a kernel bug. */
+        sethi   %hi(astia_sparc_ring_fault), %l7
+        ld      [%l7 + %lo(astia_sparc_ring_fault)], %l6
+        cmp     %l6, 0
+        bne     trap_ring_kernel_fault_refill
+        nop
 5:
         /*
          * Ring-3 return: install the interrupted window's callee-saved
@@ -427,6 +452,16 @@ trap_common:
         jmp     %l1
         rett    %l2
 
+trap_ring_kernel_fault_entry:
+        sethi   %hi(trap_ring_entry_message), %g2
+        ba      astia_sparc_fatal_report
+        or      %g2, %lo(trap_ring_entry_message), %g2
+
+trap_ring_kernel_fault_refill:
+        sethi   %hi(trap_ring_refill_message), %g2
+        ba      astia_sparc_fatal_report
+        or      %g2, %lo(trap_ring_refill_message), %g2
+
 /*
  * Trap nesting exhausted: this thread's budget is spent, so reusing a level
  * would corrupt an outer frame and C stack.  A correctly budgeted path cannot
@@ -474,6 +509,10 @@ astia_sparc_fatal_report:
         .align 4
 trap_nest_message:
         .asciz "\nTRAP NEST OVERFLOW\n"
+trap_ring_entry_message:
+        .asciz "\nRING FAULT AT TRAP ENTRY\n"
+trap_ring_refill_message:
+        .asciz "\nRING FAULT AT TRAP REFILL\n"
 
         .section .bss
         .align 64

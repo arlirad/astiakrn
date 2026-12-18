@@ -96,7 +96,7 @@ namespace astia::arch {
         namespace sparc_cpu = astia::arch::sparc::cpu;
 
         constexpr u32 max_cpus          = astia::arch::platform::max_cpu_count;
-        constexpr u32 context_pool_size = 8;
+        constexpr u32 context_pool_size = 4;
 
         context context_pool[context_pool_size]{};
         bool    context_pool_used[context_pool_size]{};
@@ -222,11 +222,13 @@ namespace astia::arch {
         if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
             return false;
 
-        const u32 trap_stack_top = value->trap_stack_top;
+        const u32 trap_stack_top   = value->trap_stack_top;
+        const u32 trap_stack_owned = value->trap_stack_owned;
 
         clear_context(value);
 
-        value->trap_stack_top = trap_stack_top;
+        value->trap_stack_top   = trap_stack_top;
+        value->trap_stack_owned = trap_stack_owned;
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
 
@@ -258,11 +260,13 @@ namespace astia::arch {
             entry == 0 || (user_stack_top & 7u) != 0)
             return false;
 
-        const u32 trap_stack_top = value->trap_stack_top;
+        const u32 trap_stack_top   = value->trap_stack_top;
+        const u32 trap_stack_owned = value->trap_stack_owned;
 
         clear_context(value);
 
-        value->trap_stack_top = trap_stack_top;
+        value->trap_stack_top   = trap_stack_top;
+        value->trap_stack_owned = trap_stack_owned;
 
         // The user window is two above the invalid one, so RETT into it is
         // always a valid restore.
