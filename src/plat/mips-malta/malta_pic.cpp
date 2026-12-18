@@ -11,6 +11,8 @@ namespace astia::plat::mips_malta::pic {
         constexpr u16 master_data    = 0x21;
         constexpr u16 slave_command  = 0xa0;
         constexpr u16 slave_data     = 0xa1;
+        constexpr u16 master_elcr    = 0x4d0;
+        constexpr u16 slave_elcr     = 0x4d1;
 
         constexpr u8 icw1_init_icw4   = 0x11;
         constexpr u8 icw3_cascade     = 0x04; // Slave on master IRQ2.
@@ -78,5 +80,13 @@ namespace astia::plat::mips_malta::pic {
             write8(slave_command, end_of_interrupt);
 
         write8(master_command, end_of_interrupt);
+    }
+
+    void set_level_triggered(u8 irq, bool level) {
+        const u16 port = irq < 8 ? master_elcr : slave_elcr;
+        const u8  bit  = irq_bit(irq);
+        const u8  old  = read8(port);
+
+        write8(port, static_cast<u8>(level ? old | bit : old & ~bit));
     }
 } // namespace astia::plat::mips_malta::pic

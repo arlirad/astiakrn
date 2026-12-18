@@ -22,4 +22,8 @@ namespace astia::plat::mips_malta::pic {
     /// Non-specific EOI for a vector from acknowledge(); slave vectors also
     /// EOI the master cascade.
     void eoi(u32 vector);
+
+    /// PCI INTx are level-triggered: the ELCR must say so or the 8259 misses
+    /// a still-asserted line after the EOI.
+    void set_level_triggered(u8 irq, bool level);
 } // namespace astia::plat::mips_malta::pic
