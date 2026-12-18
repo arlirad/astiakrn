@@ -11,6 +11,7 @@ add_library(arch_armv7 STATIC
         mmu.cpp
         page_map.cpp
         pci_config.cpp
+        pci_intx.cpp
         panic_format.cpp
         port.cpp
         signal.cpp

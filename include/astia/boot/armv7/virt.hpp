@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
 
 // Typed handoff produced by the ARMv7 `virt` device-tree parser.  Only the
@@ -53,6 +54,9 @@ namespace astia::boot::armv7::virt {
         u8            pci_bus_start = 0;
         u8            pci_bus_end   = 0;
         bool          pci_present   = false;
+        // Legacy INTx pin routing translated from the host bridge
+        // interrupt-map (INTA..INTD -> GIC SPI).
+        astia::arch::pci_intx_table pci_intx{};
 
         u32  dtb_size = 0;
         char console_path[console_path_capacity]{};
