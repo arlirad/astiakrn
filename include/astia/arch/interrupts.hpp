@@ -111,7 +111,9 @@ namespace astia::arch {
     bool register_irq_callback(u8 irq, irq_callback& callback);
 
     /// Unlink a callback.  Refused while a dispatch is in flight, so the
-    /// owner can retry once references drain.
+    /// owner can retry once references drain.  The caller must have masked or
+    /// otherwise disabled the line first: the refusal closes the window on a
+    /// dispatch already running, not on one that starts during the call.
     bool unregister_irq_callback(u8 irq, irq_callback& callback);
 
     /// Route a legacy PCI line through the IOAPIC: program redirection entry
@@ -128,6 +130,8 @@ namespace astia::arch {
 
     /// Clear a claimed line's handler and guard pointers. Refuses while a
     /// dispatch is in flight, so the caller can retry after references drain.
+    /// The caller must have masked or otherwise disabled the line first (see
+    /// unregister_irq_callback).
     bool unregister_irq_handler(u8 irq);
 
     struct interrupt_vector {
@@ -143,6 +147,8 @@ namespace astia::arch {
 
     bool register_interrupt_vector(interrupt_vector_handler handler, void* context,
                                    interrupt_vector& route);
+    /// Release a vector route.  Refused while any dispatch is in flight; the
+    /// caller must have quiesced the device that raises it first.
     bool unregister_interrupt_vector(interrupt_vector route);
     bool mask_interrupt_vector(interrupt_vector route);
     bool unmask_interrupt_vector(interrupt_vector route);
