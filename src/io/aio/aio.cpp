@@ -73,11 +73,12 @@ namespace astia::io::aio {
         if (!slot || !ring_layout_ok(*slot, ring))
             return -EINVAL;
 
-        ring_guard ring_lock_guard(slot->lock);
-
-        // The ring lock pins the slot while the submitter runs.  The pool is
-        // needed only for lookup/lifetime, not for dispatch or CQ work.
+        // The slot keepalive pins it while the submitter runs.  The pool is
+        // needed only for lookup/lifetime, not for dispatch or CQ work, so
+        // it is dropped before the slot lock (ring_lock -> pool only).
         pool_guard.release_lock();
+
+        ring_guard ring_lock_guard(slot->lock);
 
         const ring_layout& layout = slot->layout;
 
@@ -139,9 +140,9 @@ namespace astia::io::aio {
         if (!slot || slot->owner.get() != proc::current_process())
             return false;
 
-        ring_guard ring_lock_guard(slot->lock);
-
         pool_guard.release_lock();
+
+        ring_guard ring_lock_guard(slot->lock);
 
         slot->kernel_buffers = true;
 
@@ -149,9 +150,9 @@ namespace astia::io::aio {
     }
 
     void io_device_ready(i32 fd) {
-        proc::process* current        = proc::current_process();
-        auto           current_handle = current == nullptr ? mm::shptr<fs::open_file>{}
-                                                           : current->descriptor(fd_t{fd});
+        proc::process* current = proc::current_process();
+        auto current_handle    = current == nullptr ? mm::shptr<fs::open_file>{}
+                                                    : current->descriptor(fd_t{fd});
         if (!current_handle)
             return;
 
@@ -185,9 +186,9 @@ namespace astia::io::aio {
 
                 ring_slot& slot = *slot_ptr;
 
-                ring_guard ring_lock_guard(slot.lock);
-
                 pool_guard.release_lock();
+
+                ring_guard ring_lock_guard(slot.lock);
 
                 parked_op& op = slot.park[p];
 
@@ -216,9 +217,9 @@ namespace astia::io::aio {
                 if (!slot || !slot->used || !slot->detached_reclaim)
                     continue;
 
-                ring_guard ring_lock_guard(slot->lock);
-
                 pool_guard.release_lock();
+
+                ring_guard ring_lock_guard(slot->lock);
 
                 if (slot->detached_ops.load(astia::memory_order::acquire) != 0)
                     continue;
@@ -270,9 +271,9 @@ namespace astia::io::aio {
 
             ring_slot& slot = *slot_ptr;
 
-            ring_guard ring_lock_guard(slot.lock);
-
             pool_guard.release_lock();
+
+            ring_guard ring_lock_guard(slot.lock);
 
             for (u32 p = 0; p < parked_operation_slots; ++p) {
                 parked_op& op = slot.park[p];
@@ -317,9 +318,9 @@ namespace astia::io::aio {
 
             ring_slot& slot = *slot_ptr;
 
-            ring_guard ring_lock_guard(slot.lock);
-
             pool_guard.release_lock();
+
+            ring_guard ring_lock_guard(slot.lock);
 
             astia_rings* ring = rings_of(slot);
 
@@ -375,9 +376,9 @@ namespace astia::io::aio {
             if (armed == 0)
                 continue;
 
-            ring_guard ring_lock_guard(slot.lock);
-
             pool_guard.release_lock();
+
+            ring_guard ring_lock_guard(slot.lock);
 
             while (armed != 0) {
                 const u32 p = static_cast<u32>(__builtin_ctzll(armed));
@@ -438,9 +439,9 @@ namespace astia::io::aio {
             if (!slot || !slot->used || slot->owner.get() != owner)
                 continue;
 
-            ring_guard ring_lock_guard(slot->lock);
-
             pool_guard.release_lock();
+
+            ring_guard ring_lock_guard(slot->lock);
 
             if (slot->detached_ops.load(astia::memory_order::acquire) != 0) {
                 if (!slot->detached_reclaim) {
@@ -485,9 +486,9 @@ namespace astia::io::aio {
             if (!slot || !slot->used || slot->owner.get() != owner)
                 continue;
 
-            ring_guard ring_lock_guard(slot->lock);
-
             pool_guard.release_lock();
+
+            ring_guard ring_lock_guard(slot->lock);
 
             if (slot->detached_ops.load(astia::memory_order::acquire) != 0) {
                 if (!slot->detached_reclaim) {
