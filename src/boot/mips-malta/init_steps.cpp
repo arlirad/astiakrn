@@ -156,6 +156,47 @@ namespace astia::boot::mips::malta {
         co_return skipped&& held&& dispatched&& refused ? astia::error_t::enone
                                                         : astia::error_t::eio;
     }
+
+    /// Exercise the 64-bit atomic runtime (support.cpp) end to end: on a
+    /// 32-bit MIPS target the compiler lowers these to the 64-bit atomic
+    /// runtime entry points in support.cpp, so a wrong two-word sequence
+    /// shows up as a value mismatch here.
+    astia::core::task<void> step_atomic64(astia::init::context&) {
+        alignas(8) astia::u64 cell = 0;
+
+        astia::atomic_ref<astia::u64> value(cell);
+
+        bool ok = value.load(astia::memory_order::acquire) == 0;
+
+        value.store(0x1122334455667788ull, astia::memory_order::release);
+
+        ok = ok && value.load(astia::memory_order::acquire) == 0x1122334455667788ull;
+
+        ok = ok && value.exchange(0x8877665544332211ull, astia::memory_order::acq_rel) ==
+                       0x1122334455667788ull;
+
+        astia::u64 expected = 0x8877665544332211ull;
+
+        ok = ok && value.compare_exchange_strong(expected, 0x0102030405060708ull,
+                                                 astia::memory_order::acq_rel,
+                                                 astia::memory_order::acquire);
+
+        expected = 0;
+        ok       = ok &&
+             !value.compare_exchange_strong(expected, 0, astia::memory_order::acq_rel,
+                                            astia::memory_order::acquire) &&
+             expected == 0x0102030405060708ull;
+
+        ok = ok &&
+             value.fetch_add(2, astia::memory_order::acq_rel) == 0x0102030405060708ull &&
+             value.load(astia::memory_order::acquire) == 0x010203040506070aull;
+
+        logs::info(
+            "atomic64 selftest ok=%d value=%llx", ok,
+            static_cast<unsigned long long>(value.load(astia::memory_order::acquire)));
+
+        co_return ok ? astia::error_t::enone : astia::error_t::eio;
+    }
 } // namespace astia::boot::mips::malta
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::mips::malta::step_boot)
@@ -166,3 +207,4 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::mips::malta::step_console, "f
 ASTIA_INIT_STEP(devices, smp, astia::boot::mips::malta::step_smp, "boot_info",
                 "interrupts")
 ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch, "smp")
+ASTIA_INIT_STEP(late, atomic64, astia::boot::mips::malta::step_atomic64, "smp")
