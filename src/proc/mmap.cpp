@@ -61,24 +61,30 @@ namespace astia::proc {
         /// backing: a surviving neighbour of the same region (split
         /// siblings are adjacent) inherits it, otherwise the last
         /// mapping of that region is going away.
-        void drop_backing(mmap_region* prev, mmap_region* victim) {
+        void drop_backing(mmap_region* head, mmap_region* victim) {
             if (!victim->holds_ref)
                 return;
 
+            // Siblings split from a single mapping hold one reference
+            // between them, so a surviving reference-less sibling inherits
+            // it.  The search spans the whole list: a CoW split separates
+            // its flanks with the copied page's own node, so the survivor
+            // need not be adjacent to the node that carried the reference.
             mmap_region* heir = nullptr;
 
-            if (prev != nullptr && prev->backing == victim->backing)
-                heir = prev;
-            else if (victim->next != nullptr && victim->next->backing == victim->backing)
-                heir = victim->next;
+            for (mmap_region* it = head; it != nullptr; it = it->next) {
+                if (it == victim || it->backing != victim->backing || it->holds_ref)
+                    continue;
 
-            // An heir that already carries a reference means each
-            // surviving sibling owns one — the per-reference siblings a
-            // fork clones — so this node's own reference dies with its
-            // coverage.  Only a reference-less heir inherits the shared
-            // one (siblings split from a single mapping hold one
-            // reference between them).
-            if (heir != nullptr && !heir->holds_ref)
+                heir = it;
+
+                break;
+            }
+
+            // No reference-less survivor: every remaining sibling already
+            // owns one (the per-reference siblings a fork clones), so this
+            // node's reference dies with its coverage.
+            if (heir != nullptr)
                 heir->holds_ref = true;
             else
                 victim->backing->release_ref();
@@ -1165,7 +1171,7 @@ namespace astia::proc {
                     continue;
                 }
 
-                drop_backing(prev, it);
+                drop_backing(_mmap_regions, it);
 
                 if (prev == nullptr)
                     _mmap_regions = next;
@@ -2077,8 +2083,7 @@ namespace astia::proc {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         arch::interrupt_spinlock_guard guard(_mmap_lock);
-        mmap_region*                   vma  = nullptr;
-        mmap_region*                   prev = nullptr; // heir search needs the left
+        mmap_region*                   vma = nullptr;
 
         for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
             if (!it->pending && it->covers(addr)) {
@@ -2086,8 +2091,6 @@ namespace astia::proc {
 
                 break;
             }
-
-            prev = it;
         }
 
         if (vma == nullptr) {
@@ -2267,14 +2270,19 @@ namespace astia::proc {
                 // with this node's coverage of `back`.
                 mmap_region* heir = nullptr;
 
-                if (right != nullptr && right->backing == back)
-                    heir = right;
-                else if (prev != nullptr && prev->backing == back)
-                    heir = prev;
-                else if (old_next != nullptr && old_next->backing == back)
-                    heir = old_next;
+                // Every survivor, not just the neighbours: a split
+                // separates the flanks of one backing with the copied
+                // page's node (see drop_backing).
+                for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+                    if (it->backing != back || it->holds_ref)
+                        continue;
 
-                if (heir != nullptr && !heir->holds_ref)
+                    heir = it;
+
+                    break;
+                }
+
+                if (heir != nullptr)
                     heir->holds_ref = true;
                 else
                     back->release_ref();
