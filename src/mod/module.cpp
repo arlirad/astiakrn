@@ -39,6 +39,14 @@ extern "C" char __text_start;
 extern "C" char __text_end;
 #endif
 
+#if defined(__mips__)
+namespace astia::arch {
+    /// Make the instruction cache observe code written through the kernel
+    /// alias (MIPS32 SYNCI over the range).
+    void sync_instruction_cache(void* base, astia::usz size);
+} // namespace astia::arch
+#endif
+
 namespace astia::proc {
     class thread;
     thread* current_thread();
@@ -676,10 +684,14 @@ namespace astia::mod {
             if (phys == fa::invalid_frame)
                 return nullptr;
 
+#if !defined(__mips__)
             // The early RAM mapping is non-executable; module text must be
             // executable (and data writable) for the entry call and code.
             constexpr u64 image_page = 4096;
 
+            // MIPS executes the image through the KSEG0 direct alias, which is
+            // already mapped and executable; the low identity window belongs
+            // to the early boot map and cannot be remapped here.
             for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
                 if (!astia::arch::kernel_page_map()->map_4k(
                         phys + offset, phys + offset,
@@ -690,6 +702,7 @@ namespace astia::mod {
                     return nullptr;
                 }
             }
+#endif
 
             // Module text executes from this identity mapping (made
             // executable just above), so the image address handed to the
@@ -725,6 +738,10 @@ namespace astia::mod {
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
             u64 phys   = mm::kernel_frames().to_phys(address);
 
+            // The direct-map alias keeps pointing at these frames after they
+            // are released.  Resident modules are never unloaded, but a port
+            // that unloads must quarantine the frames (never re-hand them out
+            // while the stale alias is executable).
             mm::kernel_frames().release(phys, frames);
 #endif
         }
@@ -796,6 +813,13 @@ namespace astia::mod {
 
                 return module_error::load_failed;
             }
+
+#if defined(__mips__)
+            // The image was written through the cacheable KSEG0 alias and
+            // executes from it: make the instruction cache observe the new
+            // text before the entrypoint can run.
+            astia::arch::sync_instruction_cache(loaded.base, loaded.size);
+#endif
 
 #if !defined(ASTIA_MODULE_HOST_TEST) && defined(__aarch64__)
             // The text group was loaded writable so the relocations could
