@@ -238,52 +238,54 @@ __ppc64_syscall_entry:
     ori 11, 11, __ppc64_syscall_stack_top@l
     ld 11, 0(11)
     mr 1, 11
-    stdu 1, -512(1)
+    stdu 1, -1024(1)
 
-    std 12, 8(1)          /* user r1 */
-    std 0, 0(1)           /* syscall number */
-    std 2, 16(1)
-    std 3, 24(1)
-    std 4, 32(1)
-    std 5, 40(1)
-    std 6, 48(1)
-    std 7, 56(1)
-    std 8, 64(1)
-    std 9, 72(1)
-    std 10, 80(1)
-    std 11, 88(1)
-    std 12, 96(1)
+    /* The 32-byte linkage area (0..31) and the parameter save area (32..95)
+       belong to callees, and the syscall image lives at 160: the interrupted
+       state is kept above all of them at 512. */
+    std 12, 520(1)        /* user r1 */
+    std 0, 512(1)         /* syscall number */
+    std 2, 528(1)
+    std 3, 536(1)
+    std 4, 544(1)
+    std 5, 552(1)
+    std 6, 560(1)
+    std 7, 568(1)
+    std 8, 576(1)
+    std 9, 584(1)
+    std 10, 592(1)
+    std 11, 600(1)
+    std 12, 608(1)
     mfcr 0
-    std 0, 104(1)
+    std 0, 616(1)
     mflr 0
-    std 0, 112(1)
+    std 0, 624(1)
     mfctr 0
-    std 0, 120(1)
+    std 0, 632(1)
     mfxer 0
-    std 0, 128(1)
+    std 0, 640(1)
     mfsrr0 0
-    std 0, 136(1)
+    std 0, 648(1)
     mfsrr1 0
-    std 0, 144(1)
-    std 13, 152(1)        /* user thread pointer: restored last */
+    std 0, 656(1)
+    std 13, 664(1)        /* user thread pointer: restored last */
 
-    /* The C++ dispatcher addresses globals through the kernel TOC; the
-       interrupted user r2 is already saved at 16(1). */
+    /* The C++ dispatcher addresses globals through the kernel TOC. */
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
 
-    ld 3, 0(1)
-    ld 4, 24(1)
-    ld 5, 32(1)
-    ld 6, 40(1)
-    ld 7, 48(1)
-    ld 8, 56(1)
-    ld 9, 64(1)
+    ld 3, 512(1)
+    ld 4, 536(1)
+    ld 5, 544(1)
+    ld 6, 552(1)
+    ld 7, 560(1)
+    ld 8, 568(1)
+    ld 9, 576(1)
     addi 10, 1, 160
     bl astia_syscall_dispatch
 
-    std 3, 24(1)          /* user return value */
-    ld 0, 104(1)
+    std 3, 536(1)         /* user return value */
+    ld 0, 616(1)
     mtcrf 0xff, 0
     cmpdi 3, 0
     bge 1f
@@ -292,30 +294,30 @@ __ppc64_syscall_entry:
 1:
     crclr 3
 2:
-    ld 0, 0(1)
-    ld 2, 16(1)
-    ld 3, 24(1)
-    ld 4, 32(1)
-    ld 5, 40(1)
-    ld 6, 48(1)
-    ld 7, 56(1)
-    ld 8, 64(1)
-    ld 9, 72(1)
-    ld 10, 80(1)
-    ld 11, 88(1)
-    ld 12, 96(1)
-    ld 0, 112(1)
+    ld 0, 512(1)
+    ld 2, 528(1)
+    ld 3, 536(1)
+    ld 4, 544(1)
+    ld 5, 552(1)
+    ld 6, 560(1)
+    ld 7, 568(1)
+    ld 8, 576(1)
+    ld 9, 584(1)
+    ld 10, 592(1)
+    ld 11, 600(1)
+    ld 12, 608(1)
+    ld 0, 624(1)
     mtlr 0
-    ld 0, 120(1)
+    ld 0, 632(1)
     mtctr 0
-    ld 0, 128(1)
+    ld 0, 640(1)
     mtxer 0
-    ld 0, 136(1)
+    ld 0, 648(1)
     mtsrr0 0
-    ld 0, 144(1)
+    ld 0, 656(1)
     mtsrr1 0
-    ld 13, 152(1)
-    ld 1, 8(1)
+    ld 13, 664(1)
+    ld 1, 520(1)
     rfid
     .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
 
