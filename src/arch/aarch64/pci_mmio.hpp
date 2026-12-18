@@ -5,7 +5,7 @@
 #include <astia/common.hpp>
 
 namespace astia::arch::aarch64 {
-    inline constexpr u32 max_pci_mmio_windows = 4;
+    inline constexpr u32 max_pci_mmio_windows = 8;
 
     /// Live BAR mappings the identity mapper can track at once.
     inline constexpr u32 max_pci_mmio_reservations = 128;
