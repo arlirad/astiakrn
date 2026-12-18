@@ -7,8 +7,8 @@
  *
  * The kernel MSR keeps FP, VEC and VSX enabled (start.S), so the full
  * vector-scalar register file is accessible here.  The kernel is built
- * -msoft-float -mno-altivec -mno-vsx, so nothing between a user exception and
- * this switch can clobber the saved registers.
+ * -msoft-float and is written without vector code, so nothing between a user
+ * exception and this switch clobbers the saved registers.
  */
 
     .section .text
@@ -50,8 +50,9 @@ context_switch:
     mfmsr 6
     ori 5, 6, 0x2000
     oris 5, 5, 0x0280
-    ori 7, 0, 0x8000
-    andc 5, 5, 7
+    /* Clear EE (bit 16) with a rotate-mask: no GPR scratch, so nothing else
+       in the MSR can be clobbered. */
+    rlwinm 5, 5, 0, 17, 15
     mtmsr 5
     isync
     addi 5, 3, 208
