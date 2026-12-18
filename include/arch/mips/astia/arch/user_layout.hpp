@@ -25,6 +25,11 @@ namespace astia::arch::mips {
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
+        // The user stack stays demand-paged: MIPS exception frames run on
+        // the kernel stack, so a kernel touch of a lazily grown stack page
+        // is a recoverable synchronous TLB miss.  No stack_must_be_resident
+        // flag, so astia::arch::stack_must_be_resident() defaults to false.
+
         /// USEG has no sign extension: every address below the 2 GiB limit is
         /// canonical.
         static constexpr bool is_canonical(u64 address) {
