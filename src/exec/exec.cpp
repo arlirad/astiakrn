@@ -389,13 +389,6 @@ namespace astia::proc {
         // frames come as one contiguous run so the block can be filed
         // as a single VMA (fork shares it copy-on-write); frames_out
         // hands the run back for that adoption.
-        /// Thread-pointer offset inside the TLS payload.  The arch hook
-        /// expresses where the ABI puts TP relative to the image start.
-        u64 tls_tp_offset(u64 lead, u64 tls_span) {
-            return static_cast<u64>(static_cast<i64>(lead) +
-                                    arch::tls_thread_pointer_delta(lead, tls_span));
-        }
-
         bool tls_layout(const elf::loader::image& image, u64& tls_span,
                         tls_arena& arena) {
             const u64 align = image.tls_align == 0 ? 1 : image.tls_align;
@@ -414,7 +407,7 @@ namespace astia::proc {
             // The TCB self-pointer is written at the thread pointer: it must
             // not land inside the TLS image (ppc64 puts TP 0x7000 bytes in,
             // so an image larger than that has no room for the TCB).
-            const u64 tp_offset = tls_tp_offset(lead, tls_span);
+            const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
 
             if (tp_offset + sizeof(u64) > lead && tp_offset < lead + tls_span)
                 return false;
@@ -468,7 +461,7 @@ namespace astia::proc {
             }
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = tls_tp_offset(lead, tls_span);
+            const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
 
             if (!write_tls_payload(
                     *region, arena, lead,
@@ -904,7 +897,7 @@ namespace astia::proc {
             u64 done = 0;
 
             const u64 lead      = arch::tls_thread_pointer_offset();
-            const u64 tp_offset = tls_tp_offset(lead, tls_span);
+            const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
 
             while (done < image.tls_filesz) {
                 const u64 within = arena.payload_offset + lead + done;
