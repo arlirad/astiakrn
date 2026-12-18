@@ -36,6 +36,11 @@ namespace astia::arch {
         return nullptr;
     }
 
+    void context_abandon(context* value) {
+        if (value != nullptr)
+            value->trap_depth = 0;
+    }
+
     void context_destroy(context* value) {
         if (value == nullptr)
             return;
