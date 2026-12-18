@@ -54,7 +54,10 @@ namespace astia::ip {
 
                 // The guard below masks interrupts, so sample the caller's
                 // gate first: it tells whether delivering inline could
-                // re-enter a protocol that still holds its lock.
+                // re-enter a protocol that still holds its lock.  This
+                // assumes every lock that makes reinjection unsafe also
+                // masks interrupts (TCP's state lock does); a caller holding
+                // a plain spinlock with interrupts on could still re-enter.
                 const bool can_drain = arch::cpu::check_interrupts();
 
                 bool drain = false;
@@ -151,6 +154,10 @@ namespace astia::ip {
                     self->_armed = false;
                 }
 
+                // Runs from the timer tick, so deliver() re-enters the
+                // protocols in interrupt context; by then the sender that
+                // armed it has unwound and released its lock, and protocols
+                // must already accept rx from interrupt context.
                 self->deliver();
             }
 
