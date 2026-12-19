@@ -470,13 +470,13 @@ namespace astia::arch {
         platform::debug_exit(0x741);
     }
 
-    /// Decrementer hook: account the tick and, when it interrupted kernel
-    /// code (whose stack is this CPU's own), let the scheduler act on the
-    /// reschedule it requested.  A user interrupt keeps its reschedule
-    /// pending: it is running on the shared exception stack, which must not
-    /// be left holding a switched-out frame.  The syscall exit consumes it
-    /// instead.
-    extern "C" void astia_ppc64_decrementer_tick(u64 srr0, u64 srr1) {
+    /// Decrementer hook: account the tick and, when the frame sits on the
+    /// interrupted thread's own stack, let the scheduler act on the
+    /// reschedule it requested.  Frames built on the per-CPU exception stack
+    /// (user context, or kernel context in real mode) must not be left
+    /// holding a switched-out context: their reschedule stays pending for
+    /// the syscall exit to consume.
+    extern "C" void astia_ppc64_decrementer_tick(u64 srr0, u64 srr1, u64 can_preempt) {
         astia_ppc64_check_return(srr0, srr1);
 
         const bool from_user = (srr1 & ppc64::msr_pr) != 0;
@@ -488,7 +488,7 @@ namespace astia::arch {
 
         cpu::interrupt_exit();
 
-        if (!from_user && astia_reschedule_if_needed != nullptr)
+        if (can_preempt != 0 && astia_reschedule_if_needed != nullptr)
             astia_reschedule_if_needed();
     }
 
