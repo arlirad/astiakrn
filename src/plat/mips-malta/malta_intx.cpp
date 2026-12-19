@@ -6,6 +6,7 @@
 #include <astia/arch/pci_intx.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 
 #include "malta_pic.hpp"
@@ -67,9 +68,20 @@ namespace astia::plat::mips_malta {
             if (pin == 0 || pin > 4)
                 return false;
 
-            const u8  pirq  = pirq_of(device, pin);
-            const u32 route = astia::arch::pci_config_read32(
-                {0, piix4_device, piix4_function}, pirq_route_base);
+            const u8 pirq = pirq_of(device, pin);
+
+            // Read through the generic PCI layer, not the arch primitive.
+            // The arch read byte-swaps the GT config-data dword, and on
+            // this big-endian port that mirrors the PIRQRC bytes: the
+            // rtl8139 on PIRQB was routed to IRQ 11 while QEMU (PIRQB=10)
+            // delivers it on IRQ 10.  The generic layer applies the
+            // matching conversion, so its value is the real PCI dword.
+            u32 route = 0;
+
+            if (!astia::hw::pci_config_read32({0, piix4_device, piix4_function},
+                                              pirq_route_base, route))
+                return false;
+
             const u8 isa_irq = static_cast<u8>((route >> (8u * pirq)) & 0xffu);
 
             if (isa_irq == 0 || isa_irq == 0xff || isa_irq >= isa_irq_count)
