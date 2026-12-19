@@ -1,5 +1,7 @@
 #include "mmu.hpp"
 
+#include "srmmu_access.hpp"
+
 namespace astia::arch::sparc::mmu {
     namespace {
         // SRMMU register addresses in ASI 0x04 (MMU registers).
@@ -21,8 +23,11 @@ namespace astia::arch::sparc::mmu {
         constexpr u32 pte_modified     = 1u << 6;
 
         // Access permission field: bit 0 write, bit 1 execute, bit 2 no-read.
-        constexpr u32 access_read_write         = 1;
-        constexpr u32 access_read_write_execute = 3;
+        // The identity map is kernel-only.  Only ACC=6/7 deny ring 3, and both
+        // windows are writable, so both use ACC=7: ACC=6 is read/execute-only
+        // even for the supervisor, and ACC=5 still lets user mode read.
+        constexpr u32 access_kernel_ram    = access_supervisor_read_write_execute;
+        constexpr u32 access_kernel_device = access_supervisor_read_write_execute;
 
         // Index widths of the SRMMU walk: 8 bits of context, then 8, 6, and 6
         // bits of page-table index; the final table holds 64 PTEs.
@@ -140,12 +145,12 @@ namespace astia::arch::sparc::mmu {
         context_table[1] = table_pointer(reinterpret_cast<u32>(level0_table));
 
         for (u32 address = 0; address < ram_limit; address += page_size) {
-            if (!map_page(address, address, access_read_write_execute, true))
+            if (!map_page(address, address, access_kernel_ram, true))
                 return false;
         }
 
         for (u32 address = device_base; address < device_limit; address += page_size) {
-            if (!map_page(address, address, access_read_write, false))
+            if (!map_page(address, address, access_kernel_device, false))
                 return false;
         }
 
