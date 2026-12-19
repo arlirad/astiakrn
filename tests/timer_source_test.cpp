@@ -31,6 +31,12 @@ ASTIA_TEST(timer_deadline_reached_handles_wrap) {
     ASTIA_CHECK(!arch::timer_deadline_reached(0xfffffff0u, 0x10u, mask32));
     ASTIA_CHECK(arch::timer_deadline_reached(0x10u, 0xfffffff0u, mask32));
     ASTIA_CHECK(!arch::timer_deadline_reached(9, 10, mask64));
+
+    // Exactly half a range is ambiguous: the signed delta cannot tell
+    // "ahead" from "behind", so neither direction counts as reached.  That
+    // is why timer_max_interval() stays one tick below the half range.
+    ASTIA_CHECK(!arch::timer_deadline_reached(0, 0x80000000u, mask32));
+    ASTIA_CHECK(!arch::timer_deadline_reached(0x80000000u, 0, mask32));
 }
 
 ASTIA_TEST(timer_max_interval_respects_both_widths) {
@@ -55,6 +61,13 @@ ASTIA_TEST(timer_max_interval_respects_both_widths) {
     source.max_interval_ticks = 0x100;
 
     ASTIA_CHECK(arch::timer_max_interval(source) == 0x100u);
+
+    // The sun4i PIT advertises the arm register's half range; the policy
+    // caps it at one less so the signed delta stays unambiguous.
+    source.counter_mask       = mask32;
+    source.max_interval_ticks = 0x80000000u;
+
+    ASTIA_CHECK(arch::timer_max_interval(source) == 0x7fffffffu);
 }
 
 ASTIA_TEST(timer_tick_nanosecond_conversions) {
@@ -77,6 +90,38 @@ ASTIA_TEST(timer_tick_nanosecond_conversions) {
     ASTIA_CHECK(!arch::timer_ticks_to_ns(1, 0, ns));
     ASTIA_CHECK(!arch::timer_ns_to_ticks(1, 0, ticks));
     ASTIA_CHECK(!arch::timer_ticks_to_ns(~u64{0}, 1, ns));
+}
+
+ASTIA_TEST(timer_ns_to_ticks_rounds_up_and_brackets) {
+    constexpr u32 frequency = 24'000'000; // sun4i PIT clock
+
+    u64 ticks = 0;
+
+    // Exact multiples convert exactly: 125 ns is exactly 3 ticks.
+    ASTIA_CHECK(arch::timer_ns_to_ticks(0, frequency, ticks));
+    ASTIA_CHECK(ticks == 0);
+    ASTIA_CHECK(arch::timer_ns_to_ticks(125, frequency, ticks));
+    ASTIA_CHECK(ticks == 3);
+
+    // A fraction of a tick rounds up, never down: arming a deadline early
+    // would fire before it is due.
+    ASTIA_CHECK(arch::timer_ns_to_ticks(41, frequency, ticks));
+    ASTIA_CHECK(ticks == 1);
+    ASTIA_CHECK(arch::timer_ns_to_ticks(42, frequency, ticks));
+    ASTIA_CHECK(ticks == 2);
+    ASTIA_CHECK(arch::timer_ns_to_ticks(126, frequency, ticks));
+    ASTIA_CHECK(ticks == 4);
+
+    // The inverse rounds down, so the round trip brackets the request:
+    // it may overshoot by less than a tick, never undershoot.
+    for (const u64 ns : {1ull, 41ull, 42ull, 125ull, 1'000'000'001ull}) {
+        ASTIA_CHECK(arch::timer_ns_to_ticks(ns, frequency, ticks));
+
+        u64 back = 0;
+
+        ASTIA_CHECK(arch::timer_ticks_to_ns(ticks, frequency, back));
+        ASTIA_CHECK(back >= ns);
+    }
 }
 
 ASTIA_TEST(timer_source_passes_context_to_callbacks) {

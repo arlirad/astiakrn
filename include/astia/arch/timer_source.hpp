@@ -133,8 +133,9 @@ namespace astia::arch {
         return bound < longest ? bound : longest;
     }
 
-    /// Ticks to nanoseconds; false when the frequency is unknown or the
-    /// result would overflow.
+    /// Ticks to nanoseconds, rounded down: the nanosecond value never
+    /// exceeds the exact elapsed time.  False when the frequency is unknown
+    /// or the result would overflow.
     constexpr bool timer_ticks_to_ns(u64 ticks, u32 frequency_hz, u64& ns) {
         if (frequency_hz == 0)
             return false;
@@ -156,22 +157,29 @@ namespace astia::arch {
         return true;
     }
 
-    /// Nanoseconds to ticks, rounded up; false when the frequency is unknown
-    /// or the result would overflow.
+    /// Nanoseconds to ticks, rounded up: a caller arming a deadline must
+    /// never fire before the nanosecond value it asked for.  The inverse
+    /// conversion rounds down, so a round trip brackets the exact time
+    /// (ticks -> ns -> ticks may lose a tick, ns -> ticks -> ns never
+    /// undershoots ns) instead of cancelling exactly.  False when the
+    /// frequency is unknown or the result would overflow.
     constexpr bool timer_ns_to_ticks(u64 ns, u32 frequency_hz, u64& ticks) {
         if (frequency_hz == 0)
             return false;
 
         const u64 frequency = frequency_hz;
         const u64 whole     = ns / nanoseconds_per_second;
+        const u64 remainder = ns % nanoseconds_per_second;
 
         if (whole > ~u64{0} / frequency)
             return false;
 
-        const u64 whole_ticks  = whole * frequency;
-        const u64 remainder_ns = ns % nanoseconds_per_second;
-        const u64 scaled       = remainder_ns * frequency;
-        const u64 part = (scaled + nanoseconds_per_second - 1) / nanoseconds_per_second;
+        const u64 whole_ticks = whole * frequency;
+        // remainder < 1e9 and frequency < 2^32, so the product fits in 64
+        // bits.  ceil(x / 1e9) is written as (x - 1) / 1e9 + 1 for x > 0: it
+        // is exact and never adds 1e9 - 1 to the product.
+        const u64 scaled = remainder * frequency;
+        const u64 part   = scaled == 0 ? 0 : (scaled - 1) / nanoseconds_per_second + 1;
 
         if (whole_ticks > ~u64{0} - part)
             return false;
