@@ -34,9 +34,9 @@ namespace astia::arch {
         alignas(16) u8 vsx[vsx_slots][16]{};
         bool used  = false;
         u64  magic = 0;
-        /// Bumped by every successful claim; destroy must present the
-        /// generation it was handed, so a recycled slot cannot be freed by
-        /// the previous owner.
+        /// Bumped by every successful claim.  Destroy compares it with the
+        /// slot's current value, so a second destroy of the same claim is
+        /// rejected even before the slot is recycled.
         u64 generation = 0;
     };
 

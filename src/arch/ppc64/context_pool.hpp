@@ -55,9 +55,11 @@ namespace astia::arch::ppc64 {
             }
         }
 
-        /// Release a slot.  False for a pointer the pool never handed out,
-        /// for a slot that is already free, and for a stale owner whose
-        /// slot has since been recycled.
+        /// Release a slot.  False for a pointer the pool never handed out
+        /// and for a slot that is already free (a second destroy of the same
+        /// claim).  Once a slot has been recycled its old pointer aliases the
+        /// new owner, so the pool cannot tell the two apart: a context is
+        /// single-owner and is destroyed exactly once.
         bool destroy(Context* value) {
             if (value == nullptr)
                 return false;
