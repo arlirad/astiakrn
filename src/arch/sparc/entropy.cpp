@@ -157,9 +157,9 @@ namespace astia::arch {
         const i32 year = astia::plat::sparc_sun4m::nvram_base_year + now.year;
 
         // 1968-1969 wrap below the epoch and the BCD decode reports invalid
-        // nibbles as 0xff; both are rejected.
-        if (year < 1970 || now.month < 1 || now.month > 12 || now.day < 1 ||
-            now.day > days_in_month(year, now.month) || now.hour > 23 ||
+        // nibbles as 0xff (year 2223), so both ends of the range are rejected.
+        if (year < 1970 || year > 2067 || now.month < 1 || now.month > 12 ||
+            now.day < 1 || now.day > days_in_month(year, now.month) || now.hour > 23 ||
             now.minute > 59 || now.second > 60)
             return false;
 
