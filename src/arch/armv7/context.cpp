@@ -2,6 +2,7 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/exception_frame.hpp>
+#include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -54,6 +55,21 @@ namespace astia::arch {
         };
 
         static_assert(sizeof(user_image) <= max_user_context_bytes);
+
+        // The session image is the C syscall ABI mirror plus the thread
+        // pointer: pin every field so a reorder here cannot drift from
+        // astia_armv7_syscall_image_t (the restorer/cmsghdr class of bug).
+        static_assert(__builtin_offsetof(user_image, mode) == 0);
+        static_assert(__builtin_offsetof(user_image, r) == 4);
+        static_assert(__builtin_offsetof(user_image, pc) == 32);
+        static_assert(__builtin_offsetof(user_image, cpsr) == 36);
+        static_assert(__builtin_offsetof(user_image, sp) == 40);
+        static_assert(__builtin_offsetof(user_image, callee) == 44);
+        static_assert(__builtin_offsetof(user_image, fp) == 72);
+        static_assert(__builtin_offsetof(user_image, lr) == 76);
+        static_assert(__builtin_offsetof(user_image, tpidr) == 80);
+        static_assert(sizeof(user_image) ==
+                      sizeof(astia_armv7_syscall_image_t) + sizeof(u32));
 
         [[nodiscard]] bool prepare_frame(context* value, u64 stack_top, u64 link,
                                          u64 entry, u64 argument) {
