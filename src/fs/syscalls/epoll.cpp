@@ -17,24 +17,14 @@
 #include "../../proc/scheduler.hpp"
 #include "../../proc/thread.hpp"
 #include "../../sys/user_mem.hpp"
+#include "../epoll_watch_table.hpp"
 #include "../readiness_waiter.hpp"
 
 #include <syscall.hpp>
 
 namespace astia::fs {
     namespace {
-        constexpr u32 epoll_max_watches  = 64;
         constexpr u32 epoll_waiter_slots = readiness_waiter_slots;
-
-        struct epoll_watch {
-            fd_t                 fd = fd_t{-1};
-            mm::shptr<open_file> handle;
-            u32                  events     = 0;
-            u32                  last_ready = 0;
-            u64                  data       = 0;
-            bool                 disabled   = false;
-            bool                 used       = false;
-        };
 
         astia::atomic<u32> g_active_waits{0};
 
@@ -54,7 +44,7 @@ namespace astia::fs {
 
     class epoll_file final : public file, public pollable {
         public:
-        static constexpr u32 max_watches = epoll_max_watches;
+        static constexpr u32 max_watches = epoll_watch_table::max_watches;
 
         optional<pollable&> as_pollable() override {
             return *this;
@@ -71,19 +61,7 @@ namespace astia::fs {
         u32 poll(u32 events, u32 flags) override {
             (void) flags;
 
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                const epoll_watch& watch = _watches[index];
-
-                if (!watch.used || watch.disabled || !watch.handle)
-                    continue;
-
-                if (watch.handle->poll(watch.events) != 0)
-                    return POLLIN & events;
-            }
-
-            return 0;
+            return _watches.poll(events);
         }
 
         long ctl(i32 operation, i32 fd, const astia_epoll_event& event,
@@ -95,118 +73,24 @@ namespace astia::fs {
             if (!handle)
                 return -EBADF;
 
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            epoll_watch* entry = find(fd);
-
             switch (operation) {
             case ASTIA_EPOLL_CTL_ADD:
-                if (entry != nullptr)
-                    return -EEXIST;
-
-                entry = find_free();
-                if (entry == nullptr)
-                    return -ENOSPC;
-
-                entry->fd         = fd_t{fd};
-                entry->handle     = handle;
-                entry->events     = event.events;
-                entry->data       = event.data;
-                entry->last_ready = 0;
-                entry->disabled   = false;
-                entry->used       = true;
-
-                return 0;
+                return _watches.add(fd, handle, event.events, event.data);
             case ASTIA_EPOLL_CTL_MOD:
-                if (entry == nullptr)
-                    return -ENOENT;
-
-                entry->handle     = handle;
-                entry->events     = event.events;
-                entry->data       = event.data;
-                entry->last_ready = 0;
-                entry->disabled   = false;
-
-                return 0;
+                return _watches.mod(fd, handle, event.events, event.data);
             case ASTIA_EPOLL_CTL_DEL:
-                if (entry == nullptr)
-                    return -ENOENT;
-
-                *entry = {};
-
-                return 0;
+                return _watches.remove(fd);
             default:
                 return -EINVAL;
             }
         }
 
-        /// Level-triggered scan; edge watches only report new readiness bits
-        /// and re-arm once the descriptor goes quiet.  Undelivered watches
-        /// keep their edge state so a short event array does not lose them.
         u32 scan(astia_epoll_event* output, u32 capacity) {
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            u32 delivered = 0;
-
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                epoll_watch& watch = _watches[index];
-
-                if (!watch.used || watch.disabled || !watch.handle)
-                    continue;
-
-                const u32 revents =
-                    watch.handle->poll(watch.events | ASTIA_EPOLLERR | ASTIA_EPOLLHUP);
-                if (revents == 0) {
-                    watch.last_ready = 0;
-
-                    continue;
-                }
-
-                if ((watch.events & ASTIA_EPOLLET) != 0 &&
-                    (revents & ~watch.last_ready) == 0)
-                    continue;
-
-                if (delivered >= capacity)
-                    continue;
-
-                watch.last_ready = revents;
-
-                output[delivered].events =
-                    revents & (watch.events | ASTIA_EPOLLERR | ASTIA_EPOLLHUP);
-                output[delivered].data = watch.data;
-
-                ++delivered;
-
-                if ((watch.events & ASTIA_EPOLLONESHOT) != 0) {
-                    watch.disabled   = true;
-                    watch.last_ready = 0;
-                }
-            }
-
-            return delivered;
+            return _watches.scan(output, capacity);
         }
 
         private:
-        epoll_watch* find(i32 fd) {
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                if (_watches[index].used && _watches[index].fd.value == fd)
-                    return &_watches[index];
-            }
-
-            return nullptr;
-        }
-
-        epoll_watch* find_free() {
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                if (!_watches[index].used)
-                    return &_watches[index];
-            }
-
-            return nullptr;
-        }
-
-        core::spinlock _lock;
-        epoll_watch    _watches[epoll_max_watches]{};
+        epoll_watch_table _watches;
     };
 
     namespace {
