@@ -107,6 +107,14 @@ namespace astia::boot::riscv64::fdt {
             u32  timebase_frequency = 0;
             bool has_timebase       = false;
 
+            const u8* interrupt_map         = nullptr;
+            u32       interrupt_map_length  = 0;
+            const u8* interrupt_mask        = nullptr;
+            u32       interrupt_mask_length = 0;
+            u32       phandle               = 0;
+            bool      has_phandle           = false;
+            bool      is_pci                = false;
+
             u64  initrd_start     = 0;
             u64  initrd_end       = 0;
             bool has_initrd_start = false;
@@ -158,6 +166,18 @@ namespace astia::boot::riscv64::fdt {
                 else if (equal_text(value.name, "compatible")) {
                     frame.compatible        = value.value;
                     frame.compatible_length = value.length;
+                }
+                else if (equal_text(value.name, "interrupt-map")) {
+                    frame.interrupt_map        = value.value;
+                    frame.interrupt_map_length = value.length;
+                }
+                else if (equal_text(value.name, "interrupt-map-mask")) {
+                    frame.interrupt_mask        = value.value;
+                    frame.interrupt_mask_length = value.length;
+                }
+                else if (equal_text(value.name, "phandle") && value.length == 4) {
+                    frame.phandle     = core::be<u32>::load(value.value);
+                    frame.has_phandle = true;
                 }
                 else if (equal_text(value.name, "initrd-start") ||
                          equal_text(value.name, "linux,initrd-start")) {
@@ -339,6 +359,59 @@ namespace astia::boot::riscv64::fdt {
             void finish_node(u32 index, const char* path) {
                 const node_frame& frame = frames_[index];
 
+                if (base_name_is(frame.name, "pci") && frame.interrupt_map != nullptr) {
+                    // QEMU virt's generic PCI host has <3> child address cells,
+                    // one child pin cell, one parent phandle, zero parent
+                    // address cells and one PLIC interrupt cell.
+                    constexpr u32 entry_cells = 6;
+
+                    if (frame.interrupt_map_length % (entry_cells * 4) != 0)
+                        return;
+
+                    astia::arch::pci_intx_table table{};
+
+                    for (u32& mask : table.address_mask) {
+                        mask = 0xffffffffU;
+                    }
+
+                    table.pin_mask = 0xffffffffU;
+
+                    if (frame.interrupt_mask != nullptr &&
+                        frame.interrupt_mask_length >= 16) {
+                        for (u32 cell = 0; cell < 3; ++cell) {
+                            table.address_mask[cell] =
+                                core::be<u32>::load(frame.interrupt_mask + cell * 4);
+                        }
+
+                        table.pin_mask = core::be<u32>::load(frame.interrupt_mask + 12);
+                    }
+
+                    const u32 count = frame.interrupt_map_length / (entry_cells * 4);
+
+                    for (u32 row = 0; row < count; ++row) {
+                        if (table.count >= astia::arch::max_pci_intx_entries)
+                            break;
+
+                        const u8* bytes = frame.interrupt_map + row * entry_cells * 4;
+
+                        if (info_.plic_phandle == 0 ||
+                            core::be<u32>::load(bytes + 16) != info_.plic_phandle)
+                            return;
+
+                        auto& out = table.entries[table.count++];
+
+                        for (u32 cell = 0; cell < 3; ++cell) {
+                            out.address[cell] = core::be<u32>::load(bytes + cell * 4);
+                        }
+
+                        out.pin     = core::be<u32>::load(bytes + 12);
+                        out.intid   = core::be<u32>::load(bytes + 20);
+                        out.trigger = 0;
+                    }
+
+                    info_.pci_intx = table;
+                }
+
                 if (base_name_is(frame.name, "memory") &&
                     property_equals(frame.device_type, frame.device_type_length,
                                     "memory")) {
@@ -380,6 +453,9 @@ namespace astia::boot::riscv64::fdt {
                     if (decode_first_range(frame, range)) {
                         info_.plic  = range;
                         found_plic_ = true;
+
+                        if (frame.has_phandle)
+                            info_.plic_phandle = frame.phandle;
                     }
 
                     return;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/interrupts.hpp>
 #include <astia/common.hpp>
 
 // Legacy PCI INTx routing bridged from firmware description (device-tree
@@ -110,3 +111,8 @@ namespace astia::arch {
                pci_intx_platform.release(line, intid, remaining);
     }
 } // namespace astia::arch
+
+namespace astia::arch::riscv64 {
+    void install_pci_intx(const astia::arch::pci_intx_table& table, u64 plic_base,
+                          u32 plic_context);
+} // namespace astia::arch::riscv64
