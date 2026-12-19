@@ -587,6 +587,12 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
             if (tlb_fault && astia::arch::mips::handle_tlb_refill(fault_va))
                 return;
 
+            // A fatal delivery only marks the thread for kill (the signal
+            // hook never unwinds), so the exit has to happen here before the
+            // faulting instruction is retried.  Without this the retry loop
+            // below panics the kernel on a defined user fault.
+            astia::proc::terminate_current_if_killed();
+
             if (fault_va == guard_va) {
                 guard_hits = guard_hits + 1;
             }
