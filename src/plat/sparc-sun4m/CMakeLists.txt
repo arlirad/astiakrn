@@ -1,6 +1,7 @@
 add_library(plat_sparc_sun4m STATIC
         escc.cpp
         intc.cpp
+        lance.cpp
         power.cpp
         timer.cpp
 )
