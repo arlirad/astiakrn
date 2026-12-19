@@ -23,6 +23,51 @@ namespace astia::arch {
 
     void capture_signal_context(void* storage, const syscall_return& image, i64 result,
                                 u32 blocked, bool alt_stack) {
+        // restore_signal() reinterprets this storage as the syscall image, so
+        // the leading fields must stay offset-identical and the sigreturn
+        // bookkeeping must follow the whole image.  This is the only place
+        // that sees both layouts (the friend grant covers the private one).
+        using image_layout = syscall_return::layout;
+
+        static_assert(__builtin_offsetof(mips_signal_context, mode) ==
+                      __builtin_offsetof(image_layout, mode));
+        static_assert(__builtin_offsetof(mips_signal_context, v0) ==
+                      __builtin_offsetof(image_layout, v0));
+        static_assert(__builtin_offsetof(mips_signal_context, v1) ==
+                      __builtin_offsetof(image_layout, v1));
+        static_assert(__builtin_offsetof(mips_signal_context, a0) ==
+                      __builtin_offsetof(image_layout, a0));
+        static_assert(__builtin_offsetof(mips_signal_context, a1) ==
+                      __builtin_offsetof(image_layout, a1));
+        static_assert(__builtin_offsetof(mips_signal_context, a2) ==
+                      __builtin_offsetof(image_layout, a2));
+        static_assert(__builtin_offsetof(mips_signal_context, a3) ==
+                      __builtin_offsetof(image_layout, a3));
+        static_assert(__builtin_offsetof(mips_signal_context, arg4) ==
+                      __builtin_offsetof(image_layout, arg4));
+        static_assert(__builtin_offsetof(mips_signal_context, arg5) ==
+                      __builtin_offsetof(image_layout, arg5));
+        static_assert(__builtin_offsetof(mips_signal_context, epc) ==
+                      __builtin_offsetof(image_layout, epc));
+        static_assert(__builtin_offsetof(mips_signal_context, status) ==
+                      __builtin_offsetof(image_layout, status));
+        static_assert(__builtin_offsetof(mips_signal_context, sp) ==
+                      __builtin_offsetof(image_layout, sp));
+        static_assert(__builtin_offsetof(mips_signal_context, callee) ==
+                      __builtin_offsetof(image_layout, callee));
+        static_assert(__builtin_offsetof(mips_signal_context, fp) ==
+                      __builtin_offsetof(image_layout, fp));
+        static_assert(__builtin_offsetof(mips_signal_context, ra) ==
+                      __builtin_offsetof(image_layout, ra));
+        static_assert(__builtin_offsetof(mips_signal_context, gp) ==
+                      __builtin_offsetof(image_layout, gp));
+        static_assert(__builtin_offsetof(mips_signal_context, hi) ==
+                      __builtin_offsetof(image_layout, hi));
+        static_assert(__builtin_offsetof(mips_signal_context, lo) ==
+                      __builtin_offsetof(image_layout, lo));
+        static_assert(__builtin_offsetof(mips_signal_context, blocked) ==
+                      sizeof(image_layout));
+
         if (storage == nullptr)
             return;
 
