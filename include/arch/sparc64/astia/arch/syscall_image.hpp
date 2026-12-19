@@ -104,6 +104,21 @@ namespace astia::arch {
 
         static_assert(sizeof(layout) == bytes);
 
+        // ABI pins: traps.S writes and reads this image at the
+        // SYSCALL_IMAGE_* offsets in src/arch/sparc64/trap_frame_defs.h.
+        // Keep both sides in step.
+        static_assert(__builtin_offsetof(layout, mode) == 0x00);
+        static_assert(__builtin_offsetof(layout, o) == 0x08);
+        static_assert(__builtin_offsetof(layout, tpc) == 0x38);
+        static_assert(__builtin_offsetof(layout, tnpc) == 0x40);
+        static_assert(__builtin_offsetof(layout, tstate) == 0x48);
+        static_assert(__builtin_offsetof(layout, sp) == 0x50);
+        static_assert(__builtin_offsetof(layout, o7) == 0x58);
+        static_assert(__builtin_offsetof(layout, callee) == 0x60);
+        static_assert(__builtin_offsetof(layout, i6) == 0xa0);
+        static_assert(__builtin_offsetof(layout, i7) == 0xa8);
+        static_assert(bytes == 0xb0);
+
         layout raw_{};
 
         friend user_context caller_image(const syscall_return& image, u64, u64, u64, u64,

@@ -25,12 +25,32 @@ namespace astia::arch {
 
         static_assert(sizeof(signal_context) == sizeof(astia_sparc64_signal_context_t));
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
-        static_assert(__builtin_offsetof(signal_context, tpc) ==
-                      __builtin_offsetof(astia_sparc64_signal_context_t, tpc));
-        static_assert(__builtin_offsetof(signal_context, blocked) ==
-                      __builtin_offsetof(astia_sparc64_signal_context_t, blocked));
-        static_assert(__builtin_offsetof(signal_context, fault_tpc) ==
-                      __builtin_offsetof(astia_sparc64_signal_context_t, fault_tpc));
+
+#define ASTIA_SPARC64_SIGNAL_FIELD(field)                                         \
+    static_assert(__builtin_offsetof(signal_context, field) ==                    \
+                  __builtin_offsetof(astia_sparc64_signal_context_t, field))
+
+        ASTIA_SPARC64_SIGNAL_FIELD(mode);
+        ASTIA_SPARC64_SIGNAL_FIELD(o0);
+        ASTIA_SPARC64_SIGNAL_FIELD(o1);
+        ASTIA_SPARC64_SIGNAL_FIELD(o2);
+        ASTIA_SPARC64_SIGNAL_FIELD(o3);
+        ASTIA_SPARC64_SIGNAL_FIELD(o4);
+        ASTIA_SPARC64_SIGNAL_FIELD(o5);
+        ASTIA_SPARC64_SIGNAL_FIELD(o7);
+        ASTIA_SPARC64_SIGNAL_FIELD(tpc);
+        ASTIA_SPARC64_SIGNAL_FIELD(tnpc);
+        ASTIA_SPARC64_SIGNAL_FIELD(tstate);
+        ASTIA_SPARC64_SIGNAL_FIELD(sp);
+        ASTIA_SPARC64_SIGNAL_FIELD(l0);
+        ASTIA_SPARC64_SIGNAL_FIELD(l7);
+        ASTIA_SPARC64_SIGNAL_FIELD(i0);
+        ASTIA_SPARC64_SIGNAL_FIELD(i7);
+        ASTIA_SPARC64_SIGNAL_FIELD(blocked);
+        ASTIA_SPARC64_SIGNAL_FIELD(flags);
+        ASTIA_SPARC64_SIGNAL_FIELD(fault_tpc);
+
+#undef ASTIA_SPARC64_SIGNAL_FIELD
 
         constexpr u64 signal_context_alt_stack = 1;
     } // namespace

@@ -41,6 +41,30 @@ namespace astia::arch {
 
     static_assert(sizeof(context) == 51 * sizeof(u64) + sizeof(spill_state));
 
+    // ABI pins: context.S saves and loads these fields at fixed offsets
+    // (CONTEXT_* in context.S).  Keep both sides in step.
+    static_assert(__builtin_offsetof(context, sp) == 0x00);
+    static_assert(__builtin_offsetof(context, pc) == 0x08);
+    static_assert(__builtin_offsetof(context, l0) == 0x10);
+    static_assert(__builtin_offsetof(context, l1) == 0x18);
+    static_assert(__builtin_offsetof(context, l2) == 0x20);
+    static_assert(__builtin_offsetof(context, l3) == 0x28);
+    static_assert(__builtin_offsetof(context, l4) == 0x30);
+    static_assert(__builtin_offsetof(context, l5) == 0x38);
+    static_assert(__builtin_offsetof(context, l6) == 0x40);
+    static_assert(__builtin_offsetof(context, l7) == 0x48);
+    static_assert(__builtin_offsetof(context, i0) == 0x50);
+    static_assert(__builtin_offsetof(context, i1) == 0x58);
+    static_assert(__builtin_offsetof(context, i2) == 0x60);
+    static_assert(__builtin_offsetof(context, i3) == 0x68);
+    static_assert(__builtin_offsetof(context, i4) == 0x70);
+    static_assert(__builtin_offsetof(context, i5) == 0x78);
+    static_assert(__builtin_offsetof(context, i6) == 0x80);
+    static_assert(__builtin_offsetof(context, i7) == 0x88);
+    static_assert(__builtin_offsetof(context, tp) == 0x90);
+    static_assert(__builtin_offsetof(context, f) == 0x98);
+    static_assert(__builtin_offsetof(context, spill) == 0x198);
+
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);
 } // namespace astia::arch
