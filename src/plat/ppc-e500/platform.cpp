@@ -521,11 +521,12 @@ namespace astia::plat::ppc_e500 {
             parameters.mpic_size > parameters.ccsr_size - mpic_offset)
             return false;
 
-        if (parameters.ccsr_physical_base > ~u64{0} - parameters.ccsr_size)
-            return false;
-
         // The e500 local-access windows carry 36-bit physical addresses.
         constexpr u64 physical_limit = 1ull << 36;
+
+        if (parameters.ccsr_physical_base > ~u64{0} - parameters.ccsr_size ||
+            parameters.ccsr_physical_base + parameters.ccsr_size > physical_limit)
+            return false;
 
         if (parameters.mmio_child_base > ~u64{0} - parameters.mmio_size ||
             parameters.mmio_parent_base > ~u64{0} - parameters.mmio_size ||
