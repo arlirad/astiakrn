@@ -5,6 +5,16 @@
 #include "mmap_region.hpp"
 
 namespace astia::proc {
+    /// Page-aligned candidates probed per hole before the hole is abandoned.
+    ///
+    /// The top slice of a hole can be rejected by a single translated page
+    /// that no VMA describes (a guard or a leftover entry just below the next
+    /// mapping), while the slice one or two pages lower is free.  A rejected
+    /// probe is cheap - it stops at the first translated page - so a small
+    /// bounded walk keeps one hole from costing unbounded probes while still
+    /// getting past such an obstacle.
+    inline constexpr u32 placement_candidate_attempts = 8;
+
     /// Top-down placement over a base-sorted VMA list.
     ///
     /// An aligned, free hint wins - a busy or below-floor hint is ignored,
@@ -26,24 +36,44 @@ namespace astia::proc {
             available(hint))
             return hint;
 
-        // Each candidate is the top slice of one hole - [previous end, this
-        // base) - and the last hole runs to the ceiling.  Keeping the highest
-        // slice that fits preserves first-fit-from-the-top and can never hand
-        // out an address a live mapping already occupies.
+        // Each hole - [previous end, this base), the last one running to the
+        // ceiling - is searched from its top slice downwards, a bounded number
+        // of pages.  Keeping the lowest hole that yields a slice preserves
+        // first-fit-from-the-top and can never hand out an address a live
+        // mapping already occupies.
+        auto search_hole = [&](u64 hole_lower, u64 hole_upper) -> u64 {
+            if (hole_upper < hole_lower || hole_upper - hole_lower < want)
+                return 0;
+
+            u64 candidate = hole_upper - want;
+
+            for (u32 attempt = 0; attempt < placement_candidate_attempts; ++attempt) {
+                if (available(candidate))
+                    return candidate;
+
+                if (candidate < hole_lower + page_bytes)
+                    return 0;
+
+                candidate -= page_bytes;
+            }
+
+            return 0;
+        };
+
         u64 best  = 0;
         u64 lower = floor;
 
         for (mmap_region* it = list; it != nullptr; it = it->next) {
             const u64 upper = it->base < ceiling ? it->base : ceiling;
 
-            if (upper >= lower && upper - lower >= want && available(upper - want))
-                best = upper - want;
+            if (const u64 slice = search_hole(lower, upper); slice != 0)
+                best = slice;
 
             lower = it->end();
         }
 
-        if (ceiling >= lower && ceiling - lower >= want && available(ceiling - want))
-            best = ceiling - want;
+        if (const u64 slice = search_hole(lower, ceiling); slice != 0)
+            best = slice;
 
         return best;
     }
