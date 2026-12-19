@@ -29,5 +29,6 @@ if (ASTIA_SPARC_GENERIC)
             io.cpp
             pci_config.cpp
             runtime.cpp
+            v9_compat.cpp
     )
 endif ()
