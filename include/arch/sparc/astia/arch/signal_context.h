@@ -78,3 +78,9 @@ _Static_assert(sizeof(astia_sparc_signal_context_t) == 256,
 #endif
 
 #undef ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT
+/* The restorer ABI reserves one pointer-width slot below the saved context
+ * for the restorer address (ASTIA_SIGNAL_FRAME_RESERVE, 8 on ILP32): the
+ * handler returns to the restorer with %sp at that slot, so the context
+ * starts 8 bytes above the restorer's stack pointer.  The trampoline
+ * forwards %sp, which is exactly that slot. */
+#define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 8
