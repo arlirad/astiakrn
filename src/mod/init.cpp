@@ -1,3 +1,8 @@
+#if defined(__powerpc64__)
+#include <astia/net/control.hpp>
+#include <astia/net/link.hpp>
+#include <astia/net/registry.hpp>
+#endif
 #include <astia/boot.hpp>
 #include <astia/elf.hpp>
 #include <astia/fs.hpp>
@@ -23,7 +28,15 @@
 // `boot_info` (the ramdisk and the module list).
 
 extern unsigned char astia_devfs_module_image[];
-extern unsigned int  astia_devfs_module_image_len;
+
+#if defined(__powerpc64__)
+astia::core::task<void> astia_rtl8139_module_main();
+astia::core::task<void> astia_eth_module_main();
+astia::core::task<void> astia_ip_module_main();
+astia::core::task<void> astia_udp_module_main();
+astia::core::task<void> astia_tcp_module_main();
+#endif
+extern unsigned int astia_devfs_module_image_len;
 
 bool astia_devfs_builtin_mount();
 #if defined(__powerpc64__)
@@ -162,6 +175,68 @@ namespace astia::mod {
         }
 
         // Load the required resident devfs module from the embedded image.
+#if defined(__powerpc64__)
+        // Resident network stack for the SSH MVP: the ET_REL loader cannot
+        // run modules on ppc64 yet (#422), so the five modules are linked in
+        // with renamed entries (see kernel/src/CMakeLists.txt).
+        /// The MVP has no dhcpcd/netctl lane yet: give the first NIC the
+        /// QEMU user-net address so sshd can listen.
+        void configure_static_ipv4() {
+            net::registry::reader view{net::devices()};
+
+            logs::info("net: devices=%u", view.count());
+
+            for (u32 index = 0; index < view.count(); ++index) {
+                net::netdev* device = view.at(index);
+                if (device == nullptr)
+                    continue;
+
+                const u8 address[] = {10, 0, 2, 15};
+
+                const long up = net::set_admin_up(*device, true);
+                const long assigned =
+                    net::set_address(*device, net::protocol_id::ipv4,
+                                     span<const u8>(address, sizeof address), 24);
+
+                logs::info("net: static ipv4 up=%ld address=%ld", up, assigned);
+
+                if (assigned == 0)
+                    return;
+            }
+        }
+
+        core::task<bool> load_resident_net() {
+            const astia::error_t rtl = co_await astia_rtl8139_module_main();
+
+            logs::info("resident: rtl8139=%d", static_cast<int>(rtl));
+
+            const astia::error_t eth = co_await astia_eth_module_main();
+
+            logs::info("resident: eth=%d", static_cast<int>(eth));
+
+            const astia::error_t ip = co_await astia_ip_module_main();
+
+            logs::info("resident: ip=%d", static_cast<int>(ip));
+
+            const astia::error_t udp = co_await astia_udp_module_main();
+
+            logs::info("resident: udp=%d", static_cast<int>(udp));
+
+            const astia::error_t tcp = co_await astia_tcp_module_main();
+
+            logs::info("resident: tcp=%d", static_cast<int>(tcp));
+
+            if (rtl != astia::error_t::enone || eth != astia::error_t::enone ||
+                ip != astia::error_t::enone || udp != astia::error_t::enone ||
+                tcp != astia::error_t::enone)
+                co_return false;
+
+            configure_static_ipv4();
+
+            co_return true;
+        }
+#endif
+
         [[maybe_unused]] bool load_required_devfs() {
 #if defined(ASTIA_DEVFS_BUILTIN)
             // devfs is linked into this kernel: mount /dev directly, no ELF
@@ -312,6 +387,9 @@ namespace astia::mod {
         if (const astia::error_t devfs_error = co_await ::module_main();
             devfs_error != astia::error_t::enone)
             co_return devfs_error;
+
+        if (!co_await load_resident_net())
+            co_return astia::error_t::eio;
 #else
         if (!load_required_devfs())
             co_return astia::error_t::eio;
