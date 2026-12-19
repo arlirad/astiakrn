@@ -75,6 +75,12 @@ namespace astia::arch::armv7 {
     extern "C" void armv7_vfp_save(void* state);
     extern "C" void armv7_vfp_restore(const void* state);
 
+    /// True when a VFP exception was pending (FPEXC.EX), clearing it so the
+    /// thread can resume; the FPSCR exception flags stay for the handler.
+    /// False is an ordinary undefined instruction (including VFP on a core
+    /// where the unit is unavailable).  Called from the undefined vector.
+    extern "C" bool armv7_vfp_take_exception();
+
     /// Entry trampolines restored as the link register of a fresh context.
     extern "C" void armv7_context_bootstrap();
     extern "C" void armv7_context_kernel_bootstrap();

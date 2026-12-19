@@ -39,8 +39,9 @@ armv7_context_switch:
     add r2, r0, #20
     vstmia r2!, {d0-d15}
     vmrs r3, mvfr0
-    tst r3, #0x00010000
-    beq .Lswitch_saved_high
+    and r3, r3, #0x000f0000
+    cmp r3, #0x00010000
+    bne .Lswitch_saved_high
     vstmia r2, {d16-d31}
 .Lswitch_saved_high:
 
@@ -49,8 +50,9 @@ armv7_context_switch:
     add r3, r1, #20
     vldmia r3!, {d0-d15}
     vmrs r12, mvfr0
-    tst r12, #0x00010000
-    beq .Lswitch_loaded_high
+    and r12, r12, #0x000f0000
+    cmp r12, #0x00010000
+    bne .Lswitch_loaded_high
     vldmia r3, {d16-d31}
 .Lswitch_loaded_high:
     vmsr fpscr, r2
@@ -77,9 +79,11 @@ armv7_vfp_save:
     add r0, r0, #4
     vstmia r0!, {d0-d15}
     vmrs r2, mvfr0
-    tst r2, #0x00010000
-    bxeq lr
+    and r2, r2, #0x000f0000
+    cmp r2, #0x00010000
+    bne .Lvfp_save_done
     vstmia r0, {d16-d31}
+.Lvfp_save_done:
     bx lr
 .size armv7_vfp_save, . - armv7_vfp_save
 
@@ -90,13 +94,38 @@ armv7_vfp_restore:
     add r0, r0, #4
     vldmia r0!, {d0-d15}
     vmrs r2, mvfr0
-    tst r2, #0x00010000
-    beq .Lvfp_restore_fpscr
+    and r2, r2, #0x000f0000
+    cmp r2, #0x00010000
+    bne .Lvfp_restore_fpscr
     vldmia r0, {d16-d31}
 .Lvfp_restore_fpscr:
     vmsr fpscr, r1
     bx lr
 .size armv7_vfp_restore, . - armv7_vfp_restore
+
+/*
+ * bool armv7_vfp_take_exception(void)
+ *
+ * A VFP instruction that traps arrives at the undefined vector with
+ * FPEXC.EX set.  Report it and clear EX so the thread can resume (the FPSCR
+ * exception flags stay for the handler); false means an ordinary undefined
+ * instruction, including a VFP instruction on a core where the unit is
+ * unavailable.  See the undefined dispatcher for the signal mapping.
+ */
+.global armv7_vfp_take_exception
+.type armv7_vfp_take_exception, %function
+armv7_vfp_take_exception:
+    vmrs r0, fpexc
+    tst r0, #0x80000000
+    beq 1f
+    bic r0, r0, #0x80000000
+    vmsr fpexc, r0
+    mov r0, #1
+    bx lr
+1:
+    mov r0, #0
+    bx lr
+.size armv7_vfp_take_exception, . - armv7_vfp_take_exception
 
 /* r4 holds the entry point and r5 the argument (see context_prepare). */
 .global armv7_context_bootstrap

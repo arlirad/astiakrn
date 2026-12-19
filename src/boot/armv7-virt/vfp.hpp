@@ -14,11 +14,17 @@ namespace astia::boot::armv7::virt::vfp {
         astia::u64 d16;
     };
 
-    /// Install `value` into d0/d8/d16, and read the live file back.
+    /// Install `value` into d0/d8/d16, and read the live file back.  Like the
+    /// production movers, the d16 half is skipped on VFPv3-D16 cores (the
+    /// Allwinner A10), where touching it is an undefined instruction.
     void load(const file& value);
     file read();
 
-    /// True when the live d0/d8/d16 still hold `expected`.
+    /// True when the core has 32 double registers (MVFR0[19:16] == 1).
+    bool has_d32();
+
+    /// True when the live d0/d8/d16 still hold `expected` (d16 only on a
+    /// D32 core).
     bool matches(const file& expected);
 
     /// The two distinct probe files the scheduler threads pin across their
