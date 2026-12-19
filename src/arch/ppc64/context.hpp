@@ -37,6 +37,14 @@ namespace astia::arch {
     static_assert(sizeof(context) == 1248);
     static_assert(alignof(context) == 16);
 
+    // Field-by-field pins against the offsets context.S hard-codes.
+    static_assert(__builtin_offsetof(context, registers) == 0);
+    static_assert(__builtin_offsetof(context, fpscr) == 184);
+    static_assert(__builtin_offsetof(context, vscr) == 192);
+    static_assert(__builtin_offsetof(context, vrsave) == 200);
+    static_assert(__builtin_offsetof(context, vsx) == 208);
+    static_assert(__builtin_offsetof(context, used) == 1232);
+
     extern "C" void astia_ppc64_context_start();
     extern "C" void astia_ppc64_user_bootstrap();
 } // namespace astia::arch
