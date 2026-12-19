@@ -99,6 +99,11 @@ namespace astia::elf::loader::detail {
         ASTIA_ELF_SPARC_XLEN == 32 ? elfclass32 : elfclass64;
     inline constexpr u32 r_native_none     = 0;  // R_SPARC_NONE
     inline constexpr u32 r_native_relative = 22; // R_SPARC_RELATIVE
+#elif defined(ASTIA_ELF_TEST_PPC64)
+    inline constexpr u16 em_native         = em_ppc64;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC64_RELATIVE
 #elif defined(__powerpc64__)
     inline constexpr u16 em_native         = em_ppc64;
     inline constexpr u8  elfclass_native   = elfclass64;
