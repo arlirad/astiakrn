@@ -217,7 +217,7 @@ namespace astia::boot::pseries::early {
 
         astia::arch::ppc64::pci_window windows[boot_info::max_pci_ranges]{};
 
-        u32                            window_count = 0;
+        u32 window_count = 0;
 
         for (u32 index = 0; index < node.range_count; ++index) {
             windows[window_count++] = {
