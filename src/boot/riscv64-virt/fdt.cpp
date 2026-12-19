@@ -120,6 +120,9 @@ namespace astia::boot::riscv64::fdt {
             bool has_initrd_start = false;
             bool has_initrd_end   = false;
 
+            const u8* rng_seed        = nullptr;
+            u32       rng_seed_length = 0;
+
             u32 address_cells = 2;
             u32 size_cells    = 1;
         };
@@ -192,6 +195,10 @@ namespace astia::boot::riscv64::fdt {
                         frame.initrd_end = decode_cells(value.value, value.length / 4);
                         frame.has_initrd_end = true;
                     }
+                }
+                else if (equal_text(value.name, "rng-seed")) {
+                    frame.rng_seed        = value.value;
+                    frame.rng_seed_length = value.length;
                 }
                 else if (equal_text(value.name, "timebase-frequency")) {
                     if (value.length >= 4) {
@@ -465,6 +472,16 @@ namespace astia::boot::riscv64::fdt {
                     frame.has_initrd_end) {
                     info_.initrd_start = frame.initrd_start;
                     info_.initrd_end   = frame.initrd_end;
+                }
+
+                if (base_name_is(frame.name, "chosen") && frame.rng_seed != nullptr &&
+                    frame.rng_seed_length >= sizeof(info_.boot_entropy_seed)) {
+                    for (u32 index = 0; index < 4; ++index) {
+                        info_.boot_entropy_seed[index] =
+                            core::be<u64>::load(frame.rng_seed + index * sizeof(u64));
+                    }
+
+                    info_.boot_entropy_words = 4;
                 }
 
                 if (base_name_is(frame.name, "cpus") && frame.has_timebase)

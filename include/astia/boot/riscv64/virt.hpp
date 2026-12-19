@@ -27,6 +27,9 @@ namespace astia::boot::riscv64::virt {
         u64 initrd_start = 0;
         u64 initrd_end   = 0;
 
+        u64 boot_entropy_seed[4]{};
+        u32 boot_entropy_words = 0;
+
         u32                         hart_ids[max_harts]{};
         u32                         hart_count         = 0;
         u32                         timebase_frequency = 0;
