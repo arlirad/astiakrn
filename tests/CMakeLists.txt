@@ -445,6 +445,8 @@ astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
 astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
 astia_add_host_test(astia_mmap_place_test mmap_place_test.cpp)
 astia_add_test_label(astia_mmap_place_test "host;deterministic")
+astia_add_host_test(astia_hw_regs_mmio_test hw_regs_mmio_test.cpp)
+astia_add_test_label(astia_hw_regs_mmio_test "hw;host;deterministic")
 astia_add_host_test(astia_memory_advice_test memory_advice_test.cpp)
 astia_add_test_label(astia_memory_advice_test "host;deterministic")
 

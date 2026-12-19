@@ -105,6 +105,10 @@ namespace astia::hw {
     struct reg {
         static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4,
                       "register width must be 1, 2 or 4 bytes");
+        // A register lives at a naturally aligned MMIO offset; a wider type at
+        // an odd offset would force the access to be split.
+        static_assert(static_cast<usz>(Offset) % sizeof(T) == 0,
+                      "MMIO register offset must be naturally aligned");
 
         static constexpr usz offset = static_cast<usz>(Offset);
         using type                  = T;

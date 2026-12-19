@@ -3,6 +3,30 @@
 #include <astia/common.hpp>
 
 namespace astia::core {
+    namespace detail {
+        /// Volatile MMIO accessors: a register lives at an aligned offset,
+        /// but the wire bytes are an alignment-1 array so wire structs can
+        /// overlay packet buffers.  Assert the register alignment here -
+        /// without it a target without unaligned wide accesses (riscv32)
+        /// splits the access into bytes, which devices silently ignore.
+        template <typename T>
+        const volatile T* aligned_source(const volatile u8* bytes) {
+            // The builtin has no volatile-qualified form: it only shapes the
+            // access, the pointer itself stays volatile at the call site.
+            auto* plain = const_cast<const u8*>(bytes);
+
+            return static_cast<const volatile T*>(
+                __builtin_assume_aligned(plain, alignof(T)));
+        }
+
+        template <typename T>
+        volatile T* aligned_target(volatile u8* bytes) {
+            auto* plain = const_cast<u8*>(bytes);
+
+            return static_cast<volatile T*>(__builtin_assume_aligned(plain, alignof(T)));
+        }
+    } // namespace detail
+
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     inline constexpr bool host_little_endian = true;
 #elif __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -94,8 +118,7 @@ namespace astia::core {
         /// MMIO form: one wide volatile access, because a device register is a
         /// single unit and byte accesses are not equivalent for every device.
         T get() const volatile {
-            const storage_type wire =
-                *reinterpret_cast<const volatile storage_type*>(_bytes);
+            const storage_type wire = *detail::aligned_source<storage_type>(_bytes);
 
             return static_cast<T>(host_little_endian ? wire : byteswap(wire));
         }
@@ -129,7 +152,7 @@ namespace astia::core {
         void set(T value) volatile {
             const storage_type wire = static_cast<storage_type>(value);
 
-            *reinterpret_cast<volatile storage_type*>(_bytes) =
+            *detail::aligned_target<storage_type>(_bytes) =
                 host_little_endian ? wire : byteswap(wire);
         }
 
@@ -170,8 +193,7 @@ namespace astia::core {
         /// MMIO form: one wide volatile access, because a device register is a
         /// single unit and byte accesses are not equivalent for every device.
         T get() const volatile {
-            const storage_type wire =
-                *reinterpret_cast<const volatile storage_type*>(_bytes);
+            const storage_type wire = *detail::aligned_source<storage_type>(_bytes);
 
             return static_cast<T>(host_little_endian ? byteswap(wire) : wire);
         }
@@ -205,7 +227,7 @@ namespace astia::core {
         void set(T value) volatile {
             const storage_type wire = static_cast<storage_type>(value);
 
-            *reinterpret_cast<volatile storage_type*>(_bytes) =
+            *detail::aligned_target<storage_type>(_bytes) =
                 host_little_endian ? byteswap(wire) : wire;
         }
 
@@ -255,8 +277,7 @@ namespace astia::core {
         /// MMIO form: one wide volatile access, because a device register is a
         /// single unit and byte accesses are not equivalent for every device.
         T get() const volatile {
-            return static_cast<T>(
-                *reinterpret_cast<const volatile storage_type*>(_bytes));
+            return static_cast<T>(*detail::aligned_source<storage_type>(_bytes));
         }
 
         operator T() const {
@@ -290,7 +311,7 @@ namespace astia::core {
         /// MMIO form: one wide volatile access, because a device register is a
         /// single unit and byte accesses are not equivalent for every device.
         void set(T value) volatile {
-            *reinterpret_cast<volatile storage_type*>(_bytes) =
+            *detail::aligned_target<storage_type>(_bytes) =
                 static_cast<storage_type>(value);
         }
 
