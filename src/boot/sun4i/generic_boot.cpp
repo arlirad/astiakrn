@@ -239,6 +239,10 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     // Identity-map the A10 device window below RAM and the DRAM window above
     // it.  The user address range below the device window stays unmapped.
+    // Install the vectors before the MMU (and with it the cleared SCTLR.V):
+    // an exception in between would vector to address 0.
+    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+
     if (!astia::arch::armv7::mmu::map_device_range(
             static_cast<astia::u32>(astia::plat::sun4i::device_window_base),
             static_cast<astia::u32>(astia::plat::sun4i::ram_base)) ||
@@ -288,8 +292,6 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
         }
     }
 #endif
-
-    astia::arch::armv7::cpu::install_vector_base(__vector_table);
 
     console.write("exception: vbar=0x");
     console.write_hex(reinterpret_cast<astia::u32>(__vector_table), 8);
