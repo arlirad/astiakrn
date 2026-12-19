@@ -29,6 +29,7 @@ namespace astia::arch::sparc::timer {
         bool started       = false;
 
         u32  tick_interval_ms = platform::timer::interrupt_interval_ms;
+        u32  tick_hz_value    = 1000u / platform::timer::interrupt_interval_ms;
         u64  tick_periods     = 0;
         u64  next_tick        = 0;
         bool tick_valid       = false;
@@ -55,7 +56,14 @@ namespace astia::arch::sparc::timer {
         /// limit's "reached" flag is the only evidence.  Report the end of
         /// the completed period then, so the clock never steps backwards
         /// (the interrupt accounts the period exactly once).
+        ///
+        /// The epoch is a 64-bit value updated from the timer trap: on
+        /// ILP32 a reader running with interrupts enabled can observe a
+        /// torn low/high pair.  Mask interrupts for the read so the pair is
+        /// consistent (nested guards are no-ops).
         u64 now_periods() {
+            astia::arch::interrupt_guard gate;
+
             if (!programmed)
                 return epoch;
 
@@ -148,7 +156,21 @@ namespace astia::arch::sparc::timer {
     }
 
     bool start_periodic(u32 interval_ms) {
-        if (interval_ms == 0 || !available())
+        // One tick must fit the 22-bit hardware field and a u32 hertz value.
+        // timer_hz() is integral, so only intervals that divide 1000 keep
+        // ticks x 1/hz exact; above ~2097 ms the limit cannot represent the
+        // period at all.  Reject instead of programming a shorter hardware
+        // interval than the epoch advances.
+        if (interval_ms == 0 || interval_ms > 1000 || 1000u % interval_ms != 0 ||
+            !available())
+            return false;
+
+        const u32 hz = 1000u / interval_ms;
+
+        const u64 periods =
+            static_cast<u64>(interval_ms) * 1000000u / platform::timer::timer_period_ns;
+
+        if (periods == 0 || periods > platform::timer::max_periods)
             return false;
 
         if (started)
@@ -166,16 +188,20 @@ namespace astia::arch::sparc::timer {
         epoch            = 0;
         programmed       = false;
         tick_interval_ms = interval_ms;
-        tick_periods =
-            static_cast<u64>(interval_ms) * 1000000u / platform::timer::timer_period_ns;
-        next_tick      = tick_periods;
-        tick_valid     = true;
-        tick_total     = 0;
-        event_valid    = false;
-        event_deadline = 0;
-        started        = true;
+        tick_hz_value    = hz;
+        tick_periods     = periods;
+        next_tick        = tick_periods;
+        tick_valid       = true;
+        tick_total       = 0;
+        event_valid      = false;
+        event_deadline   = 0;
+        started          = true;
 
-        program(static_cast<u32>(tick_periods));
+        // Program through the installed source, the same mechanism rearm()
+        // uses, rather than the platform registers directly.
+        const timers::timer_source& current = source();
+
+        current.arm(current.context, tick_periods);
 
         platform::intc::enable(platform::interrupt_master_base,
                                1u << platform::timer_irq_bit);
@@ -216,11 +242,12 @@ namespace astia::arch::sparc::timer {
         // The IRQ dispatcher acknowledged the limit, so `reached` is clear;
         // the raw counter is the overshoot past the wrap.  Do not re-read it
         // through now_periods(): the completed period is already folded in.
-        const u64 now = epoch + sample_counter().periods;
+        const u64 now  = epoch + sample_counter().periods;
+        const u64 mask = source().counter_mask;
 
         bool ticked = false;
 
-        if (tick_valid && now >= next_tick) {
+        if (tick_valid && timer_deadline_reached(now, next_tick, mask)) {
             const u64 missed = (now - next_tick) / tick_periods + 1;
 
             tick_total += missed;
@@ -230,7 +257,7 @@ namespace astia::arch::sparc::timer {
 
         bool deadline = false;
 
-        if (event_valid && now >= event_deadline) {
+        if (event_valid && timer_deadline_reached(now, event_deadline, mask)) {
             event_valid = false;
             deadline    = true;
         }
@@ -245,18 +272,28 @@ namespace astia::arch::sparc::timer {
         if (!started)
             return;
 
-        const u64 now    = now_periods();
-        u64       target = next_tick;
+        const timers::timer_source& current = source();
 
-        if (event_valid && event_deadline < target)
+        if (current.counter == nullptr || current.arm == nullptr)
+            return;
+
+        const u64 mask = current.counter_mask;
+        const u64 now  = current.counter(current.context);
+
+        u64 target = next_tick;
+
+        if (event_valid && timer_delta(event_deadline, target, mask) < 0)
             target = event_deadline;
 
-        u64 delta = target > now ? target - now : 1;
+        const i64 ahead = timer_delta(target, now, mask);
+        u64       delta = ahead > 0 ? static_cast<u64>(ahead) : 1;
 
-        if (delta > platform::timer::max_periods)
-            delta = platform::timer::max_periods;
+        const u64 longest = timer_max_interval(current);
 
-        program(static_cast<u32>(delta));
+        if (longest != 0 && delta > longest)
+            delta = longest;
+
+        current.arm(current.context, delta);
     }
 
     u64 now_ns() {
@@ -271,7 +308,7 @@ namespace astia::arch::sparc::timer {
     }
 
     u32 tick_hz() {
-        return 1000u / tick_interval_ms;
+        return tick_hz_value;
     }
 
     u32 resolution_ns() {
@@ -279,11 +316,17 @@ namespace astia::arch::sparc::timer {
     }
 
     u64 ticks() {
+        // Same ILP32 tear as the epoch: the trap updates the 64-bit total.
+        astia::arch::interrupt_guard gate;
+
         return tick_total;
     }
 
     void arm_next_event_ns(u64 deadline_ns) {
-        if (!started || !available() || source().arm == nullptr)
+        const timers::timer_source& current = source();
+
+        if (!started || !available() || current.arm == nullptr ||
+            current.counter == nullptr)
             return;
 
         astia::arch::interrupt_guard gate;
@@ -297,15 +340,16 @@ namespace astia::arch::sparc::timer {
                 deadline_ns > current_ns ? deadline_ns - current_ns : 1;
             u64 periods = 0;
 
-            if (!timer_ns_to_ticks(relative_ns, frequency_hz(), periods))
+            if (!timer_ns_to_ticks(relative_ns, current.frequency_hz, periods))
                 return;
 
             if (periods == 0)
                 periods = 1;
 
-            const u64 deadline = now_periods() + periods;
+            const u64 deadline = current.counter(current.context) + periods;
 
-            if (!event_valid || deadline < event_deadline) {
+            if (!event_valid ||
+                timer_delta(deadline, event_deadline, current.counter_mask) < 0) {
                 event_deadline = deadline;
                 event_valid    = true;
             }

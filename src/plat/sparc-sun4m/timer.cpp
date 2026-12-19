@@ -36,8 +36,10 @@ namespace astia::plat::sparc_sun4m::timer {
 
     u64 periods_for_nanoseconds(u64 nanoseconds) {
         // Round up: the limit fires when the counter reaches it, so a
-        // truncated value would fire early.
-        return (nanoseconds + timer_period_ns - 1) / timer_period_ns;
+        // truncated value would fire early.  Divide first so adding the
+        // rounding term cannot overflow at the top of the u64 range.
+        return nanoseconds / timer_period_ns +
+               (nanoseconds % timer_period_ns != 0 ? 1 : 0);
     }
 
     u32 limit_for_periods(u64 periods) {
