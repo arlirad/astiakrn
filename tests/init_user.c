@@ -642,6 +642,26 @@ void c_main(const long* frame) {
     if (astia_spawnve("/sbin/truncated-elf", NULL, NULL) != -ENOEXEC)
         astia_exit(122); /* malformed image */
 
+    /* Every malformed image is rejected with a clean error, never a panic,
+       hang or fault: each spawn must fail and the process must continue. */
+    if (astia_spawnve("/sbin/mal-bad-phoff", NULL, NULL) >= 0)
+        astia_exit(130);
+
+    if (astia_spawnve("/sbin/mal-bad-phnum", NULL, NULL) >= 0)
+        astia_exit(131);
+
+    if (astia_spawnve("/sbin/mal-filesz-gt-memsz", NULL, NULL) >= 0)
+        astia_exit(132);
+
+    if (astia_spawnve("/sbin/mal-segment-beyond", NULL, NULL) >= 0)
+        astia_exit(133);
+
+    if (astia_spawnve("/sbin/mal-bad-interp", NULL, NULL) >= 0)
+        astia_exit(134);
+
+    if (astia_spawnve("/sbin/mal-entry-outside", NULL, NULL) >= 0)
+        astia_exit(135);
+
     if (astia_spawnve((const char*) 0xFFFFFFFF80000000ull, NULL, NULL) != -EFAULT)
         astia_exit(123); /* bad path pointer */
 
