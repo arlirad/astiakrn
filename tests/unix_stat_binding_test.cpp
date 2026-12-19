@@ -98,6 +98,7 @@ namespace {
     };
 
     host_process_storage process_storage;
+    proc::process*       host_process = nullptr;
 
     void install_host_process() {
         static bool installed = false;
@@ -106,6 +107,8 @@ namespace {
 
         auto* value = ::new (static_cast<void*>(process_storage.bytes))
             proc::process(pid_from_raw(1), pid_from_raw(0), "unix-stat-binding-test");
+
+        host_process = value;
 
         proc::set_host_current_process(value);
 
@@ -203,6 +206,27 @@ namespace {
         return task.value()->value();
     }
 
+    i32 stat_fd(i32 fd, astia_stat* out) {
+        aio::ring::ring_slot slot{};
+        astia_sqe            sqe{};
+
+        sqe.op     = OP_STATX;
+        sqe.fd     = fd;
+        sqe.offset = reinterpret_cast<u64>(out);
+        sqe.length = sizeof *out;
+
+        auto task = aio::operations::statx_descriptor.entry(slot, nullptr, sqe, {});
+
+        while (!task.done()) {
+            ASTIA_CHECK(task.resume());
+        }
+
+        ASTIA_CHECK(!task.failed());
+        ASTIA_CHECK(task.value() != nullptr);
+
+        return task.value()->value();
+    }
+
     mm::shptr<fs::open_file> make_listener() {
         mm::shptr<fs::open_file> listener;
 
@@ -239,6 +263,105 @@ namespace {
                operations->connect(path_address(socket_path), socket_path) == 0;
     }
 } // namespace
+
+ASTIA_TEST(unix_socketpair_ends_identify_distinctly) {
+    initialize_runtime();
+    initialize_user_memory();
+    install_host_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    ASTIA_CHECK(fs::unix_socketpair(left, right, SOCK_STREAM) == 0);
+    ASTIA_CHECK(left && right);
+    ASTIA_CHECK(left->parent() && right->parent());
+
+    // fstat(2) through the real statx handler: a real inode and S_IFSOCK,
+    // different for the two ends.
+    const auto left_fd  = host_process->allocate_descriptor(left, 0);
+    const auto right_fd = host_process->allocate_descriptor(right, 0);
+
+    ASTIA_CHECK(left_fd && right_fd);
+
+    astia_stat left_stat{};
+    astia_stat right_stat{};
+
+    ASTIA_CHECK(stat_fd(left_fd.value.value, &left_stat) == 0);
+    ASTIA_CHECK(stat_fd(right_fd.value.value, &right_stat) == 0);
+    ASTIA_CHECK(left_stat.ino != 0);
+    ASTIA_CHECK(left_stat.ino != right_stat.ino);
+    ASTIA_CHECK((left_stat.mode & 0170000u) == 0140000u);
+
+    // A duplicated descriptor is the same socket.
+    auto copy = mm::share<fs::open_file>(*left);
+
+    ASTIA_CHECK(copy && copy->parent()->inode() == left->parent()->inode());
+
+    // getsockname/getpeername succeed on socketpair ends with AF_UNIX.
+    auto operations = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(operations);
+
+    astia_sockaddr local{};
+    astia_sockaddr peer{};
+
+    ASTIA_CHECK(operations->local_address(local) == 0);
+    ASTIA_CHECK(operations->peer_address(peer) == 0);
+    ASTIA_CHECK(local.family == AF_UNIX);
+    ASTIA_CHECK(peer.family == AF_UNIX);
+    ASTIA_CHECK(local.len == sizeof(u16));
+
+    ASTIA_CHECK(host_process->clear_descriptor(left_fd.value));
+    ASTIA_CHECK(host_process->clear_descriptor(right_fd.value));
+}
+
+ASTIA_TEST(unix_bound_socket_reports_its_path) {
+    initialize_runtime();
+    initialize_user_memory();
+    install_host_process();
+
+    ASTIA_CHECK(fs::init());
+
+    auto listener = make_listener();
+
+    ASTIA_CHECK(listener);
+
+    if (!listener) {
+        ASTIA_CHECK(fs::unmount_type("/tmp") == 0);
+
+        return;
+    }
+
+    auto operations = listener->parent()->as_stream_sock();
+
+    ASTIA_CHECK(operations);
+
+    astia_sockaddr local{};
+
+    ASTIA_CHECK(operations->local_address(local) == 0);
+    ASTIA_CHECK(local.family == AF_UNIX);
+    ASTIA_CHECK(local.len == 2 + sizeof(socket_path) - 1 + 1);
+
+    for (u32 i = 0; i < sizeof(socket_path) - 1; ++i) {
+        ASTIA_CHECK(local.data[i] == static_cast<u8>(socket_path[i]));
+    }
+
+    // fstat on the bound endpoint is a socket with an inode too.
+    const auto installed = host_process->allocate_descriptor(listener, 0);
+
+    ASTIA_CHECK(installed);
+
+    astia_stat info{};
+
+    ASTIA_CHECK(stat_fd(installed.value.value, &info) == 0);
+    ASTIA_CHECK(info.ino != 0);
+    ASTIA_CHECK((info.mode & 0170000u) == 0140000u);
+    ASTIA_CHECK(host_process->clear_descriptor(installed.value));
+
+    listener = {};
+
+    ASTIA_CHECK(fs::unmount_type("/tmp") == 0);
+}
 
 ASTIA_TEST(unix_stat_binding_survives_metadata_queries) {
     initialize_runtime();
