@@ -17,4 +17,9 @@ namespace astia::arch::ppc64 {
 
     /// H_ENTER status of the last failed page-map insertion (debug aid).
     u64 last_hash_error();
+
+    /// Effective address of the last page_map::invalidate() call, page
+    /// aligned.  Diagnostic for the boot smoke: the tlbiel operand must be
+    /// the requested page, not a masked segment base.
+    u64 last_tlb_invalidate_ea();
 } // namespace astia::arch::ppc64
