@@ -723,6 +723,8 @@ nested_miss:
     sub   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4        ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4        ! Target carries a context in 60:48
     brz   %g4, .Lnest_data_hit
     nop
     sethi %hi(TSB_WAY_BYTES), %g4
@@ -730,6 +732,8 @@ nested_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4        ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4        ! Target carries a context in 60:48
     brz   %g4, .Lnest_data_hit
     nop
     ba    .Lnest_park
@@ -754,6 +758,8 @@ nested_miss:
     sub   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4        ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4        ! Target carries a context in 60:48
     brz   %g4, .Lnest_instruction_hit
     nop
     sethi %hi(TSB_WAY_BYTES), %g4
@@ -761,6 +767,8 @@ nested_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4        ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4        ! Target carries a context in 60:48
     brz   %g4, .Lnest_instruction_hit
     nop
     ba    .Lnest_park
