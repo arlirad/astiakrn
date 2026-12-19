@@ -47,6 +47,27 @@ typedef struct astia_i686_signal_context {
     uint32_t fault_eip;
 } astia_i686_signal_context_t;
 
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, eax) ==
+                             0 * sizeof(uint32_t),
+                         "signal context: eax offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, ebx) ==
+                             1 * sizeof(uint32_t),
+                         "signal context: ebx offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, ecx) ==
+                             2 * sizeof(uint32_t),
+                         "signal context: ecx offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, edx) ==
+                             3 * sizeof(uint32_t),
+                         "signal context: edx offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, esi) ==
+                             4 * sizeof(uint32_t),
+                         "signal context: esi offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, edi) ==
+                             5 * sizeof(uint32_t),
+                         "signal context: edi offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, ebp) ==
+                             6 * sizeof(uint32_t),
+                         "signal context: ebp offset");
 ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, eip) ==
                              7 * sizeof(uint32_t),
                          "signal context: eip offset");
