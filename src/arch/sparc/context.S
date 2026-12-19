@@ -42,6 +42,12 @@
 .equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
 .equ CTX_TRAP_STACK_BASE, (600 + 8 * 8192 + 12)
 .equ CTX_TRAP_ABANDON,   (600 + 8 * 8192 + 16)
+/* FPU image (context.hpp fpu_state): %f0-%f31, %fsr, %fprs, valid. */
+.equ CTX_FPU,           (600 + 8 * 8192 + 32)
+.equ FPU_FSR,           128
+.equ FPU_FPRS,          132
+.equ FPU_VALID,         136
+
 /* Same geometry as context.hpp and trap.S. */
 .equ TRAP_SLICE_SHIFT,  15
 .equ TRAP_MAX_NEST,     3
@@ -52,12 +58,116 @@
 
         .section .text, "ax"
         .align 4
+
+/*
+ * Save/load the floating-point register file.  Both run with PSR.EF set by
+ * the caller (an FP instruction traps when it is clear) and only use the
+ * caller's volatile %o registers as scratch.
+ */
+.macro fpu_save base, tmp
+        std     %f0, [\base + CTX_FPU + 0x00]
+        std     %f2, [\base + CTX_FPU + 0x08]
+        std     %f4, [\base + CTX_FPU + 0x10]
+        std     %f6, [\base + CTX_FPU + 0x18]
+        std     %f8, [\base + CTX_FPU + 0x20]
+        std     %f10, [\base + CTX_FPU + 0x28]
+        std     %f12, [\base + CTX_FPU + 0x30]
+        std     %f14, [\base + CTX_FPU + 0x38]
+        std     %f16, [\base + CTX_FPU + 0x40]
+        std     %f18, [\base + CTX_FPU + 0x48]
+        std     %f20, [\base + CTX_FPU + 0x50]
+        std     %f22, [\base + CTX_FPU + 0x58]
+        std     %f24, [\base + CTX_FPU + 0x60]
+        std     %f26, [\base + CTX_FPU + 0x68]
+        std     %f28, [\base + CTX_FPU + 0x70]
+        std     %f30, [\base + CTX_FPU + 0x78]
+        st      %fsr, [\base + CTX_FPU + FPU_FSR]
+        rd      %fprs, \tmp
+        st      \tmp, [\base + CTX_FPU + FPU_FPRS]
+        mov     1, \tmp
+        st      \tmp, [\base + CTX_FPU + FPU_VALID]
+.endm
+
+.macro fpu_load base, tmp
+        ld      [\base + CTX_FPU + FPU_VALID], \tmp
+        cmp     \tmp, 0
+        be      9f
+        nop
+        ldd     [\base + CTX_FPU + 0x00], %f0
+        ldd     [\base + CTX_FPU + 0x08], %f2
+        ldd     [\base + CTX_FPU + 0x10], %f4
+        ldd     [\base + CTX_FPU + 0x18], %f6
+        ldd     [\base + CTX_FPU + 0x20], %f8
+        ldd     [\base + CTX_FPU + 0x28], %f10
+        ldd     [\base + CTX_FPU + 0x30], %f12
+        ldd     [\base + CTX_FPU + 0x38], %f14
+        ldd     [\base + CTX_FPU + 0x40], %f16
+        ldd     [\base + CTX_FPU + 0x48], %f18
+        ldd     [\base + CTX_FPU + 0x50], %f20
+        ldd     [\base + CTX_FPU + 0x58], %f22
+        ldd     [\base + CTX_FPU + 0x60], %f24
+        ldd     [\base + CTX_FPU + 0x68], %f26
+        ldd     [\base + CTX_FPU + 0x70], %f28
+        ldd     [\base + CTX_FPU + 0x78], %f30
+        ld      [\base + CTX_FPU + FPU_FSR], %fsr
+        ld      [\base + CTX_FPU + FPU_FPRS], \tmp
+        wr      \tmp, %fprs
+        ba      8f
+        nop
+9:
+        /* Never executed FP: hand back a zeroed file, not the last one. */
+        st      %g0, [\base + CTX_FPU + FPU_FSR]
+        st      %g0, [\base + CTX_FPU + FPU_FPRS]
+        ld      [\base + CTX_FPU + FPU_FSR], %fsr
+        wr      %g0, %fprs
+        mov     %g0, %o4
+        mov     %g0, %o5
+        std     %o4, [\base + CTX_FPU + 0x00]
+        std     %o4, [\base + CTX_FPU + 0x08]
+        std     %o4, [\base + CTX_FPU + 0x10]
+        std     %o4, [\base + CTX_FPU + 0x18]
+        std     %o4, [\base + CTX_FPU + 0x20]
+        std     %o4, [\base + CTX_FPU + 0x28]
+        std     %o4, [\base + CTX_FPU + 0x30]
+        std     %o4, [\base + CTX_FPU + 0x38]
+        std     %o4, [\base + CTX_FPU + 0x40]
+        std     %o4, [\base + CTX_FPU + 0x48]
+        std     %o4, [\base + CTX_FPU + 0x50]
+        std     %o4, [\base + CTX_FPU + 0x58]
+        std     %o4, [\base + CTX_FPU + 0x60]
+        std     %o4, [\base + CTX_FPU + 0x68]
+        std     %o4, [\base + CTX_FPU + 0x70]
+        std     %o4, [\base + CTX_FPU + 0x78]
+8:
+.endm
+
         .global context_switch
         .type context_switch, #function
 context_switch:
         /* Save the caller's window into *old (%o0). */
         mov     %o0, %g1
         mov     %o1, %g2
+
+        /*
+         * Carry the floating-point file with the ring.  The FPU is a
+         * CPU-wide resource like the register windows: save the outgoing
+         * image and install the incoming one (or a zeroed file) while the
+         * switch still runs on the outgoing context.  EF must be set to
+         * touch %f registers, and interrupts stay masked for the duration;
+         * the original PSR is restored afterwards.
+         */
+        rd      %psr, %o2
+        or      %o2, 0x1f00, %o3
+        wr      %o3, %psr
+        nop
+        nop
+        nop
+        fpu_save %o0, %o3
+        fpu_load %o1, %o3
+        wr      %o2, %psr
+        nop
+        nop
+        nop
 
         /*
          * Trap state is per thread: the trap stack and nesting depth of the
@@ -514,6 +624,30 @@ astia_sparc_capture_ring:
         retl
         nop
         .size astia_sparc_capture_ring, . - astia_sparc_capture_ring
+
+/*
+ * Capture the live floating-point file into a context (fork inheritance).
+ * The caller runs in a trap, so EF may already be set; the original PSR is
+ * restored either way.  %o0 = context*.
+ */
+        .align 4
+        .global astia_sparc_fpu_capture
+        .type astia_sparc_fpu_capture, #function
+astia_sparc_fpu_capture:
+        rd      %psr, %o2
+        or      %o2, 0x1f00, %o3
+        wr      %o3, %psr
+        nop
+        nop
+        nop
+        fpu_save %o0, %o3
+        wr      %o2, %psr
+        nop
+        nop
+        nop
+        retl
+        nop
+        .size astia_sparc_fpu_capture, . - astia_sparc_fpu_capture
 
 /*
  * First entry of a forked child.  context_prepare_fork captured the parent's

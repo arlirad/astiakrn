@@ -229,6 +229,7 @@ namespace astia::arch {
     extern "C" void astia_sparc_user_entry();
     extern "C" void astia_sparc_user_fork_entry();
     extern "C" void astia_sparc_capture_ring(context* value);
+    extern "C" void astia_sparc_fpu_capture(context* value);
 
     /// The spill LIFO of the running ring (window.S).  context.S keeps it in
     /// step with the live ring; the fork capture copies it.
@@ -456,6 +457,10 @@ namespace astia::arch {
         // kept from it: the ring itself comes from the entry snapshot, which
         // is exactly the state the return path unwinds.
         astia_sparc_capture_ring(value);
+
+        // The child inherits the parent's floating-point file; the switch
+        // installs it (and isolates it from every other context).
+        astia_sparc_fpu_capture(value);
 
         // Rebuild the ring and rewind the LIFO to the entry depths.  The
         // dispatch only pushes above them, so every image below is intact

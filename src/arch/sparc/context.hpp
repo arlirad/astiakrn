@@ -45,6 +45,19 @@ namespace astia::arch {
     static_assert(sizeof(spill_slot) == 8192);
     static_assert(__builtin_offsetof(spill_slot, image) == 0x40);
 
+    /// One thread's floating-point register file: %f0-%f31, the FSR and the
+    /// FPRS.  `valid` distinguishes a saved image from a context that never
+    /// executed floating point (whose file is zeroed on load instead of
+    /// being handed another thread's registers).
+    struct fpu_state {
+        u32 regs[32]; ///< %f0-%f31, one word each.
+        u32 fsr;      ///< Floating-point state register.
+        u32 fprs;     ///< Floating-point register state.
+        u32 valid;    ///< Nonzero once `regs`/`fsr`/`fprs` hold a live image.
+    };
+
+    static_assert(sizeof(fpu_state) == 140);
+
     struct alignas(8) context {
         u32 sp;          ///< Saved %o6 of the current window.
         u32 o7;          ///< Saved return address (%o7 of the current window).
@@ -86,10 +99,20 @@ namespace astia::arch {
         /// pool never links itself; context_create()/context_destroy() own
         /// the transitions for heap contexts.
         sparc::context_registry_link registry;
+
+        /// User FPU state.  The microSPARC-II has a separate floating-point
+        /// register file, so a context switch must carry it: context.S saves
+        /// the live file into the outgoing context and loads the incoming
+        /// one (zeroing it when `valid` is clear, so no process ever sees
+        /// another one's registers).  A fork child inherits the live state
+        /// captured by context_prepare_fork.
+        fpu_state fpu;
     };
 
-    // 20 bytes of trap state plus the 12-byte registry link.
-    static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 32);
+    // 20 bytes of trap state, the 12-byte registry link and the FPU image,
+    // padded to the context's 8-byte alignment.
+    static_assert(sizeof(context) ==
+                  ((600 + 8 * sizeof(spill_slot) + 32 + sizeof(fpu_state) + 7) & ~7u));
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);
@@ -110,6 +133,7 @@ namespace astia::arch {
                   600 + 8 * sizeof(spill_slot) + 16);
     static_assert(__builtin_offsetof(context, registry) ==
                   600 + 8 * sizeof(spill_slot) + 20);
+    static_assert(__builtin_offsetof(context, fpu) == 600 + 8 * sizeof(spill_slot) + 32);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
     /// constants (TRAP_SLICE_SHIFT, TRAP_MAX_NEST, TRAP_FRAME_BYTES,
