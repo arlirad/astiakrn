@@ -309,7 +309,7 @@ namespace astia::dev {
         if (!framebuffer_console_enabled())
             return true;
 
-        if (!select_console_backend(&console_router))
+        if (!console_handover(&console_router))
             return false;
 
         return select_console_path(manager.slots[0].path);

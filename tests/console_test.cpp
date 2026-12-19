@@ -89,3 +89,78 @@ ASTIA_TEST(console_mirror_putc_skips_the_selected_backend) {
     ASTIA_CHECK(framebuffer_backend.bytes == 0);
     ASTIA_CHECK(serial_backend.bytes == 1);
 }
+
+ASTIA_TEST(console_handover_replays_retained_output_without_mirror_duplicates) {
+    counting_backend serial;
+    counting_backend discarded;
+    counting_backend graphical;
+
+    // The console history is shared with the earlier cases in this file;
+    // drain it into a throwaway backend so this case starts at a known
+    // cursor.
+    ASTIA_CHECK(astia::dev::console_handover(&discarded));
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial));
+
+    constexpr char text[] = "boot";
+
+    for (const char* p = text; *p != '\0'; ++p) {
+        ASTIA_CHECK(astia::dev::console_putc(static_cast<astia::u8>(*p)));
+    }
+
+    ASTIA_CHECK(serial.bytes == sizeof(text) - 1);
+
+    ASTIA_CHECK(astia::dev::console_handover(&graphical));
+
+    ASTIA_CHECK(graphical.bytes == sizeof(text) - 1);
+    ASTIA_CHECK(serial.bytes == sizeof(text) - 1);
+
+    ASTIA_CHECK(astia::dev::console_putc('!'));
+
+    ASTIA_CHECK(graphical.bytes == sizeof(text));
+    ASTIA_CHECK(serial.bytes == sizeof(text));
+}
+
+namespace {
+    struct recording_backend final : astia::dev::console_backend {
+        std::vector<char> data;
+
+        bool write_byte(astia::u8 byte) override {
+            data.push_back(static_cast<char>(byte));
+
+            return true;
+        }
+    };
+} // namespace
+
+ASTIA_TEST(console_handover_keeps_only_the_bounded_tail) {
+    counting_backend serial;
+
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial));
+
+    // Write more than the history can retain, so the replayed window must be
+    // a suffix of the pattern rather than the whole run.
+    constexpr unsigned total = 20000;
+
+    for (unsigned i = 0; i < total; ++i) {
+        ASTIA_CHECK(astia::dev::console_putc(static_cast<astia::u8>('a' + i % 26)));
+    }
+
+    recording_backend graphical;
+
+    ASTIA_CHECK(astia::dev::console_handover(&graphical));
+
+    ASTIA_CHECK(!graphical.data.empty());
+    ASTIA_CHECK(graphical.data.size() < total);
+
+    const unsigned retained = static_cast<unsigned>(graphical.data.size());
+
+    bool sequential = true;
+
+    for (unsigned i = 0; i < retained; ++i) {
+        sequential =
+            sequential &&
+            graphical.data[i] == static_cast<char>('a' + (total - retained + i) % 26);
+    }
+
+    ASTIA_CHECK(sequential);
+}
