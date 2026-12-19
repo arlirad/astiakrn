@@ -81,6 +81,10 @@ namespace astia::arch {
             // pins the value the riscv32 layout defines.
             return 0x40000000u >> level1_shift;
 #else
+            static_assert((0x40000000ull >> level1_shift) ==
+                              (user_layout_policy::pci_mmio_base >> level1_shift),
+                          "pci_split_slot must follow the riscv32 PCI MMIO window");
+
             return static_cast<usz>(user_layout_policy::pci_mmio_base >> level1_shift);
 #endif
         }
