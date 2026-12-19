@@ -405,8 +405,9 @@ namespace astia::sys {
         // A forked child's private writable mappings are read-only until the
         // child writes them.  This copy is performed in ring 0, so hardware
         // cannot enter the ring-3 page-fault path if the destination still
-        // carries that CoW protection.  Resolve each page explicitly before
-        // taking the user address as a writable pointer.
+        // carries that CoW protection: break the CoW here, exactly as a
+        // hardware write fault would, before taking the user address as a
+        // writable pointer.
         auto* space = owner == nullptr ? nullptr : &owner->memory_space();
 
         if (space != nullptr && space->attached()) {
@@ -415,7 +416,9 @@ namespace astia::sys {
                 (destination.address() + destination.length() - 1) & ~mm::page_mask;
 
             for (u64 page = first;; page += mm::page_size) {
-                if (!space->writable(page))
+                if (!space->writable(page) &&
+                    (owner == nullptr || !owner->cow_fault(page, true) ||
+                     !space->writable(page)))
                     return false;
 
                 if (page == last)
