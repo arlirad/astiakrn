@@ -67,12 +67,19 @@ namespace astia::arch {
         /// from the direct-map base.  A constexpr function keeps it a
         /// constant expression with no namespace-scope dynamic
         /// initialization.
-        [[nodiscard]] constexpr usz kernel_split_slot() {
-            return table_entries / 2;
+        /// First top-level slot of the PCIe MMIO32 window (0x40000000).
+        /// The user layout keeps every user window below it, so this slot
+        /// and everything above it is kernel-owned: drivers map BARs there
+        /// at probe time, after children exist.
+        [[nodiscard]] constexpr usz pci_split_slot() {
+            return 0x40000000u >> level1_shift;
         }
 
-        [[nodiscard]] constexpr bool is_kernel_slot(usz slot) {
-            return slot >= kernel_split_slot();
+        /// Slots whose top-level entry is shared with the kernel and must be
+        /// copied, published and released as one: the PCIe MMIO window and
+        /// the whole supervisor half.
+        [[nodiscard]] constexpr bool is_shared_slot(usz slot) {
+            return slot >= pci_split_slot();
         }
 
         struct table_arena {
@@ -191,9 +198,10 @@ namespace astia::arch {
         }
 
         /// Release the tables of one map below `slot_limit`.  A child map
-        /// passes kernel_split_slot(): its kernel-half top-level entries are
-        /// shared with the kernel map, which is the only owner that releases
-        /// them.  The root map passes table_entries and releases everything.
+        /// passes pci_split_slot(): its PCI-window and kernel-half top-level
+        /// entries are shared with the kernel map, which is the only owner
+        /// that releases them.  The root map passes table_entries and
+        /// releases everything.
         void release_table_tree(paddr_t frame, usz level, usz slot_limit) {
             if (level < 1) {
                 const u32* table = table_pointer(frame);
@@ -358,8 +366,7 @@ namespace astia::arch {
 
     page_map& page_map::operator=(page_map&& other) noexcept {
         if (this != &other) {
-            const usz slot_limit =
-                _parent != nullptr ? kernel_split_slot() : table_entries;
+            const usz slot_limit = _parent != nullptr ? pci_split_slot() : table_entries;
 
             unlink_from_parent();
 
@@ -379,7 +386,7 @@ namespace astia::arch {
     }
 
     page_map::~page_map() {
-        const usz slot_limit = _parent != nullptr ? kernel_split_slot() : table_entries;
+        const usz slot_limit = _parent != nullptr ? pci_split_slot() : table_entries;
 
         unlink_from_parent();
 
@@ -403,12 +410,11 @@ namespace astia::arch {
             u32* source      = table_pointer(parent->root());
             u32* destination = table_pointer(frame);
 
-            const usz first_slot =
-                parent == &kernel_map_storage ? 0 : kernel_split_slot();
+            const usz first_slot = parent == &kernel_map_storage ? 0 : pci_split_slot();
 
             for (usz slot = first_slot; slot < table_entries; ++slot) {
-                if (is_kernel_slot(slot)) {
-                    // The kernel half is shared by value: the child points at
+                if (is_shared_slot(slot)) {
+                    // The shared half is shared by value: the child points at
                     // the kernel's own top-level table entry.  Leaf updates
                     // then propagate without a publication; only a new or
                     // released top-level entry needs one.
@@ -509,7 +515,7 @@ namespace astia::arch {
     }
 
     bool page_map::slot_is_shared(usz slot) const {
-        if (!is_kernel_slot(slot) || !valid())
+        if (!is_shared_slot(slot) || !valid())
             return false;
 
         const u32 entry = table_pointer(_root)[slot];
@@ -531,7 +537,7 @@ namespace astia::arch {
     }
 
     core::spinlock& page_map::table_lock(usz slot) {
-        if (is_kernel_slot(slot))
+        if (is_shared_slot(slot))
             return kernel_slot_lock;
 
         return _lock;
@@ -610,7 +616,7 @@ namespace astia::arch {
         // A new top-level table (or a split megapage) changed the shared
         // entry itself; every child must point at it.  Leaf updates inside an
         // already shared table need no publication.
-        if (is_kernel_slot(slot) && entry1 != previous)
+        if (is_shared_slot(slot) && entry1 != previous)
             publish_kernel_entry_locked(slot, entry1);
 
         invalidate(virt);
@@ -665,12 +671,12 @@ namespace astia::arch {
             // child must not clear its private copy - the parent and the
             // siblings would keep the entry, and the publication would only
             // reach its own descendants.  Only the root unmaps it.
-            if (is_kernel_slot(slot) && _parent != nullptr && slot_is_shared(slot))
+            if (is_shared_slot(slot) && _parent != nullptr && slot_is_shared(slot))
                 return false;
 
             level1[slot] = 0;
 
-            if (is_kernel_slot(slot))
+            if (is_shared_slot(slot))
                 publish_kernel_entry_locked(slot, 0);
 
             invalidate(virt);
@@ -687,10 +693,10 @@ namespace astia::arch {
         // A shared top-level entry is collectively owned: leave it (and the
         // now-empty table) alone, another map may still walk it.  The root
         // map has no parent, but its children may share the entry with it.
-        if (release0 && !(is_kernel_slot(slot) && slot_is_shared(slot))) {
+        if (release0 && !(is_shared_slot(slot) && slot_is_shared(slot))) {
             level1[slot] = 0;
 
-            if (is_kernel_slot(slot))
+            if (is_shared_slot(slot))
                 publish_kernel_entry_locked(slot, 0);
 
             invalidate(virt);
@@ -746,7 +752,7 @@ namespace astia::arch {
         if (!find_leaf(*this, virt, leaf, level, root_absent)) {
             // Only kernel-half entries are shared with the parent; a low-half
             // snapshot must not resolve through it (the child's satp cannot).
-            if (root_absent && _parent != nullptr && is_kernel_slot(level1_index(virt)))
+            if (root_absent && _parent != nullptr && is_shared_slot(level1_index(virt)))
                 return _parent->translate(virt);
 
             return invalid;
@@ -764,7 +770,7 @@ namespace astia::arch {
 
         if (!find_leaf(*this, virt, leaf, level, root_absent))
             return root_absent && _parent != nullptr &&
-                   is_kernel_slot(level1_index(virt)) && _parent->writable(virt);
+                   is_shared_slot(level1_index(virt)) && _parent->writable(virt);
 
         return (leaf & pte_write) != 0;
     }
@@ -778,7 +784,7 @@ namespace astia::arch {
 
         if (!find_leaf(*this, virt, leaf, level, root_absent))
             return root_absent && _parent != nullptr &&
-                   is_kernel_slot(level1_index(virt)) && _parent->user_accessible(virt);
+                   is_shared_slot(level1_index(virt)) && _parent->user_accessible(virt);
 
         return (leaf & pte_user) != 0;
     }
@@ -792,7 +798,7 @@ namespace astia::arch {
 
         if (!find_leaf(*this, virt, leaf, level, root_absent))
             return root_absent && _parent != nullptr &&
-                   is_kernel_slot(level1_index(virt)) && _parent->executable(virt);
+                   is_shared_slot(level1_index(virt)) && _parent->executable(virt);
 
         return (leaf & pte_execute) != 0;
     }
