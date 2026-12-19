@@ -301,6 +301,7 @@ namespace astia::boot::pseries::early {
         for (astia::u32 round = 0; round < smoke_rounds; ++round) {
             for (astia::u32 index = 0; index < smoke_workers; ++index) {
                 spawn_smoke_state[index].id = index;
+
                 spawn_smoke_state[index].finished.store(0, astia::memory_order::release);
                 spawn_smoke_state[index].failures.store(0, astia::memory_order::release);
                 spawn_smoke_state[index].context_address.store(
@@ -312,7 +313,7 @@ namespace astia::boot::pseries::early {
 
             const astia::u64 deadline = timer_ns() + 2000000000ull;
 
-            for (;;) {
+            while (true) {
                 astia::u32 finished = 0;
 
                 for (const spawn_smoke_worker& worker : spawn_smoke_state) {
@@ -326,6 +327,7 @@ namespace astia::boot::pseries::early {
                 if (timer_ns() >= deadline) {
                     astia::plat::pseries::console{0}.write_line(
                         "ppc64-spawn-smoke: FAIL timeout");
+
                     co_return astia::error_t::eio;
                 }
 
@@ -340,6 +342,7 @@ namespace astia::boot::pseries::early {
 
                 const astia::u64 address = spawn_smoke_state[index].context_address.load(
                     astia::memory_order::acquire);
+
                 bool unique = address != 0;
 
                 for (astia::u32 other = 0; other < index; ++other) {
