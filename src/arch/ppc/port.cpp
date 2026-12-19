@@ -147,7 +147,7 @@ namespace astia::arch {
 
         // Before the first thread switch a trap has no thread stack to
         // switch to; the boot stack is the one this CPU already runs on.
-        ppc::write_spr<275>(reinterpret_cast<u32>(&__stack_top));
+        ppc::write_spr<ppc::spr_sprg3>(reinterpret_cast<u32>(&__stack_top));
 
         self.interrupt_depth = 0;
 
@@ -319,7 +319,20 @@ namespace astia::arch {
             u32 pad[3];
         };
 
+        // Pinned against the FORK_* constants in src/arch/ppc/context.S,
+        // which loads these words off the child's kernel stack in this order
+        // (SRR0 before SRR1, then r4..r8, LR, and finally SP).  A reorder here
+        // would rfi into the wrong NIP/MSR pair.
         static_assert(sizeof(fork_frame) == 48);
+        static_assert(__builtin_offsetof(fork_frame, srr0) == 0); // FORK_SRR0
+        static_assert(__builtin_offsetof(fork_frame, srr1) == 4); // FORK_SRR1
+        static_assert(__builtin_offsetof(fork_frame, sp) == 8);   // FORK_SP
+        static_assert(__builtin_offsetof(fork_frame, lr) == 12);  // FORK_LR
+        static_assert(__builtin_offsetof(fork_frame, r4) == 16);  // FORK_R4
+        static_assert(__builtin_offsetof(fork_frame, r5) == 20);  // FORK_R5
+        static_assert(__builtin_offsetof(fork_frame, r6) == 24);  // FORK_R6
+        static_assert(__builtin_offsetof(fork_frame, r7) == 28);  // FORK_R7
+        static_assert(__builtin_offsetof(fork_frame, r8) == 32);  // FORK_R8
 
         if (value == nullptr || image == nullptr || kernel_stack_top == 0 ||
             kernel_stack_top < sizeof(fork_frame) || (kernel_stack_top & 15u) != 0)
@@ -595,7 +608,7 @@ namespace astia::arch {
 
         // SPRG3 is the trap path's stack top: the scheduler is the only
         // writer, and a hardware SPR avoids a memory round-trip in the vector.
-        ppc::write_spr<275>(static_cast<u32>(stack_top));
+        ppc::write_spr<ppc::spr_sprg3>(static_cast<u32>(stack_top));
     }
 
     void cpu::interrupt_enter() {
