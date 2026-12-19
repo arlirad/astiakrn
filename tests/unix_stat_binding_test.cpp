@@ -315,6 +315,28 @@ ASTIA_TEST(unix_socketpair_ends_identify_distinctly) {
     ASTIA_CHECK(host_process->clear_descriptor(right_fd.value));
 }
 
+ASTIA_TEST(unix_unconnected_datagram_has_no_peer) {
+    initialize_runtime();
+    install_host_process();
+
+    mm::shptr<fs::open_file> handle;
+
+    ASTIA_CHECK(fs::create_unix_socket(handle, SOCK_DGRAM) == 0);
+    ASTIA_CHECK(handle);
+
+    auto operations = handle->parent()->as_dgram_sock();
+
+    ASTIA_CHECK(operations);
+
+    astia_sockaddr local{};
+    astia_sockaddr peer{};
+
+    ASTIA_CHECK(operations->local_address(local) == 0);
+    ASTIA_CHECK(local.family == AF_UNIX);
+    ASTIA_CHECK(local.len == sizeof(u16));
+    ASTIA_CHECK(operations->peer_address(peer) == -ENOTCONN);
+}
+
 ASTIA_TEST(unix_bound_socket_reports_its_path) {
     initialize_runtime();
     initialize_user_memory();
@@ -337,8 +359,11 @@ ASTIA_TEST(unix_bound_socket_reports_its_path) {
     ASTIA_CHECK(operations);
 
     astia_sockaddr local{};
+    astia_sockaddr peer{};
 
     ASTIA_CHECK(operations->local_address(local) == 0);
+    // A listening socket has no peer.
+    ASTIA_CHECK(operations->peer_address(peer) == -ENOTCONN);
     ASTIA_CHECK(local.family == AF_UNIX);
     ASTIA_CHECK(local.len == 2 + sizeof(socket_path) - 1 + 1);
 
