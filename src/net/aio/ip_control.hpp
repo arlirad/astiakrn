@@ -7,7 +7,9 @@
 
 namespace astia::fs {
     namespace ip_control_detail {
-        inline constexpr u32 alignment = sizeof(usz);
+        /// CMSG_ALIGN is 8 on every target, ILP32 included: the wire header
+        /// carries a 64-bit cmsg_len (see <astia/api/aio.h>).
+        inline constexpr u32 alignment = sizeof(u64);
 
         constexpr u32 aligned(u32 value) {
             return (value + alignment - 1) & ~(alignment - 1);

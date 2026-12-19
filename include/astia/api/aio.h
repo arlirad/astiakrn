@@ -279,9 +279,9 @@ typedef struct astia_sockaddr {
  * wire header keeps the interpretation unambiguous, so the sender is rebuilt
  * instead. */
 typedef struct astia_cmsghdr {
-    uintptr_t cmsg_len;
-    int32_t   cmsg_level;
-    int32_t   cmsg_type;
+    uint64_t cmsg_len; /* 64-bit on every target, ILP32 included */
+    int32_t  cmsg_level;
+    int32_t  cmsg_type;
 } astia_cmsghdr;
 
 /* IP_PKTINFO ancillary payload (SOL_IP / IP_PKTINFO), the same layout as
@@ -335,8 +335,7 @@ ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
 #endif
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == sizeof(uintptr_t) + 2 * sizeof(int32_t),
-                    "cmsghdr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
 #if UINTPTR_MAX == UINT64_MAX
 ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
