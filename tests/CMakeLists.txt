@@ -3591,6 +3591,24 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/bin
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_init_libc_image} ${_fix_dir}/boot_stage/bin/init_libc
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc ${_fix_dir}/boot_stage/sbin/mal-bad-phoff
+                bad-phoff
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc ${_fix_dir}/boot_stage/sbin/mal-bad-phnum
+                bad-phnum
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc
+                ${_fix_dir}/boot_stage/sbin/mal-filesz-gt-memsz filesz-gt-memsz
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc
+                ${_fix_dir}/boot_stage/sbin/mal-segment-beyond segment-beyond
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc ${_fix_dir}/boot_stage/sbin/mal-bad-interp
+                bad-interp
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc
+                ${_fix_dir}/boot_stage/sbin/mal-entry-outside entry-outside
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/exec_argv_probe ${_fix_dir}/boot_stage/bin/
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/lib
