@@ -679,6 +679,35 @@ else ()
     add_test(NAME astia_ppc_signal_image_test COMMAND astia_ppc_signal_image_test)
 endif ()
 astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
+
+# ppc64 context pool: concurrent claim/release of the shipping header.  A host
+# build is required (the tests are the system toolchain's), and TSAN is only
+# added when the suite itself carries no other sanitizer: ASAN and TSAN
+# cannot share one binary.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS "-fsanitize=thread")
+set(CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=thread")
+check_cxx_source_compiles("int main() { return 0; }" ASTIA_HOST_TSAN_AVAILABLE)
+unset(CMAKE_REQUIRED_FLAGS)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+if (NOT CMAKE_CROSSCOMPILING AND ASTIA_HOST_TSAN_AVAILABLE AND
+        NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-fsanitize")
+    astia_add_host_test(astia_ppc64_context_pool_test ppc64_context_pool_test.cpp)
+    target_include_directories(astia_ppc64_context_pool_test PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64)
+    target_compile_options(astia_ppc64_context_pool_test PRIVATE -fsanitize=thread)
+    target_link_options(astia_ppc64_context_pool_test PRIVATE -fsanitize=thread)
+    target_link_libraries(astia_ppc64_context_pool_test PRIVATE Threads::Threads)
+    astia_add_test_label(astia_ppc64_context_pool_test "ppc64;proc;thread;host;deterministic")
+endif ()
+
+# ppc64 rfid/sigreturn image policy: PR must agree with the address window,
+# and a restored MSR is judged against the fixed user allowlist.
+astia_add_host_test(astia_ppc64_return_image_test ppc64_return_image_test.cpp)
+target_include_directories(astia_ppc64_return_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64)
+astia_add_test_label(astia_ppc64_return_image_test "ppc64;arch;signal;host;deterministic")
+
 astia_add_host_test(astia_user_layout_policy_test user_layout_policy_test.cpp)
 astia_add_test_label(astia_user_layout_policy_test "arch;host;deterministic")
 astia_add_host_test(astia_i686_irq_dispatch_test i686_irq_dispatch_test.cpp
