@@ -374,19 +374,14 @@ namespace astia::arch {
         if (entry == nullptr)
             return false;
 
-        u64 physical = 0;
-        u64 old      = 0;
-
-        if (!entry->table.translate(virt, physical, old))
+        // Update the PTE in place: no unmap/remap window that could leave the
+        // page unmapped when an allocation fails.  page_table::protect also
+        // tolerates an unaligned virt, which map_4k rejects.
+        if (!entry->table.protect(virt, to_pte_flags(flags)))
             return false;
 
-        if (!entry->table.unmap(virt))
-            return false;
-
-        if (!entry->table.map_4k(virt, physical & ~(mips::page_size - 1),
-                                 to_pte_flags(flags)))
-            return false;
-
+        // The software table is the authority: drop the stale TLB entry so the
+        // next access refills with the new permissions.
         invalidate_page(virt, entry->asid);
 
         return true;

@@ -22,9 +22,9 @@ using logs = astia::log::context<"boot">::child<"mips">;
 
 namespace astia::arch {
     void syscall_entry_capture(syscall_return&, const u64*, u64, u64, u64, const u64*,
-                               u64, u64, u64, u64);
+                               u64, u64, u64, u64, u64);
     void syscall_entry_return(syscall_return&, u64*, u64&, u64&, u64&, u64*, u64&, u64&,
-                              u64&, u64&, i64);
+                              u64&, u64&, u64&, i64);
 }
 
 extern "C" astia::i64          astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
@@ -470,7 +470,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
 
         astia::arch::syscall_entry_capture(image, args, frame->epc, frame->status,
                                            frame->sp, callee, frame->fp, frame->ra,
-                                           frame->hi, frame->lo);
+                                           frame->gp, frame->hi, frame->lo);
 
         astia::plat::mips_malta::malta_console uart =
             astia::plat::mips_malta::malta_console::probe();
@@ -505,11 +505,18 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         u64 out_callee[8]{};
         u64 out_args[6]{};
         u64 epc = frame->epc, status = frame->status, sp = frame->sp, fp = frame->fp,
-            ra = frame->ra, hi = frame->hi, lo = frame->lo;
+            ra = frame->ra, gp = frame->gp, hi = frame->hi, lo = frame->lo;
 
         astia::arch::syscall_entry_return(image, out_args, epc, status, sp, out_callee,
-                                          fp, ra, hi, lo, result);
+                                          fp, ra, gp, hi, lo, result);
         uart.write("Y");
+
+        // The O32 PIC prologue of a signal handler derives the GOT from $t9,
+        // so the handler address must arrive there (Linux MIPS does the same
+        // in setup_frame).  The return image has no t9 slot; the frame still
+        // holds the interrupted value.
+        if (image.mode() == astia::arch::return_mode::signal)
+            frame->t9 = static_cast<u32>(epc);
 
         frame->v0 = static_cast<u32>(out_args[0]);
         frame->v1 = 0;
@@ -525,6 +532,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         frame->sp     = static_cast<u32>(sp);
         frame->fp     = static_cast<u32>(fp);
         frame->ra     = static_cast<u32>(ra);
+        frame->gp     = static_cast<u32>(gp);
         frame->s0     = static_cast<u32>(out_callee[0]);
         frame->s1     = static_cast<u32>(out_callee[1]);
         frame->s2     = static_cast<u32>(out_callee[2]);
