@@ -1,0 +1,360 @@
+// ppc64 PCI configuration-space access and MMIO mapping.
+//
+// The pseries PHB has no memory-mapped (ECAM) configuration space: its
+// device-tree `reg` property is the BUID with a zero size, and config
+// accesses go through the RTAS calls "ibm,read-pci-config" and
+// "ibm,write-pci-config".  The RTAS image is instantiated during early boot
+// through the Open Firmware client interface; this file owns the runtime
+// call and the PCI address encoding.
+//
+// PCI BARs are mapped on demand into a dedicated kernel virtual window with
+// non-cacheable, guarded attributes.  A bounded reservation table gives each
+// live mapping an owner so overlapping requests are refused.
+#include <astia/arch/mmio.hpp>
+#include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_config.hpp>
+#include <astia/arch/ppc64/pci.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 max_mmio_mappings = 64;
+        constexpr u64 page_bytes        = astia::mm::page_size;
+        constexpr u64 page_mask         = astia::mm::page_mask;
+
+        constexpr u64 window_limit = ppc64::mmio_window_base + ppc64::mmio_window_size;
+
+        /// One live device mapping in the ppc64 MMIO window.  `visible` is
+        /// the address the caller uses (it keeps the physical page offset),
+        /// `size` is the requested length and is the unmap key.
+        struct mmio_entry {
+            u64  physical_base = 0;
+            u64  virtual_base  = 0;
+            u64  mapped_bytes  = 0;
+            u64  visible       = 0;
+            u64  size          = 0;
+            bool used          = false;
+        };
+
+        mmio_entry     mappings[max_mmio_mappings]{};
+        core::spinlock mmio_lock;
+
+        /// RTAS argument structure, exactly as the firmware reads it:
+        /// token, counts, then 16 argument cells.  Return values are written
+        /// by RTAS over args[nargs...].
+        struct rtas_args {
+            u32 token;
+            u32 nargs;
+            u32 nret;
+            u32 args[16];
+        };
+
+        struct rtas_config {
+            u64  entry       = 0;
+            u64  buid        = 0;
+            u32  read_token  = 0;
+            u32  write_token = 0;
+            u32  first_bus   = 0;
+            u32  last_bus    = 0;
+            bool ready       = false;
+        };
+
+        rtas_config    rtas{};
+        core::spinlock rtas_lock;
+
+        /// Shared argument block.  It must be reachable by the firmware's
+        /// real-mode address arithmetic, so it lives in the identity-mapped
+        /// kernel image rather than on a heap-backed stack; rtas_lock makes
+        /// the single buffer safe.
+        rtas_args call_args{};
+
+        constexpr u32 rtas_max_args = sizeof(rtas_args::args) / sizeof(u32);
+
+        /// Call one RTAS function.  Returns false when RTAS is not
+        /// configured or the argument counts do not fit the structure.
+        /// Serialized and interrupt-safe: RTAS is single-threaded firmware.
+        bool rtas_call(u32 token, u32 nargs, u32 nret, const u32* in, u32* out) {
+            if (!rtas.ready || token == 0 || nargs + nret > rtas_max_args || nret == 0)
+                return false;
+
+            {
+                astia::arch::interrupt_spinlock_guard guard(rtas_lock);
+
+                call_args = {};
+
+                call_args.token = token;
+                call_args.nargs = nargs;
+                call_args.nret  = nret;
+
+                for (u32 index = 0; index < nargs; ++index) {
+                    call_args.args[index] = in[index];
+                }
+
+                // The instantiated firmware is position independent and
+                // runs from its own stack; the entry takes the argument
+                // block in r3 (and an unused base in r4).  It is called with
+                // translation on because both the firmware image and this
+                // argument block are identity mapped in the kernel address
+                // space; the entry itself saves and restores MSR.
+                using entry_fn = void (*)(rtas_args*, u64);
+                const auto call =
+                    reinterpret_cast<entry_fn>(static_cast<usz>(rtas.entry));
+
+                call(&call_args, 0);
+
+                for (u32 index = 0; index < nret; ++index) {
+                    out[index] = call_args.args[nargs + index];
+                }
+            }
+
+            return true;
+        }
+
+        /// BUID is a 64-bit address split over two 32-bit RTAS cells.
+        u32 buid_high() {
+            return static_cast<u32>(rtas.buid >> 32);
+        }
+
+        u32 buid_low() {
+            return static_cast<u32>(rtas.buid);
+        }
+
+        /// PAPR config address: bus, device/function and the 4 KiB register
+        /// window, with extended config bits 8..11 carried in bits 28..31.
+        u32 config_address(pci_bdf address, u16 offset) {
+            return (static_cast<u32>(address.bus) << 16) |
+                   (static_cast<u32>(address.device) << 11) |
+                   (static_cast<u32>(address.function) << 8) |
+                   ((static_cast<u32>(offset) & 0xf00u) << 20) |
+                   (static_cast<u32>(offset) & 0xffu);
+        }
+
+        bool address_reachable(pci_bdf address, u16 offset) {
+            return rtas.ready && address.valid() && offset < 0x1000 &&
+                   address.bus >= rtas.first_bus && address.bus <= rtas.last_bus;
+        }
+
+        constexpr bool add_overflow(u64 value, u64 delta) {
+            return value > ~u64{0} - delta;
+        }
+
+        /// Lowest free virtual range in the window.  Caller holds mmio_lock.
+        bool allocate_virtual(u64 mapped_bytes, u64& base) {
+            u64 candidate = ppc64::mmio_window_base;
+
+            bool moved = true;
+
+            while (moved) {
+                moved = false;
+
+                for (const mmio_entry& entry : mappings) {
+                    if (!entry.used)
+                        continue;
+
+                    if (candidate >= entry.virtual_base &&
+                        candidate < entry.virtual_base + entry.mapped_bytes) {
+                        candidate = entry.virtual_base + entry.mapped_bytes;
+                        moved     = true;
+                    }
+                }
+            }
+
+            if (candidate > window_limit || mapped_bytes > window_limit - candidate)
+                return false;
+
+            base = candidate;
+
+            return true;
+        }
+
+        /// Map one device range into the MMIO window.  Caller holds mmio_lock.
+        bool map_locked(u64 physical, u64 size, u64& visible, u64& virtual_base) {
+            visible      = 0;
+            virtual_base = 0;
+
+            if (size == 0 || add_overflow(physical, size))
+                return false;
+
+            const u64 offset        = physical & page_mask;
+            const u64 physical_base = physical - offset;
+
+            if (add_overflow(offset, size))
+                return false;
+
+            const u64 span = offset + size;
+
+            if (add_overflow(span, page_mask))
+                return false;
+
+            const u64 mapped_bytes = (span + page_mask) & ~page_mask;
+
+            if (mapped_bytes == 0 || add_overflow(physical_base, mapped_bytes))
+                return false;
+
+            mmio_entry* slot = nullptr;
+
+            for (mmio_entry& entry : mappings) {
+                if (entry.used &&
+                    physical_base < entry.physical_base + entry.mapped_bytes &&
+                    entry.physical_base < physical_base + mapped_bytes)
+                    return false;
+
+                if (!entry.used && slot == nullptr)
+                    slot = &entry;
+            }
+
+            if (slot == nullptr)
+                return false;
+
+            if (!allocate_virtual(mapped_bytes, virtual_base))
+                return false;
+
+            auto* map = kernel_page_map();
+
+            if (map == nullptr || !map->valid())
+                return false;
+
+            const page_flags flags = page_flags::present | page_flags::writable |
+                                     page_flags::device | page_flags::no_execute;
+
+            u64 mapped = 0;
+
+            for (; mapped < mapped_bytes; mapped += page_bytes) {
+                // The window recycles virtual addresses, so drop any stale
+                // translation before installing the new one.
+                page_map::invalidate(virtual_base + mapped);
+
+                if (!map->map_4k(virtual_base + mapped, physical_base + mapped, flags))
+                    break;
+            }
+
+            if (mapped != mapped_bytes) {
+                for (u64 done = 0; done < mapped; done += page_bytes) {
+                    if (map->unmap(virtual_base + done))
+                        page_map::invalidate(virtual_base + done);
+                }
+
+                return false;
+            }
+
+            *slot   = {physical_base,         virtual_base, mapped_bytes,
+                       virtual_base + offset, size,         true};
+            visible = slot->visible;
+
+            return true;
+        }
+
+        /// Release a mapping by its visible address and requested length.
+        /// Caller holds mmio_lock.
+        bool unmap_locked(u64 visible, u64 size) {
+            auto* map = kernel_page_map();
+
+            for (mmio_entry& entry : mappings) {
+                if (!entry.used || entry.visible != visible || entry.size != size)
+                    continue;
+
+                if (map != nullptr) {
+                    for (u64 done = 0; done < entry.mapped_bytes; done += page_bytes) {
+                        if (map->unmap(entry.virtual_base + done))
+                            page_map::invalidate(entry.virtual_base + done);
+                    }
+                }
+
+                entry = {};
+
+                return true;
+            }
+
+            return false;
+        }
+    } // namespace
+
+    namespace ppc64 {
+        bool set_pci_rtas(u64 entry, u32 read_token, u32 write_token, u64 buid,
+                          u32 first_bus, u32 last_bus) {
+            if (entry == 0 || read_token == 0 || write_token == 0 ||
+                first_bus > last_bus || last_bus > 0xff)
+                return false;
+
+            rtas.entry       = entry;
+            rtas.read_token  = read_token;
+            rtas.write_token = write_token;
+            rtas.buid        = buid;
+            rtas.first_bus   = first_bus;
+            rtas.last_bus    = last_bus;
+            rtas.ready       = true;
+
+            return true;
+        }
+
+        bool pci_rtas_configured() {
+            return rtas.ready;
+        }
+    } // namespace ppc64
+
+    // The generic PCI core expects the raw host-order dword: on this
+    // big-endian CPU the little-endian configuration dword arrives in a
+    // big-endian RTAS cell, so it is byte-swapped here and hw::pci applies
+    // the matching conversion.
+    u32 pci_config_read32(pci_bdf address, u16 offset) {
+        if (!address_reachable(address, offset) || (offset & 3u) != 0)
+            return ~u32{0};
+
+        const u32 in[4] = {config_address(address, offset), buid_high(), buid_low(), 4};
+        u32       out[2]{};
+
+        if (!rtas_call(rtas.read_token, 4, 2, in, out) || out[0] != 0)
+            return ~u32{0};
+
+        return __builtin_bswap32(out[1]);
+    }
+
+    void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
+        if (!address_reachable(address, offset) || (offset & 3u) != 0)
+            return;
+
+        const u32 in[5] = {config_address(address, offset), buid_high(), buid_low(), 4,
+                           __builtin_bswap32(value)};
+        u32       out[1]{};
+
+        (void) rtas_call(rtas.write_token, 5, 1, in, out);
+    }
+
+    void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
+        const u16 aligned = static_cast<u16>(offset & ~3u);
+        const u32 shift   = (3u - (offset & 3u)) * 8u;
+        u32       raw     = pci_config_read32(address, aligned);
+
+        raw = (raw & ~(0xffu << shift)) | (static_cast<u32>(value) << shift);
+
+        pci_config_write32(address, aligned, raw);
+    }
+
+    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
+                      pci_mmio_mapping& mapping) {
+        (void) prefetchable;
+
+        mapping = {};
+
+        u64 visible      = 0;
+        u64 virtual_base = 0;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(mmio_lock);
+
+            if (!map_locked(physical, size, visible, virtual_base))
+                return false;
+        }
+
+        mapping = {physical, visible, virtual_base, size};
+
+        return true;
+    }
+
+    void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        astia::arch::interrupt_spinlock_guard guard(mmio_lock);
+
+        (void) unmap_locked(virtual_address, size);
+    }
+} // namespace astia::arch
