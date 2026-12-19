@@ -347,6 +347,10 @@ target_include_directories(astia_aarch64_fdt_test PRIVATE
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_ppc_fdt_test ppc_fdt_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/ppc-virt/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+astia_add_test_label(astia_ppc_fdt_test "boot;fdt;ppc;host;deterministic")
 astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
@@ -1668,6 +1672,18 @@ astia_add_host_test(astia_elf_mips64_reloc_test
 )
 target_compile_definitions(astia_elf_mips64_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS64=1)
 astia_add_test_label(astia_elf_mips64_reloc_test "elf;mips;host;deterministic")
+
+# ppc32: the REL24 stub reservation is compiled only for the PowerPC port, so
+# this target rebuilds the shipping loader for PPC32 on the host and checks
+# both the no-addend and the addend branch forms.
+astia_add_host_test(astia_elf_ppc_reloc_test
+        elf_ppc_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_ppc_reloc_test PRIVATE ASTIA_ELF_TEST_PPC32=1)
+astia_add_test_label(astia_elf_ppc_reloc_test "elf;ppc;host;deterministic")
 astia_add_arena_test(astia_tlb_pair_test
         tlb_pair_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp
