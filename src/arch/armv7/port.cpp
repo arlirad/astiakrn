@@ -20,6 +20,7 @@
 #include "cpu.hpp"
 #include "gicv2.hpp"
 #include "local_interrupts.hpp"
+#include "memory_policy.hpp"
 #include "pci_config.hpp"
 #include "timer.hpp"
 
@@ -417,6 +418,12 @@ namespace astia::arch {
     } // namespace platform
 
     bool init_scheduler() {
+        // Two CPUs on Non-shareable normal memory silently lose coherency:
+        // refuse the bring-up instead (see memory_policy.hpp).
+        if (astia::arch::platform::online_cpu_count() > 1 &&
+            !armv7::shareable_normal_memory)
+            return false;
+
         // The boot CPU is logical CPU 0 and runs on TPIDRPRW = 0.
         __asm__ volatile("mcr p15, 0, %0, c13, c0, 4" : : "r"(0) : "memory");
 
