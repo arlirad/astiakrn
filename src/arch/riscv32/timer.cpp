@@ -114,10 +114,8 @@ namespace astia::arch {
 
         // One comparator register: a later arm must not postpone an earlier
         // pending deadline, or a long TCP timer starves the periodic tick.
-        u64 target = deadline_ns;
-
-        if (pending_deadline > now_ns && pending_deadline < target)
-            target = pending_deadline;
+        const u64 target = riscv32::timer::next_comparator_deadline(pending_deadline,
+                                                                    now_ns, deadline_ns);
 
         pending_deadline = target;
 
