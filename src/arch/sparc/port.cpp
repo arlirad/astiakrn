@@ -742,23 +742,18 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
-        if (deadline_ns == 0) {
-            astia::plat::sparc_sun4m::timer::set_limit(
-                astia::plat::sparc_sun4m::system_timer_base, 0);
-
-            return;
-        }
-
-        const u64 now     = timer_ns();
-        const u64 delta   = deadline_ns > now ? deadline_ns - now : 0;
-        const u64 periods = delta / 500;
-        const u64 limit   = periods << 9;
-
-        astia::plat::sparc_sun4m::timer::set_limit(
-            astia::plat::sparc_sun4m::system_timer_base,
-            limit > astia::plat::sparc_sun4m::timer::limit_mask
-                ? astia::plat::sparc_sun4m::timer::limit_mask
-                : static_cast<u32>(limit));
+        /*
+         * The Slavio system timer is the periodic tick and it never stops:
+         * timer_ns() is derived from its interrupt count, so every parked
+         * wait advances with it.  Earlier events are serviced by the tick
+         * hook (io_poll_tick) at the next interrupt instead of reprogramming
+         * the comparator: shortening the period would make tick_count - and
+         * therefore the clock itself - run faster than real time, and
+         * disabling it for "no event" froze the clock entirely, so a deadline
+         * already in the past computed a zero limit and never fired.
+         * stop_periodic_timer() is the only path that disarms the timer.
+         */
+        (void) deadline_ns;
     }
 
     timer_source current_timer_source() {
