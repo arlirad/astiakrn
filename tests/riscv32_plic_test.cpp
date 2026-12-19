@@ -12,7 +12,10 @@ namespace {
     constexpr u32 priority_base = 0x000000;
     constexpr u32 enable_base   = 0x002000;
     constexpr u32 enable_stride = 0x80;
-    constexpr u32 context       = 1;
+
+    constexpr u32 enable_word_of(u32 context) {
+        return (enable_base + context * enable_stride) / sizeof(u32);
+    }
 
     ASTIA_TEST(riscv32_plic_routes_a_claimed_line) {
         astia_test::map_arena();
@@ -20,13 +23,14 @@ namespace {
         auto* words =
             reinterpret_cast<volatile u32*>(static_cast<usz>(astia_test::arena_base));
 
-        plic::set_route(static_cast<u32>(astia_test::arena_base), context);
+        plic::set_route(static_cast<u32>(astia_test::arena_base), 1);
 
-        const u32 enable_word = (enable_base + context * enable_stride) / sizeof(u32);
+        const u32 context     = plic::context_for_hart(0);
+        const u32 enable_word = enable_word_of(context);
 
         words[enable_word] = 0;
 
-        plic::route_irq(32);
+        ASTIA_CHECK(plic::route_irq(32));
 
         // Priority one for the source, and its bit set in the context's
         // enable word (32 is the first bit of the second word).
@@ -34,9 +38,32 @@ namespace {
         ASTIA_CHECK(words[enable_word] == 0);     // first word untouched
         ASTIA_CHECK(words[enable_word + 1] == 1); // irq 32 -> bit 0
 
-        plic::route_irq(33);
+        ASTIA_CHECK(plic::route_irq(33));
 
         ASTIA_CHECK(words[enable_word + 1] == 3); // bit 1 added
+    }
+
+    ASTIA_TEST(riscv32_plic_routes_every_online_hart) {
+        astia_test::map_arena();
+
+        auto* words =
+            reinterpret_cast<volatile u32*>(static_cast<usz>(astia_test::arena_base));
+
+        plic::set_route(static_cast<u32>(astia_test::arena_base), 2);
+
+        const u32 first  = enable_word_of(plic::context_for_hart(0));
+        const u32 second = enable_word_of(plic::context_for_hart(1));
+
+        words[first]      = 0;
+        words[first + 1]  = 0;
+        words[second]     = 0;
+        words[second + 1] = 0;
+
+        ASTIA_CHECK(plic::route_irq(34));
+
+        // irq 34 -> second enable word, bit 2, on both harts' S-mode contexts.
+        ASTIA_CHECK(words[first + 1] == (1u << 2));
+        ASTIA_CHECK(words[second + 1] == (1u << 2));
     }
 
     ASTIA_TEST(riscv32_plic_routing_is_inert_before_the_route) {
@@ -46,14 +73,27 @@ namespace {
             reinterpret_cast<volatile u32*>(static_cast<usz>(astia_test::arena_base));
 
         // A fresh route of 0 (the static initial state) ignores the line.
-        plic::set_route(0, context);
+        plic::set_route(0, 0);
 
-        const u32 enable_word = (enable_base + context * enable_stride) / sizeof(u32);
+        const u32 enable_word = enable_word_of(plic::context_for_hart(0));
 
         words[enable_word] = 0;
 
-        plic::route_irq(32);
+        ASTIA_CHECK(!plic::route_irq(32));
 
         ASTIA_CHECK(words[enable_word] == 0);
+    }
+
+    ASTIA_TEST(riscv32_plic_rejects_source_zero) {
+        astia_test::map_arena();
+
+        auto* words =
+            reinterpret_cast<volatile u32*>(static_cast<usz>(astia_test::arena_base));
+
+        plic::set_route(static_cast<u32>(astia_test::arena_base), 1);
+
+        // Source 0 is not a valid PLIC source: no priority write either.
+        ASTIA_CHECK(!plic::route_irq(0));
+        ASTIA_CHECK(words[(priority_base + 0 * 4) / sizeof(u32)] == 0);
     }
 } // namespace

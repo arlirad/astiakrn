@@ -24,12 +24,15 @@ namespace astia::arch::riscv32::plic {
     void initialize(u32 base, u32 context);
 
     /// Coordinates claimed source lines are routed through (the boot stage
-    /// initialized them).
-    void set_route(u32 base, u32 context);
+    /// initialized them).  `hart_count` is how many harts get their S-mode
+    /// context enabled - every hart that may take the interrupt.
+    void set_route(u32 base, u32 hart_count);
 
-    /// Route a claimed line: priority plus enable for the S-mode context.
-    /// Without this a registered handler is never delivered.
-    void route_irq(u32 irq);
+    /// Route a claimed line: priority plus enable for every routed hart's
+    /// S-mode context.  Returns false when no route is set or `irq` is not a
+    /// valid source (0), so a caller never assumes an undeliverable handler
+    /// was installed.
+    bool route_irq(u32 irq);
 
     void set_priority(u32 base, u32 irq, u32 priority);
     void enable(u32 base, u32 context, u32 irq);

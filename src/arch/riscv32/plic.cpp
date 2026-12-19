@@ -18,21 +18,28 @@ namespace astia::arch::riscv32::plic {
     } // namespace
 
     namespace {
-        u32 route_base    = 0;
-        u32 route_context = 0;
+        u32 route_base  = 0;
+        u32 route_harts = 0;
     } // namespace
 
-    void set_route(u32 base, u32 context) {
-        route_base    = base;
-        route_context = context;
+    void set_route(u32 base, u32 hart_count) {
+        route_base  = base;
+        route_harts = hart_count;
     }
 
-    void route_irq(u32 irq) {
-        if (route_base == 0)
-            return;
+    bool route_irq(u32 irq) {
+        // Source 0 is not a valid PLIC source, and a missing route would
+        // silently leave a registered handler undeliverable.
+        if (route_base == 0 || route_harts == 0 || irq == 0)
+            return false;
 
         set_priority(route_base, irq, source_priority);
-        enable(route_base, route_context, irq);
+
+        for (u32 hart = 0; hart < route_harts; ++hart) {
+            enable(route_base, context_for_hart(hart), irq);
+        }
+
+        return true;
     }
 
     void set_priority(u32 base, u32 irq, u32 priority) {
