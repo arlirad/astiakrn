@@ -445,3 +445,26 @@ ASTIA_TEST(pipe_poll_is_per_endpoint_not_positional) {
     ASTIA_CHECK(drained == byte);
     ASTIA_CHECK(second.value.read->poll(POLLIN) == 0);
 }
+
+ASTIA_TEST(pipe_inherited_writer_defers_hangup) {
+    auto endpoints = make_pipe();
+
+    ASTIA_CHECK(endpoints);
+
+    if (!endpoints)
+        return;
+
+    // What fork does to every descriptor: copy-construct the open_file.
+    auto inherited = astia::mm::share<open_file>(*endpoints.value.write);
+
+    ASTIA_CHECK(inherited);
+
+    // The parent closes its writer; the inherited copy still holds one.
+    endpoints.value.write = {};
+
+    ASTIA_CHECK((endpoints.value.read->poll(POLLIN) & POLLHUP) == 0);
+
+    inherited = {};
+
+    ASTIA_CHECK((endpoints.value.read->poll(POLLIN) & POLLHUP) != 0);
+}
