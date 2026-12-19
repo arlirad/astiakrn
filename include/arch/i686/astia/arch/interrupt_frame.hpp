@@ -23,6 +23,12 @@ namespace astia::arch {
     // starts applications at a wrong address.
     static_assert(sizeof(interrupt_frame) == 15 * sizeof(u32));
     static_assert(__builtin_offsetof(interrupt_frame, edi) == 0);
+    static_assert(__builtin_offsetof(interrupt_frame, esi) == 1 * sizeof(u32));
+    static_assert(__builtin_offsetof(interrupt_frame, ebp) == 2 * sizeof(u32));
+    static_assert(__builtin_offsetof(interrupt_frame, esp) == 3 * sizeof(u32));
+    static_assert(__builtin_offsetof(interrupt_frame, ebx) == 4 * sizeof(u32));
+    static_assert(__builtin_offsetof(interrupt_frame, edx) == 5 * sizeof(u32));
+    static_assert(__builtin_offsetof(interrupt_frame, ecx) == 6 * sizeof(u32));
     static_assert(__builtin_offsetof(interrupt_frame, eax) == 7 * sizeof(u32));
     static_assert(__builtin_offsetof(interrupt_frame, vector) == 8 * sizeof(u32));
     static_assert(__builtin_offsetof(interrupt_frame, error) == 9 * sizeof(u32));
