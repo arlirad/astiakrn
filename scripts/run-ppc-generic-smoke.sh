@@ -33,6 +33,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load ppc-e500 || {
+    echo "no QEMU recipe for ppc-e500" >&2
+    exit 2
+}
 
 PORT_NAME=ppc-generic
 PORT_ARCH=ppc
@@ -43,14 +48,14 @@ PORT_BUILD_DIR="${ASTIA_PPC_KERNEL_BUILD:-${PORT_ROOT}/build/ppc-generic}"
 PORT_TARGET=astiakrn
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astiakrn"
 PORT_READELF="${READELF:-readelf}"
-PORT_QEMU="${QEMU:-qemu-system-ppc}"
-PORT_TIMEOUT="${ASTIA_PPC_TIMEOUT:-30}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
+PORT_TIMEOUT="${ASTIA_PPC_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_CMAKE="${CMAKE:-cmake}"
 PORT_CMAKE_GENERATOR=Ninja
 PORT_CMAKE_ARGS=(-DASTIA_PPC_GENERIC=ON)
 PORT_QEMU_ARGS=(
-    -M ppce500
-    -m 128M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -no-reboot
@@ -1627,7 +1632,7 @@ run_case() {
     PORT_LOG="$case_dir/serial.log"
     PORT_QEMU_OUTPUT="$case_dir/qemu.log"
     PORT_QEMU_ARGS=(
-        -M ppce500 -m 128M -display none -monitor none -no-reboot -nic none
+        $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -display none -monitor none -no-reboot -nic none
         -serial "file:$case_dir/serial.log"
         -initrd "$case_dir/initrd.cpio"
     )

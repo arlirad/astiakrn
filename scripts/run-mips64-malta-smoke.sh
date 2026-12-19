@@ -3,11 +3,16 @@
 #
 # Builds astia_mips64_bringup with the MIPS64 clang/lld toolchain, checks the
 # ELF shape and exception-vector alignment, boots it under
-# qemu-system-mips64 -M malta, and asserts the early-boot, vector, timer and
+# qemu-system-mips64 $PORT_QEMU_MACHINE and asserts the early-boot, vector, timer and
 # halt markers.
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load mips64-malta || {
+    echo "no QEMU recipe for mips64-malta" >&2
+    exit 2
+}
 
 PORT_NAME=mips64
 PORT_ARCH=mips64
@@ -19,17 +24,17 @@ PORT_BUILD_DIR="${ASTIA_MIPS64_KERNEL_BUILD:-${root}/build/malta-mips64}"
 PORT_TARGET=astia_mips64_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_mips64_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_QEMU="${QEMU:-qemu-system-mips64}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_MIPS64_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_MIPS64_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 # The Malta FPGA UART is serial_hd(2), so the first two serial ports stay
 # unconnected and the third carries the console.  The stage parks in a WAIT
 # loop after its final marker, so a timeout kill is the expected end.
 PORT_QEMU_ARGS=(
-    -M malta
+    $PORT_QEMU_MACHINE
     -cpu MIPS64R2-generic
-    -m 256M
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -serial null
@@ -128,6 +133,9 @@ fault_initrd="${ASTIA_MIPS64_FAULT_INITRD:-}"
 if [[ -n "$initrd" || -n "$fault_initrd" ]]; then
     generic_build="${PORT_BUILD_DIR}/generic"
     # Userspace boot is much slower than the bring-up stage under TCG.
+    # The initrd stage runs a full userspace, not the bring-up budget: keep
+    # its own 120 s default (the generic image boots in seconds but the
+    # fault paths are slow under emulation).
     init_timeout="${ASTIA_MIPS64_INIT_TIMEOUT:-120}"
 
     "${PORT_CMAKE:-cmake}" -S "$PORT_ROOT" -B "$generic_build" \
@@ -147,8 +155,8 @@ if [[ -n "$initrd" ]]; then
     generic_log="${PORT_BUILD_DIR}/qemu-init-smoke.log"
 
     set +e
-    timeout "${init_timeout}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
-        -m 256M -display none -monitor none \
+    timeout "${init_timeout}" "$PORT_QEMU" $PORT_QEMU_MACHINE -cpu Loongson-3A4000 \
+        -m "$PORT_QEMU_MEMORY" -display none -monitor none \
         -serial null -serial null -serial stdio \
         -no-reboot -nic none -initrd "$initrd" -kernel "$generic_image" >"$generic_log" 2>&1
     generic_status=$?
@@ -178,8 +186,8 @@ if [[ -n "$fault_initrd" ]]; then
     fault_log="${PORT_BUILD_DIR}/qemu-fault-smoke.log"
 
     set +e
-    timeout "${init_timeout}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
-        -m 256M -display none -monitor none \
+    timeout "${init_timeout}" "$PORT_QEMU" $PORT_QEMU_MACHINE -cpu Loongson-3A4000 \
+        -m "$PORT_QEMU_MEMORY" -display none -monitor none \
         -serial null -serial null -serial stdio \
         -no-reboot -nic none -initrd "$fault_initrd" -kernel "$generic_image" >"$fault_log" 2>&1
     fault_status=$?

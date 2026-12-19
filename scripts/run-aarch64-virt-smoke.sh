@@ -7,12 +7,17 @@ die() {
 }
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load aarch64-virt || {
+    echo "no QEMU recipe for aarch64-virt" >&2
+    exit 2
+}
 build="${ASTIA_AARCH64_KERNEL_BUILD:-${root}/build/aarch64-virt}"
-qemu="${QEMU:-qemu-system-aarch64}"
+qemu="${QEMU:-$PORT_QEMU}"
 readelf="${READELF:-readelf}"
 cmake_bin="${CMAKE:-cmake}"
 toolchain="${root}/cmake/toolchain-aarch64-virt.cmake"
-timeout_seconds="${ASTIA_AARCH64_VIRT_TIMEOUT:-20}"
+timeout_seconds="${ASTIA_AARCH64_VIRT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 for tool in "$cmake_bin" "$readelf" "$qemu"; do
     command -v "$tool" >/dev/null 2>&1 ||
@@ -113,9 +118,9 @@ check_vector_slot __vector_lower_el_aarch32_serror 0x780
 log="${build}/qemu-smoke.log"
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -machine virt,secure=off,virtualization=off,gic-version=3 \
+    $PORT_QEMU_MACHINE \
     -cpu cortex-a57 \
-    -m 256M \
+    -m "$PORT_QEMU_MEMORY" \
     -smp 4 \
     -display none \
     -monitor none \
@@ -544,9 +549,9 @@ printf 'ASTIAVIR' | dd of="$virtio_disk" bs=1 seek=0 conv=notrunc status=none
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -machine virt,secure=off,virtualization=off,gic-version=3 \
+    $PORT_QEMU_MACHINE \
     -cpu cortex-a57 \
-    -m 256M \
+    -m "$PORT_QEMU_MEMORY" \
     -smp 4 \
     -display none \
     -monitor none \
@@ -575,9 +580,9 @@ pci_log="${build}/qemu-pci-smoke.log"
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -machine virt,secure=off,virtualization=off,gic-version=3 \
+    $PORT_QEMU_MACHINE \
     -cpu cortex-a57 \
-    -m 256M \
+    -m "$PORT_QEMU_MEMORY" \
     -smp 4 \
     -display none \
     -monitor none \

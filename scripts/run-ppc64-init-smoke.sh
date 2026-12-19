@@ -3,11 +3,16 @@
 # /sbin/init and assert that init is launched and reaped.
 set -Eeuo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load ppc64-pseries || {
+    echo "no QEMU recipe for ppc64-pseries" >&2
+    exit 2
+}
 build="${ASTIA_PPC64_GENERIC_BUILD:-${root}/build/ppc64-generic}"
-qemu="${QEMU:-qemu-system-ppc64}"
+qemu="${QEMU:-$PORT_QEMU}"
 cmake_bin="${CMAKE:-cmake}"
 toolchain="${root}/cmake/toolchain-ppc64-pseries.cmake"
-timeout_seconds="${ASTIA_PPC64_TIMEOUT:-120}"
+timeout_seconds="${ASTIA_PPC64_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 die() { printf 'ppc64 init smoke: error: %s\n' "$*" >&2; exit 1; }
 
@@ -28,7 +33,7 @@ log="$build/qemu-init-smoke.log"
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -M pseries,kernel-addr=0 -m 512M -nographic -monitor none \
+    $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -nographic -monitor none \
     -kernel "$image" -initrd "$initrd" >"$log" 2>&1
 status=$?
 set -e
@@ -48,7 +53,7 @@ bigtls_log="$build/qemu-init-bigtls.log"
 
 set +e
 timeout 45 "$qemu" \
-    -M pseries,kernel-addr=0 -m 512M -nographic -monitor none \
+    $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -nographic -monitor none \
     -kernel "$image" -initrd "$bigtls_initrd" >"$bigtls_log" 2>&1
 bigtls_status=$?
 set -e
