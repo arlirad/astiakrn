@@ -84,9 +84,10 @@ namespace astia::dev {
 
         const u32 head =
             astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
-        const u32 tail   = _rx_tail;
-        const u32 queued = (head - tail) & (rx_capacity_bytes - 1);
-        u32       count  = queued;
+        const u32  tail     = _rx_tail;
+        const u32  queued   = (head - tail) & (rx_capacity_bytes - 1);
+        const bool was_full = queued == rx_capacity_bytes - 1;
+        u32        count    = queued;
         if (count > len)
             count = len;
 
@@ -120,6 +121,11 @@ namespace astia::dev {
                                                astia::memory_order::release);
 
         guard.unlock();
+
+        // Only the full-to-not-full edge matters: that is when a receiver
+        // masked on a full ring may be re-armed.
+        if (was_full && count != 0)
+            tty_input_space();
 
 #if defined(ASTIA_TTY_DEBUG)
         // Build with -DASTIA_TTY_DEBUG to trace the line discipline's
@@ -537,16 +543,27 @@ namespace astia::dev {
     }
 
     long tty::tty_discard_input() {
-        arch::interrupt_spinlock_guard guard(_state_lock);
+        u32 discarded = 0;
 
-        const u32 head =
-            astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
+        {
+            arch::interrupt_spinlock_guard guard(_state_lock);
 
-        astia::atomic_ref<u32>(_rx_tail).store(head, astia::memory_order::release);
+            const u32 head =
+                astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
 
-        _line_length   = 0;
-        _line_overflow = false;
-        _eof_pending   = false;
+            const u32 tail = _rx_tail;
+
+            astia::atomic_ref<u32>(_rx_tail).store(head, astia::memory_order::release);
+
+            discarded = (head - tail) & (rx_capacity_bytes - 1);
+
+            _line_length   = 0;
+            _line_overflow = false;
+            _eof_pending   = false;
+        }
+
+        if (discarded != 0)
+            tty_input_space();
 
         return 0;
     }

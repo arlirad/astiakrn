@@ -105,4 +105,26 @@ namespace {
         ASTIA_CHECK(!proc::syscalls::madvise_range(~u64{0} - 0xfff, 0x1000, first, last));
         ASTIA_CHECK(!proc::syscalls::madvise_range(~u64{0} - 0x7ff, 0x1000, first, last));
     }
+
+    ASTIA_TEST(memory_advice_span_length_is_bounded_to_int64_max) {
+        i64 length = 0;
+
+        ASTIA_CHECK(proc::syscalls::advice_span_length(0x1000, 0x3000, length));
+        ASTIA_CHECK(length == 0x2000);
+
+        // A page-rounded range can land exactly on 2^63: the u64 span is
+        // valid but the i64 range interface would see it as negative.
+        u64 first = 0;
+        u64 last  = 0;
+
+        ASTIA_CHECK(proc::syscalls::madvise_range(0x1000, INT64_MAX, first, last));
+        ASTIA_CHECK(last - first == 0x8000000000000000ull);
+        ASTIA_CHECK(!proc::syscalls::advice_span_length(first, last, length));
+
+        ASTIA_CHECK(!proc::syscalls::advice_span_length(0, ~u64{0}, length));
+
+        // INT64_MAX itself still fits.
+        ASTIA_CHECK(proc::syscalls::advice_span_length(0, 0x7fffffffffffffffull, length));
+        ASTIA_CHECK(length == INT64_MAX);
+    }
 } // namespace

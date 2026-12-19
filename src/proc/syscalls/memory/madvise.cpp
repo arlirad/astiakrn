@@ -33,7 +33,12 @@ namespace astia::proc::syscalls {
 
             span<u8> range;
 
-            if (!user_memory_range(process, first, static_cast<i64>(last - first), range))
+            i64 length = 0;
+
+            // The rounded span is u64: reject one the i64 range interface
+            // cannot represent before casting (see advice_span_length()).
+            if (!advice_span_length(first, last, length) ||
+                !user_memory_range(process, first, length, range))
                 return -EINVAL;
 
             if (!sys::user_span_ok_for(process, range))
