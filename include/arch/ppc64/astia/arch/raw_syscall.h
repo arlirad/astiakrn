@@ -15,7 +15,10 @@ static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long 
     __asm__ volatile("sc"
                      : "+r"(r3)
                      : "r"(r0), "r"(r4), "r"(r5), "r"(r6), "r"(r7), "r"(r8)
-                     : "memory", "cr0", "ctr", "xer");
+                     // The entry path uses r11/r12 as scratch before saving
+                     // them, and ELFv2 makes r9-r12 volatile: list all four so
+                     // a caller value cannot silently survive as clobbered.
+                     : "memory", "cr0", "r9", "r10", "r11", "r12", "xer", "ctr");
 
     return r3;
 }
