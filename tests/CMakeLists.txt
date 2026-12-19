@@ -497,6 +497,7 @@ astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministi
 # unit untouched between the inline asm and the capture/restore calls.  No
 # host sanitizers: their runtime calls may use XMM and would clobber the very
 # registers under test.
+if (NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-fsanitize")
 add_executable(astia_x86_64_signal_fp_test
         x86_64_signal_fp_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/context.cpp
@@ -518,6 +519,7 @@ else ()
     add_test(NAME astia_x86_64_signal_fp_test COMMAND astia_x86_64_signal_fp_test)
 endif ()
 astia_add_test_label(astia_x86_64_signal_fp_test "x86_64;signal;host;deterministic")
+endif () # skipped in sanitizer builds: the runtime clobbers the XMM registers under test
 
 # armv7 signal: the pure context decisions and FSR translation, compiled
 # against the armv7 arch headers.  signal.cpp itself is not host-buildable
