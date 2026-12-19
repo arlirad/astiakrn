@@ -26,6 +26,7 @@ namespace {
     static_assert(trap_frame_slots * sizeof(u32) == 144);
 
     constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+    constexpr u32 temp_slots[7]    = {5, 6, 7, 28, 29, 30, 31};
 
     constexpr u32 result  = 0x1234;
     constexpr u32 blocked = 0x5a5a;
@@ -82,6 +83,8 @@ ASTIA_TEST(riscv32_signal_syscall_round_trip) {
     ASTIA_CHECK(saved.a3 == source[13]);
     ASTIA_CHECK(saved.a4 == source[14]);
     ASTIA_CHECK(saved.a5 == source[15]);
+    ASTIA_CHECK(saved.a6 == source[16]);
+    ASTIA_CHECK(saved.a7 == source[17]);
     ASTIA_CHECK(saved.sepc == source[sepc_slot] + 4);
     ASTIA_CHECK(saved.sstatus == source[sstatus_slot]);
     ASTIA_CHECK(saved.sp == source[2]);
@@ -97,6 +100,13 @@ ASTIA_TEST(riscv32_signal_syscall_round_trip) {
 
     for (u32 index = 0; index < 12; ++index) {
         ASTIA_CHECK(saved_callee[index] == source[callee_slots[index]]);
+    }
+
+    const u32 saved_temp[7] = {saved.t0, saved.t1, saved.t2, saved.t3,
+                               saved.t4, saved.t5, saved.t6};
+
+    for (u32 index = 0; index < 7; ++index) {
+        ASTIA_CHECK(saved_temp[index] == source[temp_slots[index]]);
     }
 
     const signal_restore_state state = validate_signal_context(storage);
@@ -127,6 +137,10 @@ ASTIA_TEST(riscv32_signal_syscall_round_trip) {
 
     for (u32 index = 0; index < 12; ++index) {
         ASTIA_CHECK(restored[callee_slots[index]] == source[callee_slots[index]]);
+    }
+
+    for (u32 index = 0; index < 7; ++index) {
+        ASTIA_CHECK(restored[temp_slots[index]] == source[temp_slots[index]]);
     }
 }
 
