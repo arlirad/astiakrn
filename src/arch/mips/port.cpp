@@ -188,23 +188,40 @@ namespace astia::arch {
     bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
         constexpr u64 page_bytes = 4096;
 
-        if (size == 0 || (physical & (page_bytes - 1)) != 0 ||
-            (size & (page_bytes - 1)) != 0 || physical >= kseg_window)
+        if (size == 0 || physical >= kseg_window || size > kseg_window - physical)
+            return false;
+
+        // The generic reservation table is page-granular while a BAR may be
+        // smaller (rtl8139 is 256 bytes): reserve the covering pages and
+        // publish the offset so the caller reaches the BAR itself.
+        const u64 page_offset = physical & (page_bytes - 1);
+        const u64 map_base    = physical - page_offset;
+        const u64 map_size    = (page_offset + size + page_bytes - 1) & ~(page_bytes - 1);
+
+        if (map_base >= kseg_window || map_size > kseg_window - map_base)
             return false;
 
         // KSEG1 needs no page-table entry: the mapping is the alias.
-        const u64 virt = kseg1_start + physical;
+        const u64 virt = kseg1_start + map_base;
 
-        if (mmio_reserve_generic(physical, size, virt) != mmio_reserve_result::ok)
+        if (mmio_reserve_generic(map_base, map_size, virt) != mmio_reserve_result::ok)
             return false;
 
-        mapping = {physical, virt, physical, size};
+        mapping = {physical, virt + page_offset, virt, map_size};
 
         return true;
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
-        (void) mmio_release_generic(virtual_address, size);
+        constexpr u64 page_bytes = 4096;
+
+        const u64 map_base    = (virtual_address - kseg1_start) & ~(page_bytes - 1);
+        const u64 page_offset = virtual_address - kseg1_start - map_base;
+        // The caller passes the requested length back; the reservation was
+        // keyed by the page-rounded range, so recompute it the same way.
+        const u64 map_size = (page_offset + size + page_bytes - 1) & ~(page_bytes - 1);
+
+        (void) mmio_release_generic(kseg1_start + map_base, map_size);
     }
 
     // ---------------------------------------------------------------- CPU
