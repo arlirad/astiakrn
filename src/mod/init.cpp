@@ -36,7 +36,7 @@ astia::core::task<void> astia_ip_module_main();
 astia::core::task<void> astia_udp_module_main();
 astia::core::task<void> astia_tcp_module_main();
 #endif
-extern unsigned int  astia_devfs_module_image_len;
+extern unsigned int astia_devfs_module_image_len;
 
 bool astia_devfs_builtin_mount();
 #if defined(__powerpc64__)
@@ -188,16 +188,15 @@ namespace astia::mod {
 
             for (u32 index = 0; index < view.count(); ++index) {
                 net::netdev* device = view.at(index);
-
                 if (device == nullptr)
                     continue;
 
                 const u8 address[] = {10, 0, 2, 15};
 
                 const long up = net::set_admin_up(*device, true);
-                const long assigned = net::set_address(
-                    *device, net::protocol_id::ipv4,
-                    span<const u8>(address, sizeof address), 24);
+                const long assigned =
+                    net::set_address(*device, net::protocol_id::ipv4,
+                                     span<const u8>(address, sizeof address), 24);
 
                 logs::info("net: static ipv4 up=%ld address=%ld", up, assigned);
 
@@ -208,18 +207,23 @@ namespace astia::mod {
 
         core::task<bool> load_resident_net() {
             const astia::error_t rtl = co_await astia_rtl8139_module_main();
+
             logs::info("resident: rtl8139=%d", static_cast<int>(rtl));
 
             const astia::error_t eth = co_await astia_eth_module_main();
+
             logs::info("resident: eth=%d", static_cast<int>(eth));
 
             const astia::error_t ip = co_await astia_ip_module_main();
+
             logs::info("resident: ip=%d", static_cast<int>(ip));
 
             const astia::error_t udp = co_await astia_udp_module_main();
+
             logs::info("resident: udp=%d", static_cast<int>(udp));
 
             const astia::error_t tcp = co_await astia_tcp_module_main();
+
             logs::info("resident: tcp=%d", static_cast<int>(tcp));
 
             if (rtl != astia::error_t::enone || eth != astia::error_t::enone ||
