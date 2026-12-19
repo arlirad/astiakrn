@@ -26,7 +26,7 @@ typedef struct astia_sparc_signal_context {
  * kernel mirror and this header disagree while both stayed self-consistent),
  * so every slot the assembly or the generic signal code touches is pinned. */
 #if defined(__cplusplus)
-#define ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(field, offset)                    \
+#define ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(field, offset)                     \
     static_assert(offsetof(astia_sparc_signal_context_t, field) == (offset), \
                   "astia_sparc_signal_context_t: " #field " moved")
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
