@@ -38,6 +38,18 @@ typedef struct astia_armv7_syscall_image {
  * handed to SYS_SIGRETURN is unusable. */
 #define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 8
 
+/* Hardware floating-point state of the interrupted thread.
+ *
+ * context.S saves FPSCR followed by d0-d31 as 32-bit halves in
+ * little-endian order (dN = { d[2N], d[2N + 1] }), which needs only 4-byte
+ * alignment - all VLDM/VSTM require.  The area is appended after the
+ * bookkeeping so every offset above stays stable; a handler may rewrite it
+ * and sigreturn installs whatever comes back. */
+typedef struct astia_armv7_vfp_state {
+    uint32_t fpscr;
+    uint32_t d[64];
+} astia_armv7_vfp_state_t;
+
 /* The signal bookkeeping the fault path adds on top of the return image. */
 typedef struct astia_armv7_signal_context {
     astia_armv7_syscall_image_t image;
@@ -47,7 +59,8 @@ typedef struct astia_armv7_signal_context {
      * fault image that still resumes here: a handler retries the faulting
      * instruction by clearing the fault flag after repairing the mapping,
      * or skips it by rewriting image.pc. */
-    uint32_t fault_pc;
+    uint32_t                fault_pc;
+    astia_armv7_vfp_state_t vfp;
 } astia_armv7_signal_context_t;
 
 /* ABI pins.  The trap-entry asm and the sigreturn path address these fields
@@ -80,7 +93,11 @@ ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, image) == 0);
 ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, blocked) == 80);
 ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, flags) == 84);
 ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, fault_pc) == 88);
-ASTIA_ARMv7_ABI_PIN(sizeof(astia_armv7_signal_context_t) == 92);
+ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, vfp) == 92);
+ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, vfp.fpscr) == 92);
+ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, vfp.d) == 96);
+ASTIA_ARMv7_ABI_PIN(sizeof(astia_armv7_vfp_state_t) == 260);
+ASTIA_ARMv7_ABI_PIN(sizeof(astia_armv7_signal_context_t) == 352);
 
 ASTIA_ARMv7_ABI_PIN(ASTIA_SIGNAL_CONTEXT_STACK_OFFSET == 8);
 
