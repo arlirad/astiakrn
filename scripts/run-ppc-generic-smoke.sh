@@ -1059,6 +1059,47 @@ static void mmap_check(void) {
         astia_exit(0x3c);
 }
 
+/* CR across a guarded TLB refill.  A first-touch load on a fresh page takes
+ * the data TLB exception (IVOR13); its vector runs a compare in the nesting
+ * guard before it saves CR.  A prologue that clobbers CR0 mispredicts the
+ * branch after the load even though the load itself is correct - the ppc32
+ * init failure where a zero f->kind read as AF_MEM.  Set CR0=GT, fault on the
+ * page, then require GT after the refill. */
+static void cr_refill_check(astia_rings* ring) {
+    static const char line[] = "ppc32: CR preserved across TLB refill\n";
+
+    const unsigned long page = 4096;
+    const long mapped = astia_mmap(0, page, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapped <= 0)
+        astia_exit(0xc0);
+
+    volatile unsigned* probe = (volatile unsigned*) mapped;
+    int preserved = 0;
+
+    __asm__ volatile(
+        "li    9, 1\n\t"      /* CR0 = GT, distinct from the guard's EQ */
+        "cmpwi 9, 0\n\t"
+        "lwz   10, 0(%1)\n\t" /* first touch: guarded DTLB miss */
+        "li    %0, 0\n\t"
+        "bgt   1f\n\t"
+        "b     2f\n\t"
+        "1: li %0, 1\n\t"
+        "2:\n\t"
+        : "=r"(preserved)
+        : "r"(probe)
+        : "9", "10", "cr0", "memory");
+
+    if (!preserved)
+        astia_exit(0xc1);
+
+    if (emit(ring, line, sizeof line - 1, 0x1b1) < 0)
+        astia_exit(0xc2);
+
+    if (astia_munmap((void*) mapped, page) < 0)
+        astia_exit(0xc3);
+}
+
 /* The ppc32 ABI passes one 32-bit register per kernel long, and the kernel
  * must sign-extend it into the 64-bit dispatch: mmap's length is i64, so
  * -4096 has to be rejected by the len <= 0 check as EINVAL.  A zero-extended
@@ -1503,6 +1544,7 @@ void init_main(unsigned long* initial_stack) {
     thread_mmap_stack_check();
     fork_check();
     mmap_check();
+    cr_refill_check(ring);
     sign_extension_check(ring);
 
     const int random_status = random_check(ring);
@@ -1659,6 +1701,10 @@ run_case() {
     # address space; the parent reaped it and read its unchanged marker.
     port_require_pattern 'fork: ppc32 child running'
     port_require_pattern 'init: ppc32 fork child and thread ok'
+    # A guarded TLB refill (IVOR13) returned with the interrupted CR0 intact:
+    # the vector's nesting guard compares before it saves CR, so a clobbered
+    # CR0 mispredicts the first branch after the faulting load.
+    port_require_pattern 'ppc32: CR preserved across TLB refill'
     # A negative 32-bit syscall argument reached a 64-bit signed handler
     # parameter sign-extended (mmap length -4096 was EINVAL, not ENOMEM).
     port_require_pattern 'ppc32: negative syscall argument sign-extended'
