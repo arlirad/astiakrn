@@ -24,7 +24,7 @@
  *   20    user-pointer validation: kernel-half and unmapped addresses
  *         must come back -EFAULT, never be touched
  *   21    spawnve: bad path/vector/element pointers come back
- *         -ENOENT/-E2BIG/-EFAULT without a trace, and the fixture's own
+ *         -ENOENT/-ENOEXEC/-EFAULT without a trace, and the fixture's own
  *         process (every boot's first spawn, pid 1) spawns and reaps
  *         one full copy of itself — children skip that case or they
  *         would recurse forever
@@ -638,7 +638,7 @@ void c_main(const long* frame) {
     if (astia_spawnve("/sbin/no-such-image", NULL, NULL) != -ENOENT)
         astia_exit(21);
 
-    if (astia_spawnve("/sbin/truncated-elf", NULL, NULL) != -EINVAL)
+    if (astia_spawnve("/sbin/truncated-elf", NULL, NULL) != -ENOEXEC)
         astia_exit(21);
 
     if (astia_spawnve((const char*) 0xFFFFFFFF80000000ull, NULL, NULL) != -EFAULT)
