@@ -1506,6 +1506,26 @@ static int same_bytes(const char* a, const char* b, unsigned long length) {
     return 1;
 }
 
+/* A serviced request normally completes within a few yields.  Bound the wait
+ * on both the monotonic clock and a yield count so a pty that never wakes its
+ * waiter becomes a staged exit instead of a QEMU timeout. */
+#define SQE_WAIT_NANOS  5000000000ull
+#define SQE_WAIT_YIELDS 1000000ul
+#define SQE_TIMED_OUT   (-1000L)
+
+static unsigned long long monotonic_nanos(void) {
+    astia_timespec now;
+
+    now.tv_sec  = 0;
+    now.tv_nsec = 0;
+
+    if (astia_clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return 0;
+
+    return (unsigned long long) now.tv_sec * 1000000000ull +
+           (unsigned long long) now.tv_nsec;
+}
+
 /* Fill one SQE, publish it, kick the ring and wait for its completion. */
 static long run_sqe(astia_rings* ring, astia_sqe* sqe) {
     if (sqe == 0)
@@ -1516,10 +1536,18 @@ static long run_sqe(astia_rings* ring, astia_sqe* sqe) {
     if (astia_io_submit(ring, 1) < 0)
         return -1;
 
+    const unsigned long long deadline = monotonic_nanos() + SQE_WAIT_NANOS;
+
     astia_cqe* cqe = 0;
 
-    while ((cqe = astia_cq_peek(ring)) == 0)
+    unsigned long yields = 0;
+
+    while ((cqe = astia_cq_peek(ring)) == 0) {
+        if (yields++ >= SQE_WAIT_YIELDS || monotonic_nanos() > deadline)
+            return SQE_TIMED_OUT;
+
         astia_yield();
+    }
 
     const long result = cqe->result;
 
@@ -1586,6 +1614,24 @@ static long pty_read(astia_rings* ring, int fd, void* buffer, uint32_t length) {
     return run_sqe(ring, sqe);
 }
 
+/* Raw mode returns whatever is queued, so one read need not complete the
+ * request: accumulate until the expected length arrives, a read fails, or the
+ * bounded wait in run_sqe trips. */
+static long pty_read_exact(astia_rings* ring, int fd, char* buffer, uint32_t length) {
+    uint32_t done = 0;
+
+    while (done < length) {
+        const long got = pty_read(ring, fd, buffer + done, length - done);
+
+        if (got <= 0)
+            return got;
+
+        done += (uint32_t) got;
+    }
+
+    return (long) done;
+}
+
 static long pty_write(astia_rings* ring, int fd, const void* buffer, uint32_t length) {
     astia_sqe* sqe = astia_sqe_slot(ring);
 
@@ -1624,8 +1670,31 @@ static long pty_close(astia_rings* ring, int fd) {
     return run_sqe(ring, sqe);
 }
 
-/* Returns 0 when both directions carried their data intact, else the
- * 1-based stage that failed (reported as exit status 0x70 + stage). */
+/* "/dev/pts/<index>" into a buffer of at least 32 bytes. */
+static void pty_slave_path(char* buffer, int index) {
+    static const char prefix[] = "/dev/pts/";
+
+    unsigned long length = 0;
+
+    for (; length < sizeof prefix - 1; ++length)
+        buffer[length] = prefix[length];
+
+    char digits[10];
+    int  count = 0;
+
+    do {
+        digits[count++] = (char) ('0' + index % 10);
+        index /= 10;
+    } while (index != 0);
+
+    while (count != 0)
+        buffer[length++] = digits[--count];
+
+    buffer[length] = '\0';
+}
+
+/* Returns 0 when the pty carried its data both ways and its lifecycle checks
+ * passed, else the 1-based stage that failed (reported as exit 0x70 + stage). */
 static int pty_check(astia_rings* ring) {
     static const char master_path[] = "/dev/ptmx";
     static const char down[]        = "master-to-slave";
@@ -1647,47 +1716,25 @@ static int pty_check(astia_rings* ring) {
         return 3;
 
     char slave_path[32];
-    unsigned long length = 0;
 
-    static const char prefix[] = "/dev/pts/";
-
-    for (; length < sizeof prefix - 1; ++length)
-        slave_path[length] = prefix[length];
-
-    char digits[10];
-    int  count = 0;
-
-    do {
-        digits[count++] = (char) ('0' + index % 10);
-        index /= 10;
-    } while (index != 0);
-
-    while (count != 0)
-        slave_path[length++] = digits[--count];
-
-    slave_path[length] = '\0';
+    pty_slave_path(slave_path, index);
 
     const long slave = pty_open(ring, slave_path, O_RDWR);
 
     if (slave < 0)
         return 4;
 
-    /* No libc here: zero the termios field by field so the compiler does
-     * not lower an aggregate initializer to a memset call. */
+    /* No libc here: clear the whole struct through a volatile pointer - the
+     * padding included - without letting the compiler emit a memset call. */
     struct termios raw;
 
-    raw.c_iflag = 0;
-    raw.c_oflag = 0;
-    raw.c_cflag = CS8 | CREAD | CLOCAL;
-    raw.c_lflag = 0;
-    raw.c_line  = 0;
+    volatile unsigned char* raw_bytes = (volatile unsigned char*) &raw;
 
-    for (unsigned int i = 0; i < NCCS; ++i)
-        raw.c_cc[i] = 0;
+    for (unsigned long i = 0; i < sizeof raw; ++i)
+        raw_bytes[i] = 0;
 
+    raw.c_cflag    = CS8 | CREAD | CLOCAL;
     raw.c_cc[VMIN] = 1;
-    raw.c_ispeed   = 0;
-    raw.c_ospeed   = 0;
 
     if (pty_ioctl(ring, (int) slave, TCSETS, &raw, sizeof raw) < 0)
         return 5;
@@ -1698,7 +1745,7 @@ static int pty_check(astia_rings* ring) {
         (long) (sizeof down - 1))
         return 6;
 
-    if (pty_read(ring, (int) slave, buffer, sizeof down - 1) !=
+    if (pty_read_exact(ring, (int) slave, buffer, sizeof down - 1) !=
             (long) (sizeof down - 1) ||
         !same_bytes(buffer, down, sizeof down - 1))
         return 7;
@@ -1706,16 +1753,75 @@ static int pty_check(astia_rings* ring) {
     if (pty_write(ring, (int) slave, up, sizeof up - 1) != (long) (sizeof up - 1))
         return 8;
 
-    if (pty_read(ring, (int) master, buffer, sizeof up - 1) !=
+    if (pty_read_exact(ring, (int) master, buffer, sizeof up - 1) !=
             (long) (sizeof up - 1) ||
         !same_bytes(buffer, up, sizeof up - 1))
         return 9;
 
-    if (pty_close(ring, (int) slave) < 0)
+    /* The window size set on the slave must read back unchanged. */
+    struct winsize size;
+
+    size.ws_row    = 24;
+    size.ws_col    = 80;
+    size.ws_xpixel = 0;
+    size.ws_ypixel = 0;
+
+    if (pty_ioctl(ring, (int) slave, TIOCSWINSZ, &size, sizeof size) < 0)
         return 10;
 
-    if (pty_close(ring, (int) master) < 0)
+    struct winsize readback;
+
+    readback.ws_row    = 0;
+    readback.ws_col    = 0;
+    readback.ws_xpixel = 0;
+    readback.ws_ypixel = 0;
+
+    if (pty_ioctl(ring, (int) slave, TIOCGWINSZ, &readback, sizeof readback) < 0 ||
+        readback.ws_row != size.ws_row || readback.ws_col != size.ws_col ||
+        readback.ws_xpixel != size.ws_xpixel || readback.ws_ypixel != size.ws_ypixel)
         return 11;
+
+    if (pty_close(ring, (int) slave) < 0)
+        return 12;
+
+    if (pty_close(ring, (int) master) < 0)
+        return 13;
+
+    /* Hangup: with the last master closed, a slave read must report EOF/EIO
+     * instead of parking (a park trips the bounded wait in run_sqe). */
+    const long second_master = pty_open(ring, master_path, O_RDWR);
+
+    if (second_master < 0)
+        return 14;
+
+    unlock = 0;
+
+    if (pty_ioctl(ring, (int) second_master, TIOCSPTLCK, &unlock, sizeof unlock) < 0)
+        return 15;
+
+    index = -1;
+
+    if (pty_ioctl(ring, (int) second_master, TIOCGPTN, &index, sizeof index) < 0 ||
+        index < 0)
+        return 16;
+
+    pty_slave_path(slave_path, index);
+
+    const long second_slave = pty_open(ring, slave_path, O_RDWR);
+
+    if (second_slave < 0)
+        return 17;
+
+    if (pty_close(ring, (int) second_master) < 0)
+        return 18;
+
+    const long hangup = pty_read(ring, (int) second_slave, buffer, 1);
+
+    if (hangup > 0 || hangup == SQE_TIMED_OUT)
+        return 19;
+
+    if (pty_close(ring, (int) second_slave) < 0)
+        return 20;
 
     return 0;
 }
@@ -1788,7 +1894,8 @@ void init_main(unsigned long* initial_stack) {
     if (random_status != 0)
         astia_exit(random_status);
 
-    /* 0x70 + stage: /dev/ptmx or its slave did not carry data both ways. */
+    /* 0x70 + stage: the pty data, window-size or hangup check at that stage
+     * failed. */
     const int pty_status = pty_check(ring);
 
     if (pty_status != 0)
