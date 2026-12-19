@@ -74,10 +74,10 @@ namespace astia::arch {
 
         root_table     roots[max_roots]{};
         page_map       kernel_map_storage;
-        u32            htab_bits        = 0;
-        u64            hash_mask        = 0;
-        u64            next_vsid        = 0x2000;
-        u64            last_hash_status = 0;
+        u32            htab_bits          = 0;
+        u64            hash_mask          = 0;
+        u64            next_vsid          = 0x2000;
+        u64            last_hash_status   = 0;
         u64            last_invalidate_ea = 0;
         core::spinlock global_lock{};
 

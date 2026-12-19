@@ -99,10 +99,10 @@ namespace astia::arch {
     /// and presents it at destruction, falling back to context_destroy()
     /// when the port does not define them.  Weak so every other port keeps
     /// its one-argument destroy.
-    extern "C" context_token
-    astia_context_claim_token(const context*) __attribute__((weak));
-    extern "C" bool
-    astia_context_destroy_owned(context*, context_token) __attribute__((weak));
+    extern "C" context_token astia_context_claim_token(const context*)
+        __attribute__((weak));
+    extern "C" bool astia_context_destroy_owned(context*, context_token)
+        __attribute__((weak));
 
     /// Mark a context that will never resume (a thread that finished inside a
     /// trap).  Ports that keep trap state in the context clear it here so the
