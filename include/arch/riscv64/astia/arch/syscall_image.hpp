@@ -27,7 +27,7 @@ namespace astia::arch {
         public:
         // Integer prefix copied by the syscall/signal ABI. FP state follows
         // this prefix in the in-kernel syscall_return object.
-        static constexpr usz bytes = 25 * sizeof(u64);
+        static constexpr usz bytes = 32 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -84,6 +84,10 @@ namespace astia::arch {
                 value = 0;
             }
 
+            for (u64& value : raw_.t) {
+                value = 0;
+            }
+
             // The handler returns through ra to the restorer trampoline.
             raw_.ra = restorer;
         }
@@ -127,6 +131,7 @@ namespace astia::arch {
             u64 ra;
             u64 tp;
             u64 gp;
+            u64 t[7]; ///< t0..t6.
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -139,6 +144,7 @@ namespace astia::arch {
         static_assert(offsetof(layout, ra) == 176);
         static_assert(offsetof(layout, tp) == 184);
         static_assert(offsetof(layout, gp) == 192);
+        static_assert(offsetof(layout, t) == 200);
 
         layout raw_{};
         u64    f_[32]{};
