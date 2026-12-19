@@ -303,7 +303,7 @@ int rtl8139::attach(astia::hw::pci_device* device) {
         const u16 dump_isr     = _registers.ref(_registers.interrupt_status);
         const u16 dump_cbr     = _registers.ref(_registers.current_buffer);
 
-        rtl8139_logs::info(
+        astia::log::context<"eth">::info(
             "regs cmd=%x rbstart=%x rcr=%x isr=%x cbr=%x bar=%llx len=%llx",
             static_cast<unsigned>(dump_cmd), static_cast<unsigned>(dump_rbstart),
             static_cast<unsigned>(dump_rcr), static_cast<unsigned>(dump_isr),
