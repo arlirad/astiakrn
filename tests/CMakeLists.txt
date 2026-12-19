@@ -848,6 +848,18 @@ astia_add_host_test(astia_pipe_test
 target_compile_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 target_link_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 astia_add_test_label(astia_pipe_test "deterministic;ipc")
+astia_add_host_test(astia_epoll_scan_test
+        epoll_scan_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
+        support/device_ready_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
+)
+target_compile_options(astia_epoll_scan_test PRIVATE -fno-sanitize=vptr)
+target_link_options(astia_epoll_scan_test PRIVATE -fno-sanitize=vptr)
+astia_add_test_label(astia_epoll_scan_test "deterministic;fs")
 astia_add_host_test(astia_fs_position_test
         fs_position_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
