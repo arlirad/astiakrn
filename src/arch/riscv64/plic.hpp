@@ -24,6 +24,7 @@ namespace astia::arch::riscv64::plic {
 
     void set_priority(u64 base, u32 irq, u32 priority);
     void enable(u64 base, u32 context, u32 irq);
+    void disable(u64 base, u32 context, u32 irq);
     void set_threshold(u64 base, u32 context, u32 threshold);
 
     /// Highest-priority pending interrupt for the context, 0 when none.

@@ -8,8 +8,11 @@
 // not just the thread context.
 
 #include <astia/arch/context.hpp>
+#include <astia/arch/signal.hpp>
+#include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
 
+#include "context.hpp"
 #include "support/test.hpp"
 
 namespace astia::arch {
@@ -21,11 +24,14 @@ namespace astia::arch {
     }
 } // namespace astia::arch
 
+// The host test validates the copied fork image, not the assembly bootstrap.
+extern "C" void astia_riscv64_user_fork_bootstrap() {}
+
 namespace {
     using namespace astia;
     using namespace astia::arch;
 
-    constexpr u32 trap_frame_slots = 36; // x[32] + sepc/sstatus/scause/stval
+    constexpr u32 trap_frame_slots = 70; // GPRs, CSRs, FPRs, fcsr, reserved
     constexpr u32 sepc_slot        = 32;
     constexpr u32 sstatus_slot     = 33;
 
@@ -76,4 +82,94 @@ ASTIA_TEST(riscv64_exec_thread_pointer_reaches_the_resumed_frame) {
     ASTIA_CHECK(resumed[sstatus_slot] == source[sstatus_slot]);
 
     context_destroy(value);
+}
+
+ASTIA_TEST(riscv64_fork_image_preserves_user_floating_point_state) {
+    using namespace astia;
+    using namespace astia::arch;
+
+    u64 source[trap_frame_slots]{};
+
+    fill_frame(source);
+
+    source[sstatus_slot] = sstatus_fs_dirty;
+
+    for (u32 index = 0; index < user_fp_register_count; ++index) {
+        source[36 + index] = 0xf000000000000000ull + index;
+    }
+
+    source[68] = 0xa5;
+
+    syscall_return syscall_image;
+
+    riscv64_syscall_capture(syscall_image, source);
+
+    const user_context caller = caller_image(syscall_image, 0, 0, 0, 0, 0, 0, 0);
+
+    context* child = context_create();
+
+    ASTIA_CHECK(child != nullptr);
+
+    alignas(16) u8 child_stack[1024]{};
+
+    const u64 child_stack_top = reinterpret_cast<u64>(child_stack + sizeof(child_stack));
+
+    ASTIA_CHECK(context_prepare_fork(child, child_stack_top, &caller));
+
+    constexpr usz user_image_words = 58;
+
+    const u64* copied_image =
+        reinterpret_cast<const u64*>(child_stack_top - user_image_words * sizeof(u64));
+
+    for (u32 index = 0; index < user_fp_register_count; ++index) {
+        ASTIA_CHECK(copied_image[25 + index] == 0xf000000000000000ull + index);
+    }
+
+    ASTIA_CHECK(copied_image[57] == 0xa5);
+
+    context_destroy(child);
+}
+
+ASTIA_TEST(riscv64_signal_round_trip_preserves_user_floating_point_state) {
+    using namespace astia;
+    using namespace astia::arch;
+
+    u64 frame[trap_frame_slots]{};
+
+    fill_frame(frame);
+
+    frame[sstatus_slot] = sstatus_fs_dirty;
+
+    for (u32 index = 0; index < user_fp_register_count; ++index) {
+        frame[36 + index] = 0x5a00000000000000ull + index;
+    }
+
+    frame[68] = 0x85;
+
+    syscall_return image;
+
+    riscv64_syscall_capture(image, frame);
+
+    astia_riscv64_signal_context_t saved{};
+
+    capture_signal_context(&saved, image, 0, 0, false);
+
+    ASTIA_CHECK(saved.f[0] == 0x5a00000000000000ull);
+    ASTIA_CHECK(saved.f[31] == 0x5a0000000000001full);
+    ASTIA_CHECK(saved.fcsr == 0x85);
+
+    syscall_return resumed;
+
+    ASTIA_CHECK(resumed.restore_signal(&saved) == 0);
+
+    u64 restored[trap_frame_slots]{};
+
+    riscv64_syscall_return(resumed, restored, 0);
+
+    for (u32 index = 0; index < user_fp_register_count; ++index) {
+        ASTIA_CHECK(restored[36 + index] == frame[36 + index]);
+    }
+
+    ASTIA_CHECK(restored[68] == frame[68]);
+    ASTIA_CHECK((restored[sstatus_slot] & sstatus_fs_mask) == sstatus_fs_dirty);
 }
