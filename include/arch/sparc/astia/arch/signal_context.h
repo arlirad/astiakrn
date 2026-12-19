@@ -19,3 +19,10 @@ typedef struct astia_sparc_signal_context {
     uint64_t flags;
     uint64_t fault_pc;
 } astia_sparc_signal_context_t;
+
+/* The restorer ABI reserves one pointer-width slot below the saved context
+ * for the restorer address (ASTIA_SIGNAL_FRAME_RESERVE, 8 on ILP32): the
+ * handler returns to the restorer with %sp at that slot, so the context
+ * starts 8 bytes above the restorer's stack pointer.  The trampoline
+ * forwards %sp, which is exactly that slot. */
+#define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 8
