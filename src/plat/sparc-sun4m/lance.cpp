@@ -146,6 +146,33 @@ namespace astia::plat::sparc_sun4m::lance {
 
         constexpr u32 dma_pages = (sizeof(init_block) + page_size - 1) / page_size;
 
+        /// Map a DMA buffer's identity pages uncached.  The device reads and
+        /// writes the same memory the CPU touches (descriptors, packet
+        /// buffers, the IOMMU page table), so CPU accesses must not sit in the
+        /// D-cache: a cached descriptor write could reach memory after the
+        /// device already fetched it, and a cached RX buffer read could return
+        /// stale data over the device's packet.  Uncached mappings make the
+        /// handoff coherent without any flush/invalidate sequence.
+        bool map_uncached(const astia::mm::dma_buffer& buffer) {
+            auto* map = astia::arch::kernel_page_map();
+
+            if (map == nullptr || !map->valid())
+                return false;
+
+            for (usz page = 0; page < buffer.pages(); ++page) {
+                const u64 address = buffer.physical() + page * page_size;
+
+                if (!map->map_4k(address, address,
+                                 astia::arch::page_flags::present |
+                                     astia::arch::page_flags::writable |
+                                     astia::arch::page_flags::no_execute |
+                                     astia::arch::page_flags::cache_disable))
+                    return false;
+            }
+
+            return true;
+        }
+
         /// Stable locally administered address.  The SS-5 keeps its Ethernet
         /// address in NVRAM, not in a Lance PROM, and the device tree exposes
         /// no MAC property; "Sun4m" in ASCII after the local bit keeps the
@@ -607,6 +634,12 @@ namespace astia::plat::sparc_sun4m::lance {
         if (!_dma_memory.allocate(dma_pages, true))
             return false;
 
+        if (!map_uncached(_dma_memory)) {
+            logs::error("dma block uncached mapping failed");
+
+            return false;
+        }
+
         _block = _dma_memory.as<init_block>();
 
         return true;
@@ -619,6 +652,14 @@ namespace astia::plat::sparc_sun4m::lance {
 
         if (!_iommu_table.allocate(table_pages, true))
             return false;
+
+        // The IOMMU walks this table from the SBus side: its entries must be
+        // in memory, not in the CPU's D-cache, before the IOMMU is enabled.
+        if (!map_uncached(_iommu_table)) {
+            logs::error("iommu table uncached mapping failed");
+
+            return false;
+        }
 
         auto* entries = _iommu_table.as<u32>();
 
@@ -821,12 +862,6 @@ namespace astia::plat::sparc_sun4m::lance {
             return false;
         }
 
-        // The source stays masked: the port's trap entry cannot yet nest a
-        // device interrupt under a deep kernel call chain (the window ring
-        // exhausts the three-level trap budget).  The handler and routing are
-        // in place, so enabling the source is a one-line change once the
-        // trap path supports deferred device dispatch.
-
         char text[18]{};
 
         mac_text(text, local_mac);
@@ -1012,17 +1047,17 @@ namespace astia::plat::sparc_sun4m::lance {
     void lance_device::irq() {
         _irq_count.fetch_add(1, memory_order::acq_rel);
 
-        // Keep the handler shallow: the C dispatcher runs in the trap window
-        // ring, so it only acknowledges the controller and records what the
-        // task-context service path has to drain.  Rings, DMA and the net
-        // stack are never touched from here.
-        const u16 status = acknowledge();
-
-        if ((status & c0_merr) != 0)
-            _recover_pending.store(true, memory_order::release);
-
-        if ((status & c0_err) != 0)
-            _rx_errors.fetch_add(1, memory_order::acq_rel);
+        // Service the rings from the handler: acknowledge CSR0, reclaim the
+        // completed transmit descriptors, feed the queued transmits to the
+        // controller and dispatch the received packets.  The source is
+        // level-triggered, so it re-asserts until the rings are actually
+        // drained - acknowledging alone caused unbounded interrupt re-entry.
+        //
+        // The C trap dispatch runs at PIL 15, so no nested device interrupt
+        // can arrive while this runs; the net stack is entered from a
+        // context that holds no kernel locks (a device interrupt is only
+        // taken when the interrupted code runs with interrupts open).
+        service();
     }
 
     void lance_device::service() {
@@ -1180,10 +1215,11 @@ namespace astia::plat::sparc_sun4m::lance {
 
         net::unregister_driver_now(probe_driver());
 
-        // The exchange above has acknowledged every Lance condition, so the
-        // Slavio line is low and unmasking cannot trap from this deep
-        // coroutine chain.  Later traffic is handled by the shallow
-        // acknowledge-and-defer handler.
+        // The handler drains both rings, so the level-triggered source is
+        // quenched before the trap returns.  Enable it now that the probe
+        // exchange above is over: running it earlier lets an interrupt fire
+        // into the middle of the exchange, whose coroutine still owns the
+        // temporary link.
         intc::enable(interrupt_master_base, 1u << lance_irq_source);
         logs::info("interrupt source %u enabled", lance_irq_source);
 
