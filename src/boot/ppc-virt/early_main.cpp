@@ -9,6 +9,7 @@
 #include "cpu.hpp"
 #include "early_boot.hpp"
 #include "exception.hpp"
+#include "mpic.hpp"
 #include "platform.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
@@ -1148,6 +1149,77 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     // Hand the NS16550 window to the platform pio bus before the generic
     // 16550 tty driver initializes, then enter the generic kernel.
     astia::plat::ppc_e500::set_console_base(uart_base);
+
+    // The PCI host bridge is described by the /pci node: its CCSR register
+    // window, the PCI/CPU memory window and the INTx interrupt-map.  The
+    // platform programs the address-translation windows (nothing else has
+    // with a -kernel boot) and publishes config space, BAR mapping and INTx.
+    if (info.pci.present && info.pci.reg.size != 0 && info.memory_count != 0) {
+        const astia::boot::ppc::virt::pci_range* memory_range =
+            astia::boot::ppc::virt::memory_range(info.pci);
+        if (memory_range != nullptr) {
+            astia::plat::ppc_e500::pci_host_parameters parameters{};
+
+            parameters.ccsr_effective_base = ccsr_effective_base;
+            parameters.ccsr_physical_base  = info.ccsr.base;
+            parameters.ccsr_size           = info.ccsr.size;
+            parameters.reg_physical_base   = info.pci.reg.base;
+            parameters.reg_size            = info.pci.reg.size;
+            parameters.mmio_child_base     = memory_range->child;
+            parameters.mmio_parent_base    = memory_range->parent;
+            parameters.mmio_size           = memory_range->size;
+            parameters.mpic_physical_base  = info.pci.mpic.base;
+            parameters.mpic_size           = info.pci.mpic.size;
+            parameters.ram_base            = info.memory[0].base;
+            parameters.ram_size            = info.memory[0].size;
+            parameters.intx                = &info.pci.intx;
+
+            const bool configured = astia::plat::ppc_e500::configure_pci(parameters);
+
+            uart.write("pci: reg=0x");
+            uart.write_hex(static_cast<astia::u32>(parameters.reg_physical_base), 8);
+            uart.write(" mmio=0x");
+            uart.write_hex(static_cast<astia::u32>(memory_range->child), 8);
+            uart.write("+0x");
+            uart.write_hex(static_cast<astia::u32>(memory_range->size), 8);
+            uart.write(" intx=0x");
+            uart.write_hex(info.pci.intx.count, 2);
+            uart.write(" configured=0x");
+            uart.write_hex(configured ? 1u : 0u, 2);
+            uart.write_line("");
+
+            if (configured) {
+                // Prove IVOR4 delivery, IACK/EOI and the source register
+                // readback without needing NIC traffic: a software IPI whose
+                // vector names a probe line must dispatch it.
+                astia::arch::ppc::mpic::delivery_probe probe{};
+
+                const bool probed = astia::arch::ppc::mpic::probe_delivery(probe);
+
+                uart.write("mpic: probe=");
+                uart.write_hex(probed ? 1u : 0u, 1);
+                uart.write(" ack=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.ack), 4);
+                uart.write(" spurious=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.spurious), 4);
+                uart.write(" gcr=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.gcr), 8);
+                uart.write(" ctpr=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.ctpr), 8);
+                uart.write(" ivpr=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.source.ivpr), 8);
+                uart.write(" idr=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.source.idr), 8);
+                uart.write(" ilr=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.source.ilr), 8);
+                uart.write(" enabled=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.enabled.ivpr), 8);
+                uart.write(" masked=0x");
+                uart.write_hex(static_cast<astia::u32>(probe.masked.ivpr), 8);
+                uart.write_line("");
+            }
+        }
+    }
 
     publish_generic_info(info, dtb_hint);
 

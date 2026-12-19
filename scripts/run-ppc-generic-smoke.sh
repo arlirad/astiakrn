@@ -71,6 +71,11 @@ done
 port_configure
 port_build
 
+# The PCI case loads the RTL8139 driver as an ET_REL module; building it here
+# also proves the ppc32 module toolchain (no -mgeneral-regs-only, 64-bit
+# atomics lowered by the arch runtime) works for drivers, not just the image.
+"${PORT_CMAKE:-cmake}" --build "$PORT_BUILD_DIR" --target rtl8139_module --parallel
+
 port_require_elf_class ELF32
 port_require_elf_machine PowerPC
 port_require_elf_type EXEC
@@ -1577,9 +1582,11 @@ run_case() {
     shift 4
     local case_dir="$work/case-$name"
     local handler=0 recursive=0 attack=0 nodefer=0 nested_signal=0 forged=0 stress=0
+    local pci=0
 
     case "$mode" in
         handler) handler=1 ;;
+        pci) handler=1; pci=1 ;;
         recursive) handler=1; recursive=1 ;;
         nodefer) handler=1; recursive=1; nodefer=1 ;;
         nested) handler=1; recursive=1; nodefer=1; nested_signal=1 ;;
@@ -1591,6 +1598,11 @@ run_case() {
     esac
 
     mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
+
+    if [[ "$pci" -eq 1 ]]; then
+        mkdir -p "$case_dir/root/mod"
+        cp "$PORT_BUILD_DIR/modules/rtl8139/rtl8139.km" "$case_dir/root/mod/rtl8139.km"
+    fi
 
     clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \
         -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_NODEFER="$nodefer" \
@@ -1619,6 +1631,10 @@ run_case() {
         -serial "file:$case_dir/serial.log"
         -initrd "$case_dir/initrd.cpio"
     )
+
+    if [[ "$pci" -eq 1 ]]; then
+        PORT_QEMU_ARGS+=(-device rtl8139,netdev=net0 -netdev user,id=net0)
+    fi
 
     port_run_qemu
 
@@ -1650,6 +1666,28 @@ run_case() {
     # full-length, nonzero buffer instead of EAGAIN.
     port_require_pattern 'ppc32: getrandom ok'
     port_require_pattern "$expected"
+
+    if [[ "$pci" -eq 1 ]]; then
+        # The e500 host bridge and the RTL8139 are the two functions the
+        # kernel must find through the indirect CF8/CFC pair in CCSR.
+        port_require_pattern 'hw::pci: enumerated 2 function\(s\)'
+        # 00:01.0 INTA# (slot 1 on the root bus) resolves through the FDT
+        # interrupt-map to MPIC source 2 and is routed as a real INTx line
+        # (not the polled fallback).
+        port_require_pattern 'pci::intx: source=2 line=2'
+        # The boot-time MPIC probe raised a software IPI, took IVOR4, read the
+        # vector from IACK, dispatched the line and cleared it with EOI; the
+        # post-EOI IACK read is the spurious vector.  The source register
+        # readback (enabled/masked IVPR) is on the same line.
+        port_require_pattern 'mpic: probe=1 ack=0x0032 spurious=0xffff'
+        # QEMU keeps the polarity bit but consumes the sense bit on write,
+        # so the readback carries priority+vector only.
+        port_require_pattern 'enabled=0x00080032 masked=0x80080032'
+        # The driver matched vendor 0x10ec/device 0x8139, mapped its BAR and
+        # claimed the interrupt.
+        port_require_pattern 'rtl8139: probe ok'
+        port_require_pattern 'mod: mod/rtl8139.km rc=0'
+    fi
 
     local extra
     for extra in "$@"; do
@@ -1728,5 +1766,15 @@ run_case attack attack 'init exited pid=1 status=41984' 0 \
 # instead of wedging the smoke.  Exit 0x58 is the stress-only status.
 run_case stress stress 'init exited pid=1 status=22528' 0 \
     'ppc32: thread stress ok'
+
+# Case 9: PCI host bridge with a real NIC.  QEMU ppce500 with an RTL8139 on the
+# bus: the kernel must reach config space through the e500 indirect CF8/CFC
+# pair in CCSR, enumerate the function, route its INTx through the MPIC and
+# bind the loadable RTL8139 driver.  The signal fixture is case 1's, so a
+# regression in either subsystem still names its own assertion.
+run_case pci pci 'init exited pid=1 status=16896' 0 \
+    'ppc32: SIGSEGV handler ran' \
+    'ppc32: syscall-exit signal handler syscall ok' \
+    'ppc32: syscall-exit signal returned'
 
 port_pass

@@ -19,6 +19,8 @@ target_include_directories(arch_ppc PUBLIC
 if (ASTIA_PPC_GENERIC)
     target_sources(arch_ppc PRIVATE
             context.S
+            mpic.cpp
+            pci.cpp
             port.cpp
             generic_support.cpp
             page_map.cpp

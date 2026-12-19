@@ -337,10 +337,12 @@ namespace astia::elf::loader {
             sec_base_storage[i] = nullptr;
         }
 
-#if defined(__powerpc64__)
-        // Each external REL24 call needs a cross-TOC stub in executable
-        // memory: the callee's ELFv2 global entry derives r2 from r12, and a
-        // direct branch leaves r12 stale.
+#if defined(ASTIA_ELF_PPC)
+        // An external call needs a cross-TOC (ppc64) or out-of-range branch
+        // (ppc32) stub in executable memory: the callee's entry sequence is
+        // absolute, and a direct REL24 leaves no room for a distant kernel
+        // symbol.  The stub is `lis r12, hi; ori r12, r12, lo; mtctr r12;
+        // bctr`, which preserves LR so the callee returns to the call site.
         u64 external_rel24_count = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
@@ -350,16 +352,24 @@ namespace astia::elf::loader {
                 !in_bounds(sh_offset(v, i), sh_size(v, i), len))
                 continue;
 
-            const elf64_rela* rela =
-                reinterpret_cast<const elf64_rela*>(v.base + sh_offset(v, i));
+            const u8* rela = v.base + sh_offset(v, i);
 
             const usz count = sh_size(v, i) / rela_entsize(v);
 
             for (usz k = 0; k < count; ++k) {
-                if (r_type(rela[k].r_info) != r_ppc64_rel24)
-                    continue;
+                const u8* entry = rela + k * rela_entsize(v);
 
-                const u32 symbol_index = r_sym(rela[k].r_info);
+                const u32 type = rela_type(v, entry);
+
+#if defined(__powerpc64__)
+                if (type != r_ppc64_rel24)
+                    continue;
+#else
+                if (type != r_ppc_rel24 && type != r_ppc_pltrel24)
+                    continue;
+#endif
+
+                const u32 symbol_index = rela_symbol(v, entry);
 
                 if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
                     continue;
@@ -419,7 +429,7 @@ namespace astia::elf::loader {
                 if (!checked_align_up(offset, 16, offset))
                     return false;
 
-#if defined(__powerpc64__)
+#if defined(ASTIA_ELF_PPC)
                 stub_offset = offset;
 
                 if (!checked_add(offset, external_rel24_count * 16, offset))
@@ -936,7 +946,49 @@ namespace astia::elf::loader {
                     }
                     case r_ppc_rel24:
                     case r_ppc_pltrel24: {
-                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                        u64 branch_target = s;
+                        i64 branch_addend = a;
+
+                        // An external call may be farther than the 24-bit
+                        // branch field reaches: bounce through the reserved
+                        // stub, which branches absolutely and keeps LR.
+                        if (symbol_shndx == shn_undef) {
+                            if (s > 0xffffffffull)
+                                return false;
+
+                            // The stub branches absolutely, so it must carry
+                            // the full target s + a: the delta below is taken
+                            // against the stub, and a nonzero addend (bl
+                            // ext+4, PLTREL24 offsets) would land mid-stub.
+                            const i64 target = static_cast<i64>(s) + a;
+
+                            if (target < 0 || target > 0xffffffffLL)
+                                return false;
+
+                            if (next_stub >= external_rel24_count)
+                                return false;
+
+                            u8* stub =
+                                static_cast<u8*>(block) + stub_offset + next_stub * 16;
+
+                            ++next_stub;
+
+                            write_u32(stub + 0,
+                                      0x3d800000u |
+                                          (static_cast<u32>(target >> 16) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 4,
+                                      0x618c0000u | (static_cast<u32>(target) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 8, 0x7d8903a6u, v.big);  // mtctr r12
+                            write_u32(stub + 12, 0x4e800420u, v.big); // bctr
+
+                            branch_target = reinterpret_cast<u64>(stub);
+                            branch_addend = 0; // already in the stub
+                        }
+
+                        const i64 delta = static_cast<i64>(branch_target) +
+                                          branch_addend - static_cast<i64>(p);
 
                         if (delta < -0x02000000LL || delta > 0x01fffffcLL ||
                             (delta & 3) != 0)
@@ -1002,6 +1054,9 @@ namespace astia::elf::loader {
 
                         if (cross_toc) {
                             if (s > 0xffffffffull)
+                                return false;
+
+                            if (next_stub >= external_rel24_count)
                                 return false;
 
                             u8* stub =

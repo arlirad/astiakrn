@@ -18,7 +18,9 @@ namespace astia::arch {
     /// PCI child unit address cells (`#address-cells = <3>` on the host
     /// bridge: phys.hi, phys.mid, phys.low).
     inline constexpr u32 pci_intx_address_cells = 3;
-    inline constexpr u32 max_pci_intx_entries   = 32;
+    /// Enough for a 32-slot host bridge whose interrupt-map covers four pins
+    /// on every slot (32 * 4 entries).
+    inline constexpr u32 max_pci_intx_entries = 128;
 
     struct pci_intx_entry {
         u32 address[pci_intx_address_cells]{}; ///< Child unit address cells.
