@@ -460,8 +460,7 @@ namespace astia::tcp {
 
         for (connection& value : _connections) {
             if (!value.used || value.parent != parent || value.accepted ||
-                value.state == connection_state::listen ||
-                value.state == connection_state::closed)
+                value.state != connection_state::established)
                 continue;
 
             value.accepted = true;
@@ -796,8 +795,6 @@ namespace astia::tcp {
         value->parent        = static_cast<u16>(listener - _connections);
         value->reuse_address = listener->reuse_address;
 
-        notify(*listener, event_child);
-
         const u16 synack = static_cast<u16>(
             flag_syn | flag_ack | (value->ecn_enabled ? static_cast<u16>(flag_ece) : 0u));
 
@@ -1087,6 +1084,12 @@ namespace astia::tcp {
                     value.rto_ticks = 3000;
 
                 notify(value, event_established);
+
+                // accept() waits on the listener, not on this child: publish
+                // the completed handshake there so a pending accept returns.
+                if (value.parent < max_connections && _connections[value.parent].used)
+                    notify(_connections[value.parent], event_child);
+
                 restart_keepalive(value);
             }
 
