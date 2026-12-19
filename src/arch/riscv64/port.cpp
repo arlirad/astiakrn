@@ -64,6 +64,8 @@ namespace astia::arch {
         mmio_reservation reservations[max_mmio_reservations]{};
         core::spinlock   mmio_lock;
         u32              next_vector_owner = 1;
+        u64              boot_entropy_seed[4]{};
+        u32              boot_entropy_words = 0;
 
         [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
         [[maybe_unused]] user_fault_signal_handler fault_signal_handler = nullptr;
@@ -208,13 +210,35 @@ namespace astia::arch {
         }
     } // namespace hpet
 
-    u32 hardware_random(u64* words, u32 capacity) {
-        (void) words;
-        (void) capacity;
+    void set_boot_entropy_seed(const u64* words, u32 count) {
+        boot_entropy_words = 0;
 
-        // The cycle counter is weak mixing material only; report no strong
-        // hardware source rather than overstating entropy quality.
-        return 0;
+        if (words == nullptr)
+            return;
+
+        const u32 copied = count < 4 ? count : 4;
+
+        for (u32 index = 0; index < copied; ++index) {
+            boot_entropy_seed[index] = words[index];
+        }
+
+        boot_entropy_words = copied;
+    }
+
+    u32 hardware_random(u64* words, u32 capacity) {
+        if (words == nullptr || capacity == 0 || boot_entropy_words == 0)
+            return 0;
+
+        const u32 copied = capacity < boot_entropy_words ? capacity : boot_entropy_words;
+
+        for (u32 index = 0; index < copied; ++index) {
+            words[index] = boot_entropy_seed[index];
+            boot_entropy_seed[index] = 0;
+        }
+
+        boot_entropy_words = 0;
+
+        return copied;
     }
 
     bool wall_clock(u64& stamp) {
