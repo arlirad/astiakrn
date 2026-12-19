@@ -31,7 +31,7 @@ namespace astia::arch {
     /// an opaque buffer of this size; a port asserts its own struct fits, so
     /// no generic translation unit ever needs the concrete type or its size.
     /// x86_64 is the largest port: 160 bytes of GPRs plus a 512-byte FXSAVE
-    /// image.
+    /// image.  ARMv7's eager VFP/NEON file brings its image to 352 bytes.
     inline constexpr usz max_signal_context_bytes = 1024;
 
     /// Bytes the generic delivery reserves below the saved context for the

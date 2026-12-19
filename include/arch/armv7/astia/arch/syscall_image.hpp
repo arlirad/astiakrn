@@ -63,15 +63,10 @@ namespace astia::arch {
             raw_.lr = static_cast<u32>(restorer);
         }
 
-        i64 restore_signal(const void* storage) noexcept {
-            if (storage == nullptr)
-                return -1;
-
-            raw_      = *static_cast<const layout*>(storage);
-            raw_.mode = static_cast<u32>(return_mode::sigreturn);
-
-            return static_cast<i64>(raw_.r[0]);
-        }
+        /// Adopt a saved signal context: copy its return image into this
+        /// object and install its VFP/NEON state.  Defined in signal.cpp,
+        /// next to the capture side and the context.S movers.
+        i64 restore_signal(const void* storage) noexcept;
 
         private:
         struct layout {
