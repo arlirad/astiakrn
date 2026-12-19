@@ -22,6 +22,18 @@ namespace astia::arch {
         u32 user_lr = 0;
     };
 
+    // The switch asm (context.S) addresses these fields by literal offset:
+    // it stores the outgoing sp at [r0] and TPIDRURO at [r0, #4], and loads
+    // the incoming pair from [r1]/[r1, #4].  The bank helpers and the fork
+    // frame builder in context.cpp use the rest.  Pin every field so a
+    // reorder cannot silently corrupt a switched thread - the same class of
+    // drift as the signal restorer's context offset and the cmsghdr ABI.
+    static_assert(__builtin_offsetof(context, sp) == 0);
+    static_assert(__builtin_offsetof(context, tpidr) == sizeof(u32));
+    static_assert(__builtin_offsetof(context, user_sp) == 2 * sizeof(u32));
+    static_assert(__builtin_offsetof(context, user_lr) == 3 * sizeof(u32));
+    static_assert(sizeof(context) == 4 * sizeof(u32));
+
     /// Save/install the banked USR sp/lr around a context switch taken from
     /// supervisor mode (the IRQ exit path).  The SVC path writes the bank
     /// from its syscall image instead, so it does not use these.
