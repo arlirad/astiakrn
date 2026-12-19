@@ -3,6 +3,10 @@
 # one wide store each.  x86 tolerates unaligned accesses, so only the riscv32
 # codegen proves the endian/regs volatile path stays wide; a byte-split store
 # would silently work on x86 and fail on this port.
+#
+# configure_hardware is disassembled by its mangled symbol name on purpose:
+# if the MMIO stores move into a helper, this check fails loudly instead of
+# silently passing on an empty disassembly.
 set -Eeuo pipefail
 
 image="$1"
@@ -16,17 +20,24 @@ if [[ -z "$(printf '%s\n' "$disassembly" | grep -E '^[[:space:]]+[0-9a-f]+:')" ]
     exit 1
 fi
 
+# Exactly one access to each register word, and it must be a wide store: a
+# byte/half split or any read of the same word fails the check.
 for offset in 0x30 0x44; do
-    if ! printf '%s\n' "$disassembly" | grep -Eq "sw[[:space:]]+[a-z0-9]+, ${offset}\\("; then
-        printf 'no wide store to %s in configure_hardware\n' "$offset" >&2
+    case "$offset" in
+        0x30) pattern='0x3[0-3]' ;;
+        0x44) pattern='0x4[4-7]' ;;
+    esac
+
+    accesses=$(printf '%s\n' "$disassembly" | grep -E ", ${pattern}\\(" || true)
+    total=$(printf '%s\n' "$accesses" | grep -c . || true)
+    wide=$(printf '%s\n' "$accesses" |
+        grep -cE "sw[[:space:]]+[a-z0-9]+, ${pattern}\\(" || true)
+
+    if [[ "$total" -ne 1 || "$wide" -ne 1 ]]; then
+        printf 'expected exactly one wide store to %s, found %s accesses (%s wide)\n' \
+            "$offset" "$total" "$wide" >&2
         exit 1
     fi
 done
-
-if printf '%s\n' "$disassembly" |
-    grep -Eq "sb[[:space:]]+[a-z0-9]+, 0x(3[0-3]|4[4-7])\\("; then
-    printf 'MMIO store split into byte accesses in configure_hardware\n' >&2
-    exit 1
-fi
 
 printf 'rtl8139 MMIO stores are wide\n'
