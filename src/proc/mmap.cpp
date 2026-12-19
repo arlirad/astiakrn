@@ -2100,7 +2100,7 @@ namespace astia::proc {
                             saved_writable[saved_count++] = writable ? 1 : 0;
 
                             if (writable &&
-                                !_address_space.map_4k(virt, phys, child_flags)) {
+                                !_address_space.protect_4k(virt, child_flags)) {
                                 failed = true;
 
                                 break;
