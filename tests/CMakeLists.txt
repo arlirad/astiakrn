@@ -554,6 +554,7 @@ astia_add_test_label(astia_riscv32_pci_ecam_test "riscv32;host;deterministic")
 add_executable(astia_riscv64_context_tls_test
         riscv64_context_tls_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/signal.cpp
         support/freestanding_new.cpp)
 set_target_properties(astia_riscv64_context_tls_test PROPERTIES LINK_OPTIONS "")
 target_link_libraries(astia_riscv64_context_tls_test PRIVATE c astia_test_support)
@@ -567,6 +568,7 @@ target_link_options(astia_riscv64_context_tls_test PRIVATE -Wl,--gc-sections)
 # context.cpp's weak retirement fallback is guarded for the host assembler.
 set_source_files_properties(
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/signal.cpp
         PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
 astia_apply_host_sanitizers(astia_riscv64_context_tls_test)
 if (ASTIA_HOST_TEST_LAUNCHER)

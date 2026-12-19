@@ -28,7 +28,7 @@ namespace astia::arch {
     /// Upper bound on a port's resumable user-context image.  Generic code
     /// owns an opaque buffer of this size; the port asserts its own layout
     /// fits, so no generic TU needs the register layout.
-    inline constexpr usz max_user_context_bytes = 256;
+    inline constexpr usz max_user_context_bytes = 512;
 
     /// Exact size of the port's resumable user-context image.
     usz user_context_bytes();
