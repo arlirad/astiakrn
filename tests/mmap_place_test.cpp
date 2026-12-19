@@ -253,3 +253,42 @@ ASTIA_TEST(mmap_place_pages_fit_in_bytes) {
     ASTIA_CHECK(astia::proc::pages_fit_in_bytes(0xfffffffffffffull, 4096));
     ASTIA_CHECK(astia::proc::pages_fit_in_bytes(~u64{0}, 1));
 }
+
+ASTIA_TEST(mmap_place_steps_below_an_occupied_slice) {
+    mmap_region busy{};
+
+    busy.base  = 0x20000000;
+    busy.pages = 0x10;
+
+    const u64 ceiling = busy.end();
+    const u64 blocked = busy.base - want;
+
+    // The top slice of the only fitting hole ends on a translated page;
+    // the slice one page lower is free and must be chosen.
+    u64 placed = place_mapping(
+        &busy, 0, want, ceiling, 0, page,
+        [&](u64 at) { return overlaps(&busy, at, want); },
+        [&](u64 at) { return at != blocked; });
+
+    ASTIA_CHECK(placed == blocked - page);
+}
+
+ASTIA_TEST(mmap_place_abandons_a_hole_after_the_bounded_walk) {
+    mmap_region busy{};
+
+    busy.base  = 0x20000000;
+    busy.pages = 0x10;
+
+    const u64 ceiling = busy.end();
+    const u64 blocked_from =
+        busy.base - static_cast<u64>(astia::proc::placement_candidate_attempts) * page;
+
+    // Every candidate the bounded walk tries is occupied: the hole is
+    // abandoned instead of probing it without limit.
+    u64 placed = place_mapping(
+        &busy, 0, want, ceiling, 0, page,
+        [&](u64 at) { return overlaps(&busy, at, want); },
+        [&](u64 at) { return at < blocked_from; });
+
+    ASTIA_CHECK(placed == 0);
+}
