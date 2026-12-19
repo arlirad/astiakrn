@@ -71,6 +71,11 @@ namespace astia::dev {
         long ioctl(u64 request, void* argp, usz size) override;
         long acquire_controlling_terminal(i32 group) override;
 
+        /// True when the RX ring can accept another byte.  Takes the state
+        /// lock, so a receive handler that masked its source may re-check
+        /// safely after the fact.
+        bool input_has_space();
+
 #ifdef ASTIA_TTY_HOST_TEST
         bool inject_input_for_test(u8 byte) {
             const tty_input_result result = tty_receive(byte);

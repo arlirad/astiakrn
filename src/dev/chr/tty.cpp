@@ -136,6 +136,15 @@ namespace astia::dev {
         return static_cast<long>(count);
     }
 
+    bool tty::input_has_space() {
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
+        const u32 head =
+            astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
+
+        return ((head + 1) & (rx_capacity_bytes - 1)) != _rx_tail;
+    }
+
     long tty::read(void* buf, u32 len, u64 off) {
         return read_for(io::submitter{}, buf, len, off);
     }

@@ -30,6 +30,10 @@ namespace astia::dev {
         return virtual_tty_forward_input(byte);
     }
 
+    bool tty_input_has_space() {
+        return virtual_terminal_input_has_space();
+    }
+
     u32 tty_terminal_count() {
         return virtual_terminal_count();
     }
