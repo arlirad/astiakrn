@@ -788,17 +788,11 @@ namespace astia::plat::sparc_sun4m::lance {
         if (!_registers)
             return;
 
+        // The Am7990 keeps STOP set until INIT or STRT is written, so there
+        // is no STOP acknowledgement to poll for: the real synchronization
+        // is the INIT + IDON handshake in start(), which runs before the
+        // chip is allowed to touch the rebuilt rings again.
         _registers.write(0, c0_stop);
-
-        // The LANCE clears STOP once it has halted.  Reinitializing the ring
-        // before that acknowledgement could let in-flight DMA overwrite the
-        // fresh descriptors.
-        for (u32 spins = 0; spins < 100000; ++spins) {
-            if ((_registers.read(0) & c0_stop) == 0)
-                return;
-        }
-
-        logs::error("controller did not acknowledge STOP");
     }
 
     bool lance_device::start() {
