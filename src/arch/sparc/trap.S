@@ -434,16 +434,17 @@ trap_common:
          * Restore the interrupted PSR (condition codes, CWP) with traps
          * still disabled, then return: RETT advances CWP, restores the
          * supervisor bit from PS and re-enables traps.  Returning to user
-         * mode masks PSR.PIL and PSR.EF: both are saved user state, but the
-         * kernel owns them - a user context must not return with interrupts
-         * masked (PIL=15 hangs the single-CPU machine) and the FPU is not
-         * context-switched yet, so EF must not enable it.
+         * mode masks PSR.PIL: it is saved user state, but the kernel owns
+         * it - a user context must not return with interrupts masked
+         * (PIL=15 hangs the single-CPU machine).  PSR.EF is kept: the FPU
+         * file is carried by context_switch, and a frame that enables it
+         * (the fp-disabled trap handler) must re-execute its instruction
+         * with the FPU on.
          */
         andcc   %l0, 0x40, %g0
         bnz     7f
         nop
         andn    %l0, 0xf00, %l0
-        andn    %l0, 0x1000, %l0
 7:
         wr      %l0, %psr
         nop
