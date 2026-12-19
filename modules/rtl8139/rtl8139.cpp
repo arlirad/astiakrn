@@ -65,7 +65,7 @@ void rtl8139::dispatch_rx(const rx_packet& packet) {
 
 void rtl8139::publish_cursor(u16 cursor, bool dropped) {
     if (dropped)
-        ++_rx_dropped;
+        _rx_dropped.add_fetch(1, astia::memory_order::relaxed);
 
     _registers.ref(_registers.current_address) = astia::rtl8139::capr_for_cursor(cursor);
 }
@@ -273,7 +273,7 @@ void rtl8139::irq() {
     if (state() != device_state::running && state() != device_state::probed_no_irq)
         return;
 
-    ++_irq_count;
+    const u32 irq_count = _irq_count.add_fetch(1, astia::memory_order::relaxed);
 
     const u16 status = _registers.ref(_registers.interrupt_status);
 
@@ -285,22 +285,17 @@ void rtl8139::irq() {
     // and its bit would be cleared without being serviced.
     const unsigned received = drain_rx_irq();
     if (received != 0) {
-        const bool first = _rx_packets == 0;
-
-        _rx_packets += received;
-
-        if (first)
-            rtl8139_irq::info("rx packet irq=%u count=%u", _irq_count, _rx_packets);
+        const u32 packets = _rx_packets.add_fetch(received, astia::memory_order::relaxed);
+        if (packets == received)
+            rtl8139_irq::info("rx packet irq=%u count=%u", irq_count, packets);
     }
 
     const unsigned reclaimed = drain_tx_irq();
     if (reclaimed != 0) {
-        const bool first = _tx_completed == 0;
-
-        _tx_completed += reclaimed;
-
-        if (first)
-            rtl8139_irq::info("tx completion irq=%u count=%u", _irq_count, _tx_completed);
+        const u32 completed =
+            _tx_completed.add_fetch(reclaimed, astia::memory_order::relaxed);
+        if (completed == reclaimed)
+            rtl8139_irq::info("tx completion irq=%u count=%u", irq_count, completed);
     }
 
     (void) service_tx();
