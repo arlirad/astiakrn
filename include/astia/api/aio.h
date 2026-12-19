@@ -266,9 +266,9 @@ typedef struct astia_sockaddr {
  * sin_port and data[2..5] is sin_addr, both in network byte order (len = 8). */
 
 typedef struct astia_cmsghdr {
-    uint64_t cmsg_len;
-    int32_t  cmsg_level;
-    int32_t  cmsg_type;
+    uintptr_t cmsg_len;
+    int32_t   cmsg_level;
+    int32_t   cmsg_type;
 } astia_cmsghdr;
 
 /* IP_PKTINFO ancillary payload (SOL_IP / IP_PKTINFO), the same layout as
@@ -322,7 +322,8 @@ ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
 #endif
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
-ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == sizeof(uintptr_t) + 2 * sizeof(int32_t),
+                    "cmsghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
 #if UINTPTR_MAX == UINT64_MAX
 ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
