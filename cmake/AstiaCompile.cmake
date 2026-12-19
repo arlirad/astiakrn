@@ -34,13 +34,11 @@ function(astia_add_module_object)
     if (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "i686")
         set(_astia_module_register_flags -mno-sse -mno-mmx)
     endif ()
-    # 32-bit x86 keeps x87 (libc++ headers instantiate long double), and the
-    # MIPS, ARMv7, RISC-V and PowerPC clang targets reject
-    # -mgeneral-regs-only entirely.
-    if (NOT ARCH STREQUAL "i686" AND NOT ARCH STREQUAL "mips" AND
-        NOT ARCH STREQUAL "mips64" AND NOT ARCH STREQUAL "armv7" AND
-        NOT ARCH STREQUAL "riscv32" AND NOT ARCH STREQUAL "riscv64" AND
-        NOT ARCH STREQUAL "ppc" AND NOT ARCH STREQUAL "ppc64")
+    # 32-bit x86 keeps x87 (libc++ headers instantiate long double); every
+    # other target gets -mgeneral-regs-only when its compiler implements it.
+    # The top-level probe decides (Clang's MIPS, ARMv7, RISC-V, PowerPC and
+    # SPARC targets reject the option).
+    if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY AND NOT ARCH STREQUAL "i686")
         list(APPEND _astia_module_register_flags -mgeneral-regs-only)
     endif ()
     if (ARCH STREQUAL "ppc")
