@@ -1006,9 +1006,11 @@ namespace astia::plat::sparc_sun4m::lance {
 
             descriptor.message_length = 0;
             descriptor.length         = rx_length_value();
+
             // The descriptor words are plain memory: order the length and
             // buffer writes before handing the descriptor back to the device.
             astia::atomic_thread_fence(astia::memory_order::release);
+
             descriptor.flags = r1_own;
 
             _rx_next = (_rx_next + 1) % rx_count;
