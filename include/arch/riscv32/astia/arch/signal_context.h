@@ -6,6 +6,7 @@
  * back to that slot when the trampoline's argument register is unusable. */
 #define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 8
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Saved user context for the RISC-V 32-bit signal path.  The arch
@@ -19,7 +20,27 @@ typedef struct astia_riscv32_signal_context {
     uint32_t ra;
     uint32_t tp;
     uint32_t gp;
+    uint32_t t0, t1, t2, t3, t4, t5, t6;
     uint32_t blocked;
     uint32_t flags;
     uint32_t fault_sepc;
 } astia_riscv32_signal_context_t;
+
+#if defined(__cplusplus)
+#define ASTIA_RISCV32_SIGNAL_ASSERT(condition, message) static_assert(condition, message)
+#else
+#define ASTIA_RISCV32_SIGNAL_ASSERT(condition, message) _Static_assert(condition, message)
+#endif
+
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, t0) == 100,
+                            "signal t0-t6 ABI offset");
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, blocked) == 128,
+                            "signal blocked ABI offset");
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, flags) == 132,
+                            "signal flags ABI offset");
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, fault_sepc) == 136,
+                            "signal fault_sepc ABI offset");
+ASTIA_RISCV32_SIGNAL_ASSERT(sizeof(astia_riscv32_signal_context_t) == 140,
+                            "signal context ABI size");
+
+#undef ASTIA_RISCV32_SIGNAL_ASSERT

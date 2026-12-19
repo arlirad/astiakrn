@@ -24,6 +24,7 @@ namespace astia::arch {
         }
 
         constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+        constexpr u32 temp_slots[7]    = {5, 6, 7, 28, 29, 30, 31};
     } // namespace
 
     usz signal_context_bytes() {
@@ -56,6 +57,10 @@ namespace astia::arch {
         saved->ra = image.raw_.ra;
         saved->tp = image.raw_.tp;
         saved->gp = image.raw_.gp;
+
+        for (usz index = 0; index < 7; ++index) {
+            saved->t[index] = image.raw_.t[index];
+        }
 
         for (usz index = 0; index < user_fp_register_count; ++index) {
             saved->f[index] = image.f_[index];
@@ -91,6 +96,10 @@ namespace astia::arch {
         saved->ra = frame.x[1];
         saved->tp = frame.x[4];
         saved->gp = frame.x[3];
+
+        for (usz index = 0; index < 7; ++index) {
+            saved->t[index] = frame.x[temp_slots[index]];
+        }
 
         if ((frame.sstatus & sstatus_fs_mask) == sstatus_fs_dirty) {
             for (usz index = 0; index < user_fp_register_count; ++index) {

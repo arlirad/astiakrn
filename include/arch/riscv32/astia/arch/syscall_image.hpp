@@ -27,7 +27,7 @@ namespace astia::arch {
     /// the entry owns the byte layout.  Registers are one XLEN wide.
     class syscall_return {
         public:
-        static constexpr usz bytes = 25 * sizeof(u32);
+        static constexpr usz bytes = 32 * sizeof(u32);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u32>(mode);
@@ -77,6 +77,10 @@ namespace astia::arch {
                 value = 0;
             }
 
+            for (u32& value : raw_.t) {
+                value = 0;
+            }
+
             // The handler returns through ra to the restorer trampoline.
             raw_.ra = static_cast<u32>(restorer);
         }
@@ -102,6 +106,7 @@ namespace astia::arch {
             u32 ra;
             u32 tp;
             u32 gp;
+            u32 t[7]; ///< t0..t6.
         };
 
         static_assert(sizeof(layout) == bytes);
