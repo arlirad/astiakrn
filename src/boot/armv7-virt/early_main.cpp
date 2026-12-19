@@ -13,6 +13,7 @@
 #include "timer.hpp"
 #include "timer_source.hpp"
 #include "user.hpp"
+#include "vfp.hpp"
 
 extern "C" char __vector_table[];
 
@@ -202,6 +203,11 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_hex(astia::boot::armv7::virt::sched::runs_b(), 8);
     console.write_line("");
     console.write_line("ASTIA ARMV7 VIRT BOOT: SCHEDULER OK");
+
+    // Hardware floating-point proof: the scheduler switch above pinned
+    // distinct VFP files per thread; the signal-context round trip and fork
+    // inheritance run here.
+    astia::boot::armv7::virt::vfp::run();
 
     // Synchronous-exception proof: the SVC dispatch must run and RFEIA must
     // return to the instruction after the probe.
