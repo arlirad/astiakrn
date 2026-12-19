@@ -11,7 +11,9 @@ namespace {
 // so the idle loop and the syscall entry poll the NIC through this hook
 // (arch/ppc64/port.cpp, arch/ppc64/exception.S).  Remove when XICS
 // interrupt delivery lands.
-extern "C" void astia_ppc64_poll_devices() {
+extern "C" void (*astia_ppc64_poll_devices)();
+
+void poll_rtl8139() {
     if (polled_device != nullptr)
         polled_device->poll_debug();
 }
@@ -272,9 +274,10 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     set_state(irq_attached ? device_state::running : device_state::probed_no_irq);
 
 #if defined(__powerpc64__)
-    // Bring-up: poll from the idle loop regardless of the claimed INTx
-    // source - the pseries port cannot deliver it yet.
-    polled_device = this;
+    // Bring-up: poll from the idle loop and syscall entry regardless of the
+    // claimed INTx source - the pseries port cannot deliver it yet.
+    polled_device             = this;
+    astia_ppc64_poll_devices = &poll_rtl8139;
 #endif
 
     if (!irq_attached) {

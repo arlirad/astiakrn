@@ -411,8 +411,18 @@ __ppc64_syscall_entry:
     addi 2, 2, .TOC.@l
 
     /* Bring-up: service polled devices while external interrupts are not
-       delivered on pseries.  Volatile registers are reloaded below. */
-    bl astia_ppc64_poll_devices
+       delivered on pseries.  LR/CTR/CR are already saved above and the
+       volatile registers are reloaded below. */
+    lis 11, astia_ppc64_poll_devices@ha
+    addi 11, 11, astia_ppc64_poll_devices@l
+    ld 11, 0(11)
+    cmpldi 11, 0
+    beq 3f
+    mtctr 11
+    bctrl
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+3:
 
     ld 3, 512(1)
     ld 4, 536(1)

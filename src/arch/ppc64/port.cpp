@@ -170,10 +170,10 @@ namespace astia::arch {
     void pci_mmio_unmap(u64, u64) {}
 
     // Bring-up only: external interrupts are not delivered on pseries yet
-    // (XICS delivery is pending), so a driver can override this weak hook to
-    // service its device from the idle loop and the syscall entry.  Remove
-    // once interrupt delivery lands.
-    extern "C" __attribute__((weak)) void astia_ppc64_poll_devices() {}
+    // (XICS delivery is pending), so a driver can install a polled service
+    // hook here for the idle loop and the syscall entry.  Remove once
+    // interrupt delivery lands.
+    extern "C" void (*astia_ppc64_poll_devices)() = nullptr;
 
     void cpu::halt() {
         while (true) {
@@ -183,7 +183,7 @@ namespace astia::arch {
 
             // Only poll where interrupts are expected (the idle loop); the
             // panic path runs with MSR[EE] clear and must not dispatch.
-            if ((msr & 0x8000u) != 0)
+            if ((msr & 0x8000u) != 0 && astia_ppc64_poll_devices != nullptr)
                 astia_ppc64_poll_devices();
 
             asm volatile("or 1,1,1");
