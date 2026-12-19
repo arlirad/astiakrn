@@ -64,6 +64,11 @@ namespace astia::dev {
             _backend->flush();
     }
 
+    void virtual_tty::tty_input_space() {
+        if (_backend != nullptr)
+            _backend->input_space();
+    }
+
     void virtual_tty::tty_ready() {
         if (_ready_file != nullptr)
             sys::io_device_ready_context(_ready_file);

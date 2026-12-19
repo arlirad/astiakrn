@@ -71,6 +71,11 @@ namespace astia::dev {
         long ioctl(u64 request, void* argp, usz size) override;
         long acquire_controlling_terminal(i32 group) override;
 
+        /// True when the RX ring can accept another byte.  Takes the state
+        /// lock, so a receive handler that masked its source may re-check
+        /// safely after the fact.
+        bool input_has_space();
+
 #ifdef ASTIA_TTY_HOST_TEST
         bool inject_input_for_test(u8 byte) {
             const tty_input_result result = tty_receive(byte);
@@ -85,12 +90,18 @@ namespace astia::dev {
         protected:
         tty_input_result tty_receive(u8 byte);
         void             tty_input_ready();
-        long             tty_flow_control(int action);
-        virtual long     tty_discard_input();
-        virtual long     tty_discard_output();
-        void             tty_commit_line(bool eof);
-        void             tty_echo(u8 byte);
-        virtual void     tty_signal(u8 byte);
+
+        /// Called after a read or discard frees space in the RX ring, so a
+        /// receiver that masked itself while the ring was full can re-arm.
+        /// Runs outside _state_lock.  Default: nothing.
+        virtual void tty_input_space() {}
+
+        long         tty_flow_control(int action);
+        virtual long tty_discard_input();
+        virtual long tty_discard_output();
+        void         tty_commit_line(bool eof);
+        void         tty_echo(u8 byte);
+        virtual void tty_signal(u8 byte);
 
         /// Wait until the driver has transmitted what write() queued.
         /// Default: the base terminal hands every byte to the hardware

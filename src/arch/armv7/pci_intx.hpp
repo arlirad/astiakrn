@@ -19,7 +19,8 @@ namespace astia::arch::armv7 {
     /// INTx route.
     bool set_pci_intx_line_enabled(u8 line, bool enabled);
 
-    /// Map an acknowledged GIC INTID to its INTx platform line and dispatch
-    /// it.  False when the INTID has no INTx route.
+    /// Map an acknowledged GIC INTID to its INTx platform line (the INTID
+    /// itself, truncated to the u8 line table) and dispatch it.  False when
+    /// the INTID has no INTx route.
     bool dispatch_pci_intx(u32 intid);
 } // namespace astia::arch::armv7

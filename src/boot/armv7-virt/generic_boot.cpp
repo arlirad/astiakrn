@@ -68,7 +68,24 @@ namespace {
 
             for (astia::u32 drained = 0;
                  drained < receive_drain_limit && !uart.receive_empty(); ++drained) {
-                (void) astia::dev::tty_input_write(uart.read_byte());
+                if (!astia::dev::tty_input_write(uart.read_byte())) {
+                    // The tty ring is full and dropped the byte.  Mask the
+                    // receive sources so the level line stops asserting.
+                    //
+                    // Order matters on SMP: a reader can drain the ring and
+                    // run input_space() (which re-enables RX) between the
+                    // failed write and this mask.  If the mask landed after
+                    // that re-arm, nothing would enable RX again.  Masking
+                    // first closes that window: the re-check below either
+                    // sees the freed space and re-arms now, or leaves RX
+                    // masked and the reader's later input_space() does it.
+                    uart.disable_receive_interrupt();
+
+                    if (astia::dev::tty_input_has_space())
+                        uart.enable_receive_interrupt();
+
+                    break;
+                }
             }
 
             uart.clear_interrupts(pl011_uart::receive_interrupt_bits);
@@ -81,6 +98,13 @@ namespace {
             pl011_uart{base_}.enable_receive_interrupt();
 
             return true;
+        }
+
+        /// A tty read freed ring space: re-arm the receive sources masked
+        /// while the ring was full.
+        void input_space() override {
+            if (base_ != 0)
+                pl011_uart{base_}.enable_receive_interrupt();
         }
 
         private:

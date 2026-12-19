@@ -110,6 +110,12 @@ namespace astia::plat::armv7_virt {
         *mask |= receive_interrupt_bits;
     }
 
+    void pl011_uart::disable_receive_interrupt() const {
+        auto* mask = reinterpret_cast<volatile u32*>(base_ + interrupt_mask_register);
+
+        *mask &= ~receive_interrupt_bits;
+    }
+
     u32 pl011_uart::interrupt_status() const {
         const auto* status =
             reinterpret_cast<volatile const u32*>(base_ + interrupt_status_register);

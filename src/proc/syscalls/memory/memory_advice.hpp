@@ -90,6 +90,22 @@ namespace astia::proc::syscalls {
         return true;
     }
 
+    /// Length of the page-rounded span in the i64 form user_memory_range()
+    /// takes.  The rounding above is u64 arithmetic and can name a span
+    /// above INT64_MAX; such a span cannot be a user range (the user half
+    /// ends below 2^63), and casting it would wrap to a negative length, so
+    /// reject it explicitly instead.
+    constexpr bool advice_span_length(u64 first, u64 last, i64& length) {
+        const u64 span = last - first;
+
+        if (span > static_cast<u64>(INT64_MAX))
+            return false;
+
+        length = static_cast<i64>(span);
+
+        return true;
+    }
+
     /// Advice madvise() accepts.  All of them are honoured as no-ops and
     /// MADV_DONTNEED in particular cannot discard anything here.  Linux
     /// discards the pages and repopulates them on the next touch (zero-fill
