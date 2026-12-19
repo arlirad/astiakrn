@@ -118,7 +118,7 @@ namespace astia::arch {
         time_of_day read_time_of_day() {
             volatile u8* control = tod_register(tod_control);
 
-            const u8     saved   = *control;
+            const u8 saved = *control;
 
             *control = static_cast<u8>(saved | tod_read);
 
@@ -198,7 +198,7 @@ namespace astia::arch {
 
         volatile u8* control = tod_register(tod_control);
 
-        const u8     saved   = *control;
+        const u8 saved = *control;
 
         // The datasheet requires the oscillator stopped while writing.
         *control = static_cast<u8>((saved & tod_calibration_mask) | tod_stop);
