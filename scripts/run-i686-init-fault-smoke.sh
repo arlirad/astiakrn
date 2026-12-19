@@ -9,10 +9,15 @@ set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 build="${ASTIA_I686_GENERIC_BUILD:-${root}/build/i686-generic}"
-qemu="${QEMU:-qemu-system-i386}"
+. "$root/scripts/port-qemu.sh"
+port_qemu_load i686-pc || {
+    echo "no QEMU recipe for i686-pc" >&2
+    exit 2
+}
+qemu="${QEMU:-$PORT_QEMU}"
 cmake_bin="${CMAKE:-cmake}"
 toolchain="${root}/cmake/toolchain-i686-pc.cmake"
-timeout_seconds="${ASTIA_I686_TIMEOUT:-120}"
+timeout_seconds="${ASTIA_I686_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 die() { printf 'i686 init fault smoke: error: %s\n' "$*" >&2; exit 1; }
 
@@ -33,7 +38,7 @@ log="$build/qemu-init-fault-smoke.log"
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -M pc -m 256M -display none -monitor none -serial stdio -no-reboot \
+    $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -display none -monitor none -serial stdio -no-reboot \
     -kernel "$image" -initrd "$initrd" >"$log" 2>&1
 status=$?
 set -e
