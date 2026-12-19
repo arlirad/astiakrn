@@ -491,6 +491,7 @@ namespace astia::plat::sparc_sun4m::lance {
             bool probe();
             void irq();
             void service();
+            void drain();
 
             statistics statistics_now() const {
                 return {_irq_count.load(memory_order::acquire),
@@ -513,7 +514,7 @@ namespace astia::plat::sparc_sun4m::lance {
             void stop();
             void submit_pending();
             void service_tx_locked();
-            void service_rx();
+            u32  service_rx();
             void recover();
             u16  acknowledge();
 
@@ -551,6 +552,7 @@ namespace astia::plat::sparc_sun4m::lance {
             astia::atomic<u32>  _rx_overflows{0};
             astia::atomic<u32>  _restarts{0};
             astia::atomic<bool> _recover_pending{false};
+            u32                 _handler_depth = 0;
         };
 
         /// Function-local statics: the SPARC entry path does not run the
@@ -917,7 +919,10 @@ namespace astia::plat::sparc_sun4m::lance {
         if (submitted) {
             astia::arch::cpu::store_fence();
 
-            _registers.write(0, c0_inea | c0_tdmd);
+            // The interrupt handler owns INEA while it runs: re-enabling the
+            // controller there would let a fresh level re-enter the handler
+            // mid-drain.  Outside it INEA is already set by start().
+            _registers.write(0, (_handler_depth != 0 ? 0 : c0_inea) | c0_tdmd);
         }
     }
 
@@ -957,7 +962,9 @@ namespace astia::plat::sparc_sun4m::lance {
         }
     }
 
-    void lance_device::service_rx() {
+    u32 lance_device::service_rx() {
+        u32 serviced = 0;
+
         for (u32 count = 0; count < rx_count; ++count) {
             rx_desc& descriptor = _block->rx_ring[_rx_next];
 
@@ -992,7 +999,11 @@ namespace astia::plat::sparc_sun4m::lance {
             descriptor.flags          = r1_own;
 
             _rx_next = (_rx_next + 1) % rx_count;
+
+            ++serviced;
         }
+
+        return serviced;
     }
 
     void lance_device::recover() {
@@ -1039,34 +1050,40 @@ namespace astia::plat::sparc_sun4m::lance {
         if (conditions != 0)
             _registers.write(0, conditions);
 
-        _registers.write(0, c0_inea);
-
         return status;
     }
 
     void lance_device::irq() {
+        // Re-entry control for a level-triggered source.  Clearing INEA drops
+        // the controller's interrupt line (QEMU recomputes it on every MMIO
+        // access), which also resets the CPU's latched request; masking the
+        // Slavio source keeps it from being re-raised while the handler runs.
+        // At the end INEA is set first: if a packet arrived meanwhile, RINT is
+        // set and the line rises as a fresh edge, so the controller delivers a
+        // new interrupt instead of leaving a high-but-unlatched level stuck.
+        _registers.write(0, 0);
+        intc::disable(interrupt_master_base, 1u << lance_irq_source);
+
+        ++_handler_depth;
+
         _irq_count.fetch_add(1, memory_order::acq_rel);
 
-        // Service the rings from the handler: acknowledge CSR0, reclaim the
-        // completed transmit descriptors, feed the queued transmits to the
-        // controller and dispatch the received packets.  The source is
-        // level-triggered, so it re-asserts until the rings are actually
-        // drained - acknowledging alone caused unbounded interrupt re-entry.
-        //
-        // The C trap dispatch runs at PIL 15, so no nested device interrupt
-        // can arrive while this runs; the net stack is entered from a
-        // context that holds no kernel locks (a device interrupt is only
-        // taken when the interrupted code runs with interrupts open).
-        service();
-    }
-
-    void lance_device::service() {
         const u16 status = acknowledge();
 
         if ((status & c0_merr) != 0 ||
             _recover_pending.exchange(false, memory_order::acq_rel))
             recover();
 
+        drain();
+
+        --_handler_depth;
+
+        _registers.write(0, c0_inea);
+
+        intc::enable(interrupt_master_base, 1u << lance_irq_source);
+    }
+
+    void lance_device::drain() {
         {
             astia::arch::interrupt_spinlock_guard guard(_tx_lock);
 
@@ -1078,8 +1095,24 @@ namespace astia::plat::sparc_sun4m::lance {
         service_rx();
     }
 
+    void lance_device::service() {
+        const u16 status = acknowledge();
+
+        if ((status & c0_merr) != 0 ||
+            _recover_pending.exchange(false, memory_order::acq_rel))
+            recover();
+
+        drain();
+
+        _registers.write(0, c0_inea);
+    }
+
     void service() {
         device_instance().service();
+    }
+
+    void enable_irq() {
+        intc::enable(interrupt_master_base, 1u << lance_irq_source);
     }
 
     bool probe() {
@@ -1214,14 +1247,6 @@ namespace astia::plat::sparc_sun4m::lance {
         (void) co_await net::bus::unbind(*netdev);
 
         net::unregister_driver_now(probe_driver());
-
-        // The handler drains both rings, so the level-triggered source is
-        // quenched before the trap returns.  Enable it now that the probe
-        // exchange above is over: running it earlier lets an interrupt fire
-        // into the middle of the exchange, whose coroutine still owns the
-        // temporary link.
-        intc::enable(interrupt_master_base, 1u << lance_irq_source);
-        logs::info("interrupt source %u enabled", lance_irq_source);
 
         co_return error_t::enone;
     }

@@ -90,6 +90,11 @@ namespace astia::boot::sparc::sun4m::early {
     core::task<void> step_lance_selftest(init::context&) {
         co_await astia::plat::sparc_sun4m::lance::selftest();
 
+        // Always unmask the Lance after the self-test: when a link driver
+        // already owns the device the self-test returns without doing it, and
+        // received frames are only serviced from the interrupt.
+        astia::plat::sparc_sun4m::lance::enable_irq();
+
         co_return astia::error_t::enone;
     }
 

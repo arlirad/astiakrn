@@ -12,6 +12,7 @@
 //
 // The lock masks interrupts to PIL 15 while held, so an IRQ handler on the
 // same CPU cannot deadlock on it.  sun4m is a single-CPU target for now.
+
 namespace {
     using u32 = unsigned int;
     using u64 = unsigned long long;
@@ -66,6 +67,12 @@ namespace {
 
     volatile u8 atomic_lock_byte = 0;
 
+    // Live trap nesting (trap.S).  A lock released inside a trap must not
+    // restore a PSR recorded before the trap: that PSR can carry a PIL below
+    // the device level, and the level-triggered interrupt would then re-enter
+    // the dispatcher on top of the active trap chain.
+    extern "C" unsigned int trap_nest_depth;
+
     u32 lock_acquire() {
         u32 psr = 0;
 
@@ -96,6 +103,11 @@ namespace {
         __asm__ volatile("stbar" ::: "memory");
 
         atomic_lock_byte = 0;
+
+        // Inside a trap the dispatch owns the mask: keep PIL at 15 and let
+        // RETT restore the interrupted PSR (same policy as cpu::interrupts).
+        if (trap_nest_depth != 0)
+            psr |= 0xf00u;
 
         __asm__ volatile("wr %0, %%psr\n\tnop\n\tnop\n\tnop" : : "r"(psr) : "memory");
     }

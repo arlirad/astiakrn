@@ -22,6 +22,7 @@ namespace astia::plat::sparc_sun4m::lance {
     /// Poll the rings from task context (used by the boot self-test before
     /// it trusts interrupt delivery).
     void service();
+    void enable_irq();
 
     /// Send an ARP request for the QEMU user-mode gateway through a
     /// temporary link bound by the net driver bus, wait for the reply, and
