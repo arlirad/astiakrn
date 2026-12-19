@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -7,6 +8,10 @@
 
 namespace astia::arch {
     class user_context;
+    inline constexpr u64 sstatus_fs_mask        = u64{3} << 13;
+    inline constexpr u64 sstatus_fs_initial     = u64{1} << 13;
+    inline constexpr u64 sstatus_fs_dirty       = u64{3} << 13;
+    inline constexpr u32 user_fp_register_count = 32;
 
     /// Selects what the exit path does with the return image.
     enum class return_mode : u64 {
@@ -20,6 +25,8 @@ namespace astia::arch {
     /// owns the byte layout.
     class syscall_return {
         public:
+        // Integer prefix copied by the syscall/signal ABI. FP state follows
+        // this prefix in the in-kernel syscall_return object.
         static constexpr usz bytes = 25 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
@@ -50,6 +57,13 @@ namespace astia::arch {
             raw_.sepc    = sepc;
             raw_.sp      = sp;
             raw_.sstatus = sstatus;
+            raw_.sstatus = (raw_.sstatus & ~sstatus_fs_mask) | sstatus_fs_initial;
+
+            for (u64& value : f_) {
+                value = 0;
+            }
+
+            fcsr_ = 0;
         }
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
@@ -64,7 +78,7 @@ namespace astia::arch {
             raw_.sepc = handler;
             raw_.sp   = stack;
             // sret returns to U-mode (SPP=0) with interrupts open (SPIE=1).
-            raw_.sstatus = u64{1} << 5;
+            raw_.sstatus = (u64{1} << 5) | sstatus_fs_dirty;
 
             for (u64& value : raw_.callee) {
                 value = 0;
@@ -81,15 +95,23 @@ namespace astia::arch {
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
 
+            const auto* saved =
+                static_cast<const astia_riscv64_signal_context_t*>(storage);
+
+            for (u64 index = 0; index < 32; ++index) {
+                f_[index] = saved->f[index];
+            }
+
+            fcsr_ = saved->fcsr & 0xff;
+
             // The context is user-supplied: a resumed user image never
-            // returns to S-mode and never carries S-mode-only overrides or
-            // floating-point enablement (FP is scoped out until ownership
-            // is explicit).
+            // returns to S-mode or carries S-mode-only overrides. Its FP
+            // state was copied into f_ above and is enabled for restoration.
             raw_.sstatus &= ~(u64{1} << 8);  // SPP
             raw_.sstatus &= ~(u64{1} << 17); // MPRV
             raw_.sstatus &= ~(u64{1} << 18); // SUM
             raw_.sstatus &= ~(u64{1} << 19); // MXR
-            raw_.sstatus &= ~(u64{3} << 13); // FS
+            raw_.sstatus = (raw_.sstatus & ~sstatus_fs_mask) | sstatus_fs_dirty;
 
             return static_cast<i64>(raw_.a[0]);
         }
@@ -119,6 +141,8 @@ namespace astia::arch {
         static_assert(offsetof(layout, gp) == 192);
 
         layout raw_{};
+        u64    f_[32]{};
+        u64    fcsr_ = 0;
 
         friend user_context caller_image(const syscall_return& image, u64, u64, u64, u64,
                                          u64, u64, u64);
@@ -128,7 +152,8 @@ namespace astia::arch {
         friend void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
     };
 
-    static_assert(sizeof(syscall_return) == syscall_return::bytes);
+    static_assert(sizeof(syscall_return) ==
+                  syscall_return::bytes + (user_fp_register_count + 1) * sizeof(u64));
 
     /// Capture the U-mode trap frame into a syscall return image.  sepc is
     /// stored as the post-ecall resume point, so a handler may replace it
