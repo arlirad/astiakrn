@@ -136,14 +136,15 @@ namespace astia::hw {
         public:
         using value_type = typename Wire::value_type;
 
-        explicit reg_ref(volatile Wire& value) : _value(&value) {}
+        explicit reg_ref(volatile void* address)
+            : _address(static_cast<volatile u8*>(address)) {}
 
         operator value_type() const {
-            return *_value;
+            return Wire::load_mmio(_address);
         }
 
         reg_ref& operator=(value_type value) {
-            *_value = value;
+            Wire::store_mmio(_address, value);
 
             return *this;
         }
@@ -159,9 +160,8 @@ namespace astia::hw {
         /// false.
         [[nodiscard]] bool wait_for(value_type value, value_type mask,
                                     u32 spin_limit = detail::default_spin_limit) const {
-            return detail::wait_register(
-                [this] { return static_cast<value_type>(*_value); }, value, mask,
-                spin_limit);
+            return detail::wait_register([this] { return Wire::load_mmio(_address); },
+                                         value, mask, spin_limit);
         }
 
         /// Polled-only wait: spin until every bit in `mask` is clear.
@@ -178,7 +178,7 @@ namespace astia::hw {
             public:
             template <typename Field>
             update_scope(const reg_ref& owner, Field field)
-                : _owner(&owner), _value(*owner._value) {
+                : _owner(&owner), _value(static_cast<value_type>(owner)) {
                 _value = field.update(_value);
             }
 
@@ -187,7 +187,7 @@ namespace astia::hw {
 
             ~update_scope() {
                 if (_owner != nullptr)
-                    *_owner->_value = _value;
+                    Wire::store_mmio(_owner->_address, _value);
             }
 
             template <typename Field>
@@ -208,7 +208,7 @@ namespace astia::hw {
         }
 
         private:
-        volatile Wire* _value;
+        volatile u8* _address;
     };
 
     /// C++ device-driver view of a mapped MMIO register block.  The wrapper
@@ -238,8 +238,7 @@ namespace astia::hw {
         /// device map are built on it.
         template <auto Offset, typename T>
         reg_ref<T> ref(reg<Offset, T>) const {
-            return reg_ref<T>{
-                *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset))};
+            return reg_ref<T>{_base + static_cast<usz>(Offset)};
         }
 
         private:
