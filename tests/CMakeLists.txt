@@ -239,6 +239,9 @@ function(astia_add_host_test name)
     target_link_libraries(${name} PRIVATE c astia_test_support)
     target_include_directories(${name} PRIVATE ${_astia_test_includes})
     target_compile_options(${name} PRIVATE -fno-threadsafe-statics)
+    # Host tests link no log backend; unix_control.cpp keeps its SCM_RIGHTS
+    # diagnostic predicate but compiles out the warning (see the source).
+    target_compile_definitions(${name} PRIVATE ASTIA_UNIX_CONTROL_NO_LOG=1)
     astia_apply_host_sanitizers(${name})
     if (ASTIA_HOST_TEST_LAUNCHER)
         add_test(NAME ${name} COMMAND ${ASTIA_HOST_TEST_LAUNCHER}
