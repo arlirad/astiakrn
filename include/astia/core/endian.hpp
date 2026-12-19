@@ -167,7 +167,7 @@ namespace astia::core {
         }
 
         private:
-        u8 _bytes[sizeof(T)]{};
+        alignas(storage_type) u8 _bytes[sizeof(T)]{};
     };
 
     template <typename T>
@@ -242,7 +242,7 @@ namespace astia::core {
         }
 
         private:
-        u8 _bytes[sizeof(T)]{};
+        alignas(storage_type) u8 _bytes[sizeof(T)]{};
     };
 
     /// The CPU's own byte order: no swap on load or store.  This is the right
@@ -336,6 +336,6 @@ namespace astia::core {
         }
 
         private:
-        u8 _bytes[sizeof(T)]{};
+        alignas(storage_type) u8 _bytes[sizeof(T)]{};
     };
 } // namespace astia::core
