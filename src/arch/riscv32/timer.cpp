@@ -1,6 +1,7 @@
 #include "timer.hpp"
 
 #include <astia/arch/timer.hpp>
+#include <astia/log.hpp>
 
 #include "csr.hpp"
 #include "sbi.hpp"
@@ -60,6 +61,10 @@ namespace astia::arch::riscv32::timer {
 namespace astia::arch {
     namespace {
         timer_hook periodic_hook = nullptr;
+
+        // The comparator holds one deadline; a later arm overwrites an
+        // earlier pending one.  Track it to catch exactly that.
+        u64 pending_deadline = 0;
     } // namespace
 
     u64 timer_ticks() {
@@ -105,11 +110,19 @@ namespace astia::arch {
         if (source.arm == nullptr || source.frequency_hz == 0)
             return;
 
-        const u64 now_ns      = timer_ns();
-        u64       relative_ns = 1;
+        const u64 now_ns = timer_ns();
 
-        if (deadline_ns > now_ns)
-            relative_ns = deadline_ns - now_ns;
+        // One comparator register: a later arm must not postpone an earlier
+        // pending deadline, or a long TCP timer starves the periodic tick.
+        const u64 target = riscv32::timer::next_comparator_deadline(pending_deadline,
+                                                                    now_ns, deadline_ns);
+
+        pending_deadline = target;
+
+        u64 relative_ns = 1;
+
+        if (target > now_ns)
+            relative_ns = target - now_ns;
 
         u64 ticks = 0;
 
@@ -148,6 +161,8 @@ namespace astia::arch {
 
         if (periodic_hook != nullptr)
             periodic_hook(from_user);
+
+        pending_deadline = 0;
 
         arm_next_event(timer_ns() + tick_interval_ns);
     }
