@@ -184,7 +184,34 @@ namespace astia::arch {
             resume_registers resume;
         };
 
+        // The ppc32 syscall-return ABI, word by word.  vectors.S SYSCALL_*
+        // constants describe the frame the assembly saves/restores; this
+        // layout is what the entry copies them into and what restore_signal
+        // adopts wholesale.  b2e38d7a grew it 31 -> 39 words (r0, r2,
+        // r9..r12, XER, CTR); a66e880b fixed a restore that read `blocked`
+        // (word 39) as tp (word 30) after tp was appended.  Size alone does
+        // not catch a same-size reorder, so pin every word.
         static_assert(sizeof(layout) == bytes);
+        static_assert(__builtin_offsetof(layout, mode) == 0); // word 0
+        static_assert(__builtin_offsetof(layout, gpr) == 4);  // words 1..6
+        static_assert(__builtin_offsetof(layout, gpr[5]) == 24);
+        static_assert(__builtin_offsetof(layout, srr0) == 28);   // word 7
+        static_assert(__builtin_offsetof(layout, srr1) == 32);   // word 8
+        static_assert(__builtin_offsetof(layout, sp) == 36);     // word 9
+        static_assert(__builtin_offsetof(layout, callee) == 40); // words 10..27
+        static_assert(__builtin_offsetof(layout, callee[17]) == 108);
+        static_assert(__builtin_offsetof(layout, lr) == 112);     // word 28
+        static_assert(__builtin_offsetof(layout, cr) == 116);     // word 29
+        static_assert(__builtin_offsetof(layout, tp) == 120);     // word 30
+        static_assert(__builtin_offsetof(layout, resume) == 124); // word 31
+        static_assert(__builtin_offsetof(layout, resume.r0) == 124);
+        static_assert(__builtin_offsetof(layout, resume.r2) == 128);
+        static_assert(__builtin_offsetof(layout, resume.r9) == 132);
+        static_assert(__builtin_offsetof(layout, resume.r10) == 136);
+        static_assert(__builtin_offsetof(layout, resume.r11) == 140);
+        static_assert(__builtin_offsetof(layout, resume.r12) == 144);
+        static_assert(__builtin_offsetof(layout, resume.xer) == 148);
+        static_assert(__builtin_offsetof(layout, resume.ctr) == 152); // word 38
 
         layout raw_{};
 

@@ -103,6 +103,37 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(signal_context, fault_srr0) ==
                       __builtin_offsetof(astia_ppc_signal_context_t, fault_srr0));
 
+        // The C ABI a signal handler owns, pinned word by word.
+        // restore_signal() copies exactly syscall_return::bytes out of it, so
+        // words 0..38 are the syscall image and `blocked` must stay at word
+        // 39.  Word 30 is tp (r13), word 31 r0: a66e880b fixed a restore that
+        // read the blocked mask as the thread pointer after tp was appended,
+        // and b2e38d7a grew the image 31 -> 39 words (r0, r2, r9..r12, XER,
+        // CTR).  Both the size and the positions are ABI.
+        static_assert(sizeof(astia_ppc_signal_context_t) == 168);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, mode) == 0);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, gpr) == 4);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, gpr[5]) == 24);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, srr0) == 28);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, srr1) == 32);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, sp) == 36);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, callee) == 40);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, callee[17]) == 108);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, lr) == 112);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, cr) == 116);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, tp) == 120);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r0) == 124);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r2) == 128);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r9) == 132);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r10) == 136);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r11) == 140);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r12) == 144);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, xer) == 148);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, ctr) == 152);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, blocked) == 156);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, flags) == 160);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, fault_srr0) == 164);
+
         constexpr u32 signal_context_alt_stack = 1u << 0;
         constexpr u32 signal_context_fault     = 1u << 1;
     } // namespace
@@ -584,7 +615,14 @@ namespace astia::arch {
         u32 pad[3]; ///< Keeps the frame 16-byte aligned.
     };
 
+    // Mirror of the IVOR8 frame in vectors.S (its SYSCALL_* .set values): the
+    // vector pushes SYSCALL_FRAME_SIZE at r1 and every stw/lwz addresses these
+    // words by literal offset.  The glue maps args -> image.gpr, callee ->
+    // image.callee and ctr/r13/r0/r2/r9..r12/xer -> image.resume; the image
+    // order is not the frame order.
     static_assert(sizeof(ppc_syscall_frame) == 176);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, link[0]) == 0);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, link[1]) == 4);
     static_assert(__builtin_offsetof(ppc_syscall_frame, sp) == 8);
     static_assert(__builtin_offsetof(ppc_syscall_frame, nr) == 12);
     static_assert(__builtin_offsetof(ppc_syscall_frame, srr0) == 16);
@@ -592,14 +630,19 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(ppc_syscall_frame, cr) == 24);
     static_assert(__builtin_offsetof(ppc_syscall_frame, lr) == 28);
     static_assert(__builtin_offsetof(ppc_syscall_frame, args) == 32);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, args[5]) == 52);
     static_assert(__builtin_offsetof(ppc_syscall_frame, callee) == 56);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, callee[17]) == 124);
     static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 128);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 132);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr0) == 136);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr2) == 140);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr9) == 144);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr10) == 148);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr11) == 152);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr12) == 156);
     static_assert(__builtin_offsetof(ppc_syscall_frame, xer) == 160);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, pad) == 164);
 
     extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
                                           u64 a5, syscall_return* image)

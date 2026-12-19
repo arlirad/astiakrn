@@ -54,6 +54,29 @@ namespace astia::arch::ppc {
 
     inline constexpr u32 exception_frame_size = 96;
 
+    // FRAME_* in src/arch/ppc/vectors.S addresses this frame word by word
+    // after `stwu %r1, -ASTIA_FRAME_SIZE(%r1)`; those .set constants are the
+    // ABI.  Pin every slot numerically so a field insert or reorder cannot
+    // leave the vector storing a register into the wrong word.
+    //   FRAME_SP=8 FRAME_R0=12 FRAME_EXC=16 FRAME_CR=20 FRAME_LR=24
+    //   FRAME_XER=28 FRAME_GPR2=32 FRAME_GPR3=36 FRAME_GPR12=72
+    //   FRAME_SRR0=76 FRAME_SRR1=80 FRAME_CTR=84 FRAME_R13=88 FRAME_RET=92
     static_assert(sizeof(exception_frame) == exception_frame_size);
     static_assert(alignof(exception_frame) == 4);
+    static_assert(__builtin_offsetof(exception_frame, link[0]) == 0);
+    static_assert(__builtin_offsetof(exception_frame, link[1]) == 4);
+    static_assert(__builtin_offsetof(exception_frame, interrupted_stack) == 8);
+    static_assert(__builtin_offsetof(exception_frame, gpr0) == 12);
+    static_assert(__builtin_offsetof(exception_frame, exception) == 16);
+    static_assert(__builtin_offsetof(exception_frame, cr) == 20);
+    static_assert(__builtin_offsetof(exception_frame, lr) == 24);
+    static_assert(__builtin_offsetof(exception_frame, xer) == 28);
+    static_assert(__builtin_offsetof(exception_frame, gpr2) == 32);
+    static_assert(__builtin_offsetof(exception_frame, gpr3) == 36);
+    static_assert(__builtin_offsetof(exception_frame, gpr12) == 72);
+    static_assert(__builtin_offsetof(exception_frame, srr0) == 76);
+    static_assert(__builtin_offsetof(exception_frame, srr1) == 80);
+    static_assert(__builtin_offsetof(exception_frame, ctr) == 84);
+    static_assert(__builtin_offsetof(exception_frame, gpr13) == 88);
+    static_assert(__builtin_offsetof(exception_frame, return_kind) == 92);
 } // namespace astia::arch::ppc
