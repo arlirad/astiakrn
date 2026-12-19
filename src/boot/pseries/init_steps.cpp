@@ -1,4 +1,5 @@
 #include <astia/arch/context.hpp>
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/timer.hpp>
@@ -19,8 +20,6 @@ namespace astia::boot::pseries::early {
 
         /// Heap backing pages are arbitrary frames mapped into the kernel
         /// page map at their heap virtual address.
-        extern "C" u64 __ppc64_syscall_stack_top;
-
         alignas(4096) astia::u8 user_code_page[4096];
         alignas(4096) astia::u8 user_stack_page[4096];
         alignas(16) astia::u8 syscall_stack[8192];
@@ -38,7 +37,9 @@ namespace astia::boot::pseries::early {
             const astia::u64 kernel_stack =
                 reinterpret_cast<astia::u64>(syscall_stack + sizeof syscall_stack);
 
-            const astia::u64 stack_top = __ppc64_syscall_stack_top = kernel_stack;
+            astia::arch::cpu::set_kernel_stack(kernel_stack);
+
+            const astia::u64 stack_top = kernel_stack;
 
             astia::arch::page_map user_map =
                 astia::arch::page_map::create(astia::arch::kernel_page_map());

@@ -293,8 +293,14 @@ __ppc64_syscall_entry:
     ori 11, 11, 0x30 /* MSR[IR] | MSR[DR] in the low half of the 64-bit MSR. */
     mtmsrd 11
     isync
+    /* One stack per CPU, indexed by PIR.  r10 is ABI-volatile and not one of
+       the six syscall arguments, so it is safe scratch here. */
+    mfspr 10, 1023
+    rlwinm 10, 10, 0, 24, 31
+    sldi 10, 10, 3
     lis 11, __ppc64_syscall_stack_top@h
     ori 11, 11, __ppc64_syscall_stack_top@l
+    add 11, 11, 10
     ld 11, 0(11)
     mr 1, 11
     stdu 1, -1024(1)
@@ -384,7 +390,8 @@ __ppc64_syscall_entry:
     .align 3
     .globl __ppc64_syscall_stack_top
 __ppc64_syscall_stack_top:
-    .space 8
+    /* One u64 per CPU, indexed by (PIR & 0xff) in the entry above. */
+    .space 8 * 256
 #endif
 
     /* Kernel stack for exceptions taken from problem state, where the

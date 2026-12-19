@@ -19,12 +19,31 @@
 #include "context.hpp"
 #include "context_pool.hpp"
 
-// Published for the assembly 0xC00 syscall entry, which cannot walk per_cpu.
-extern "C" astia::u64 __ppc64_syscall_stack_top;
+// Per-CPU syscall stack tops, indexed by the hardware processor id (PIR) in
+// the assembly 0xC00 entry.  One word per CPU: a shared word let concurrent
+// syscalls on different CPUs build their frames on the same stack.
+extern "C" astia::u64 __ppc64_syscall_stack_top[256];
 
 namespace astia::arch {
     namespace {
         constexpr u32 max_cpus = platform::max_cpu_count;
+
+        static_assert((max_cpus & (max_cpus - 1)) == 0,
+                      "the PIR index mask needs a power-of-two CPU limit");
+        static_assert(max_cpus == 256,
+                      "exception.S indexes the syscall stacks with an 8-bit PIR mask");
+
+        /// Hardware processor id (PIR, SPR 1023).  This is the only identity
+        /// that is correct on an AP as well: a global boot-CPU index made
+        /// local() read CPU0's state (and current_thread() return CPU0's
+        /// thread) on every other CPU.
+        u32 processor_id() {
+            u32 value = 0;
+
+            asm volatile("mfspr %0, 1023" : "=r"(value));
+
+            return value & (max_cpus - 1);
+        }
 
         struct per_cpu {
             volatile u32       interrupt_depth = 0;
@@ -33,15 +52,13 @@ namespace astia::arch {
             u64                kernel_stack_top = 0;
         };
 
-        per_cpu cpus[8]{};
-        u32     online_mask[8]{};
+        per_cpu cpus[max_cpus]{};
+        u32     online_mask[max_cpus / 32]{};
 
         timer_hook tick_hook = nullptr;
 
-        u32 current_cpu_index = 0;
-
         per_cpu& local() {
-            return cpus[current_cpu_index < 8 ? current_cpu_index : 0];
+            return cpus[processor_id()];
         }
 
         ppc64::context_pool<context, 8> context_slots;
@@ -106,8 +123,6 @@ namespace astia::arch {
     }
 
     bool init_scheduler() {
-        current_cpu_index = 0;
-
         per_cpu& self = local();
 
         self.interrupt_depth  = 0;
@@ -116,7 +131,7 @@ namespace astia::arch {
 
         self.reschedule_pending.store(0, memory_order::release);
 
-        online_mask[0] = 1;
+        cpu::note_online(processor_id());
 
         return true;
     }
@@ -199,9 +214,9 @@ namespace astia::arch {
     void cpu::set_kernel_stack(u64 stack_top) {
         local().kernel_stack_top = stack_top;
 
-        // The 0xC00 syscall entry is assembly and cannot walk per_cpu: publish
-        // the running thread's kernel stack top where it loads it from.
-        __ppc64_syscall_stack_top = stack_top;
+        // The 0xC00 syscall entry is assembly and cannot walk per_cpu: it
+        // indexes this array with the running CPU's PIR.
+        __ppc64_syscall_stack_top[processor_id()] = stack_top;
     }
 
     void cpu::interrupt_enter() {
@@ -262,7 +277,7 @@ namespace astia::arch {
     }
 
     u32 cpu::current_index() {
-        return current_cpu_index;
+        return processor_id();
     }
 
     namespace platform {
