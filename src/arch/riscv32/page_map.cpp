@@ -2,6 +2,10 @@
 
 #include <astia/arch/page_map.hpp>
 
+#if !defined(ASTIA_HOST_TEST)
+#include <astia/arch/user_layout.hpp>
+#endif
+
 #if defined(ASTIA_RISCV32_GENERIC)
 #include <astia/mm/frame/allocator.hpp>
 #endif
@@ -72,7 +76,13 @@ namespace astia::arch {
         /// and everything above it is kernel-owned: drivers map BARs there
         /// at probe time, after children exist.
         [[nodiscard]] constexpr usz pci_split_slot() {
+#if defined(ASTIA_HOST_TEST)
+            // The host test builds against the host port's headers, so it
+            // pins the value the riscv32 layout defines.
             return 0x40000000u >> level1_shift;
+#else
+            return static_cast<usz>(user_layout_policy::pci_mmio_base >> level1_shift);
+#endif
         }
 
         /// Slots whose top-level entry is shared with the kernel and must be
