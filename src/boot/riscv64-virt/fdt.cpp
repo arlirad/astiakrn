@@ -113,7 +113,9 @@ namespace astia::boot::riscv64::fdt {
             u32       interrupt_mask_length = 0;
             u32       phandle               = 0;
             bool      has_phandle           = false;
-            bool      is_pci                = false;
+            u32       own_address_cells     = 2;
+            u32       interrupt_cells       = 0;
+            bool      has_interrupt_cells   = false;
 
             u64  initrd_start     = 0;
             u64  initrd_end       = 0;
@@ -182,6 +184,22 @@ namespace astia::boot::riscv64::fdt {
                     frame.phandle     = core::be<u32>::load(value.value);
                     frame.has_phandle = true;
                 }
+                else if (equal_text(value.name, "#address-cells") ||
+                         equal_text(value.name, "#interrupt-cells")) {
+                    if (value.length != 4) {
+                        platform_error_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    if (equal_text(value.name, "#address-cells")) {
+                        frame.own_address_cells = core::be<u32>::load(value.value);
+                    }
+                    else {
+                        frame.interrupt_cells     = core::be<u32>::load(value.value);
+                        frame.has_interrupt_cells = true;
+                    }
+                }
                 else if (equal_text(value.name, "initrd-start") ||
                          equal_text(value.name, "linux,initrd-start")) {
                     if (value.length == 4 || value.length == 8) {
@@ -247,7 +265,7 @@ namespace astia::boot::riscv64::fdt {
 
             /// Platform checks run after the walk; `walk_error` is the shared
             /// walker's result.
-            [[nodiscard]] error result(astia::boot::fdt::error walk_error) const {
+            [[nodiscard]] error result(astia::boot::fdt::error walk_error) {
                 if (walk_error == astia::boot::fdt::error::rejected)
                     return platform_error_;
 
@@ -291,6 +309,11 @@ namespace astia::boot::riscv64::fdt {
                 if (!found_plic_)
                     return error::no_plic;
 
+                const error intx_error = resolve_pci_intx();
+
+                if (intx_error != error::none)
+                    return intx_error;
+
                 return error::none;
             }
 
@@ -324,6 +347,77 @@ namespace astia::boot::riscv64::fdt {
                 range.size = ranges[0].size;
 
                 return true;
+            }
+
+            [[nodiscard]] error resolve_pci_intx() {
+                if (!has_pci_interrupt_map_)
+                    return error::none;
+
+                if (info_.plic_phandle == 0 || !pci_has_interrupt_cells_ ||
+                    !plic_has_interrupt_cells_ ||
+                    pci_address_cells_ != astia::arch::pci_intx_address_cells ||
+                    pci_interrupt_cells_ != 1 || plic_interrupt_cells_ != 1 ||
+                    plic_address_cells_ != 0 || pci_interrupt_mask_ == nullptr ||
+                    pci_interrupt_mask_length_ !=
+                        (astia::arch::pci_intx_address_cells + 1) * sizeof(u32))
+                    return error::bad_cells;
+
+                const u32 entry_cells = pci_address_cells_ + pci_interrupt_cells_ + 1 +
+                                        plic_address_cells_ + plic_interrupt_cells_;
+
+                if (pci_interrupt_map_length_ == 0 ||
+                    pci_interrupt_map_length_ % (entry_cells * sizeof(u32)) != 0)
+                    return error::bad_cells;
+
+                astia::arch::pci_intx_table table{};
+
+                for (u32& mask : table.address_mask) {
+                    mask = 0xffffffffU;
+                }
+
+                table.pin_mask = 0xffffffffU;
+
+                const u32 count = pci_interrupt_map_length_ / (entry_cells * sizeof(u32));
+
+                for (u32 row = 0; row < count; ++row) {
+                    if (table.count >= astia::arch::max_pci_intx_entries)
+                        return error::too_many_regions;
+
+                    const u8* bytes =
+                        pci_interrupt_map_ + row * entry_cells * sizeof(u32);
+
+                    u32 cursor = 0;
+
+                    auto& out = table.entries[table.count];
+
+                    for (u32 cell = 0; cell < pci_address_cells_; ++cell) {
+                        out.address[cell] = core::be<u32>::load(bytes + (cursor++) * 4);
+                    }
+
+                    out.pin = core::be<u32>::load(bytes + (cursor++) * 4);
+
+                    const u32 parent = core::be<u32>::load(bytes + (cursor++) * 4);
+
+                    if (parent != info_.plic_phandle)
+                        return error::bad_cells;
+
+                    cursor += plic_address_cells_;
+                    out.intid   = core::be<u32>::load(bytes + (cursor++) * 4);
+                    out.trigger = 0;
+
+                    ++table.count;
+                }
+
+                for (u32 cell = 0; cell < astia::arch::pci_intx_address_cells; ++cell) {
+                    table.address_mask[cell] =
+                        core::be<u32>::load(pci_interrupt_mask_ + cell * 4);
+                }
+
+                table.pin_mask = core::be<u32>::load(
+                    pci_interrupt_mask_ + astia::arch::pci_intx_address_cells * 4);
+                info_.pci_intx = table;
+
+                return error::none;
             }
 
             void decode_memory(const node_frame& frame) {
@@ -366,57 +460,18 @@ namespace astia::boot::riscv64::fdt {
             void finish_node(u32 index, const char* path) {
                 const node_frame& frame = frames_[index];
 
-                if (base_name_is(frame.name, "pci") && frame.interrupt_map != nullptr) {
-                    // QEMU virt's generic PCI host has <3> child address cells,
-                    // one child pin cell, one parent phandle, zero parent
-                    // address cells and one PLIC interrupt cell.
-                    constexpr u32 entry_cells = 6;
-
-                    if (frame.interrupt_map_length % (entry_cells * 4) != 0)
-                        return;
-
-                    astia::arch::pci_intx_table table{};
-
-                    for (u32& mask : table.address_mask) {
-                        mask = 0xffffffffU;
-                    }
-
-                    table.pin_mask = 0xffffffffU;
-
-                    if (frame.interrupt_mask != nullptr &&
-                        frame.interrupt_mask_length >= 16) {
-                        for (u32 cell = 0; cell < 3; ++cell) {
-                            table.address_mask[cell] =
-                                core::be<u32>::load(frame.interrupt_mask + cell * 4);
-                        }
-
-                        table.pin_mask = core::be<u32>::load(frame.interrupt_mask + 12);
-                    }
-
-                    const u32 count = frame.interrupt_map_length / (entry_cells * 4);
-
-                    for (u32 row = 0; row < count; ++row) {
-                        if (table.count >= astia::arch::max_pci_intx_entries)
-                            break;
-
-                        const u8* bytes = frame.interrupt_map + row * entry_cells * 4;
-
-                        if (info_.plic_phandle == 0 ||
-                            core::be<u32>::load(bytes + 16) != info_.plic_phandle)
-                            return;
-
-                        auto& out = table.entries[table.count++];
-
-                        for (u32 cell = 0; cell < 3; ++cell) {
-                            out.address[cell] = core::be<u32>::load(bytes + cell * 4);
-                        }
-
-                        out.pin     = core::be<u32>::load(bytes + 12);
-                        out.intid   = core::be<u32>::load(bytes + 20);
-                        out.trigger = 0;
-                    }
-
-                    info_.pci_intx = table;
+                if (frame.interrupt_map != nullptr &&
+                    astia::boot::fdt::compatible_contains(
+                        view(frame.compatible, frame.compatible_length),
+                        "pci-host-ecam-generic")) {
+                    pci_interrupt_map_         = frame.interrupt_map;
+                    pci_interrupt_map_length_  = frame.interrupt_map_length;
+                    pci_interrupt_mask_        = frame.interrupt_mask;
+                    pci_interrupt_mask_length_ = frame.interrupt_mask_length;
+                    pci_address_cells_         = frame.own_address_cells;
+                    pci_interrupt_cells_       = frame.interrupt_cells;
+                    pci_has_interrupt_cells_   = frame.has_interrupt_cells;
+                    has_pci_interrupt_map_     = true;
                 }
 
                 if (base_name_is(frame.name, "memory") &&
@@ -463,6 +518,10 @@ namespace astia::boot::riscv64::fdt {
 
                         if (frame.has_phandle)
                             info_.plic_phandle = frame.phandle;
+
+                        plic_address_cells_       = frame.own_address_cells;
+                        plic_interrupt_cells_     = frame.interrupt_cells;
+                        plic_has_interrupt_cells_ = frame.has_interrupt_cells;
                     }
 
                     return;
@@ -500,12 +559,23 @@ namespace astia::boot::riscv64::fdt {
             console_policy   console_;
             virt::boot_info& info_;
             node_frame       frames_[max_depth]{};
-            u32              depth_            = 0;
-            bool             found_console_    = false;
-            bool             console_mismatch_ = false;
-            bool             found_plic_       = false;
-            bool             has_stdout_path_  = false;
-            error            platform_error_   = error::bad_structure;
+            u32              depth_                     = 0;
+            bool             found_console_             = false;
+            bool             console_mismatch_          = false;
+            bool             found_plic_                = false;
+            bool             has_stdout_path_           = false;
+            bool             has_pci_interrupt_map_     = false;
+            bool             pci_has_interrupt_cells_   = false;
+            bool             plic_has_interrupt_cells_  = false;
+            u32              pci_address_cells_         = 0;
+            u32              pci_interrupt_cells_       = 0;
+            u32              plic_address_cells_        = 0;
+            u32              plic_interrupt_cells_      = 0;
+            const u8*        pci_interrupt_map_         = nullptr;
+            u32              pci_interrupt_map_length_  = 0;
+            const u8*        pci_interrupt_mask_        = nullptr;
+            u32              pci_interrupt_mask_length_ = 0;
+            error            platform_error_            = error::bad_structure;
             char             stdout_path_[virt::console_path_capacity]{};
         };
     } // namespace
