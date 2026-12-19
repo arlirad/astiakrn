@@ -26,6 +26,13 @@ namespace astia::fs {
         u32              count{};
     };
 
+    /// True when the control bytes at `offset` are a well-formed ILP32
+    /// `struct cmsghdr` (32-bit cmsg_len, 4-byte alignment) carrying
+    /// SCM_RIGHTS.  The kernel ABI is the 64-bit astia_cmsghdr, so this is a
+    /// sender built against a pre-fix libc; parse_unix_control reports it
+    /// instead of a bare EINVAL.  Exposed for the host tests.
+    bool is_legacy_ilp32_cmsg(span<const u8> control, u32 offset);
+
     long parse_unix_control(proc::process& sender, span<const u8> control,
                             mm::shptr<unix_control>& out);
     long build_unix_control(proc::process& receiver, const unix_control& control,

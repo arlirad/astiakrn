@@ -270,7 +270,14 @@ typedef struct astia_sockaddr {
  * CMSG_ALIGN too.  A libc that keeps cmsg_len as size_t makes the kernel read
  * the level/type words as the upper half of the length and reject the message
  * with EINVAL (the ARMv7 SCM_RIGHTS PTY failure); the kernel warns about that
- * legacy layout when it sees it. */
+ * legacy layout when it sees it.
+ *
+ * An ILP32 kernel shim that also accepted the 32-bit layout is not the fix:
+ * the same bytes are ambiguous (the upper half of a 64-bit length reads as
+ * level/type), so the kernel would have to guess the sender's ABI, and two
+ * processes sharing a socket could disagree about the layout.  One 64-bit
+ * wire header keeps the interpretation unambiguous, so the sender is rebuilt
+ * instead. */
 typedef struct astia_cmsghdr {
     uint64_t cmsg_len;
     int32_t  cmsg_level;
