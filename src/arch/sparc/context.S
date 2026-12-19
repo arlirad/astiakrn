@@ -479,14 +479,25 @@ context_switch:
         /*
          * With the incoming stack pointer installed, traps can be enabled:
          * the C trampoline's first SAVE may then overflow a window and be
-         * serviced normally instead of halting in error mode.  The user-entry
-         * trampoline clears ET again before its RETT.
+         * serviced normally instead of halting in error mode.
+         *
+         * Only for a kernel entry (PSR.PS set, the previous mode was
+         * supervisor).  The user-entry trampoline is pure assembly: it clears
+         * ET itself right before its RETT.  If traps stayed enabled there, a
+         * timer interrupt taken at that WRPSR would resume with ET set by the
+         * interrupt's RETT, and the trampoline's own RETT would then raise an
+         * illegal-instruction trap.  Keep ET clear from here on for user
+         * entry; the trampoline's RETT is the first trap-enabled instruction.
          */
+        andcc   %g3, 0x40, %g0
+        bz      7f
+        nop
         or      %g3, 0x20, %g1
         wr      %g1, %psr
         nop
         nop
         nop
+7:
         jmp     %g6 + 8
         nop
         .size context_switch, . - context_switch
