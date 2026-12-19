@@ -30,7 +30,9 @@ namespace astia::arch {
     /// Upper bound on a port's saved signal-context ABI.  Generic code keeps
     /// an opaque buffer of this size; a port asserts its own struct fits, so
     /// no generic translation unit ever needs the concrete type or its size.
-    inline constexpr usz max_signal_context_bytes = 256;
+    /// x86_64 is the largest port: 160 bytes of GPRs plus a 512-byte FXSAVE
+    /// image.
+    inline constexpr usz max_signal_context_bytes = 1024;
 
     /// Bytes the generic delivery reserves below the saved context for the
     /// restorer address and any handler argument slots the port's entry ABI
