@@ -37,6 +37,12 @@ namespace astia::dev {
     /// backend keeps receiving the same bytes as a diagnostic mirror, so a
     /// graphical console does not silence the serial line.
     bool select_console_backend(console_backend* backend);
+    /// Hand the diagnostic console to `backend` and first replay the output
+    /// it has not seen yet into it, so a graphical terminal that takes over
+    /// from the early UART console shows the log from the earliest retained
+    /// line.  The previous backend stays as the mirror and is not replayed
+    /// into, because it already received those bytes live.
+    bool console_handover(console_backend* backend);
     /// Allow the graphical console to take over when a framebuffer exists.
     /// Test kernels keep the serial console so their QEMU harness can read it.
     void        set_framebuffer_console(bool enabled);
