@@ -491,6 +491,30 @@ else ()
 endif ()
 astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
 
+# x86_64 signal FP: compile the shipping signal-context path against the
+# x86_64 host and drive an FXSAVE capture/restore round trip.  The kernel
+# builds x86_64 with -mgeneral-regs-only; matching that here keeps the FP
+# unit untouched between the inline asm and the capture/restore calls.  No
+# host sanitizers: their runtime calls may use XMM and would clobber the very
+# registers under test.
+add_executable(astia_x86_64_signal_fp_test
+        x86_64_signal_fp_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/context.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_x86_64_signal_fp_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_x86_64_signal_fp_test PRIVATE c astia_test_support)
+target_include_directories(astia_x86_64_signal_fp_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_x86_64_signal_fp_test PRIVATE
+        -mgeneral-regs-only -ffunction-sections -fdata-sections)
+target_link_options(astia_x86_64_signal_fp_test PRIVATE -Wl,--gc-sections)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_x86_64_signal_fp_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_x86_64_signal_fp_test>)
+else ()
+    add_test(NAME astia_x86_64_signal_fp_test COMMAND astia_x86_64_signal_fp_test)
+endif ()
+astia_add_test_label(astia_x86_64_signal_fp_test "x86_64;signal;host;deterministic")
+
 # armv7 signal: the pure context decisions and FSR translation, compiled
 # against the armv7 arch headers.  signal.cpp itself is not host-buildable
 # (its capture helpers are ARM inline assembly), so the test drives the

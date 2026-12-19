@@ -694,11 +694,18 @@ ASTIA_TEST(signal_info_initialization_covers_full_abi_storage) {
 }
 
 ASTIA_TEST(x86_64_signal_abi_keeps_register_order_and_frame_size) {
-    ASTIA_CHECK(sizeof(astia_x86_64_signal_context_t) == 160);
+    ASTIA_CHECK(sizeof(astia_x86_64_signal_context_t) == 160 + 512);
+    ASTIA_CHECK(alignof(astia_x86_64_signal_context_t) == 16);
     ASTIA_CHECK(offsetof(astia_x86_64_signal_context_t, rip) == 120);
     ASTIA_CHECK(offsetof(astia_x86_64_signal_context_t, rsp) == 128);
     ASTIA_CHECK(offsetof(astia_x86_64_signal_context_t, rflags) == 136);
     ASTIA_CHECK(offsetof(astia_x86_64_signal_context_t, fault_rip) == 152);
+    ASTIA_CHECK(offsetof(astia_x86_64_signal_context_t, fx) == 160);
+    ASTIA_CHECK(offsetof(astia_x86_64_signal_context_t, fx) % 16 == 0);
+    ASTIA_CHECK(sizeof(astia_x86_64_fx_t) == 512);
+    ASTIA_CHECK(offsetof(astia_x86_64_fx_t, mxcsr) == 24);
+    ASTIA_CHECK(offsetof(astia_x86_64_fx_t, st) == 32);
+    ASTIA_CHECK(offsetof(astia_x86_64_fx_t, xmm) == 160);
     ASTIA_CHECK(sizeof(astia_sigaction_t) == 24);
     ASTIA_CHECK(sizeof(astia_siginfo_t) == 32);
     ASTIA_CHECK(ASTIA_SA_NOCLDWAIT == 2);
