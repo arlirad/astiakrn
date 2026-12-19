@@ -66,11 +66,16 @@ namespace astia::arch {
             /// but every CPU arms its own comparator, so the phase is local.
             u64  next_tick  = 0;
             bool tick_valid = false;
-            /// Absolute counter target of the earliest parked deadline, or 0
-            /// when none is pending.  Keeping it absolute (instead of only
-            /// writing the comparator) lets a later arm avoid pushing out an
-            /// earlier one.
-            u64 event_target = 0;
+            /// Absolute counter target of the earliest parked deadline.
+            /// Counter values are modular - a 32-bit counter wraps every few
+            /// minutes - so 0 is a legal target and cannot double as "none":
+            /// event_valid carries that, and every ordering test goes through
+            /// the half-range signed delta (timer_delta), never a plain
+            /// compare.  Keeping the target absolute (instead of only writing
+            /// the comparator) lets a later arm avoid pushing out an earlier
+            /// one.
+            u64  event_target = 0;
+            bool event_valid  = false;
             /// Bring-up outcome this CPU reports before entering the
             /// scheduler (see smp::bringup_state); the boot CPU polls it.
             astia::atomic<u32> bringup{0};
@@ -130,30 +135,48 @@ namespace astia::arch {
         }
 
         /// Program this CPU's comparator for the earliest of the next
-        /// periodic tick and the pending parked deadline.  A target already
-        /// reached fires immediately (1) rather than wrapping to a huge
-        /// relative value.  Returns false only when the arm itself fails.
+        /// periodic tick and the pending parked deadline.
+        ///
+        /// Absolute targets live in the counter's modular domain: 0 is a
+        /// legal counter value on a 32-bit source, so validity is explicit
+        /// (tick_valid / event_valid) and ordering is the half-range signed
+        /// delta, never a plain `<` or an `== 0` sentinel.  A target the
+        /// counter has already reached fires immediately (1) rather than
+        /// wrapping to a huge relative value.  A target farther out than half
+        /// the range is indistinguishable from a past one; it arms the
+        /// source's longest safe interval and is re-evaluated when the
+        /// comparator fires.  Returns false only when the arm itself fails.
         bool arm_earliest(u64 now, u64 counter_mask, u32 fallback_interval) {
             per_cpu& self = local();
 
-            u64 target = self.event_target;
+            bool have_target = self.event_valid;
+            u64  target      = self.event_target;
 
             if (self.tick_valid &&
-                (target == 0 || timer_delta(self.next_tick, target, counter_mask) < 0))
-                target = self.next_tick;
+                (!have_target || timer_delta(self.next_tick, target, counter_mask) < 0)) {
+                have_target = true;
+                target      = self.next_tick;
+            }
 
-            if (target == 0) {
+            if (!have_target) {
                 if (fallback_interval == 0)
                     return true;
 
                 return astia::arch::armv7::timer::arm(fallback_interval);
             }
 
-            // timer_relative_ticks() requires the deadline to be unreached:
-            // a pending tick must not be pushed out by the wrap of a past one.
-            const u64 relative = timer_deadline_reached(now, target, counter_mask)
-                                     ? 1
-                                     : timer_relative_ticks(now, target, counter_mask);
+            // target - now in the counter's width: positive while the target
+            // is ahead, 0 when exactly due, negative once reached - or when
+            // it is more than half a range ahead and the comparison wrapped.
+            const i64 ahead    = timer_delta(target, now, counter_mask);
+            u64       relative = ahead > 0 ? static_cast<u64>(ahead) : 1;
+
+            // Never hand the mechanism an ambiguous interval: clamp to the
+            // source's safe window (a wrapped far target re-arms here).
+            const u64 longest = timer_max_interval(astia::arch::armv7::timer::source());
+
+            if (longest != 0 && relative > longest)
+                relative = longest;
 
             return astia::arch::armv7::timer::arm(relative);
         }
@@ -166,6 +189,16 @@ namespace astia::arch {
 
             const u64 now          = astia::arch::armv7::timer::count();
             const u64 counter_mask = source.counter_mask;
+
+            per_cpu& self = local();
+
+            // The event target this interrupt observed.  A reached target has
+            // already made the comparator fire; the services below consume it.
+            // Anything a service registers again is a new target.
+            const u64  observed_target = self.event_valid ? self.event_target : 0;
+            const bool observed_reached =
+                self.event_valid &&
+                timer_deadline_reached(now, self.event_target, counter_mask);
 
             const bool tick = advance_tick_phase(now, interval, counter_mask);
 
@@ -197,6 +230,18 @@ namespace astia::arch {
             // Final arm for the next periodic tick.  Read the counter again:
             // the services above may have taken a while.
             const u64 arm_now = astia::arch::armv7::timer::count();
+
+            // The comparator already fired for the observed target and the
+            // services above ran: a target still reached now is consumed, and
+            // arming one tick for it would only repeat this interrupt.  Drop
+            // it unless a service registered something newer; a deadline that
+            // still needs an immediate wake re-arms itself through
+            // arm_next_event().
+            if (observed_reached && self.event_valid &&
+                timer_delta(self.event_target, observed_target, counter_mask) == 0) {
+                self.event_valid  = false;
+                self.event_target = 0;
+            }
 
             if (!arm_earliest(arm_now, counter_mask, interval) &&
                 timer_rearm_failure_logged.exchange(1, memory_order::acq_rel) == 0)
@@ -680,8 +725,11 @@ namespace astia::arch {
         // Maintain the single earliest parked target.  A deadline of 0 means
         // the caller has none left: drop it so the periodic tick owns the
         // comparator again.  A later deadline never replaces an earlier
-        // pending one, or the one-shot would fire late.
+        // pending one, or the one-shot would fire late; a target the counter
+        // has already reached is no longer pending, so the new earliest
+        // replaces it instead of being kept and re-fired.
         if (deadline_ns == 0) {
+            self.event_valid  = false;
             self.event_target = 0;
         }
         else {
@@ -690,12 +738,28 @@ namespace astia::arch {
             if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
                 return;
 
-            const bool pending = self.event_target != 0 &&
-                                 !timer_deadline_reached(now, self.event_target, mask);
+            // A target more than half a counter range ahead is
+            // indistinguishable from a past one in the modular comparison
+            // (the counter may be only 32 bits wide).  Clamp it to the edge
+            // of the representable window: the comparator fires there,
+            // re-registers the true earliest deadline from the queues and
+            // clamps again.  A deadline the nanosecond clock has already
+            // reached is not clamped - it fires now.
+            const u64 longest = timer_max_interval(source);
+            u64       now_ns  = 0;
 
-            if (self.event_target == 0 ||
-                (pending && timer_delta(deadline_ticks, self.event_target, mask) < 0))
+            if (longest != 0 && timer_ticks_to_ns(now, source.frequency_hz, now_ns) &&
+                deadline_ns > now_ns && timer_delta(deadline_ticks, now, mask) < 0)
+                deadline_ticks = (now + longest) & mask;
+
+            const bool pending =
+                self.event_valid && !timer_deadline_reached(now, self.event_target, mask);
+
+            if (!self.event_valid || !pending ||
+                timer_delta(deadline_ticks, self.event_target, mask) < 0) {
                 self.event_target = deadline_ticks;
+                self.event_valid  = true;
+            }
         }
 
         (void) arm_earliest(now, mask, timer_interval_ticks.load(memory_order::acquire));
