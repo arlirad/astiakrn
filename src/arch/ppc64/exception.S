@@ -49,7 +49,8 @@
  * parameter save area (32..95) that the C callee owns.
  *
  * Frame (u64 slots): 96 r0, 104..176 r3..r12, 184 LR, 192 CTR,
- * 200 interrupted r1, 208 XER, 216 CR, 224 repair result, 232 interrupted r2.
+ * 200 interrupted r1, 208 XER, 216 CR, 224 repair result, 232 interrupted r2,
+ * 240 SRR0, 248 SRR1.
  */
     .globl __ppc64_vector_data_storage
     .type __ppc64_vector_data_storage, @function
@@ -82,6 +83,12 @@ __ppc64_vector_data_storage:
     std 0, 216(12)
 
     mr 1, 12
+    /* A nested fault during the repair call would overwrite SRR; keep this
+       level's pair in the frame. */
+    mfsrr0 0
+    std 0, 240(1)
+    mfsrr1 0
+    std 0, 248(1)
     /* Only problem-state faults are repairable; a kernel fault keeps its own
        fatal diagnostic. */
     mfsrr1 0
@@ -122,6 +129,10 @@ __ppc64_vector_data_storage:
     cmpdi 0, 0
     ld 0, 96(1)
     beq 3f
+    ld 0, 240(1)
+    mtsrr0 0
+    ld 0, 248(1)
+    mtsrr1 0
     ld 2, 232(1)
     ld 1, 200(1)
     rfid
@@ -152,7 +163,7 @@ fatal_stub __ppc64_vector_program, 0x700
  *
  * Stack frame below the interrupted SP (u64 slots):
  *   96 r1, 104 r0, 112..176 r3-r11, 184 r12, 192 LR, 200 CTR, 208 XER,
- *   216 CR, 224 r2, 232 can-preempt.  0..95 stay free for the C tick's
+ *   216 CR, 224 r2, 232 can-preempt, 240 SRR0, 248 SRR1.  0..95 stay free for the C tick's
  *   ELFv2 linkage and parameter save areas.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
@@ -227,6 +238,13 @@ __ppc64_decrementer_handler:
     mfsprg 0, 2
     std 0, 216(1)         /* interrupted CR */
     std 2, 224(1)         /* interrupted TOC: the tick call uses the kernel's */
+    /* SRR0/SRR1 are shared SPRs: a nested exception during the C tick would
+       overwrite them and this handler's rfid would return to the nested
+       fault.  Capture them now, restore them just before rfid. */
+    mfsrr0 0
+    std 0, 240(1)
+    mfsrr1 0
+    std 0, 248(1)
 
 #if defined(ASTIA_HEAP_DEBUG)
     /* Canary: dirty every saved volatile register.  A correct restore of
@@ -263,11 +281,11 @@ __ppc64_decrementer_handler:
     lis 3, 0x7fff
     ori 3, 3, 0xffff
     mtdec 3
-    mfsrr1 3
+    ld 3, 248(1)
     li 0, 1
     sldi 0, 0, 15
     andc 3, 3, 0
-    mtsrr1 3
+    std 3, 248(1)
 2:
 #ifdef ASTIA_PPC64_GENERIC
     /* The tick touches heap objects, which only exist in the translated
@@ -306,6 +324,10 @@ __ppc64_decrementer_handler:
     ld 5, 128(1)
     ld 4, 120(1)
     ld 3, 112(1)
+    ld 0, 240(1)
+    mtsrr0 0
+    ld 0, 248(1)
+    mtsrr1 0
     ld 0, 104(1)
     ld 1, 96(1)
     rfid
