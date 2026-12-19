@@ -78,6 +78,7 @@ namespace astia::arch {
         u64            hash_mask        = 0;
         u64            next_vsid        = 0x2000;
         u64            last_hash_status = 0;
+        u64            last_invalidate_ea = 0;
         core::spinlock global_lock{};
 
         root_table* root_of(const page_map& map) {
@@ -384,6 +385,10 @@ namespace astia::arch {
 
     u64 ppc64::last_hash_error() {
         return last_hash_status;
+    }
+
+    u64 ppc64::last_tlb_invalidate_ea() {
+        return last_invalidate_ea;
     }
 
     bool ppc64::initialize_kernel_page_map() {
@@ -773,7 +778,13 @@ namespace astia::arch {
     }
 
     void page_map::invalidate(vaddr_t virt) {
-        const u64 address = virt & segment_mask;
+        // tlbiel matches the entry for this exact effective address (the
+        // page, with RIC selecting the size), so the page offset must be
+        // kept: masking to the segment base would only evict the page at the
+        // segment base and leave the unmapped page cached.
+        const u64 address = virt & ~static_cast<u64>(astia::mm::page_mask);
+
+        last_invalidate_ea = address;
 
         // The pseries hypervisor runs the guest hash MMU with LPCR[GTSE]=0
         // (PAPR: "Hash options ... GTSE == no"), which makes a global tlbie
