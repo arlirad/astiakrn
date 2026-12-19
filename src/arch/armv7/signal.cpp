@@ -10,6 +10,11 @@
 #include "signal_context.hpp"
 
 namespace astia::arch {
+    // The restorer reads the context from the slot the delivery reserved;
+    // tie the C constant to the reserve so they cannot drift apart.
+    static_assert(ASTIA_SIGNAL_CONTEXT_STACK_OFFSET == signal_frame_reserve,
+                  "the restorer context slot must follow the frame reserve");
+
     namespace {
         user_fault_handler        user_fault_hook        = nullptr;
         user_fault_signal_handler user_fault_signal_hook = nullptr;
