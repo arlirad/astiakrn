@@ -70,18 +70,20 @@ void rtl8139::publish_cursor(u16 cursor, bool dropped) {
     _registers.ref(_registers.current_address) = astia::rtl8139::capr_for_cursor(cursor);
 }
 
-void rtl8139::drain_rx_irq() {
+unsigned rtl8139::drain_rx_irq() {
     const u16 hardware_cursor = static_cast<u16>(
         _registers.ref(_registers.current_buffer) & (astia::rtl8139::rx_ring_size - 1u));
 
-    (void) astia::rtl8139::drain_rx(
+    return astia::rtl8139::drain_rx(
         _rx_ring, hardware_cursor, astia::rtl8139::rx_drain_limit,
         [this](const rx_packet& packet) { dispatch_rx(packet); },
         [this](u16 cursor, bool dropped) { publish_cursor(cursor, dropped); });
 }
 
-void rtl8139::drain_tx_irq() {
+unsigned rtl8139::drain_tx_irq() {
     astia::arch::interrupt_spinlock_guard guard(_process);
+
+    unsigned reclaimed = 0;
 
     for (u32 index = 0; index < astia::rtl8139::tx_descriptor_count; ++index) {
         if (_tx_ring.state(index) != tx_slot_state::device)
@@ -97,6 +99,8 @@ void rtl8139::drain_tx_irq() {
         if (!_tx_ring.complete(index, completed))
             continue;
 
+        ++reclaimed;
+
         const int result = (status & astia::rtl8139::tx_status_ok) != 0 ? 0 : -5;
 
         if (tx().complete(completed, result))
@@ -104,6 +108,8 @@ void rtl8139::drain_tx_irq() {
         else
             _tx_ring.restore(index);
     }
+
+    return reclaimed;
 }
 
 void rtl8139::quiesce_tx_locked() {
@@ -267,6 +273,8 @@ void rtl8139::irq() {
     if (state() != device_state::running && state() != device_state::probed_no_irq)
         return;
 
+    ++_irq_count;
+
     const u16 status = _registers.ref(_registers.interrupt_status);
 
     if (status != 0 && status != 0xffff)
@@ -275,8 +283,26 @@ void rtl8139::irq() {
     // Drain from the ring cursors, not only from the status bits: a
     // packet can arrive between the status read and the ack write,
     // and its bit would be cleared without being serviced.
-    drain_rx_irq();
-    drain_tx_irq();
+    const unsigned received = drain_rx_irq();
+    if (received != 0) {
+        const bool first = _rx_packets == 0;
+
+        _rx_packets += received;
+
+        if (first)
+            rtl8139_irq::info("rx packet irq=%u count=%u", _irq_count, _rx_packets);
+    }
+
+    const unsigned reclaimed = drain_tx_irq();
+    if (reclaimed != 0) {
+        const bool first = _tx_completed == 0;
+
+        _tx_completed += reclaimed;
+
+        if (first)
+            rtl8139_irq::info("tx completion irq=%u count=%u", _irq_count, _tx_completed);
+    }
+
     (void) service_tx();
     (void) poll_completions();
 }

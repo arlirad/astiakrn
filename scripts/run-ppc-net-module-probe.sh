@@ -6,10 +6,14 @@
 # function attached, then dumps the serial log facts: PCI enumeration of the
 # NIC, module load verdicts and eth0 bring-up.
 #
+# The init goes one step past bring-up: it reads eth0 over netlink, assigns
+# 10.0.2.15/24 and the 10.0.2.2 gateway, reads them back with GETADDR, and
+# sends one UDP datagram to 10.0.2.2:9 through the QEMU user net.  The rtl8139
+# interrupt path logs its first TX completion, so the serial log proves the
+# NIC asserted INTx and it reached the driver through the MPIC.
+#
 # The kernel loads every `mod/*.km` in the initrd at boot (there is no
-# `mod/boot` split in this image, so userspace keeps none of them).  The
-# freestanding init only writes one line and yields; module load and PCI
-# enumeration happen before it runs.
+# `mod/boot` split in this image, so userspace keeps none of them).
 #
 # Usage: scripts/run-ppc-net-module-probe.sh [--build]
 #   --build   build astiakrn and the five module targets first.
@@ -151,10 +155,18 @@ static int same_name(const char* left, const char* right) {
     return *left == *right;
 }
 
-/* Dump links over the netlink control socket, the interface netctl will use.
- * Returns 0 with *flags holding eth0's ASTIA_NL_LINK_* flags, -1 when eth0 is
- * not in the dump, or a negative stage code when the control path failed. */
-static int query_eth0(unsigned* flags) {
+static void copy_name(char* destination, const char* source) {
+    unsigned long index = 0;
+
+    while (index < ASTIA_NL_IFNAME_MAX - 1 && source[index] != '\0') {
+        destination[index] = source[index];
+        ++index;
+    }
+
+    destination[index] = '\0';
+}
+
+static int netlink_open(void) {
     astia_sqe* sqe = claim(OP_SOCKET);
 
     if (sqe == 0)
@@ -165,30 +177,108 @@ static int query_eth0(unsigned* flags) {
 
     const long fd = complete();
 
-    if (fd < 0)
-        return -11;
+    return fd < 0 ? -11 : (int) fd;
+}
 
+static long netlink_send(int fd, const void* message, unsigned long length) {
+    astia_sockaddr destination = {0};
+
+    destination.family = AF_NETLINK;
+
+    astia_sqe* sqe = claim(OP_SENDTO);
+
+    if (sqe == 0)
+        return -12;
+
+    sqe->fd      = fd;
+    sqe->offset  = (uint64_t) (uintptr_t) &destination;
+    sqe->address = (uint64_t) (uintptr_t) message;
+    sqe->length  = (uint32_t) length;
+
+    return complete();
+}
+
+static long netlink_receive(int fd, void* buffer, unsigned long capacity) {
+    astia_sockaddr source = {0};
+
+    astia_sqe* sqe = claim(OP_RECVFROM);
+
+    if (sqe == 0)
+        return -14;
+
+    sqe->fd      = fd;
+    sqe->offset  = (uint64_t) (uintptr_t) &source;
+    sqe->address = (uint64_t) (uintptr_t) buffer;
+    sqe->length  = (uint32_t) capacity;
+
+    return complete();
+}
+
+/* One request, one reply: a mutation answers with ASTIA_NLMSG_ERROR whose
+ * error field is 0 when the change was applied, or a negative errno. */
+static long netlink_request(int fd, unsigned short type, const void* body,
+                            unsigned long length, unsigned seq) {
+    static unsigned char request[sizeof(astia_nlmsghdr) + sizeof(astia_nl_address)];
+
+    astia_nlmsghdr* header = (astia_nlmsghdr*) request;
+
+    header->length = (uint32_t) (sizeof *header + length);
+    header->type   = type;
+    header->flags  = 0;
+    header->seq    = seq;
+    header->pid    = 0;
+
+    const unsigned char* input  = body;
+    unsigned char*       output = request + sizeof *header;
+
+    for (unsigned long index = 0; index < length; ++index)
+        output[index] = input[index];
+
+    if (netlink_send(fd, request, header->length) < 0)
+        return -13;
+
+    for (;;) {
+        static unsigned char reply[512];
+
+        const long received = netlink_receive(fd, reply, sizeof reply);
+
+        if (received < (long) sizeof(astia_nlmsghdr))
+            return -15;
+
+        const astia_nlmsghdr* answer = (const astia_nlmsghdr*) reply;
+
+        /* Never trust the header's own length past what was received, and
+         * only rows of the reply to our request. */
+        if (answer->length < sizeof *answer ||
+            answer->length > (unsigned long) received || answer->seq != seq)
+            return -17;
+
+        if (answer->type == ASTIA_NLMSG_ERROR) {
+            if (answer->length < sizeof *answer + sizeof(astia_nlmsgerr))
+                return -18;
+
+            const astia_nlmsgerr* error =
+                (const astia_nlmsgerr*) (reply + sizeof *answer);
+
+            return error->error;
+        }
+
+        if (answer->type == ASTIA_NLMSG_DONE)
+            return -19;
+    }
+}
+
+/* Dump links over the netlink control socket, the interface netctl will use.
+ * Returns 0 with *flags holding eth0's ASTIA_NL_LINK_* flags, -1 when eth0 is
+ * not in the dump, or a negative stage code when the control path failed. */
+static int query_eth0(int fd, unsigned* flags) {
     astia_nlmsghdr request = {0};
 
     request.length = sizeof request;
     request.type   = ASTIA_NL_GETLINK;
     request.seq    = 1;
 
-    astia_sockaddr destination = {0};
-
-    destination.family = AF_NETLINK;
-
-    sqe = claim(OP_SENDTO);
-
-    if (sqe == 0)
-        return -12;
-
-    sqe->fd      = (int32_t) fd;
-    sqe->offset  = (uint64_t) (uintptr_t) &destination;
-    sqe->address = (uint64_t) (uintptr_t) &request;
-    sqe->length  = sizeof request;
-
-    if (complete() < 0)
+    if (netlink_send(fd, &request, sizeof request) < 0)
         return -13;
 
     int present = 0;
@@ -197,27 +287,14 @@ static int query_eth0(unsigned* flags) {
 
     for (;;) {
         static unsigned char reply[512];
-        astia_sockaddr       source = {0};
 
-        sqe = claim(OP_RECVFROM);
-
-        if (sqe == 0)
-            return -14;
-
-        sqe->fd      = (int32_t) fd;
-        sqe->offset  = (uint64_t) (uintptr_t) &source;
-        sqe->address = (uint64_t) (uintptr_t) reply;
-        sqe->length  = sizeof reply;
-
-        const long received = complete();
+        const long received = netlink_receive(fd, reply, sizeof reply);
 
         if (received < (long) sizeof(astia_nlmsghdr))
             return -15;
 
         const astia_nlmsghdr* header = (const astia_nlmsghdr*) reply;
 
-        /* Never trust the header's own length past what was received, and
-         * only rows of the reply to our request. */
         if (header->length < sizeof *header ||
             header->length > (unsigned long) received || header->seq != request.seq)
             return -17;
@@ -240,11 +317,54 @@ static int query_eth0(unsigned* flags) {
         }
     }
 
-    sqe = claim(OP_CLOSE);
+    return present ? 0 : -1;
+}
 
-    if (sqe != 0) {
-        sqe->fd = (int32_t) fd;
-        (void) complete();
+/* Read eth0's address row back from the GETADDR dump: the assignment and the
+ * gateway a SETADDR/SETGATEWAY pair installed must be what the control plane
+ * reports, not just what the requests returned. */
+static int query_eth0_address(int fd, astia_nl_address* found) {
+    astia_nlmsghdr request = {0};
+
+    request.length = sizeof request;
+    request.type   = ASTIA_NL_GETADDR;
+    request.seq    = 4;
+
+    if (netlink_send(fd, &request, sizeof request) < 0)
+        return -13;
+
+    int present = 0;
+
+    for (;;) {
+        static unsigned char reply[512];
+
+        const long received = netlink_receive(fd, reply, sizeof reply);
+
+        if (received < (long) sizeof(astia_nlmsghdr))
+            return -15;
+
+        const astia_nlmsghdr* header = (const astia_nlmsghdr*) reply;
+
+        if (header->length < sizeof *header ||
+            header->length > (unsigned long) received || header->seq != request.seq)
+            return -17;
+
+        if (header->type == ASTIA_NLMSG_DONE)
+            break;
+
+        if (header->type == ASTIA_NLMSG_ERROR)
+            return -16;
+
+        if (header->type == ASTIA_NL_GETADDR &&
+            header->length >= sizeof *header + sizeof(astia_nl_address)) {
+            const astia_nl_address* row =
+                (const astia_nl_address*) (reply + sizeof *header);
+
+            if (same_name(row->name, "eth0")) {
+                present = 1;
+                *found  = *row;
+            }
+        }
     }
 
     return present ? 0 : -1;
@@ -253,19 +373,30 @@ static int query_eth0(unsigned* flags) {
 void init_main(unsigned long* stack) {
     (void) stack;
 
-    static const char running[] = "ppc net probe: init running\n";
-    static const char missing[] = "ppc net probe: eth0 missing\n";
-    static const char down[]    = "ppc net probe: eth0 down\n";
-    static const char up[]      = "ppc net probe: eth0 up\n";
+    static const char running[]   = "ppc net probe: init running\n";
+    static const char missing[]   = "ppc net probe: eth0 missing\n";
+    static const char down[]      = "ppc net probe: eth0 down\n";
+    static const char up[]        = "ppc net probe: eth0 up\n";
+    static const char addr_fail[] = "ppc net probe: address configuration failed\n";
+    static const char addr_ok[]   = "ppc net probe: addr 10.0.2.15/24 gw 10.0.2.2\n";
+    static const char send_fail[] = "ppc net probe: udp send failed\n";
+    static const char sent[]      = "ppc net probe: udp sent\n";
 
     if (astia_io_setup(16, 0, &ring) < 0)
         astia_exit(1);
 
     (void) say(running, sizeof running - 1);
 
+    const int fd = netlink_open();
+
+    if (fd < 0) {
+        (void) say(missing, sizeof missing - 1);
+        astia_exit(2);
+    }
+
     unsigned flags = 0;
 
-    if (query_eth0(&flags) != 0) {
+    if (query_eth0(fd, &flags) != 0) {
         (void) say(missing, sizeof missing - 1);
         astia_exit(2);
     }
@@ -277,6 +408,105 @@ void init_main(unsigned long* stack) {
     }
 
     (void) say(up, sizeof up - 1);
+
+    /* eth0: 10.0.2.15/24, the QEMU user-net guest address, with 10.0.2.2 as
+     * the gateway (the user-net host side). */
+    astia_nl_address address = {0};
+
+    address.family  = AF_INET;
+    address.prefix  = 24;
+    address.length  = 4;
+    address.bytes[0] = 10;
+    address.bytes[1] = 0;
+    address.bytes[2] = 2;
+    address.bytes[3] = 15;
+    copy_name(address.name, "eth0");
+
+    if (netlink_request(fd, ASTIA_NL_SETADDR, &address, sizeof address, 2) != 0) {
+        (void) say(addr_fail, sizeof addr_fail - 1);
+        astia_exit(4);
+    }
+
+    address.bytes[3] = 2;
+
+    if (netlink_request(fd, ASTIA_NL_SETGATEWAY, &address, sizeof address, 3) != 0) {
+        (void) say(addr_fail, sizeof addr_fail - 1);
+        astia_exit(4);
+    }
+
+    astia_nl_address configured = {0};
+
+    if (query_eth0_address(fd, &configured) != 0 || configured.prefix != 24 ||
+        configured.length != 4 || configured.bytes[0] != 10 ||
+        configured.bytes[1] != 0 || configured.bytes[2] != 2 ||
+        configured.bytes[3] != 15 || configured.gateway_length != 4 ||
+        configured.gateway[0] != 10 || configured.gateway[1] != 0 ||
+        configured.gateway[2] != 2 || configured.gateway[3] != 2) {
+        (void) say(addr_fail, sizeof addr_fail - 1);
+        astia_exit(5);
+    }
+
+    (void) say(addr_ok, sizeof addr_ok - 1);
+
+    astia_sqe* sqe = claim(OP_CLOSE);
+
+    if (sqe != 0) {
+        sqe->fd = fd;
+        (void) complete();
+    }
+
+    /* One UDP datagram to the user-net host's discard port.  Port 9 is
+     * benign: user-net routes it like any other on-link destination. */
+    sqe = claim(OP_SOCKET);
+
+    if (sqe == 0) {
+        (void) say(send_fail, sizeof send_fail - 1);
+        astia_exit(6);
+    }
+
+    sqe->fd       = AF_INET;
+    sqe->op_flags = SOCK_DGRAM;
+
+    const long udp = complete();
+
+    if (udp < 0) {
+        (void) say(send_fail, sizeof send_fail - 1);
+        astia_exit(6);
+    }
+
+    astia_sockaddr destination = {0};
+
+    destination.len    = 8;
+    destination.family = AF_INET;
+    destination.data[0] = 0;
+    destination.data[1] = 9;
+    destination.data[2] = 10;
+    destination.data[3] = 0;
+    destination.data[4] = 2;
+    destination.data[5] = 2;
+
+    static const char payload[] = "astia ppc32 net probe\n";
+
+    sqe = claim(OP_SENDTO);
+
+    if (sqe == 0) {
+        (void) say(send_fail, sizeof send_fail - 1);
+        astia_exit(7);
+    }
+
+    sqe->fd      = (int32_t) udp;
+    sqe->offset  = (uint64_t) (uintptr_t) &destination;
+    sqe->address = (uint64_t) (uintptr_t) payload;
+    sqe->length  = sizeof payload - 1;
+
+    const long written = complete();
+
+    if (written != (long) (sizeof payload - 1)) {
+        (void) say(send_fail, sizeof send_fail - 1);
+        astia_exit(7);
+    }
+
+    (void) say(sent, sizeof sent - 1);
 
     for (;;)
         astia_yield();
@@ -366,17 +596,22 @@ grep -iE 'eth[0-9]|netdev|rtl8139|net:|ppc net probe' "${serial}" || echo "(no n
 missing=0
 for expected in \
     'net: eth0 attached flags=0x3' \
-    'ppc net probe: eth0 up'; do
+    'ppc net probe: eth0 up' \
+    'ppc net probe: addr 10.0.2.15/24 gw 10.0.2.2' \
+    'ppc net probe: udp sent' \
+    'rtl8139::irq: rx packet' \
+    'rtl8139::irq: tx completion'; do
     if ! grep -Fq "${expected}" "${serial}"; then
         echo "probe: FAIL - serial log lacks '${expected}'" >&2
         missing=1
     fi
 done
 if [ "${missing}" -ne 0 ]; then
-    echo "probe: FAIL - eth0 did not come up (see above)" >&2
+    echo "probe: FAIL - eth0 did not come up or did not move a packet (see above)" >&2
     exit 1
 fi
-echo "probe: eth0 attached and up via netlink"
+echo "probe: eth0 up via netlink, address/gateway set, UDP datagram sent"
+echo "probe: rtl8139 asserted INTx (rx packet and tx completion reached the driver)"
 echo "== errors =="
 grep -iE 'error|failed|panic|fault|rejected' "${serial}" || echo "(no error lines)"
 echo "== tail =="
