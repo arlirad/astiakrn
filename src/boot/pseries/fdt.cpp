@@ -117,6 +117,7 @@ namespace astia::boot::pseries {
             bool      is_memory          = false;
             bool      is_hvterm          = false;
             bool      is_uart            = false;
+            bool      is_pci             = false;
             bool      has_reg            = false;
             u64       reg_base           = 0;
             u64       reg_size           = 0;
@@ -143,6 +144,16 @@ namespace astia::boot::pseries {
                 state               = node_state{};
                 state.address_cells = value.address_cells;
                 state.size_cells    = value.size_cells;
+
+                {
+                    u32 name_length = 0;
+
+                    while (value.name[name_length] != '\0')
+                        ++name_length;
+
+                    state.is_pci = ascii_starts_with(
+                        reinterpret_cast<const u8*>(value.name), name_length, "pci@");
+                }
 
                 state.path_length_before = path_length_;
 
@@ -242,6 +253,19 @@ namespace astia::boot::pseries {
                     return false;
 
                 node_state& state = stack_[depth_ - 1];
+
+                if (state.is_pci && info_.pci_node_count < boot_info::max_pci_nodes) {
+                    boot_info::pci_node& entry = info_.pci_nodes[info_.pci_node_count++];
+
+                    copy_text(entry.path, sizeof entry.path, value.path);
+                    entry.reg_length = state.reg_length;
+
+                    for (u32 cell = 0; cell < 4 && (cell + 1) * 4 <= state.reg_length;
+                         ++cell) {
+                        entry.cells[cell] =
+                            astia::core::be<u32>::load(state.reg_value + cell * 4);
+                    }
+                }
 
                 if (text_equals(value.path, "/rtas")) {
                     info_.rtas_present = true;

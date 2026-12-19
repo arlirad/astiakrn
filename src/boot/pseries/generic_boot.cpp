@@ -121,6 +121,23 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     resolved.write(" size=0x");
     resolved.write_hex(tree.size, 8);
     resolved.write_line("");
+    for (u32 index = 0; index < info.pci_node_count; ++index) {
+        const astia::boot::pseries::boot_info::pci_node& node = info.pci_nodes[index];
+
+        resolved.write("pci: ");
+        resolved.write(node.path);
+        resolved.write(" reglen=0x");
+        resolved.write_hex(node.reg_length, 8);
+        resolved.write(" cells=0x");
+        resolved.write_hex(node.cells[0], 8);
+        resolved.write(":0x");
+        resolved.write_hex(node.cells[1], 8);
+        resolved.write(":0x");
+        resolved.write_hex(node.cells[2], 8);
+        resolved.write(":0x");
+        resolved.write_hex(node.cells[3], 8);
+        resolved.write_line("");
+    }
 
     if (info.htab_shift < astia::arch::ppc64::min_htab_shift ||
         info.htab_shift > astia::arch::ppc64::max_htab_shift)

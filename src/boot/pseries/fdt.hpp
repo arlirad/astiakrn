@@ -38,6 +38,18 @@ namespace astia::boot::pseries {
         char cmdline[console_path_capacity]{};
 
         memory_range memory[max_memory_ranges]{};
+
+        /// PCI nodes seen in the device tree, in discovery order.
+        static constexpr u32 max_pci_nodes = 4;
+
+        struct pci_node {
+            char path[96]{};
+            u32  reg_length = 0;
+            u32  cells[4]   = {};
+        };
+
+        pci_node pci_nodes[max_pci_nodes]{};
+        u32      pci_node_count = 0;
         u32          memory_count = 0;
 
         console_candidate consoles[max_console_candidates]{};
