@@ -422,6 +422,92 @@ namespace astia::arch {
         return nullptr;
     }
 
+    void context_reset_fp(context* value) {
+        if (value != nullptr) {
+            for (usz slot = 0; slot < context::vsx_slots; ++slot) {
+                for (usz byte = 0; byte < sizeof value->vsx[slot]; ++byte) {
+                    value->vsx[slot][byte] = 0;
+                }
+            }
+
+            value->fpscr  = 0;
+            value->vscr   = 0;
+            value->vrsave = 0;
+        }
+
+        // Clear the live file too: every VSR (which covers the FPRs and the
+        // AltiVec registers), then FPSCR and VSCR from the now-zero f0/v0.
+        asm volatile("xxlxor 0, 0, 0\n\t"
+                     "xxlxor 1, 1, 1\n\t"
+                     "xxlxor 2, 2, 2\n\t"
+                     "xxlxor 3, 3, 3\n\t"
+                     "xxlxor 4, 4, 4\n\t"
+                     "xxlxor 5, 5, 5\n\t"
+                     "xxlxor 6, 6, 6\n\t"
+                     "xxlxor 7, 7, 7\n\t"
+                     "xxlxor 8, 8, 8\n\t"
+                     "xxlxor 9, 9, 9\n\t"
+                     "xxlxor 10, 10, 10\n\t"
+                     "xxlxor 11, 11, 11\n\t"
+                     "xxlxor 12, 12, 12\n\t"
+                     "xxlxor 13, 13, 13\n\t"
+                     "xxlxor 14, 14, 14\n\t"
+                     "xxlxor 15, 15, 15\n\t"
+                     "xxlxor 16, 16, 16\n\t"
+                     "xxlxor 17, 17, 17\n\t"
+                     "xxlxor 18, 18, 18\n\t"
+                     "xxlxor 19, 19, 19\n\t"
+                     "xxlxor 20, 20, 20\n\t"
+                     "xxlxor 21, 21, 21\n\t"
+                     "xxlxor 22, 22, 22\n\t"
+                     "xxlxor 23, 23, 23\n\t"
+                     "xxlxor 24, 24, 24\n\t"
+                     "xxlxor 25, 25, 25\n\t"
+                     "xxlxor 26, 26, 26\n\t"
+                     "xxlxor 27, 27, 27\n\t"
+                     "xxlxor 28, 28, 28\n\t"
+                     "xxlxor 29, 29, 29\n\t"
+                     "xxlxor 30, 30, 30\n\t"
+                     "xxlxor 31, 31, 31\n\t"
+                     "xxlxor 32, 32, 32\n\t"
+                     "xxlxor 33, 33, 33\n\t"
+                     "xxlxor 34, 34, 34\n\t"
+                     "xxlxor 35, 35, 35\n\t"
+                     "xxlxor 36, 36, 36\n\t"
+                     "xxlxor 37, 37, 37\n\t"
+                     "xxlxor 38, 38, 38\n\t"
+                     "xxlxor 39, 39, 39\n\t"
+                     "xxlxor 40, 40, 40\n\t"
+                     "xxlxor 41, 41, 41\n\t"
+                     "xxlxor 42, 42, 42\n\t"
+                     "xxlxor 43, 43, 43\n\t"
+                     "xxlxor 44, 44, 44\n\t"
+                     "xxlxor 45, 45, 45\n\t"
+                     "xxlxor 46, 46, 46\n\t"
+                     "xxlxor 47, 47, 47\n\t"
+                     "xxlxor 48, 48, 48\n\t"
+                     "xxlxor 49, 49, 49\n\t"
+                     "xxlxor 50, 50, 50\n\t"
+                     "xxlxor 51, 51, 51\n\t"
+                     "xxlxor 52, 52, 52\n\t"
+                     "xxlxor 53, 53, 53\n\t"
+                     "xxlxor 54, 54, 54\n\t"
+                     "xxlxor 55, 55, 55\n\t"
+                     "xxlxor 56, 56, 56\n\t"
+                     "xxlxor 57, 57, 57\n\t"
+                     "xxlxor 58, 58, 58\n\t"
+                     "xxlxor 59, 59, 59\n\t"
+                     "xxlxor 60, 60, 60\n\t"
+                     "xxlxor 61, 61, 61\n\t"
+                     "xxlxor 62, 62, 62\n\t"
+                     "xxlxor 63, 63, 63\n\t"
+                     "mtfsf 0xff, 0\n\t"
+                     "mtvscr 0\n\t"
+                     :
+                     :
+                     : "memory");
+    }
+
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
         if (value == nullptr || entry == 0)
             return false;

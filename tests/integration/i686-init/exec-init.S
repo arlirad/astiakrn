@@ -14,9 +14,22 @@ _start:
     xorl %edx, %edx         /* envp = NULL */
     int $0x80
 
-    /* Failure path: eax = -errno. */
-    negl %eax
-    movl %eax, %ebx
+    /* Failure path: eax = -errno, which must be -ENOEXEC. */
+    cmpl $-8, %eax
+    jne bad_errno
+
+    /* Leave a known value in st0, then exec the FP probe child: a kernel
+       that does not reset the FP file at the exec boundary leaks it. */
+    fld1
+
+    movl $24, %eax          /* SYS_EXECVE */
+    movl $child_path, %ebx
+    xorl %ecx, %ecx
+    xorl %edx, %edx
+    int $0x80
+
+bad_errno:
+    movl $0x62, %ebx
     movl $8, %eax          /* SYS_EXIT */
     int $0x80
 1:  jmp 1b
@@ -24,3 +37,5 @@ _start:
     .section .rodata
 exec_path:
     .asciz "/sbin/bad-interp"
+child_path:
+    .asciz "/sbin/fp-child"

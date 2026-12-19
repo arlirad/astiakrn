@@ -158,6 +158,31 @@ namespace astia::arch {
         return new context{};
     }
 
+    void context_reset_fp(context* value) {
+        // The architectural default: all exceptions masked (FCW 0x037F),
+        // every x87 register empty (abridged tag 0xFF), MXCSR 0x1F80.
+        alignas(16) u8 empty[512]{};
+
+        const u16 fcw   = 0x037F;
+        const u8  ftw   = 0xFF;
+        const u32 mxcsr = 0x1F80;
+
+        __builtin_memcpy(empty + 0, &fcw, 2);
+        __builtin_memcpy(empty + 4, &ftw, 1);
+        __builtin_memcpy(empty + 24, &mxcsr, 4);
+
+        // The saved image gets the same default, so a later switch-in
+        // restores a self-consistent context rather than a zeroed one
+        // (zero FCW would leave every exception unmasked).
+        if (value != nullptr) {
+            for (usz i = 0; i < sizeof value->fx; ++i) {
+                value->fx[i] = empty[i];
+            }
+        }
+
+        asm volatile("fxrstor %0" : : "m"(empty) : "memory");
+    }
+
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->fs_base = static_cast<u32>(fs_base);

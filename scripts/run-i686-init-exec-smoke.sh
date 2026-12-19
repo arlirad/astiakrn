@@ -48,8 +48,9 @@ cat "$log"
 printf '%s\n' '--- end QEMU serial output ---'
 [[ "$status" -eq 0 || "$status" -eq 124 ]] || die "QEMU exited with status $status"
 grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
-# ENOEXEC (8) as init's exit code: the exec failed and init kept running.
-grep -Eq 'init exited pid=1 status=2048' "$log" ||
-    die "init did not survive the failed exec with ENOEXEC"
+# 0x61: the bad-interp exec came back -ENOEXEC and the FP probe child saw an
+# empty x87 stack (0x60 would mean the parent's st0 leaked through exec).
+grep -Eq 'init exited pid=1 status=24832' "$log" ||
+    die "the exec FP probe did not report a clean x87 state (0x61)"
 grep -Fq 'eip=0x00000000' "$log" && die "init resumed at address zero - #569 regressed"
 printf 'i686 init exec smoke: PASS\n'
