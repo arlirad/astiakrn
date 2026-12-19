@@ -25,12 +25,12 @@ typedef struct astia_x86_64_fx {
  * area must stay 16-byte aligned for FXSAVE/FXRSTOR; it follows the 160-byte
  * GPR image, and the whole frame is aligned so that offset stays aligned. */
 typedef struct astia_x86_64_signal_context {
-    uint64_t rax, rbx, rcx, rdx, rsi, rdi;
-    uint64_t r8, r9, r10, r11, r12, r13, r14, r15, rbp;
-    uint64_t rip, rsp, rflags;
-    uint32_t blocked;
-    uint32_t reserved;
-    uint64_t fault_rip;
+    uint64_t          rax, rbx, rcx, rdx, rsi, rdi;
+    uint64_t          r8, r9, r10, r11, r12, r13, r14, r15, rbp;
+    uint64_t          rip, rsp, rflags;
+    uint32_t          blocked;
+    uint32_t          reserved;
+    uint64_t          fault_rip;
     astia_x86_64_fx_t fx __attribute__((aligned(16)));
 } astia_x86_64_signal_context_t;
 
