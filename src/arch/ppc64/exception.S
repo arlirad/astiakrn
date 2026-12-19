@@ -151,8 +151,9 @@ fatal_stub __ppc64_vector_program, 0x700
  * not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
- *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR,
- *   136 r2, 144 can-preempt.
+ *   96 r1, 104 r0, 112..176 r3-r11, 184 r12, 192 LR, 200 CTR, 208 XER,
+ *   216 CR, 224 r2, 232 can-preempt.  0..95 stay free for the C tick's
+ *   ELFv2 linkage and parameter save areas.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
  */
@@ -172,10 +173,18 @@ __ppc64_decrementer_handler:
     mfsrr1 12
     andi. 12, 12, 0x4000
     bne 3f               /* from user: never build the frame on the user stack */
-    mfmsr 12
+    /* The decision is about the INTERRUPTED MSR, not the handler's: entry
+       cleared IR/DR, so the live MSR always looks like real mode. */
+    mfsrr1 12
     andi. 12, 12, 0x10
-    beq 3f               /* kernel in real mode: interrupted r1 may not be addressable */
-    li 12, 1             /* kernel, translated: preemption is safe on this stack */
+    beq 3f               /* interrupted kernel was in real mode */
+    /* Kernel with translation: the interrupted stack is addressable, but
+       translation is off right now.  Put it back before touching it. */
+    mfmsr 12
+    ori 12, 12, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 12
+    isync
+    li 12, 1             /* preemption is safe on this stack */
     b 4f
 3:
     /* Build the frame on this CPU's exception stack.  A switched-out frame
@@ -190,34 +199,34 @@ __ppc64_decrementer_handler:
     mr 1, 12
     li 12, 0
 4:
-    /* 512 bytes of the interrupted stack are the ELFv2 protected zone: the
-       frame starts below it, at SP-688 (512 + 176), and the saved state sits
-       at 8..143 of the frame, i.e. SP-680..SP-545. */
+    /* Saved state starts at 96, above the ELFv2 linkage (0..31) and
+       parameter save (32..95) areas the C tick owns.  The frame reaches
+       below the 288-byte protected zone of the interrupted stack. */
     stdu 1, -688(1)
-    std 0, 8(1)           /* interrupted r1 */
-    std 12, 144(1)        /* may the scheduler act on this tick? */
+    std 0, 96(1)          /* interrupted r1 */
+    std 12, 232(1)        /* may the scheduler act on this tick? */
     mfsprg 0, 3
-    std 0, 16(1)          /* interrupted r0 */
-    std 3, 24(1)
-    std 4, 32(1)
-    std 5, 40(1)
-    std 6, 48(1)
-    std 7, 56(1)
-    std 8, 64(1)
-    std 9, 72(1)
-    std 10, 80(1)
-    std 11, 88(1)
+    std 0, 104(1)         /* interrupted r0 */
+    std 3, 112(1)
+    std 4, 120(1)
+    std 5, 128(1)
+    std 6, 136(1)
+    std 7, 144(1)
+    std 8, 152(1)
+    std 9, 160(1)
+    std 10, 168(1)
+    std 11, 176(1)
     mfsprg 0, 1
-    std 0, 96(1)          /* interrupted r12 */
+    std 0, 184(1)         /* interrupted r12 */
     mflr 0
-    std 0, 104(1)
+    std 0, 192(1)
     mfctr 0
-    std 0, 112(1)
+    std 0, 200(1)
     mfxer 0
-    std 0, 120(1)
+    std 0, 208(1)
     mfsprg 0, 2
-    std 0, 128(1)         /* interrupted CR */
-    std 2, 136(1)         /* interrupted TOC: the tick call uses the kernel's */
+    std 0, 216(1)         /* interrupted CR */
+    std 2, 224(1)         /* interrupted TOC: the tick call uses the kernel's */
 
 #if defined(ASTIA_HEAP_DEBUG)
     /* Canary: dirty every saved volatile register.  A correct restore of
@@ -262,8 +271,9 @@ __ppc64_decrementer_handler:
 2:
 #ifdef ASTIA_PPC64_GENERIC
     /* The tick touches heap objects, which only exist in the translated
-       kernel half; the interrupt cleared MSR[IR|DR].  rfid restores the
-       interrupted MSR from SRR1, so this does not need undoing here. */
+       kernel half.  The interrupted-stack path restored translation before
+       the frame; the per-CPU stack path still needs it here.  rfid restores
+       the interrupted MSR from SRR1, so this does not need undoing. */
     mfmsr 0
     ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
     mtmsrd 0
@@ -272,32 +282,32 @@ __ppc64_decrementer_handler:
        interrupted value is restored from the frame afterwards. */
     mfsrr0 3
     mfsrr1 4
-    ld 5, 144(1)
+    ld 5, 232(1)
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
     bl astia_ppc64_decrementer_tick
 #endif
-    ld 2, 136(1)
-    ld 0, 128(1)
+    ld 2, 224(1)
+    ld 0, 216(1)
     mtcrf 0xff, 0
-    ld 0, 120(1)
+    ld 0, 208(1)
     mtxer 0
-    ld 0, 112(1)
+    ld 0, 200(1)
     mtctr 0
-    ld 0, 104(1)
+    ld 0, 192(1)
     mtlr 0
-    ld 12, 96(1)
-    ld 11, 88(1)
-    ld 10, 80(1)
-    ld 9, 72(1)
-    ld 8, 64(1)
-    ld 7, 56(1)
-    ld 6, 48(1)
-    ld 5, 40(1)
-    ld 4, 32(1)
-    ld 3, 24(1)
-    ld 0, 16(1)
-    ld 1, 8(1)
+    ld 12, 184(1)
+    ld 11, 176(1)
+    ld 10, 168(1)
+    ld 9, 160(1)
+    ld 8, 152(1)
+    ld 7, 144(1)
+    ld 6, 136(1)
+    ld 5, 128(1)
+    ld 4, 120(1)
+    ld 3, 112(1)
+    ld 0, 104(1)
+    ld 1, 96(1)
     rfid
     .size __ppc64_decrementer_handler, . - __ppc64_decrementer_handler
 
