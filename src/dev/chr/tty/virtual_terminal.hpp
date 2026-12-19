@@ -38,5 +38,8 @@ namespace astia::dev {
     /// Feed one byte to the active VT.
     bool virtual_terminal_input(u8 byte);
 
+    /// True when the active VT can accept another input byte.
+    bool virtual_terminal_input_has_space();
+
     bool virtual_terminal_usb_input(const void* buffer, u32 length);
 } // namespace astia::dev

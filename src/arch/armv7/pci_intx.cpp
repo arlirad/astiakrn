@@ -10,19 +10,20 @@
 #include "irq_dispatch.hpp"
 
 // Bridge from the device-tree PCI host bridge interrupt-map to the GICv2
-// distributor.  The platform line is the SPI number (INTID - 32), matching
-// the shared callback namespace the rest of the port registers on; one GIC
-// route per INTID fans the interrupt out to every listener of the line.
+// distributor.  The generic ARMv7 line table is u8-wide, so a platform line
+// is the GIC INTID truncated to eight bits: every line user on the port
+// (timer PPI, reschedule SGI, serial console, PCI INTx) names that one
+// namespace.  One GIC route per INTID fans the interrupt out to every
+// listener registered on the same line.
 namespace astia::arch::armv7 {
     namespace {
         using logs = astia::log::context<"pci">::child<"intx">;
 
         constexpr u32 first_spi_id = 32;
         constexpr u32 last_spi_id  = 1019;
-        /// The generic ARMv7 line table is indexed by u8, so only SPI 0..255
-        /// (INTID 32..287) can be routed through it.
+        /// Highest INTID the u8 line table can name: SPI 0..223 (INTID
+        /// 32..255).  Wider GIC SPIs exist but cannot reach a line.
         constexpr u32 max_line      = 255;
-        constexpr u32 max_intid     = first_spi_id + max_line;
         constexpr u8  intx_priority = 0xa0;
 
         pci_intx_table table{};
@@ -58,13 +59,14 @@ namespace astia::arch::armv7 {
             if (intid < first_spi_id || intid > last_spi_id)
                 return false;
 
-            // Wider GIC SPIs exist, but the platform line type is u8:
+            // The line is the INTID itself (u8-truncated), so it stays in
+            // the namespace the rest of the port registers on.  Wider GIC
+            // SPIs exist, but the platform line type is u8:
             // install_pci_intx reports the entries this limit drops.
-            const u32 spi = intid - first_spi_id;
-            if (spi > max_line)
+            if (intid > max_line)
                 return false;
 
-            line = static_cast<u8>(spi);
+            line = static_cast<u8>(intid);
 
             return true;
         }
@@ -239,11 +241,11 @@ namespace astia::arch::armv7 {
              ++index) {
             const u32 intid = value.entries[index].intid;
 
-            if (intid >= first_spi_id && intid <= last_spi_id && intid > max_intid)
+            if (intid >= first_spi_id && intid <= last_spi_id && intid > max_line)
                 logs::warning("intx intid=%u exceeds the u8 line namespace (max %u); "
                               "entry ignored",
                               static_cast<unsigned>(intid),
-                              static_cast<unsigned>(max_intid));
+                              static_cast<unsigned>(max_line));
         }
 
         set_pci_intx_ops({resolve, route, release});

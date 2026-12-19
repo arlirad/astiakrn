@@ -12,6 +12,11 @@ namespace astia::dev {
         /// Push output buffered by the backend after a batch of bytes.
         virtual void flush() {}
 
+        /// The tty drained its input ring.  A backend that masked its
+        /// receive interrupt because the ring was full re-arms it here;
+        /// backends without receive flow control do nothing.
+        virtual void input_space() {}
+
         /// Text grid of the display, for TIOCGWINSZ.  Backends without one
         /// keep the tty default.
         virtual bool window_size(u32& columns, u32& rows) const {
