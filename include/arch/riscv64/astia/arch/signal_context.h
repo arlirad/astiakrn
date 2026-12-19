@@ -28,6 +28,24 @@ typedef struct astia_riscv64_signal_context {
 #define ASTIA_RISCV64_SIGNAL_ASSERT(condition, message) _Static_assert(condition, message)
 #endif
 
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, mode) == 0,
+                            "signal mode ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, a) == 8,
+                            "signal a0-a5 ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, sepc) == 56,
+                            "signal sepc ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, sstatus) == 64,
+                            "signal sstatus ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, sp) == 72,
+                            "signal sp ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, callee) == 80,
+                            "signal s0-s11 ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, ra) == 176,
+                            "signal ra ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, tp) == 184,
+                            "signal tp ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, gp) == 192,
+                            "signal gp ABI offset");
 ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, f) == 200,
                             "signal FP register ABI offset");
 ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, fcsr) == 456,
