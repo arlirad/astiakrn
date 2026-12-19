@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Matches the kernel's SPARC syscall_return prefix (mode, %o0-%o5, %pc,
@@ -19,3 +20,61 @@ typedef struct astia_sparc_signal_context {
     uint64_t flags;
     uint64_t fault_pc;
 } astia_sparc_signal_context_t;
+
+/* Offset pins against the kernel's syscall_return prefix and sigreturn
+ * write-back.  The prefix has drifted before (a missing %o7 slot made the
+ * kernel mirror and this header disagree while both stayed self-consistent),
+ * so every slot the assembly or the generic signal code touches is pinned. */
+#if defined(__cplusplus)
+#define ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(field, offset)                    \
+    static_assert(offsetof(astia_sparc_signal_context_t, field) == (offset), \
+                  "astia_sparc_signal_context_t: " #field " moved")
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(field, offset)                      \
+    _Static_assert(offsetof(astia_sparc_signal_context_t, field) == (offset), \
+                   "astia_sparc_signal_context_t: " #field " moved")
+#else
+#define ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(field, offset)
+#endif
+
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(mode, 0);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o0, 8);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o1, 16);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o2, 24);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o3, 32);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o4, 40);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o5, 48);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(pc, 56);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(npc, 64);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(psr, 72);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(sp, 80);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(o7, 88);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l0, 96);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l1, 104);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l2, 112);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l3, 120);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l4, 128);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l5, 136);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l6, 144);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(l7, 152);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i0, 160);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i1, 168);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i2, 176);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i3, 184);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i4, 192);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i5, 200);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i6, 208);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(i7, 216);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(tp, 224);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(blocked, 232);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(flags, 240);
+ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT(fault_pc, 248);
+#if defined(__cplusplus)
+static_assert(sizeof(astia_sparc_signal_context_t) == 256,
+              "astia_sparc_signal_context_t: size changed");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(astia_sparc_signal_context_t) == 256,
+               "astia_sparc_signal_context_t: size changed");
+#endif
+
+#undef ASTIA_SPARC_SIGNAL_CONTEXT_ASSERT
