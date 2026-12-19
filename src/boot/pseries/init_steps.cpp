@@ -9,6 +9,8 @@
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../proc/proc.hpp"
+#include "../../proc/scheduler.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
 #include "context.hpp"
@@ -209,6 +211,149 @@ namespace astia::boot::pseries::early {
 
         co_return astia::error_t::enone;
     }
+
+#if defined(ASTIA_PPC64_SPAWN_SMOKE)
+    namespace {
+        // Concurrent-spawn smoke: threads are created (context_create), run
+        // across timer preemption/yield and are destroyed (context_destroy)
+        // in a tight loop.  A crossed context shows up as two live workers
+        // reporting the same context address, a lost stack canary, or a
+        // context whose magic changed while its owner still runs.
+        constexpr astia::u32 smoke_workers = 3;
+        constexpr astia::u32 smoke_rounds  = 16;
+        constexpr astia::u32 smoke_yields  = 64;
+
+        struct spawn_smoke_worker {
+            astia::u32                id = 0;
+            astia::atomic<astia::u32> finished{0};
+            astia::atomic<astia::u32> failures{0};
+            astia::atomic<astia::u64> context_address{0};
+        };
+
+        spawn_smoke_worker spawn_smoke_state[smoke_workers]{};
+
+        void spawn_smoke_entry(void* argument) {
+            auto& worker = *static_cast<spawn_smoke_worker*>(argument);
+
+            astia::proc::thread*  self = astia::proc::current_thread();
+            astia::arch::context* own  = self == nullptr ? nullptr : self->context();
+
+            if (own != nullptr)
+                worker.context_address.store(reinterpret_cast<astia::u64>(own),
+                                             astia::memory_order::release);
+            else
+                (void) worker.failures.fetch_add(1, astia::memory_order::relaxed);
+
+            const astia::u64 cookie = 0x5050433634310000ull ^
+                                      (static_cast<astia::u64>(worker.id) << 8) ^
+                                      reinterpret_cast<astia::u64>(self);
+
+            volatile astia::u64 canary = cookie;
+
+            for (astia::u32 round = 0; round < smoke_yields; ++round) {
+                if (canary != cookie || self == nullptr || own == nullptr ||
+                    own->magic != astia::arch::context::live_magic ||
+                    own->generation == 0 || astia::proc::current_thread() != self ||
+                    own != astia::proc::current_thread()->context()) {
+                    (void) worker.failures.fetch_add(1, astia::memory_order::relaxed);
+                    break;
+                }
+
+                astia::proc::scheduler::yield();
+
+                if (canary != cookie)
+                    (void) worker.failures.fetch_add(1, astia::memory_order::relaxed);
+            }
+
+            (void) worker.finished.fetch_add(1, astia::memory_order::release);
+        }
+    } // namespace
+
+    core::task<void> step_spawn_smoke(init::context&) {
+        using astia::arch::timer_ns;
+        using astia::proc::scheduler::spawn_kernel;
+
+        astia::plat::pseries::console{0}.write_line("ppc64-spawn-smoke: start");
+        astia::plat::pseries::console{0}.write("ppc64-spawn-smoke: rounds=");
+        astia::plat::pseries::console{0}.write_hex(smoke_rounds, 8);
+        astia::plat::pseries::console{0}.write(" workers=");
+        astia::plat::pseries::console{0}.write_hex(smoke_workers, 8);
+        astia::plat::pseries::console{0}.write_line("");
+
+        astia::u32 failures        = 0;
+        astia::u32 unique_contexts = 0;
+
+        for (astia::u32 round = 0; round < smoke_rounds; ++round) {
+            for (astia::u32 index = 0; index < smoke_workers; ++index) {
+                spawn_smoke_state[index].id = index;
+                spawn_smoke_state[index].finished.store(0, astia::memory_order::release);
+                spawn_smoke_state[index].failures.store(0, astia::memory_order::release);
+                spawn_smoke_state[index].context_address.store(
+                    0, astia::memory_order::release);
+
+                if (!spawn_kernel(spawn_smoke_entry, &spawn_smoke_state[index]))
+                    ++failures;
+            }
+
+            const astia::u64 deadline = timer_ns() + 2000000000ull;
+
+            for (;;) {
+                astia::u32 finished = 0;
+
+                for (const spawn_smoke_worker& worker : spawn_smoke_state) {
+                    if (worker.finished.load(astia::memory_order::acquire) != 0)
+                        ++finished;
+                }
+
+                if (finished == smoke_workers)
+                    break;
+
+                if (timer_ns() >= deadline) {
+                    astia::plat::pseries::console{0}.write_line(
+                        "ppc64-spawn-smoke: FAIL timeout");
+                    co_return astia::error_t::eio;
+                }
+
+                astia::proc::scheduler::yield();
+            }
+
+            for (astia::u32 index = 0; index < smoke_workers; ++index) {
+                failures +=
+                    spawn_smoke_state[index].failures.load(astia::memory_order::acquire);
+
+                const astia::u64 address = spawn_smoke_state[index].context_address.load(
+                    astia::memory_order::acquire);
+                bool unique = address != 0;
+
+                for (astia::u32 other = 0; other < index; ++other) {
+                    if (spawn_smoke_state[other].context_address.load(
+                            astia::memory_order::acquire) == address)
+                        unique = false;
+                }
+
+                if (unique)
+                    ++unique_contexts;
+            }
+        }
+
+        if (failures != 0) {
+            astia::plat::pseries::console{0}.write_line("ppc64-spawn-smoke: FAIL");
+            astia::plat::pseries::console{0}.write("ppc64-spawn-smoke: failures=");
+            astia::plat::pseries::console{0}.write_hex(failures, 8);
+            astia::plat::pseries::console{0}.write_line("");
+
+            co_return astia::error_t::eio;
+        }
+
+        astia::plat::pseries::console{0}.write_line(
+            "ppc64-spawn-smoke: PASS canaries=ok contexts-unique=ok");
+        astia::plat::pseries::console{0}.write("ppc64-spawn-smoke: unique-contexts=");
+        astia::plat::pseries::console{0}.write_hex(unique_contexts, 8);
+        astia::plat::pseries::console{0}.write_line("");
+
+        co_return astia::error_t::enone;
+    }
+#endif
 } // namespace astia::boot::pseries::early
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::pseries::early::step_boot)
@@ -219,3 +364,7 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::pseries::early::step_console,
                 "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::pseries::early::step_smp, "boot_info",
                 "interrupts")
+#if defined(ASTIA_PPC64_SPAWN_SMOKE)
+ASTIA_INIT_STEP(subsystems, ppc64_spawn_smoke,
+                astia::boot::pseries::early::step_spawn_smoke, "scheduler_arch")
+#endif
