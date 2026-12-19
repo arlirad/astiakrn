@@ -20,6 +20,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dbg/panic_report.hpp>
+#include <astia/mm/heap.hpp>
 
 #include "../../plat/mips-malta/malta_uart.hpp"
 #include "context.hpp"
@@ -642,6 +643,10 @@ namespace astia::arch {
 
     // ----------------------------------------------------------- contexts
     namespace {
+        // One context per live thread.  The daemon image runs init, daemond,
+        // sshd, its per-connection session and privsep children, plus the
+        // forked service processes; eight slots ran out and made fork()
+        // fail with EAGAIN under SSH load.
         constexpr u32 context_pool_size = 8;
 
         context context_pool[context_pool_size]{};
@@ -677,6 +682,15 @@ namespace astia::arch {
     extern "C" void astia_mips_user_fork_bootstrap();
 
     context* context_create() {
+        // The static pool serves early boot, before the heap exists.  Runtime
+        // threads (services, forks) come from the heap: a fixed pool runs out
+        // as soon as a few processes are alive and makes fork fail with
+        // EAGAIN.
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
@@ -850,6 +864,14 @@ namespace astia::arch {
 
                 return;
             }
+        }
+
+        if (value != nullptr) {
+            // Same stack-lifetime invariant as the static pool.
+            if (value->trap_depth != 0)
+                __builtin_trap();
+
+            delete value;
         }
     }
 
