@@ -219,3 +219,15 @@ ASTIA_TEST(armv7_signal_context_vfp_area_is_opaque) {
     ASTIA_CHECK(state.valid);
     ASTIA_CHECK(!state.faults);
 }
+
+ASTIA_TEST(armv7_undefined_exception_signal_mapping) {
+    // A plain undefined instruction is SIGILL; a trapped VFP exception
+    // (FPEXC.EX) is SIGFPE.  Memory-fault words stay unclassified so the
+    // generic SIGSEGV/SIGBUS mapping applies.
+    ASTIA_CHECK(armv7::exception_signal(armv7::fault_error_ill) ==
+                astia::signal_number::ill);
+    ASTIA_CHECK(armv7::exception_signal(armv7::fault_error_fpe) ==
+                astia::signal_number::fpe);
+    ASTIA_CHECK(armv7::exception_signal(0) == astia::signal_number{});
+    ASTIA_CHECK(armv7::exception_signal(1) == astia::signal_number{});
+}
