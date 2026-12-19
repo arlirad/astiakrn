@@ -7,6 +7,11 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load ppc64-pseries || {
+    echo "no QEMU recipe for ppc64-pseries" >&2
+    exit 2
+}
 
 PORT_ROOT="$root"
 PORT_NAME="ppc64"
@@ -18,15 +23,15 @@ PORT_BUILD_DIR="${ASTIA_PPC64_KERNEL_BUILD:-${root}/build/ppc64-pseries}"
 PORT_TARGET="astia_ppc64_bringup"
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_ppc64_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_QEMU="${QEMU:-qemu-system-ppc64}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_QEMU_ARGS=(
-    -M pseries,kernel-addr=0
-    -m 512M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -nographic
     -monitor none
 )
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-60}"
+PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 # shellcheck source=port-smoke-common.sh
 source "${root}/scripts/port-smoke-common.sh"

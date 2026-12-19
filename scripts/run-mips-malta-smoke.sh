@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load mips-malta || {
+    echo "no QEMU recipe for mips-malta" >&2
+    exit 2
+}
 
 PORT_NAME=mips
 PORT_ARCH=mips
@@ -12,12 +17,12 @@ PORT_BUILD_DIR="${ASTIA_MIPS_KERNEL_BUILD:-${PORT_ROOT}/build/mips-malta}"
 PORT_TARGET=astia_mips_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_mips_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_QEMU="${QEMU:-qemu-system-mips}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-mips64-linux-gnu-readelf}"
-PORT_TIMEOUT="${ASTIA_MIPS_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_MIPS_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_QEMU_ARGS=(
-    -M malta
-    -m 256M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -serial null

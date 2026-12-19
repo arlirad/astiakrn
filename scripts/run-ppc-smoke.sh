@@ -3,6 +3,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load ppc-e500 || {
+    echo "no QEMU recipe for ppc-e500" >&2
+    exit 2
+}
 
 PORT_NAME=ppc32
 PORT_ARCH=ppc
@@ -13,12 +18,12 @@ PORT_BUILD_DIR="${ASTIA_PPC_KERNEL_BUILD:-${PORT_ROOT}/build/ppc-e500}"
 PORT_TARGET=astia_ppc_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_ppc_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_TIMEOUT="${ASTIA_PPC_VIRT_TIMEOUT:-20}"
-PORT_QEMU="${QEMU:-qemu-system-ppc}"
+PORT_TIMEOUT="${ASTIA_PPC_VIRT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-readelf}"
 PORT_QEMU_ARGS=(
-    -M ppce500
-    -m 128M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -serial stdio

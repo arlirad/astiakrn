@@ -6,6 +6,11 @@
 set -euo pipefail
 
 PORT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load sparc64-sun4u || {
+    echo "no QEMU recipe for sparc64-sun4u" >&2
+    exit 2
+}
 
 PORT_NAME=sparc64
 PORT_ARCH=sparc64
@@ -17,9 +22,9 @@ PORT_TARGET=astia_sparc64_bringup
 PORT_IMAGE="$PORT_BUILD_DIR/src/$PORT_TARGET"
 PORT_LOG="$PORT_BUILD_DIR/qemu-serial.log"
 PORT_QEMU="${PORT_QEMU:-qemu-system-sparc64}"
-PORT_QEMU_ARGS=(-nographic -no-reboot -M sun4u -m 128M)
+PORT_QEMU_ARGS=(-nographic -no-reboot $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY")
 PORT_READELF="${PORT_READELF:-readelf}"
-PORT_TIMEOUT="${PORT_TIMEOUT:-20}"
+PORT_TIMEOUT="${PORT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 # shellcheck source=port-smoke-common.sh
 source "$PORT_ROOT/scripts/port-smoke-common.sh"

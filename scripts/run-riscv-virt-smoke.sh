@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load riscv64-virt || {
+    echo "no QEMU recipe for riscv64-virt" >&2
+    exit 2
+}
 
 PORT_ROOT="$root"
 PORT_NAME="riscv64"
@@ -13,17 +18,17 @@ PORT_BUILD_DIR="${ASTIA_RISCV64_KERNEL_BUILD:-${root}/build/riscv64-virt}"
 PORT_TARGET="astia_riscv64_bringup"
 PORT_IMAGE="${PORT_BUILD_DIR}/src/${PORT_TARGET}"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_QEMU="${QEMU:-qemu-system-riscv64}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_QEMU_ARGS=(
-    -machine virt
+    $PORT_QEMU_MACHINE
     -bios default
     -cpu rv64
-    -m 256M
+    -m "$PORT_QEMU_MEMORY"
     -smp 1
     -nographic
 )
 PORT_READELF="${READELF:-riscv64-linux-gnu-readelf}"
-PORT_TIMEOUT="${ASTIA_RISCV64_VIRT_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_RISCV64_VIRT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 # shellcheck source=port-smoke-common.sh
 source "${root}/scripts/port-smoke-common.sh"
