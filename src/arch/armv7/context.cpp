@@ -192,6 +192,17 @@ namespace astia::arch {
         if (value != nullptr)
             value->vfp = empty;
 
+        // A pending VFP exception belongs to the old image, and the restore
+        // below cannot run while FPEXC.EX is set: clear EX first (EN stays
+        // enabled), then install the empty file.
+        u32 fpexc = 0;
+
+        __asm__ volatile(".fpu vfpv4\n\tvmrs %0, fpexc" : "=r"(fpexc));
+
+        fpexc &= ~0x80000000u;
+
+        __asm__ volatile(".fpu vfpv4\n\tvmsr fpexc, %0" : : "r"(fpexc) : "memory");
+
         // Install the empty file into the live registers as well: the new
         // image must not read the previous one's VFP registers.
         armv7::armv7_vfp_restore(&empty);
