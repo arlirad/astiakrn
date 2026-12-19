@@ -252,6 +252,33 @@ int rtl8139::attach(astia::hw::pci_device* device) {
         out.write_line("");
     }
 
+    {
+        auto out = astia::plat::pseries::console{0};
+
+        auto* map = astia::arch::kernel_page_map();
+        const u64 physical = map != nullptr ? map->translate(mapped) : 0;
+        u64       hpte_v   = 0;
+        u64       hpte_r   = 0;
+        u64       hpte_idx = 0;
+        const bool hpte_ok = astia::arch::ppc64::read_hpte_debug(
+            mapped, hpte_v, hpte_r, hpte_idx);
+        const volatile u8* raw = reinterpret_cast<const volatile u8*>(mapped);
+
+        out.write("rtl8139: pa=");
+        out.write_hex(physical, 16);
+        out.write(" hpte=");
+        out.write_hex(hpte_ok ? hpte_v : 0, 16);
+        out.write(":");
+        out.write_hex(hpte_ok ? hpte_r : 0, 16);
+        out.write(" idx=");
+        out.write_hex(hpte_idx, 8);
+        out.write(" idr=");
+        out.write_hex(raw[0], 2);
+        out.write(" cmd=");
+        out.write_hex(raw[0x37], 2);
+        out.write_line("");
+    }
+
     if (mapped == 0 || size < 0x100)
         return -19;
 
