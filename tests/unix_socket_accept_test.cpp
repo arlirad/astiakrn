@@ -646,6 +646,130 @@ namespace {
     }
 } // namespace
 
+ASTIA_TEST(unix_socket_poll_add_second_of_two_fds_becomes_readable) {
+    using namespace astia;
+    using namespace astia::io::aio;
+
+    test_support::reset_environment();
+    test_support::install_current_process();
+
+    mm::shptr<fs::open_file> first_a;
+    mm::shptr<fs::open_file> first_b;
+    mm::shptr<fs::open_file> second_a;
+    mm::shptr<fs::open_file> second_b;
+
+    ASTIA_CHECK(fs::unix_socketpair(first_a, first_b, SOCK_STREAM) == 0);
+    ASTIA_CHECK(fs::unix_socketpair(second_a, second_b, SOCK_STREAM) == 0);
+
+    const i32 fd_a = test_support::install_descriptor(first_a);
+    const i32 fd_b = test_support::install_descriptor(second_a);
+
+    ASTIA_CHECK(fd_a >= 0);
+    ASTIA_CHECK(fd_b >= 0);
+
+    test_support::cq_capture capture;
+    ring::ring_slot          slot_a{};
+    ring::ring_slot          slot_b{};
+
+    astia_sqe sqe_a{};
+
+    sqe_a.op        = OP_POLL_ADD;
+    sqe_a.fd        = fd_a;
+    sqe_a.aux       = POLLIN;
+    sqe_a.user_data = 0xa1;
+
+    astia_sqe sqe_b = sqe_a;
+
+    sqe_b.fd        = fd_b;
+    sqe_b.user_data = 0xb2;
+
+    // One submission batch: both polls park (nothing readable yet).
+    ASTIA_CHECK(registry::dispatch(slot_a, &capture.ring, sqe_a));
+    ASTIA_CHECK(registry::dispatch(slot_b, &capture.ring, sqe_b));
+    ASTIA_CHECK(slot_a.park[0].used);
+    ASTIA_CHECK(slot_b.park[0].used);
+
+    const u32 before = test_support::device_ready_count();
+    const u8  byte   = 'y';
+
+    auto write = second_b->write(span<const u8>(&byte, 1));
+
+    while (!write.done()) {
+        write.resume();
+    }
+
+    ASTIA_CHECK(!write.failed());
+    ASTIA_CHECK(test_support::device_ready_count() > before);
+
+    // The notification names the second end's device, not the first's.
+    const fs::file* device_a = first_a->parent().get();
+    const fs::file* device_b = second_a->parent().get();
+
+    ASTIA_CHECK(device_a != device_b);
+    ASTIA_CHECK(test_support::device_ready_count(device_b) == 1);
+    ASTIA_CHECK(test_support::device_ready_count(device_a) == 0);
+
+    // Only the second end is readable; the first stays empty and parked.
+    ASTIA_CHECK(second_a->poll(POLLIN) == POLLIN);
+    ASTIA_CHECK(first_a->poll(POLLIN) == 0);
+    ASTIA_CHECK(slot_a.park[0].used);
+    ASTIA_CHECK(!slot_a.park[0].device_ready);
+
+    test_support::release_parked(slot_a);
+    test_support::release_parked(slot_b);
+}
+
+ASTIA_TEST(unix_socket_poll_add_wakes_on_peer_write) {
+    using namespace astia;
+    using namespace astia::io::aio;
+
+    test_support::reset_environment();
+    test_support::install_current_process();
+
+    mm::shptr<fs::open_file> first;
+    mm::shptr<fs::open_file> second;
+
+    ASTIA_CHECK(fs::unix_socketpair(first, second, SOCK_STREAM) == 0);
+    ASTIA_CHECK(first && second);
+
+    const i32 fd = test_support::install_descriptor(first);
+
+    ASTIA_CHECK(fd >= 0);
+
+    astia_sqe sqe{};
+
+    sqe.op        = OP_POLL_ADD;
+    sqe.fd        = fd;
+    sqe.aux       = POLLIN;
+    sqe.user_data = 0x1234;
+
+    test_support::cq_capture capture;
+    ring::ring_slot          slot{};
+
+    ASTIA_CHECK(registry::dispatch(slot, &capture.ring, sqe));
+
+    // The empty end parked the waiter instead of completing.
+    ASTIA_CHECK(slot.park[0].used);
+    ASTIA_CHECK(slot.park[0].poll_events == POLLIN);
+
+    const u32 before = test_support::device_ready_count();
+    const u8  byte   = 'x';
+
+    auto write = second->write(span<const u8>(&byte, 1));
+
+    while (!write.done()) {
+        write.resume();
+    }
+
+    ASTIA_CHECK(!write.failed());
+
+    // The peer write reached the AIO readiness notification - the wake the
+    // parked POLL_ADD waits for (the CQE itself needs the runner).
+    ASTIA_CHECK(test_support::device_ready_count() > before);
+
+    test_support::release_parked(slot);
+}
+
 ASTIA_TEST(unix_socket_accept_retains_queued_connection_when_fds_exhausted) {
     using namespace astia::io::aio::test_support;
 

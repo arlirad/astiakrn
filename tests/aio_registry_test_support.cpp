@@ -890,12 +890,66 @@ namespace astia::io::aio::ring {
     void publish_waiter_hint(const ring_slot&, u32, const fs::file*) {}
 } // namespace astia::io::aio::ring
 
+namespace astia::io::aio::test_support {
+    namespace detail {
+        constexpr u32 tracked_devices = 8;
+
+        struct device_ready_record {
+            const ::astia::io::aio::io_device* device = nullptr;
+            u32                                count  = 0;
+        };
+
+        device_ready_record device_ready_records[tracked_devices];
+        u32                 device_ready_calls = 0;
+
+        void note_device_ready(const ::astia::io::aio::io_device* device) {
+            if (device == nullptr)
+                return;
+
+            ++device_ready_calls;
+
+            for (device_ready_record& record : device_ready_records) {
+                if (record.device == device) {
+                    ++record.count;
+
+                    return;
+                }
+            }
+
+            for (device_ready_record& record : device_ready_records) {
+                if (record.device == nullptr) {
+                    record = {device, 1};
+
+                    return;
+                }
+            }
+        }
+    } // namespace detail
+
+    u32 device_ready_count() {
+        return detail::device_ready_calls;
+    }
+
+    u32 device_ready_count(const fs::file* device) {
+        for (const auto& record : detail::device_ready_records) {
+            if (record.device == device)
+                return record.count;
+        }
+
+        return 0;
+    }
+} // namespace astia::io::aio::test_support
+
 namespace astia::io::aio {
-    void io_device_ready_context(const io_device*) {}
+    void io_device_ready_context(const io_device* dev) {
+        test_support::detail::note_device_ready(dev);
+    }
 } // namespace astia::io::aio
 
 namespace astia::sys {
-    void io_device_ready_context(const ::astia::io::aio::io_device*) {}
+    void io_device_ready_context(const ::astia::io::aio::io_device* dev) {
+        ::astia::io::aio::test_support::detail::note_device_ready(dev);
+    }
 } // namespace astia::sys
 
 namespace astia::arch {
