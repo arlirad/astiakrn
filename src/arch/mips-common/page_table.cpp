@@ -98,9 +98,10 @@ namespace astia::arch::mips {
         const u32 index = static_cast<u32>(virtual_address >> level2_index_shift) &
                           (level2_entries - 1);
 
-        if ((l2[index] & pte_present) != 0)
-            return false;
-
+        // Replace any existing leaf: the page_map contract (map_4k) allows
+        // remapping an address already present, as the other architectures
+        // implement.  Callers that need to reject overlap check translate()
+        // first (e.g. mapping_transaction).
         l2[index] = (physical_address & pte_physical_mask) | (flags & pte_flag_mask) |
                     pte_present;
 

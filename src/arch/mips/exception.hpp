@@ -167,10 +167,11 @@ namespace astia::arch::mips::exception {
     inline constexpr u32 status_im7_bit             = 15;
     inline constexpr u32 status_bev_bit             = 22;
 
-    inline constexpr u32 exception_code_interrupt = 0;
-    inline constexpr u32 exception_code_tlb_load  = 2;
-    inline constexpr u32 exception_code_tlb_store = 3;
-    inline constexpr u32 exception_code_syscall   = 8;
+    inline constexpr u32 exception_code_interrupt  = 0;
+    inline constexpr u32 exception_code_tlb_modify = 1;
+    inline constexpr u32 exception_code_tlb_load   = 2;
+    inline constexpr u32 exception_code_tlb_store  = 3;
+    inline constexpr u32 exception_code_syscall    = 8;
 
     inline constexpr u32 general_exception_vector_offset = 0x180;
     inline constexpr u32 kernel_exception_base           = 0x80101000u;
