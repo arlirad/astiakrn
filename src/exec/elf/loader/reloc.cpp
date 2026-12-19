@@ -392,16 +392,13 @@ namespace astia::elf::loader {
                 if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
                     continue;
 
-#if defined(__powerpc64__)
                 const char* name = nullptr;
 
-                // The ppc64 apply pass resolves `.TOC.` through the module's
-                // own TOC instead of a stub, so it is not counted here either.
-                // ppc32 has no TOC: its apply pass stubs every external call,
-                // so the count must include any `.TOC.` symbol.
+                // `.TOC.` resolves to the module's own TOC base and never
+                // takes a stub on either arch (both apply passes skip it),
+                // so it is not counted here either.
                 if (symbol_name(v, symbol_index, name) && str_eq(name, ".TOC."))
                     continue;
-#endif
 
                 ++external_rel24_count;
             }
