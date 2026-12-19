@@ -275,11 +275,6 @@ namespace astia::boot::pseries::early {
 
         astia::plat::pseries::console{0}.write_line("ppc64-spawn-smoke: start");
 
-        // Exercise the TLB invalidate path on an unused segment: under the
-        // pseries hash MMU a global tlbie is hypervisor-privileged and traps,
-        // so this must be the local tlbiel form.
-        astia::arch::kernel_page_map()->invalidate(0x0f000000);
-
         astia::plat::pseries::console{0}.write("ppc64-spawn-smoke: rounds=");
         astia::plat::pseries::console{0}.write_hex(smoke_rounds, 8);
         astia::plat::pseries::console{0}.write(" workers=");
@@ -289,6 +284,19 @@ namespace astia::boot::pseries::early {
         astia::u32 failures        = 0;
         astia::u32 unique_contexts = 0;
         astia::u32 distinct_rounds = 0;
+
+        // Exercise the TLB invalidate path on an unused segment: under the
+        // pseries hash MMU a global tlbie is hypervisor-privileged and traps,
+        // so this must be the local tlbiel form.  The address is nonzero,
+        // not a segment base, and not page aligned: the recorded operand has
+        // to be the requested page, not a masked segment.
+        constexpr astia::u64 smoke_invalidate = 0x0f001234;
+
+        astia::arch::kernel_page_map()->invalidate(smoke_invalidate);
+
+        if (astia::arch::ppc64::last_tlb_invalidate_ea() !=
+            (smoke_invalidate & ~astia::mm::page_mask))
+            ++failures;
 
         for (astia::u32 round = 0; round < smoke_rounds; ++round) {
             for (astia::u32 index = 0; index < smoke_workers; ++index) {
