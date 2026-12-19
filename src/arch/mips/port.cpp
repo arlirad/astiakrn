@@ -769,6 +769,16 @@ namespace astia::arch {
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,
                               const user_context* image) {
+        // The bootstrap in context.S hand-decodes these slots; on this
+        // big-endian target the 32-bit O32 register is the low word of the
+        // u64 slot, i.e. offset + 4.  Keep both sides pinned.
+        static_assert(__builtin_offsetof(user_image, epc) + 4 == 0x4c);
+        static_assert(__builtin_offsetof(user_image, status) + 4 == 0x54);
+        static_assert(__builtin_offsetof(user_image, sp) + 4 == 0x5c);
+        static_assert(__builtin_offsetof(user_image, callee) + 4 == 0x64);
+        static_assert(__builtin_offsetof(user_image, ra) + 4 == 0xac);
+        static_assert(__builtin_offsetof(user_image, gp) + 4 == 0xb4);
+
         if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
             return false;
 
