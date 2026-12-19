@@ -367,6 +367,11 @@ context_switch:
     beq 9f
     ld 0, 176(4)
     mtcrf 0xff, 0
+    /* Mirror the save: resume with this context's own rfid state. */
+    ld 0, 1256(4)
+    mtsrr0 0
+    ld 0, 1264(4)
+    mtsrr1 0
     blr
 9:
     trap
