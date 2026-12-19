@@ -29,9 +29,9 @@ namespace astia::fs {
         }
 #endif
 
-        /// cmsg headers are aligned like the userspace CMSG_ALIGN macro:
-        /// sizeof(size_t), which is 4 on the 32-bit ports and 8 on 64-bit.
-        constexpr u32 cmsg_alignment = sizeof(usz);
+        /// CMSG_ALIGN is 8 on every target, ILP32 included: the wire header
+        /// carries a 64-bit cmsg_len (see <astia/api/aio.h>).
+        constexpr u32 cmsg_alignment = sizeof(u64);
 
         constexpr u32 align_cmsg(u32 value) {
             return (value + cmsg_alignment - 1) & ~(cmsg_alignment - 1);
@@ -75,8 +75,17 @@ namespace astia::fs {
         u32 offset = 0;
 
         while (offset < control.length()) {
-            if (control.length() - offset < sizeof(astia_cmsghdr))
+            if (control.length() - offset < sizeof(astia_cmsghdr)) {
+                // A pre-fix ILP32 sender writes a 12-byte header; report it
+                // instead of a bare EINVAL before rejecting the message.
+                if (is_legacy_ilp32_cmsg(control, offset)) {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+                    warn_legacy_ilp32_cmsg();
+#endif
+                }
+
                 return -EINVAL;
+            }
 
             astia_cmsghdr header{};
 
