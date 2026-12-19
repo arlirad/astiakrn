@@ -173,10 +173,17 @@ ppc_vector_\number:
      * a critical or debug interrupt could otherwise land before this
      * vector saved its own return pair.  The saved image is untouched. */
     ASTIA_MASK_INTERRUPTS
+    /* Park CR before anything below needs a condition register: the nesting
+     * guard compares, and a compare before this save would overwrite the
+     * interrupted CR0 that the return path restores from the frame.  The
+     * e500 clears only MSR bits on entry, never CR. */
+    mfcr %r0
+    mtspr SPRG2, %r0
 .if \guarded
     /* Nesting guard, before a frame is pushed: r0/r1 are already parked in
-     * SPRG0/SPRG1, so they are free scratch here.  r1 (not r0) is the base:
-     * PowerPC reads rA=0 as address zero, never as r0's value. */
+     * SPRG0/SPRG1 (and CR in SPRG2), so they are free scratch here.  r1 (not
+     * r0) is the base: PowerPC reads rA=0 as address zero, never as r0's
+     * value. */
     lis %r1, ppc_trap_record@ha
     lwz %r0, ppc_trap_record@l + TRAP_ACTIVE(%r1)
     cmpwi %r0, 0
@@ -193,8 +200,6 @@ ppc_vector_\number:
     li %r0, 1
     stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r1)
 .endif
-    mfcr %r0
-    mtspr SPRG2, %r0
     mfspr %r0, \srr1_spr
     andi. %r0, %r0, 0x4000
     beq 1f
