@@ -1,3 +1,4 @@
+#include <astia/log.hpp>
 #include <astia/net.hpp>
 #include <astia/net/bus.hpp>
 #include <astia/net/driver.hpp>
@@ -28,6 +29,14 @@ namespace astia::core {
 
     void cancel_resume(std::coroutine_handle<>, astia::u64) {}
 } // namespace astia::core
+
+// The net core logs device registration and link attach; host tests do not
+// link the console writer, so only the record sink and prefix need stubs here.
+namespace astia::log::detail {
+    void prefix(record_builder&, level, const char*, astia::u32) {}
+
+    void emit(level, const char*, astia::u32) {}
+} // namespace astia::log::detail
 
 namespace {
     struct tracker {
