@@ -265,6 +265,12 @@ typedef struct astia_sockaddr {
  * AF_INET carries the payload without sockaddr framing: data[0..1] is
  * sin_port and data[2..5] is sin_addr, both in network byte order (len = 8). */
 
+/* The ancillary wire header.  cmsg_len is 64-bit on every target, including
+ * ILP32 ones: userspace struct cmsghdr must use a 64-bit length and 8-byte
+ * CMSG_ALIGN too.  A libc that keeps cmsg_len as size_t makes the kernel read
+ * the level/type words as the upper half of the length and reject the message
+ * with EINVAL (the ARMv7 SCM_RIGHTS PTY failure); the kernel warns about that
+ * legacy layout when it sees it. */
 typedef struct astia_cmsghdr {
     uint64_t cmsg_len;
     int32_t  cmsg_level;

@@ -1,15 +1,47 @@
 #include "unix_control.hpp"
 
 #include <astia/api/errno.h>
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+#include <astia/log.hpp>
+#endif
 
 #include "../proc/process.hpp"
 
 namespace astia::fs {
     namespace {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+        /// This module's log source.
+        using logs = astia::log::context<"fs">::child<"unix_control">;
+#endif
+
         constexpr u32 cmsg_alignment = sizeof(u64);
 
         constexpr u32 align_cmsg(u32 value) {
             return (value + cmsg_alignment - 1) & ~(cmsg_alignment - 1);
+        }
+
+        /// True when the control bytes at `offset` are a well-formed ILP32
+        /// `struct cmsghdr` (32-bit cmsg_len, 4-byte alignment) carrying
+        /// SCM_RIGHTS.  The kernel ABI is the 64-bit astia_cmsghdr, so this is a
+        /// sender built against a pre-fix libc; report it instead of a bare
+        /// EINVAL.
+        bool is_legacy_ilp32_cmsg(span<const u8> control, u32 offset) {
+            if (control.length() - offset < 3 * sizeof(i32))
+                return false;
+
+            const u8* data = control.data() + offset;
+
+            u32 length = 0;
+            i32 level  = 0;
+            i32 type   = 0;
+
+            __builtin_memcpy(&length, data, sizeof length);
+            __builtin_memcpy(&level, data + sizeof length, sizeof level);
+            __builtin_memcpy(&type, data + sizeof length + sizeof level, sizeof type);
+
+            return length >= 3 * sizeof(i32) && length <= control.length() - offset &&
+                   length % sizeof(i32) == 0 && level == SOL_SOCKET &&
+                   type == ASTIA_SCM_RIGHTS;
         }
     } // namespace
 
@@ -39,8 +71,18 @@ namespace astia::fs {
             __builtin_memcpy(&header, control.data() + offset, sizeof header);
 
             if (header.cmsg_len < sizeof(astia_cmsghdr) ||
-                header.cmsg_len > control.length() - offset)
+                header.cmsg_len > control.length() - offset) {
+                if (is_legacy_ilp32_cmsg(control, offset)) {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+                    logs::warning("SCM_RIGHTS control uses the legacy 32-bit "
+                                  "cmsghdr layout; the kernel ABI is 64-bit "
+                                  "(see <astia/api/aio.h>), rebuild the sender "
+                                  "with a 64-bit cmsg_len");
+#endif
+                }
+
                 return -EINVAL;
+            }
 
             if (header.cmsg_level != SOL_SOCKET || header.cmsg_type != ASTIA_SCM_RIGHTS)
                 return -EINVAL;
