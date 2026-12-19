@@ -15,14 +15,21 @@
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
+#include <astia/dbg/panic_report.hpp>
+#include <astia/log.hpp>
 
 #include "context.hpp"
 #include "context_pool.hpp"
+#include "msr.hpp"
 
 // Per-CPU syscall stack tops, indexed by the hardware processor id (PIR) in
 // the assembly 0xC00 entry.  One word per CPU: a shared word let concurrent
 // syscalls on different CPUs build their frames on the same stack.
 extern "C" astia::u64 __ppc64_syscall_stack_top[256];
+
+// Scheduler entry that consumes a pending reschedule; weak so a bring-up
+// image without the scheduler still links.
+extern "C" void astia_reschedule_if_needed() __attribute__((weak));
 
 namespace astia::arch {
     namespace {
@@ -442,6 +449,46 @@ namespace astia::arch {
             tick_hook(false);
     }
 
+    /// rfid invariant shared by every user/kernel return: problem state
+    /// exactly when the resume NIP is in the user window.  A violation means
+    /// a corrupted context (crossed r14/LR, a stale pool slot, a forged
+    /// signal image), so fail loudly before jumping anywhere.
+    extern "C" void astia_ppc64_check_return(u64 srr0, u64 srr1) {
+        if (ppc64::valid_return_image(srr0, srr1))
+            return;
+
+        astia::log::print(
+            astia::log::level::panic,
+            "ppc64: rfid invariant broken srr0=%llx srr1=%llx pr=%u user-range=%u", srr0,
+            srr1, static_cast<u32>((srr1 & ppc64::msr_pr) != 0),
+            static_cast<u32>(ppc64::in_user_range(srr0)));
+
+        astia::dbg::report_current_panic();
+        platform::debug_exit(0x741);
+    }
+
+    /// Decrementer hook: account the tick and, when it interrupted kernel
+    /// code (whose stack is this CPU's own), let the scheduler act on the
+    /// reschedule it requested.  A user interrupt keeps its reschedule
+    /// pending: it is running on the shared exception stack, which must not
+    /// be left holding a switched-out frame.  The syscall exit consumes it
+    /// instead.
+    extern "C" void astia_ppc64_decrementer_tick(u64 srr0, u64 srr1) {
+        astia_ppc64_check_return(srr0, srr1);
+
+        const bool from_user = (srr1 & ppc64::msr_pr) != 0;
+
+        cpu::interrupt_enter();
+
+        if (tick_hook != nullptr)
+            tick_hook(from_user);
+
+        cpu::interrupt_exit();
+
+        if (!from_user && astia_reschedule_if_needed != nullptr)
+            astia_reschedule_if_needed();
+    }
+
     context* context_create() {
         return context_slots.create();
     }
@@ -552,7 +599,7 @@ namespace astia::arch {
 
     namespace {
         // User resume image built on the kernel stack for the bootstrap in
-        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1.
+        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1, guard.
         struct user_image {
             u64 gpr[32];
             u64 cr;
@@ -561,13 +608,14 @@ namespace astia::arch {
             u64 xer;
             u64 srr0;
             u64 srr1;
+            u32 guard;
+            u32 reserved;
         };
 
-        // MSR for ELFv2 user mode: SF, EE, PR, ME, IR, DR, FP, VEC and VSX.
-        // OpenSSL/OpenSSH code for POWER8 uses floating point and VSX, so the
-        // register files are enabled for user threads; the context switch
-        // saves and restores the whole VSR file.
-        constexpr u64 user_msr = 0x800000000280f030ULL;
+        /// Checked by astia_ppc64_user_bootstrap before it trusts the image:
+        /// a context whose r14 is not a prepared user image (the crossed
+        /// r14/LR case) fails here instead of rfid'ing into a heap address.
+        constexpr u32 user_image_guard = 0x41505036; // "APP6"
     } // namespace
 
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
@@ -597,7 +645,8 @@ namespace astia::arch {
         image->gpr[12] = entry;
         image->gpr[13] = fs_base;
         image->srr0    = entry;
-        image->srr1    = user_msr;
+        image->srr1    = ppc64::user_msr_image;
+        image->guard   = user_image_guard;
 
         context_reset_payload(value);
 

@@ -377,6 +377,23 @@ astia_ppc64_context_start:
     .type astia_ppc64_user_bootstrap, @function
 astia_ppc64_user_bootstrap:
     mr 1, 14
+    /* r14 must really point at a prepared user image: a context whose r14
+       and LR were crossed would otherwise interpret arbitrary kernel memory
+       as srr0/srr1.  r0/r5 are reloaded from the image below and CR is loaded
+       later, so both are safe scratch here. */
+    lwz 0, 8*38(1)
+    lis 5, 0x4150
+    ori 5, 5, 0x5036
+    cmpw 0, 5
+    beq 1f
+    .long 0x7fe00008 /* trap */
+1:
+    /* The rfid invariant needs a C call, which is fine here: r1 is the image
+       slot on the thread's kernel stack and LR/r3/r4 are reloaded from the
+       image below. */
+    ld 3, 8*36(1)
+    ld 4, 8*37(1)
+    bl astia_ppc64_check_return
     ld 0, 8*32(1)
     mtcrf 0xff, 0
     ld 0, 8*33(1)
