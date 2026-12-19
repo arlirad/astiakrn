@@ -65,30 +65,57 @@ EOF
 
 cat >"${work}/init.c" <<'EOF'
 #include <astia/api/aio.h>
+#include <astia/api/netlink.h>
 #include <astia/api/syscalls.h>
+
+/* The freestanding image links no libc; aggregate zero-initialisation makes
+ * clang emit these even with -fno-builtin. */
+void* memset(void* destination, int value, unsigned long length) {
+    unsigned char* bytes = destination;
+
+    for (unsigned long index = 0; index < length; ++index)
+        bytes[index] = (unsigned char) value;
+
+    return destination;
+}
+
+void* memcpy(void* destination, const void* source, unsigned long length) {
+    unsigned char*       out = destination;
+    const unsigned char* in  = source;
+
+    for (unsigned long index = 0; index < length; ++index)
+        out[index] = in[index];
+
+    return destination;
+}
 
 static astia_rings* ring;
 
-static int say(const char* text, unsigned long length) {
+/* One SQE at a time: claim, fill, submit, wait for its CQE. */
+static astia_sqe* claim(uint32_t op) {
     astia_sqe* sqe = astia_sqe_slot(ring);
 
     if (sqe == 0)
-        return -1;
+        return 0;
 
-    sqe->op        = OP_WRITE;
+    sqe->op        = op;
     sqe->flags     = 0;
-    sqe->fd        = 1;
+    sqe->fd        = -1;
     sqe->op_flags  = 0;
     sqe->offset    = 0;
-    sqe->address   = (uint64_t) (uintptr_t) text;
-    sqe->length    = (uint32_t) length;
+    sqe->address   = 0;
+    sqe->length    = 0;
     sqe->aux       = 0;
-    sqe->user_data = 0x1;
+    sqe->user_data = 0;
 
+    return sqe;
+}
+
+static long complete(void) {
     astia_sq_publish(ring, 1);
 
     if (astia_io_submit(ring, 1) < 0)
-        return -2;
+        return -1;
 
     astia_cqe* cqe = 0;
 
@@ -102,15 +129,154 @@ static int say(const char* text, unsigned long length) {
     return result;
 }
 
+static long say(const char* text, unsigned long length) {
+    astia_sqe* sqe = claim(OP_WRITE);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->fd      = 1;
+    sqe->address = (uint64_t) (uintptr_t) text;
+    sqe->length  = (uint32_t) length;
+
+    return complete();
+}
+
+static int same_name(const char* left, const char* right) {
+    while (*left != '\0' && *left == *right) {
+        ++left;
+        ++right;
+    }
+
+    return *left == *right;
+}
+
+/* Dump links over the netlink control socket, the interface netctl will use.
+ * Returns 0 with *flags holding eth0's ASTIA_NL_LINK_* flags, -1 when eth0 is
+ * not in the dump, or a negative stage code when the control path failed. */
+static int query_eth0(unsigned* flags) {
+    astia_sqe* sqe = claim(OP_SOCKET);
+
+    if (sqe == 0)
+        return -10;
+
+    sqe->fd       = AF_NETLINK;
+    sqe->op_flags = SOCK_DGRAM;
+
+    const long fd = complete();
+
+    if (fd < 0)
+        return -11;
+
+    astia_nlmsghdr request = {0};
+
+    request.length = sizeof request;
+    request.type   = ASTIA_NL_GETLINK;
+    request.seq    = 1;
+
+    astia_sockaddr destination = {0};
+
+    destination.family = AF_NETLINK;
+
+    sqe = claim(OP_SENDTO);
+
+    if (sqe == 0)
+        return -12;
+
+    sqe->fd      = (int32_t) fd;
+    sqe->offset  = (uint64_t) (uintptr_t) &destination;
+    sqe->address = (uint64_t) (uintptr_t) &request;
+    sqe->length  = sizeof request;
+
+    if (complete() < 0)
+        return -13;
+
+    int present = 0;
+
+    *flags = 0;
+
+    for (;;) {
+        static unsigned char reply[512];
+        astia_sockaddr       source = {0};
+
+        sqe = claim(OP_RECVFROM);
+
+        if (sqe == 0)
+            return -14;
+
+        sqe->fd      = (int32_t) fd;
+        sqe->offset  = (uint64_t) (uintptr_t) &source;
+        sqe->address = (uint64_t) (uintptr_t) reply;
+        sqe->length  = sizeof reply;
+
+        const long received = complete();
+
+        if (received < (long) sizeof(astia_nlmsghdr))
+            return -15;
+
+        const astia_nlmsghdr* header = (const astia_nlmsghdr*) reply;
+
+        /* Never trust the header's own length past what was received, and
+         * only rows of the reply to our request. */
+        if (header->length < sizeof *header ||
+            header->length > (unsigned long) received || header->seq != request.seq)
+            return -17;
+
+        if (header->type == ASTIA_NLMSG_DONE)
+            break;
+
+        if (header->type == ASTIA_NLMSG_ERROR)
+            return -16;
+
+        if (header->type == ASTIA_NL_GETLINK &&
+            header->length >= sizeof *header + sizeof(astia_nl_link)) {
+            const astia_nl_link* row =
+                (const astia_nl_link*) (reply + sizeof *header);
+
+            if (same_name(row->name, "eth0")) {
+                present = 1;
+                *flags  = row->flags;
+            }
+        }
+    }
+
+    sqe = claim(OP_CLOSE);
+
+    if (sqe != 0) {
+        sqe->fd = (int32_t) fd;
+        (void) complete();
+    }
+
+    return present ? 0 : -1;
+}
+
 void init_main(unsigned long* stack) {
     (void) stack;
 
-    static const char line[] = "ppc net probe: init running\n";
+    static const char running[] = "ppc net probe: init running\n";
+    static const char missing[] = "ppc net probe: eth0 missing\n";
+    static const char down[]    = "ppc net probe: eth0 down\n";
+    static const char up[]      = "ppc net probe: eth0 up\n";
 
-    if (astia_io_setup(8, 0, &ring) < 0)
+    if (astia_io_setup(16, 0, &ring) < 0)
         astia_exit(1);
 
-    (void) say(line, sizeof line - 1);
+    (void) say(running, sizeof running - 1);
+
+    unsigned flags = 0;
+
+    if (query_eth0(&flags) != 0) {
+        (void) say(missing, sizeof missing - 1);
+        astia_exit(2);
+    }
+
+    if ((flags & (ASTIA_NL_LINK_UP | ASTIA_NL_LINK_ADMIN_UP)) !=
+        (ASTIA_NL_LINK_UP | ASTIA_NL_LINK_ADMIN_UP)) {
+        (void) say(down, sizeof down - 1);
+        astia_exit(3);
+    }
+
+    (void) say(up, sizeof up - 1);
 
     for (;;)
         astia_yield();
@@ -191,7 +357,26 @@ if [ "${missing}" -ne 0 ]; then
 fi
 echo "probe: all net modules loaded"
 echo "== net/eth =="
-grep -iE 'eth[0-9]|netdev|rtl8139|net:' "${serial}" || echo "(no net lines)"
+grep -iE 'eth[0-9]|netdev|rtl8139|net:|ppc net probe' "${serial}" || echo "(no net lines)"
+
+# eth0 must have the ethernet link attached and be reported up (carrier +
+# admin) through the netlink dump the probe's init performs.  The kernel logs
+# the attach; the dump is the control path netctl will drive, so a silent
+# bind failure cannot pass.
+missing=0
+for expected in \
+    'net: eth0 attached flags=0x3' \
+    'ppc net probe: eth0 up'; do
+    if ! grep -Fq "${expected}" "${serial}"; then
+        echo "probe: FAIL - serial log lacks '${expected}'" >&2
+        missing=1
+    fi
+done
+if [ "${missing}" -ne 0 ]; then
+    echo "probe: FAIL - eth0 did not come up (see above)" >&2
+    exit 1
+fi
+echo "probe: eth0 attached and up via netlink"
 echo "== errors =="
 grep -iE 'error|failed|panic|fault|rejected' "${serial}" || echo "(no error lines)"
 echo "== tail =="
