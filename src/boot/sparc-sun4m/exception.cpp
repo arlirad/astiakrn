@@ -238,8 +238,10 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
         const astia::u32 addr  = is_data ? sfar : pc;
         const astia::u32 error = is_data ? sfsr : tbr;
 
-        // SRMMU fault status: SFSR bit 2 is the write access mode.
-        if (is_data && astia::arch::offer_user_fault(addr, (sfsr & 0x4) != 0))
+        // SRMMU fault status: the address-type field is SFSR[7:5]
+        // (bit 7 write, bit 6 instruction fetch, bit 5 supervisor), so a
+        // write fault is bit 7 - not the fault-type bit below it.
+        if (is_data && astia::arch::offer_user_fault(addr, (sfsr & 0x80) != 0))
             return;
 
         if (astia::arch::offer_user_fault_signal(image, addr, error))
