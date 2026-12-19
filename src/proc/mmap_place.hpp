@@ -38,7 +38,10 @@ namespace astia::proc {
         u64 previous_end = 0;
 
         for (mmap_region* it = list; it != nullptr; it = it->next) {
-            if (it->base < previous_end || it->end() < it->base)
+            // The placement arithmetic below works in whole pages, so the
+            // boundaries must be page-aligned as well as ordered.
+            if (it->base < previous_end || it->end() < it->base ||
+                (it->base % page_bytes) != 0 || (it->end() % page_bytes) != 0)
                 __builtin_trap();
 
             previous_end = it->end();
