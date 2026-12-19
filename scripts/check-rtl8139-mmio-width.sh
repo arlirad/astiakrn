@@ -30,8 +30,11 @@ for offset in 0x30 0x44; do
 
     accesses=$(printf '%s\n' "$disassembly" | grep -E ", ${pattern}\\(" || true)
     total=$(printf '%s\n' "$accesses" | grep -c . || true)
+    # The mnemonic is anchored with surrounding whitespace so fsw/c.sw do not
+    # match, and the offset must be exactly the register's first byte - a
+    # misaligned in-range store is not a wide access to the register.
     wide=$(printf '%s\n' "$accesses" |
-        grep -cE "sw[[:space:]]+[a-z0-9]+, ${pattern}\\(" || true)
+        grep -cE "[[:space:]]sw[[:space:]]+[a-z0-9]+, ${offset}\\(" || true)
 
     if [[ "$total" -ne 1 || "$wide" -ne 1 ]]; then
         printf 'expected exactly one wide store to %s, found %s accesses (%s wide)\n' \
