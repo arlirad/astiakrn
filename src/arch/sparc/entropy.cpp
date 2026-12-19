@@ -117,11 +117,13 @@ namespace astia::arch {
         /// fields belong to one instant.
         time_of_day read_time_of_day() {
             volatile u8* control = tod_register(tod_control);
+
             const u8     saved   = *control;
 
             *control = static_cast<u8>(saved | tod_read);
 
             time_of_day value{};
+
             value.second = from_bcd(static_cast<u8>(*tod_register(tod_seconds) & 0x7f));
             value.minute = from_bcd(static_cast<u8>(*tod_register(tod_minutes) & 0x7f));
             value.hour   = from_bcd(static_cast<u8>(*tod_register(tod_hours) & 0x3f));
@@ -195,6 +197,7 @@ namespace astia::arch {
         astia::arch::interrupt_spinlock_guard guard(clock_lock);
 
         volatile u8* control = tod_register(tod_control);
+
         const u8     saved   = *control;
 
         // The datasheet requires the oscillator stopped while writing.
