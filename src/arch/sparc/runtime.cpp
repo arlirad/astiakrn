@@ -76,17 +76,49 @@ namespace {
     u32 lock_acquire() {
         u32 psr = 0;
 
-        __asm__ volatile("rd %%psr, %0" : "=r"(psr));
+        // Read the interrupted PSR twice: a trap taken at the first RD resumes
+        // at the second, so the saved value is always a real one.
+        __asm__ volatile("rd %%psr, %0\n\trd %%psr, %0" : "=r"(psr));
 
         const u32 masked = (psr & ~0xf00u) | 0xf00u;
 
-        __asm__ volatile("wr %0, %%psr\n\tnop\n\tnop\n\tnop" : : "r"(masked) : "memory");
+        /*
+         * Raise PIL to 15 and prove it stuck before taking the lock.  A trap
+         * taken exactly at the WRPSR resumes after it, so the write can be
+         * skipped; acquiring the lock unmasked would let a timer interrupt
+         * preempt the holder and then spin forever on the same lock.  The
+         * check below retries whenever the mask is not provably in place:
+         *   - the RD is preceded by `mov 0`, so a skipped RD reads 0;
+         *   - `orcc` forces Z=0, so a skipped SUBCC does not look masked;
+         *   - the BNE is duplicated, so one skipped branch still retries.
+         */
+        __asm__ volatile("mov %0, %%g1\n"
+                         "1:\n"
+                         "wr %%g1, %%psr\n"
+                         "nop\n"
+                         "nop\n"
+                         "nop\n"
+                         "mov 0, %%g2\n"
+                         "rd %%psr, %%g2\n"
+                         "and %%g2, 0xf00, %%g2\n"
+                         "orcc %%g0, 1, %%g0\n"
+                         "subcc %%g2, 0xf00, %%g3\n"
+                         "bne 1b\n"
+                         "nop\n"
+                         "bne 1b\n"
+                         "nop\n"
+                         :
+                         : "r"(masked)
+                         : "g1", "g2", "g3", "cc", "memory");
 
         while (true) {
-            u32 previous = 0;
+            // Start from "locked": a trap taken at the LDSTUB resumes after
+            // it with the destination unchanged, and must retry rather than
+            // believe the lock was taken.
+            u32 previous = 1;
 
             __asm__ volatile("ldstub [%1], %0"
-                             : "=r"(previous)
+                             : "+r"(previous)
                              : "r"(&atomic_lock_byte)
                              : "memory");
 
@@ -109,7 +141,13 @@ namespace {
         if (trap_nest_depth != 0)
             psr |= 0xf00u;
 
-        __asm__ volatile("wr %0, %%psr\n\tnop\n\tnop\n\tnop" : : "r"(psr) : "memory");
+        // Write twice: a trap taken at one WRPSR skips it, and the other
+        // still restores the mask.
+        __asm__ volatile("wr %0, %%psr\n\tnop\n\tnop\n\tnop\n"
+                         "wr %0, %%psr\n\tnop\n\tnop\n\tnop"
+                         :
+                         : "r"(psr)
+                         : "memory");
     }
 
     void udivmod(u64 numerator, u64 denominator, u64& quotient, u64& remainder) {
