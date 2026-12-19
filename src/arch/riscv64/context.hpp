@@ -27,7 +27,20 @@ namespace astia::arch {
     };
 
     static_assert(sizeof(context) == 15 * sizeof(u64));
+    static_assert(__builtin_offsetof(context, ra) == 0);
     static_assert(__builtin_offsetof(context, sp) == 8);
+    static_assert(__builtin_offsetof(context, s0) == 16);
+    static_assert(__builtin_offsetof(context, s1) == 24);
+    static_assert(__builtin_offsetof(context, s2) == 32);
+    static_assert(__builtin_offsetof(context, s3) == 40);
+    static_assert(__builtin_offsetof(context, s4) == 48);
+    static_assert(__builtin_offsetof(context, s5) == 56);
+    static_assert(__builtin_offsetof(context, s6) == 64);
+    static_assert(__builtin_offsetof(context, s7) == 72);
+    static_assert(__builtin_offsetof(context, s8) == 80);
+    static_assert(__builtin_offsetof(context, s9) == 88);
+    static_assert(__builtin_offsetof(context, s10) == 96);
+    static_assert(__builtin_offsetof(context, s11) == 104);
     static_assert(__builtin_offsetof(context, tp) == 112);
 
     /// Resumable user image stored inside arch::user_context.  It mirrors the
@@ -47,6 +60,8 @@ namespace astia::arch {
 
     static_assert(sizeof(user_image) == 25 * sizeof(u64));
     static_assert(sizeof(user_image) <= 256);
+    static_assert(__builtin_offsetof(user_image, mode) == 0);
+    static_assert(__builtin_offsetof(user_image, a) == 8);
     static_assert(__builtin_offsetof(user_image, sepc) == 56);
     static_assert(__builtin_offsetof(user_image, sstatus) == 64);
     static_assert(__builtin_offsetof(user_image, sp) == 72);
@@ -54,4 +69,5 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(user_image, ra) == 176);
     static_assert(__builtin_offsetof(user_image, tp) == 184);
     static_assert(__builtin_offsetof(user_image, gp) == 192);
+    static_assert(sizeof(user_image) == __builtin_offsetof(user_image, gp) + sizeof(u64));
 } // namespace astia::arch
