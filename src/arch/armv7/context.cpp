@@ -186,6 +186,17 @@ namespace astia::arch {
         return nullptr;
     }
 
+    void context_reset_fp(context* value) {
+        static const vfp_state empty{};
+
+        if (value != nullptr)
+            value->vfp = empty;
+
+        // Install the empty file into the live registers as well: the new
+        // image must not read the previous one's VFP registers.
+        armv7::armv7_vfp_restore(&empty);
+    }
+
     void context_destroy(context* value) {
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (&context_pool[index] == value) {

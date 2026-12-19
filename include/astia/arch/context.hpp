@@ -25,6 +25,13 @@ namespace astia::arch {
     /// image yet documents that and leaves this a no-op.
     void context_activate_fs_base(const context* value, syscall_return& image);
 
+    /// Clear the hardware floating-point state at an exec boundary: both the
+    /// live registers and `value`'s saved image.  Without it the new image
+    /// can read the previous image's FP registers (an information leak across
+    /// a setuid exec).  Weak: ports with FP state define it, the others leave
+    /// it null and are a no-op.
+    void context_reset_fp(context* value) __attribute__((weak));
+
     /// Upper bound on a port's resumable user-context image.  Generic code
     /// owns an opaque buffer of this size; the port asserts its own layout
     /// fits, so no generic TU needs the register layout.
