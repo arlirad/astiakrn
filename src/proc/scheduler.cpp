@@ -5,6 +5,11 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
+
+#if defined(__powerpc64__)
+#include "../plat/pseries/console.hpp"
+extern "C" void (*astia_ppc64_poll_devices)();
+#endif
 #include <astia/core/rcu_runtime.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/core/spinlock.hpp>
@@ -483,6 +488,29 @@ namespace astia::proc::scheduler {
 
     void tick(bool from_user) {
         core::run_timers(arch::timer_ns());
+
+#if defined(__powerpc64__)
+        // Bring-up probe: report whether the polled-NIC hook was installed
+        // and run it from the proven timer path.
+        {
+            static u32 ticks_seen = 0;
+            static bool reported_set = false;
+
+            ++ticks_seen;
+
+            if (astia_ppc64_poll_devices != nullptr) {
+                if (!reported_set) {
+                    reported_set = true;
+                    astia::plat::pseries::console{0}.write_line("tick: poll ptr set");
+                }
+
+                astia_ppc64_poll_devices();
+            }
+            else if ((ticks_seen % 100) == 0) {
+                astia::plat::pseries::console{0}.write_line("tick: poll ptr null");
+            }
+        }
+#endif
 
         sys::io_poll_tick();
         futex_tick();
