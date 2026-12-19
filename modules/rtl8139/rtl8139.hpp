@@ -85,11 +85,13 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     static inline bool (*_reset_hook)() = nullptr;
 
     astia::core::spinlock _process{};
-    u32                   _tx_next      = 0;
-    u32                   _rx_dropped   = 0;
-    u32                   _irq_count    = 0;
-    u32                   _rx_packets   = 0;
-    u32                   _tx_completed = 0;
+    u32                   _tx_next = 0;
+    // Touched from interrupt context (irq()), so plain increments would be a
+    // read-modify-write race as soon as more than one CPU runs the handler.
+    astia::atomic<u32> _rx_dropped{0};
+    astia::atomic<u32> _irq_count{0};
+    astia::atomic<u32> _rx_packets{0};
+    astia::atomic<u32> _tx_completed{0};
 
     device_state state() const;
 
