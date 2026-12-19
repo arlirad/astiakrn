@@ -32,6 +32,21 @@ namespace {
         __builtin_memcpy(buffer + cmsg_header_bytes, &fd, sizeof fd);
     }
 
+    // The pre-fix ILP32 header: 32-bit cmsg_len and 4-byte alignment.
+    struct legacy_cmsghdr {
+        u32 cmsg_len;
+        i32 cmsg_level;
+        i32 cmsg_type;
+    };
+
+    constexpr u32 legacy_rights_bytes = sizeof(legacy_cmsghdr) + sizeof(i32);
+
+    void write_legacy_rights(u8* buffer, u32 offset, u32 length, i32 level, i32 type) {
+        legacy_cmsghdr header{length, level, type};
+
+        __builtin_memcpy(buffer + offset, &header, sizeof header);
+    }
+
     mm::shptr<fs::open_file> fake_file() {
         return aio_test::make_open_file(new aio_test::fake_file);
     }
@@ -105,6 +120,65 @@ ASTIA_TEST(unix_control_rejects_malformed_headers) {
     ASTIA_CHECK(fs::parse_unix_control(*proc::current_process(),
                                        span<const u8>(control, sizeof control),
                                        parsed) == -EINVAL);
+}
+
+ASTIA_TEST(unix_control_detects_legacy_ilp32_header) {
+    u8 control[32]{};
+
+    write_legacy_rights(control, 0, legacy_rights_bytes, SOL_SOCKET, ASTIA_SCM_RIGHTS);
+
+    ASTIA_CHECK(fs::is_legacy_ilp32_cmsg(span<const u8>(control, sizeof control), 0));
+
+    // The same header after unrelated leading bytes is still detected.
+    u8 shifted[40]{};
+
+    write_legacy_rights(shifted, 8, legacy_rights_bytes, SOL_SOCKET, ASTIA_SCM_RIGHTS);
+
+    ASTIA_CHECK(fs::is_legacy_ilp32_cmsg(span<const u8>(shifted, sizeof shifted), 8));
+
+    // The native 64-bit header is never mistaken for the legacy layout.
+    u8 native[rights_control_bytes]{};
+
+    write_rights(native, 3);
+
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(span<const u8>(native, sizeof native), 0));
+}
+
+ASTIA_TEST(unix_control_rejects_malformed_legacy_headers) {
+    u8 control[32]{};
+
+    const span<const u8> bytes(control, sizeof control);
+
+    // Wrong level.
+    write_legacy_rights(control, 0, legacy_rights_bytes, 0x7fff, ASTIA_SCM_RIGHTS);
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(bytes, 0));
+
+    // Wrong type.
+    write_legacy_rights(control, 0, legacy_rights_bytes, SOL_SOCKET,
+                        ASTIA_SCM_CREDENTIALS);
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(bytes, 0));
+
+    // Length shorter than the header itself.
+    write_legacy_rights(control, 0, sizeof(legacy_cmsghdr) - sizeof(i32), SOL_SOCKET,
+                        ASTIA_SCM_RIGHTS);
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(bytes, 0));
+
+    // Length past the end of the control bytes.
+    write_legacy_rights(control, 0, sizeof control + sizeof(i32), SOL_SOCKET,
+                        ASTIA_SCM_RIGHTS);
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(bytes, 0));
+
+    // Length not a multiple of the 4-byte ILP32 alignment.
+    write_legacy_rights(control, 0, legacy_rights_bytes + 2, SOL_SOCKET,
+                        ASTIA_SCM_RIGHTS);
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(bytes, 0));
+
+    // Too few bytes left for a header.
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(
+        span<const u8>(control, sizeof(legacy_cmsghdr) - 1), 0));
+
+    // Offset past the end.
+    ASTIA_CHECK(!fs::is_legacy_ilp32_cmsg(bytes, sizeof control + 1));
 }
 
 ASTIA_TEST(unix_control_rejects_unknown_descriptor) {
