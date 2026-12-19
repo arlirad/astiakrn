@@ -17,6 +17,7 @@
 #include <astia/common.hpp>
 
 #include "context.hpp"
+#include "context_pool.hpp"
 
 // Published for the assembly 0xC00 syscall entry, which cannot walk per_cpu.
 extern "C" astia::u64 __ppc64_syscall_stack_top;
@@ -43,7 +44,24 @@ namespace astia::arch {
             return cpus[current_cpu_index < 8 ? current_cpu_index : 0];
         }
 
-        context context_pool[8]{};
+        ppc64::context_pool<context, 8> context_slots;
+
+        /// A slot the pool currently owns.  Prepare may only rewrite the
+        /// payload of such a slot: the magic/generation pair is what makes
+        /// the pool's destroy ownership check meaningful.
+        bool context_live(const context* value) {
+            return value != nullptr && value->used && value->magic == context::live_magic;
+        }
+
+        void context_reset_payload(context* value) {
+            const u64 generation = value->generation;
+
+            *value = context{};
+
+            value->used       = true;
+            value->magic      = context::live_magic;
+            value->generation = generation;
+        }
 
         u64 decrementer_counter(void*) {
             return astia::arch::ppc64::timebase_read();
@@ -410,16 +428,7 @@ namespace astia::arch {
     }
 
     context* context_create() {
-        for (context& value : context_pool) {
-            if (!value.used) {
-                value      = context{};
-                value.used = true;
-
-                return &value;
-            }
-        }
-
-        return nullptr;
+        return context_slots.create();
     }
 
     void context_reset_fp(context* value) {
@@ -509,11 +518,10 @@ namespace astia::arch {
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
-        if (value == nullptr || entry == 0)
+        if (!context_live(value) || entry == 0)
             return false;
 
-        *value      = context{};
-        value->used = true;
+        context_reset_payload(value);
 
         value->registers[0] = stack_top & ~static_cast<u64>(15);
 
@@ -556,7 +564,7 @@ namespace astia::arch {
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
-        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+        if (!context_live(value) || kernel_stack_top == 0 || user_stack_top == 0 ||
             entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
             return false;
 
@@ -576,8 +584,7 @@ namespace astia::arch {
         image->srr0    = entry;
         image->srr1    = user_msr;
 
-        *value      = context{};
-        value->used = true;
+        context_reset_payload(value);
 
         value->registers[0] = kernel_stack_top;
 
@@ -590,8 +597,7 @@ namespace astia::arch {
     }
 
     void context_destroy(context* value) {
-        if (value != nullptr)
-            value->used = false;
+        (void) context_slots.destroy(value);
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {

@@ -22,19 +22,29 @@ namespace astia::arch {
         static constexpr usz vsx_slots    = 64;
         static constexpr usz vsx_bytes    = vsx_slots * 16;
 
+        /// Marks a context slot that is currently owned by a thread.  A
+        /// destroyed slot carries 0, so a stale pointer cannot be prepared
+        /// or destroyed a second time.
+        static constexpr u64 live_magic = 0x4153544941505036ull; // "ASTIAPP6"
+
         u64 registers[register_count]{};
         u64 fpscr{};
         u64 vscr{};
         u64 vrsave{};
         alignas(16) u8 vsx[vsx_slots][16]{};
-        bool used = false;
+        bool used  = false;
+        u64  magic = 0;
+        /// Bumped by every successful claim; destroy must present the
+        /// generation it was handed, so a recycled slot cannot be freed by
+        /// the previous owner.
+        u64 generation = 0;
     };
 
     static_assert(context::fpscr_offset == 184);
     static_assert(context::vscr_offset == 192);
     static_assert(context::vsx_offset == 208);
     static_assert(context::vsx_offset + context::vsx_bytes == 1232);
-    static_assert(sizeof(context) == 1248);
+    static_assert(sizeof(context) == 1264);
     static_assert(alignof(context) == 16);
 
     // Field-by-field pins against the offsets context.S hard-codes.
@@ -44,6 +54,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, vrsave) == 200);
     static_assert(__builtin_offsetof(context, vsx) == 208);
     static_assert(__builtin_offsetof(context, used) == 1232);
+    static_assert(__builtin_offsetof(context, magic) == 1240);
+    static_assert(__builtin_offsetof(context, generation) == 1248);
 
     extern "C" void astia_ppc64_context_start();
     extern "C" void astia_ppc64_user_bootstrap();
