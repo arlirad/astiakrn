@@ -2,6 +2,21 @@
 
 #include <astia/arch/cpu.hpp>
 
+#if defined(__powerpc64__)
+namespace {
+    rtl8139* polled_device = nullptr;
+} // namespace
+
+// Bring-up only: the pseries port has no external interrupt delivery yet,
+// so the idle loop and the syscall entry poll the NIC through this hook
+// (arch/ppc64/port.cpp, arch/ppc64/exception.S).  Remove when XICS
+// interrupt delivery lands.
+extern "C" void astia_ppc64_poll_devices() {
+    if (polled_device != nullptr)
+        polled_device->poll_debug();
+}
+#endif
+
 device_state rtl8139::state() const {
     return _state.load(astia::memory_order::acquire);
 }
@@ -256,6 +271,12 @@ int rtl8139::attach(astia::hw::pci_device* device) {
 
     set_state(irq_attached ? device_state::running : device_state::probed_no_irq);
 
+#if defined(__powerpc64__)
+    // Bring-up: poll from the idle loop regardless of the claimed INTx
+    // source - the pseries port cannot deliver it yet.
+    polled_device = this;
+#endif
+
     if (!irq_attached) {
         _registers.ref(_registers.interrupt_mask) = 0;
 
@@ -300,6 +321,33 @@ void rtl8139::irq() {
 
     (void) service_tx();
     (void) poll_completions();
+}
+
+void rtl8139::poll_debug() {
+    static u16 last_cbr = 0;
+    static u16 last_isr = 0;
+    static bool dumped = false;
+
+    if (!dumped) {
+        dumped = true;
+        const u32 cmd     = _registers.ref(_registers.command);
+        const u32 rbstart = _registers.ref(_registers.rx_buffer_start);
+        const u32 rcr     = _registers.ref(_registers.rx_config);
+        rtl8139_logs::info("poll regs cmd=%x rbstart=%x rcr=%x", cmd, rbstart, rcr);
+    }
+
+    const u16 cbr = _registers.ref(_registers.current_buffer);
+    const u16 isr = _registers.ref(_registers.interrupt_status);
+
+    if (cbr != last_cbr || isr != last_isr) {
+        const u16 capr = _registers.ref(_registers.current_address);
+
+        last_cbr = cbr;
+        last_isr = isr;
+        rtl8139_logs::info("poll cbr=%x isr=%x capr=%x", cbr, isr, capr);
+    }
+
+    irq();
 }
 
 void rtl8139::kick_tx(void* context) {

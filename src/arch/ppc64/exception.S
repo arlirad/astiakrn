@@ -410,6 +410,10 @@ __ppc64_syscall_entry:
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
 
+    /* Bring-up: service polled devices while external interrupts are not
+       delivered on pseries.  Volatile registers are reloaded below. */
+    bl astia_ppc64_poll_devices
+
     ld 3, 512(1)
     ld 4, 536(1)
     ld 5, 544(1)

@@ -57,6 +57,9 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
 
     void irq() override;
 
+        // Bring-up poll debugging (ppc64, no external interrupts yet).
+        void poll_debug();
+
     static void kick_tx(void* context);
 
     int probe(astia::hw::pci_device* device);
