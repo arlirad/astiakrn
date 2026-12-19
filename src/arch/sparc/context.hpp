@@ -78,11 +78,16 @@ namespace astia::arch {
         /// runs on the interrupted stack, so a thread that exits inside a
         /// trap keeps its levels to itself: the stack belongs to this
         /// context and dies with it.  `trap_stack_base` and `trap_depth` are
-        /// authoritative: context.S saves the depth and derives the live top
-        /// as `base + (trap_max_nest - depth) * trap_slice_bytes` on every
-        /// switch.  `trap_stack_top` is a diagnostic snapshot only and is
-        /// never used to restore the trap path.  `trap_stack_owned` says
-        /// whether `context_destroy` may release `trap_stack_base` (the boot
+        /// authoritative: context.S saves the depth on switch-out and
+        /// rebuilds the live top on switch-in as
+        /// `base + trap_max_nest * trap_slice_bytes` - the full top, because
+        /// the frames of a suspended chain stay anchored at level offsets
+        /// from it, so a resume at depth d must find level d-1 where the
+        /// trap entry left it.  `trap_stack_top` is a diagnostic snapshot of
+        /// the live top and is never used to restore the trap path; the live
+        /// `astia_sparc_trap_stack_top` global itself is read by the fork
+        /// user-entry trampoline.  `trap_stack_owned` says whether
+        /// `context_destroy` may release `trap_stack_base` (the boot
         /// context's base is the static .bss stack and is never owned).
         ///
         /// `trap_abandon` marks a context that will never resume.  It is set
