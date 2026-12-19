@@ -43,7 +43,7 @@ namespace astia::arch {
         constexpr u32 max_pci_windows = 8;
 
         ppc64::pci_window windows[max_pci_windows]{};
-        u32        window_count = 0;
+        u32               window_count = 0;
 
         /// RTAS argument structure, exactly as the firmware reads it:
         /// token, counts, then 16 argument cells.  Return values are written
@@ -148,11 +148,18 @@ namespace astia::arch {
         /// holds mmio_lock.  An address outside every window is refused so a
         /// BAR can never be mapped as if a PCI address were a CPU address.
         bool translate_pci(u64 address, u64 size, u64& cpu) {
-            if (size == 0 || add_overflow(address, size))
+            // A zero address is not a BAR: it would translate onto RAM at the
+            // base of the first window.
+            if (address == 0 || size == 0 || add_overflow(address, size))
                 return false;
 
             for (u32 index = 0; index < window_count; ++index) {
                 const ppc64::pci_window& window = windows[index];
+
+                // Only the memory windows translate device BARs; the IO
+                // window is programmed through config space, not MMIO.
+                if ((window.flags & 0x03000000u) == 0x01000000u)
+                    continue;
 
                 if (address < window.pci_address)
                     continue;
@@ -160,6 +167,9 @@ namespace astia::arch {
                 const u64 offset = address - window.pci_address;
 
                 if (offset > window.size || size > window.size - offset)
+                    continue;
+
+                if (add_overflow(window.cpu_address, offset))
                     continue;
 
                 cpu = window.cpu_address + offset;
@@ -302,9 +312,9 @@ namespace astia::arch {
                         if (map->unmap(entry.virtual_base + done))
                             page_map::invalidate(entry.virtual_base + done);
                     }
-
-                    (void) mmio_release_generic(entry.virtual_base, entry.mapped_bytes);
                 }
+
+                (void) mmio_release_generic(entry.virtual_base, entry.mapped_bytes);
 
                 entry = {};
 

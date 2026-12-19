@@ -216,13 +216,12 @@ namespace astia::boot::pseries::early {
             platform.rtas_write_pci_config_token, buid, first_bus, last_bus);
 
         astia::arch::ppc64::pci_window windows[boot_info::max_pci_ranges]{};
-        u32                           window_count = 0;
+        u32                            window_count = 0;
 
         for (u32 index = 0; index < node.range_count; ++index) {
-            windows[window_count++] = {node.ranges[index].flags,
-                                       node.ranges[index].pci_address,
-                                       node.ranges[index].cpu_address,
-                                       node.ranges[index].size};
+            windows[window_count++] = {
+                node.ranges[index].flags, node.ranges[index].pci_address,
+                node.ranges[index].cpu_address, node.ranges[index].size};
         }
 
         const bool windows_configured =
