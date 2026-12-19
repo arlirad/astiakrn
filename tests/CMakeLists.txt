@@ -2166,9 +2166,11 @@ astia_add_arena_test(astia_address_space_test
 # never reaches, so stubs only cover the handful of symbols that survive.
 astia_add_arena_test(astia_process_mmap_test
         process_mmap_test.cpp
+        readiness_waiter_test.cpp
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/readiness_waiter.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
