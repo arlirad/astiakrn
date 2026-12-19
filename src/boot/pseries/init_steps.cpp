@@ -3,6 +3,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/timer.hpp>
+#include <astia/arch/ppc64/user_layout.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/task.hpp>
 #include <astia/init.hpp>
@@ -51,11 +52,16 @@ namespace astia::boot::pseries::early {
 
             using astia::arch::page_flags;
 
-            if (!map->map_4k(0x10000000, reinterpret_cast<astia::u64>(user_code_page),
+            constexpr astia::u64 user_code =
+                astia::arch::ppc64::user_layout_policy::image_base;
+            constexpr astia::u64 user_stack = user_code + 0x1000;
+            constexpr astia::u64 user_top   = user_code + 0x2000;
+
+            if (!map->map_4k(user_code, reinterpret_cast<astia::u64>(user_code_page),
                              page_flags::present | page_flags::user))
                 return;
 
-            if (!map->map_4k(0x10001000, reinterpret_cast<astia::u64>(user_stack_page),
+            if (!map->map_4k(user_stack, reinterpret_cast<astia::u64>(user_stack_page),
                              page_flags::present | page_flags::user |
                                  page_flags::writable | page_flags::no_execute))
                 return;
@@ -66,8 +72,8 @@ namespace astia::boot::pseries::early {
             if (next == nullptr)
                 return;
 
-            if (!astia::arch::context_prepare_user_start(next, stack_top, 0x10002000,
-                                                         0x10000000, 0, 0, 0))
+            if (!astia::arch::context_prepare_user_start(next, stack_top, user_top,
+                                                         user_code, 0, 0, 0))
                 return;
 
             static astia::arch::context previous;

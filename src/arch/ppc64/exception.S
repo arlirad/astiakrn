@@ -200,6 +200,7 @@ __ppc64_decrementer_handler:
     std 0, 120(1)
     mfsprg 0, 2
     std 0, 128(1)         /* interrupted CR */
+    std 2, 136(1)         /* interrupted TOC: the tick call uses the kernel's */
 
 #if defined(ASTIA_HEAP_DEBUG)
     /* Canary: dirty every saved volatile register.  A correct restore of
@@ -242,6 +243,21 @@ __ppc64_decrementer_handler:
     andc 3, 3, 0
     mtsrr1 3
 2:
+    /* The tick touches heap objects, which only exist in the translated
+       kernel half; the interrupt cleared MSR[IR|DR].  rfid restores the
+       interrupted MSR from SRR1, so this does not need undoing here. */
+    mfmsr 0
+    ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 0
+    isync
+    /* Scheduler tick.  r2 is set to the kernel TOC for the C call and the
+       interrupted value is restored from the frame afterwards. */
+    mfsrr0 3
+    mfsrr1 4
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    bl astia_ppc64_decrementer_tick
+    ld 2, 136(1)
     ld 0, 128(1)
     mtcrf 0xff, 0
     ld 0, 120(1)
@@ -350,6 +366,12 @@ __ppc64_syscall_entry:
     bl astia_syscall_dispatch
 
     std 3, 536(1)         /* user return value */
+    /* Last chance to catch a crossed context before rfid: srr0/srr1 must
+       agree on user vs kernel, then give the scheduler its pending tick. */
+    ld 3, 648(1)
+    ld 4, 656(1)
+    bl astia_ppc64_check_return
+    bl astia_reschedule_if_needed
     ld 0, 616(1)
     mtcrf 0xff, 0
     cmpdi 3, 0
