@@ -8,6 +8,10 @@
 // wrapper over one instruction so the arch code reads as named operations
 // instead of raw mnemonics.
 namespace astia::arch::ppc {
+    /// Book E SPR the trap path shares with vectors.S: SPRG3 holds the
+    /// current thread's kernel stack top (`.set SPRG3, 275` there).
+    inline constexpr u32 spr_sprg3 = 275;
+
     /// The MSR a ring-3 image runs with, given the kernel's current MSR.
     /// Only bits in the fixed user-image allowlist survive: sigreturn
     /// validates restored images against that same policy, so user entry and
