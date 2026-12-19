@@ -27,12 +27,14 @@ namespace {
     constexpr u32 sht_symtab    = 2;
     constexpr u32 sht_strtab    = 3;
     constexpr u32 sht_rela      = 4;
+    constexpr u32 shf_write     = 1u << 0;
     constexpr u32 shf_alloc     = 1u << 1;
     constexpr u32 shf_execinstr = 1u << 2;
     constexpr u16 shn_undef     = 0;
 
     constexpr u8 stb_local  = 0;
     constexpr u8 stb_global = 1;
+    constexpr u8 stt_notype = 0;
     constexpr u8 stt_func   = 2;
 
     constexpr u32 r_ppc_rel24 = 10;
@@ -102,10 +104,13 @@ namespace {
     }
 
     /// One big-endian ELF32 ET_REL image: an executable .text, a symbol table
-    /// and one .rela.text section patching it.
+    /// and one .rela.text section patching it.  A non-empty `toc` adds an
+    /// allocated writable .toc section, which the loader uses as the base for
+    /// an undefined `.TOC.` symbol.
     std::vector<u8> build_module(const std::vector<u8>&         text,
                                  const std::vector<symbol>&     symbols,
-                                 const std::vector<relocation>& relocations) {
+                                 const std::vector<relocation>& relocations,
+                                 const std::vector<u8>&         toc = {}) {
         std::vector<u8>  strtab(1, 0);
         std::vector<u32> symbol_names;
 
@@ -150,8 +155,11 @@ namespace {
             put_u32(rela, at + 8, static_cast<u32>(r.addend));
         }
 
-        const char* const section_names[] = {"",        ".text",     ".symtab",
-                                             ".strtab", ".shstrtab", ".rela.text"};
+        std::vector<const char*> section_names = {"",        ".text",     ".symtab",
+                                                  ".strtab", ".shstrtab", ".rela.text"};
+
+        if (!toc.empty())
+            section_names.push_back(".toc");
 
         std::vector<u8>  shstrtab;
         std::vector<u32> section_name_offsets;
@@ -173,6 +181,7 @@ namespace {
         const u32 strtab_offset = append(image, strtab, 1);
         const u32 shstr_offset  = append(image, shstrtab, 1);
         const u32 rela_offset   = append(image, rela, 4);
+        const u32 toc_offset    = toc.empty() ? 0 : append(image, toc, 4);
 
         while (image.size() % 4 != 0) {
             image.push_back(0);
@@ -180,7 +189,9 @@ namespace {
 
         const u32 shoff = static_cast<u32>(image.size());
 
-        image.resize(image.size() + 6 * 40, 0);
+        const u16 shnum = static_cast<u16>(section_names.size());
+
+        image.resize(image.size() + shnum * 40, 0);
 
         image[0] = 0x7f;
         image[1] = 'E';
@@ -196,7 +207,7 @@ namespace {
         put_u32(image, 32, shoff);
         put_u16(image, 40, 52);
         put_u16(image, 46, 40);
-        put_u16(image, 48, 6);
+        put_u16(image, 48, shnum);
         put_u16(image, 50, 4); // .shstrtab
 
         struct section {
@@ -211,21 +222,27 @@ namespace {
             u32 entsize;
         };
 
-        const section sections[] = {
-            {0, 0, 0, 0, 0, 0, 0, 0, 0},
-            {section_name_offsets[1], sht_progbits, shf_alloc | shf_execinstr,
-             text_offset, static_cast<u32>(text.size()), 0, 0, 4, 0},
-            {section_name_offsets[2], sht_symtab, 0, symtab_offset,
-             static_cast<u32>(symtab.size()), 3, 1, 4, 16},
-            {section_name_offsets[3], sht_strtab, 0, strtab_offset,
-             static_cast<u32>(strtab.size()), 0, 0, 1, 0},
-            {section_name_offsets[4], sht_strtab, 0, shstr_offset,
-             static_cast<u32>(shstrtab.size()), 0, 0, 1, 0},
-            {section_name_offsets[5], sht_rela, 0, rela_offset,
-             static_cast<u32>(rela.size()), 2, 1, 4, 12},
-        };
+        std::vector<section> sections;
 
-        for (usz i = 0; i < 6; ++i) {
+        sections.push_back({0, 0, 0, 0, 0, 0, 0, 0, 0});
+        sections.push_back({section_name_offsets[1], sht_progbits,
+                            shf_alloc | shf_execinstr, text_offset,
+                            static_cast<u32>(text.size()), 0, 0, 4, 0});
+        sections.push_back({section_name_offsets[2], sht_symtab, 0, symtab_offset,
+                            static_cast<u32>(symtab.size()), 3, 1, 4, 16});
+        sections.push_back({section_name_offsets[3], sht_strtab, 0, strtab_offset,
+                            static_cast<u32>(strtab.size()), 0, 0, 1, 0});
+        sections.push_back({section_name_offsets[4], sht_strtab, 0, shstr_offset,
+                            static_cast<u32>(shstrtab.size()), 0, 0, 1, 0});
+        sections.push_back({section_name_offsets[5], sht_rela, 0, rela_offset,
+                            static_cast<u32>(rela.size()), 2, 1, 4, 12});
+
+        if (!toc.empty())
+            sections.push_back({section_name_offsets[6], sht_progbits,
+                                shf_alloc | shf_write, toc_offset,
+                                static_cast<u32>(toc.size()), 0, 0, 4, 0});
+
+        for (usz i = 0; i < sections.size(); ++i) {
             const usz sh = shoff + i * 40;
 
             put_u32(image, sh + 0, sections[i].name);
@@ -383,5 +400,53 @@ namespace {
 
         ASTIA_CHECK(get_u32(text, stub_offset + 0) == (0x3d800000u | (target >> 16)));
         ASTIA_CHECK(get_u32(text, stub_offset + 4) == (0x618c0000u | (target & 0xffffu)));
+    }
+
+    ASTIA_TEST(ppc_rel24_toc_symbol_does_not_take_stub) {
+        std::vector<u8> text(text_size, 0);
+
+        put_u32(text, call_site_addend_zero, bl_instruction);
+        put_u32(text, call_site_addend_eight, bl_instruction);
+
+        std::vector<symbol> symbols = rel24_symbols();
+
+        // Index 4: the undefined `.TOC.` global every PPC module object carries.
+        symbols.push_back(
+            {".TOC.", 0, 0, symbol_info(stb_global, stt_notype), 0, shn_undef});
+
+        const std::vector<u8> image =
+            build_module(text, symbols,
+                         {{call_site_addend_zero, r_ppc_rel24, 4, 0},
+                          {call_site_addend_eight, r_ppc_rel24, 3, 0}},
+                         std::vector<u8>(64, 0));
+
+        arena                     a;
+        astia::elf::loader::image loaded{};
+
+        ASTIA_CHECK(load(image, a, loaded));
+        ASTIA_CHECK(loaded.loaded == astia::elf::loader::kind::relocatable);
+
+        // `.TOC.` resolves to the module's own TOC base, never through the
+        // environment's symbol resolver.
+        ASTIA_CHECK(a.resolve_calls == 1);
+
+        const u8* const text_base = static_cast<const u8*>(loaded.base);
+
+        // .toc is the only non-executable allocated section, so it starts at
+        // exec_size and `.TOC.` is its base plus the ELFv2 0x8000 bias.
+        const u32 toc_base = static_cast<u32>(loaded.exec_size + 0x8000);
+
+        // The `.TOC.` call branches straight at the TOC base and consumes no
+        // stub slot; the following external call gets the first stub.  If the
+        // counting and apply passes disagreed about `.TOC.`, either this load
+        // would fail (too few stubs reserved) or the branch below would land on
+        // a stub instead.
+        ASTIA_CHECK(get_u32(text_base, call_site_addend_zero) ==
+                    branch_to(call_site_addend_zero, toc_base));
+        ASTIA_CHECK(get_u32(text_base, call_site_addend_eight) ==
+                    branch_to(call_site_addend_eight, stub_offset));
+
+        ASTIA_CHECK(get_u32(text_base, stub_offset + 0) == 0x3d801234u);
+        ASTIA_CHECK(get_u32(text_base, stub_offset + 4) == 0x618c5000u);
     }
 } // namespace
