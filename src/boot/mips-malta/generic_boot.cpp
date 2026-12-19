@@ -511,6 +511,13 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
                                           fp, ra, gp, hi, lo, result);
         uart.write("Y");
 
+        // The O32 PIC prologue of a signal handler derives the GOT from $t9,
+        // so the handler address must arrive there (Linux MIPS does the same
+        // in setup_frame).  The return image has no t9 slot; the frame still
+        // holds the interrupted value.
+        if (image.mode() == astia::arch::return_mode::signal)
+            frame->t9 = static_cast<u32>(epc);
+
         frame->v0 = static_cast<u32>(out_args[0]);
         frame->v1 = 0;
         frame->a0 = static_cast<u32>(out_args[1]);

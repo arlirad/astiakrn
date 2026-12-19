@@ -60,9 +60,12 @@ namespace astia::arch {
             raw_.arg5 = 0;
             raw_.epc  = handler;
             raw_.sp   = stack;
-            // Return to user mode: keep the saved KSU and interrupt mask,
-            // clear EXL, and open interrupts.  eret only clears EXL.
-            raw_.status = (raw_.status & ~0x2u) | 0x1u;
+            // Return to user mode: keep the saved KSU and interrupt mask and
+            // open interrupts.  EXL must stay set in the frame: the return
+            // sequence reloads it with mtc0 and then keeps reading the kernel
+            // stack, so clearing it here would switch to user mode before
+            // eret and fault on the next kernel instruction.
+            raw_.status |= 0x3u;
 
             for (u64& value : raw_.callee) {
                 value = 0;
