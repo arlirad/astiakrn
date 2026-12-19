@@ -85,8 +85,11 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     static inline bool (*_reset_hook)() = nullptr;
 
     astia::core::spinlock _process{};
-    u32                   _tx_next    = 0;
-    u32                   _rx_dropped = 0;
+    u32                   _tx_next      = 0;
+    u32                   _rx_dropped   = 0;
+    u32                   _irq_count    = 0;
+    u32                   _rx_packets   = 0;
+    u32                   _tx_completed = 0;
 
     device_state state() const;
 
@@ -104,9 +107,9 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
 
     void publish_cursor(u16 cursor, bool dropped);
 
-    void drain_rx_irq();
+    unsigned drain_rx_irq();
 
-    void drain_tx_irq();
+    unsigned drain_tx_irq();
 
     /// Called with `_process` held: stops the transmitter and aborts
     /// every descriptor the device may still be DMA-ing from.
