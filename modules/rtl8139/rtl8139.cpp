@@ -3,6 +3,10 @@
 #include <astia/arch/cpu.hpp>
 
 #if defined(__powerpc64__)
+#include "../../src/plat/pseries/console.hpp"
+#endif
+
+#if defined(__powerpc64__)
 namespace {
     rtl8139* polled_device = nullptr;
 } // namespace
@@ -18,7 +22,7 @@ void poll_rtl8139() {
 
     if (!ran) {
         ran = true;
-        astia::log::context<"eth">::info("rtl8139 poll ran");
+        astia::plat::pseries::console{0}.write_line("rtl8139: poll ran");
     }
 
     if (polled_device != nullptr)
@@ -303,14 +307,25 @@ int rtl8139::attach(astia::hw::pci_device* device) {
         const u16 dump_isr     = _registers.ref(_registers.interrupt_status);
         const u16 dump_cbr     = _registers.ref(_registers.current_buffer);
 
-        astia::log::context<"eth">::info(
-            "regs cmd=%x rbstart=%x rcr=%x isr=%x cbr=%x bar=%llx len=%llx",
-            static_cast<unsigned>(dump_cmd), static_cast<unsigned>(dump_rbstart),
-            static_cast<unsigned>(dump_rcr), static_cast<unsigned>(dump_isr),
-            static_cast<unsigned>(dump_cbr),
-            static_cast<unsigned long long>(_bar.base()),
-            static_cast<unsigned long long>(_bar.length()));
-        rtl8139_logs::info("poll hook installed");
+        // Bring-up: the module's log contexts are not registered with the
+        // console, so write to the platform console directly.
+        auto out = astia::plat::pseries::console{0};
+
+        out.write("rtl8139: cmd=");
+        out.write_hex(dump_cmd, 2);
+        out.write(" rbstart=");
+        out.write_hex(dump_rbstart, 8);
+        out.write(" rcr=");
+        out.write_hex(dump_rcr, 4);
+        out.write(" isr=");
+        out.write_hex(dump_isr, 4);
+        out.write(" cbr=");
+        out.write_hex(dump_cbr, 4);
+        out.write(" bar=");
+        out.write_hex(_bar.base(), 16);
+        out.write(" len=");
+        out.write_hex(_bar.length(), 16);
+        out.write_line("");
     }
 #endif
 
