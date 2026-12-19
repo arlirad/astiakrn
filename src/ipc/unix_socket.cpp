@@ -815,6 +815,14 @@ namespace astia::fs {
                 return _bound_addr;
             }
 
+            /// Whether this endpoint is connected to a peer; getpeername(2)
+            /// reports ENOTCONN otherwise (listener, fresh datagram socket).
+            bool has_peer() const {
+                core::spinlock_guard guard(_lock);
+
+                return _peer_owner.get() != nullptr;
+            }
+
             /// getsockname(2): the bound pathname, or AF_UNIX with the
             /// family-only length for an unnamed endpoint.
             astia_sockaddr local_address() const {
@@ -1651,6 +1659,9 @@ namespace astia::fs {
         }
 
         long unix_dgram_view::peer_address(astia_sockaddr& out) const {
+            if (!_owner.has_peer())
+                return -ENOTCONN;
+
             fill_address(out, _owner.peer_address());
 
             return 0;
@@ -1663,6 +1674,9 @@ namespace astia::fs {
         }
 
         long unix_stream_view::peer_address(astia_sockaddr& out) const {
+            if (!_owner.has_peer())
+                return -ENOTCONN;
+
             fill_address(out, _owner.peer_address());
 
             return 0;
