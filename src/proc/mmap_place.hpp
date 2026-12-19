@@ -31,6 +31,20 @@ namespace astia::proc {
     template <typename Overlaps, typename Available>
     u64 place_mapping(mmap_region* list, u64 hint, u64 want, u64 ceiling, u64 floor,
                       u64 page_bytes, Overlaps&& overlaps, Available&& available) {
+#ifndef NDEBUG
+        // Contract check: the hole walk below (and every overlap probe)
+        // assumes the list is base-sorted and non-overlapping.  A violation
+        // would silently place a mapping inside a live one, so trap on it.
+        u64 previous_end = 0;
+
+        for (mmap_region* it = list; it != nullptr; it = it->next) {
+            if (it->base < previous_end || it->end() < it->base)
+                __builtin_trap();
+
+            previous_end = it->end();
+        }
+#endif
+
         if (hint != 0 && (hint % page_bytes) == 0 && hint >= floor &&
             hint + want >= hint && hint + want <= ceiling && !overlaps(hint) &&
             available(hint))
