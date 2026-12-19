@@ -27,6 +27,19 @@ namespace astia::arch::riscv64 {
     inline constexpr u64 exception_frame_size           = 0x230;
 
     static_assert(sizeof(exception_frame) == exception_frame_size);
+    static_assert(__builtin_offsetof(exception_frame, x) == 0x000);
+    static_assert(__builtin_offsetof(exception_frame, sepc) ==
+                  exception_frame_sepc_offset);
+    static_assert(__builtin_offsetof(exception_frame, sstatus) ==
+                  exception_frame_sstatus_offset);
+    static_assert(__builtin_offsetof(exception_frame, scause) ==
+                  exception_frame_scause_offset);
+    static_assert(__builtin_offsetof(exception_frame, stval) ==
+                  exception_frame_stval_offset);
+    static_assert(__builtin_offsetof(exception_frame, f) == exception_frame_fp_offset);
+    static_assert(__builtin_offsetof(exception_frame, fcsr) ==
+                  exception_frame_fcsr_offset);
+    static_assert(__builtin_offsetof(exception_frame, reserved) == 0x228);
     static_assert(alignof(exception_frame) == 8);
     static_assert(exception_frame_size % 16 == 0);
 } // namespace astia::arch::riscv64

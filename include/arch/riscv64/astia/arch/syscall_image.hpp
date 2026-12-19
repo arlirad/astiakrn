@@ -3,6 +3,7 @@
 #include <astia/common.hpp>
 
 #include <concepts>
+#include <cstddef>
 
 namespace astia::arch {
     class user_context;
@@ -107,6 +108,15 @@ namespace astia::arch {
         };
 
         static_assert(sizeof(layout) == bytes);
+        static_assert(offsetof(layout, mode) == 0);
+        static_assert(offsetof(layout, a) == 8);
+        static_assert(offsetof(layout, sepc) == 56);
+        static_assert(offsetof(layout, sstatus) == 64);
+        static_assert(offsetof(layout, sp) == 72);
+        static_assert(offsetof(layout, callee) == 80);
+        static_assert(offsetof(layout, ra) == 176);
+        static_assert(offsetof(layout, tp) == 184);
+        static_assert(offsetof(layout, gp) == 192);
 
         layout raw_{};
 
