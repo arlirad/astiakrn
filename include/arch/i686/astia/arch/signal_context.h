@@ -26,6 +26,15 @@
  * reserves below this structure for those four argument slots. */
 #define ASTIA_SIGNAL_FRAME_RESERVE 20
 
+/* The layout is the restorer/sigreturn ABI: the pointer the handler finds at
+ * [esp+12] names this structure and SYS_SIGRETURN restores the fields below.
+ * Pinned so a field cannot move under the contract by accident. */
+#if defined(__cplusplus)
+#define ASTIA_I686_SIGNAL_ASSERT(condition, message) static_assert(condition, message)
+#else
+#define ASTIA_I686_SIGNAL_ASSERT(condition, message) _Static_assert(condition, message)
+#endif
+
 typedef struct astia_i686_signal_context {
     uint32_t eax, ebx, ecx, edx, esi, edi, ebp;
     uint32_t eip, esp, eflags;
@@ -37,3 +46,26 @@ typedef struct astia_i686_signal_context {
      * treats a context that still resumes here as an unhandled fault. */
     uint32_t fault_eip;
 } astia_i686_signal_context_t;
+
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, eip) ==
+                             7 * sizeof(uint32_t),
+                         "signal context: eip offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, esp) ==
+                             8 * sizeof(uint32_t),
+                         "signal context: esp offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, eflags) ==
+                             9 * sizeof(uint32_t),
+                         "signal context: eflags offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, blocked) ==
+                             10 * sizeof(uint32_t),
+                         "signal context: blocked offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, alt_stack) ==
+                             11 * sizeof(uint32_t),
+                         "signal context: alt_stack offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, fault_eip) ==
+                             12 * sizeof(uint32_t),
+                         "signal context: fault_eip offset");
+ASTIA_I686_SIGNAL_ASSERT(sizeof(astia_i686_signal_context_t) == 13 * sizeof(uint32_t),
+                         "signal context: size");
+
+#undef ASTIA_I686_SIGNAL_ASSERT
