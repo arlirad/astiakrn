@@ -131,6 +131,20 @@ itself and they die with it.
 The spill LIFO above is part of the context, so a switched-out ring keeps
 its memory-resident windows.
 
+Forking a user thread needs the ring as it was at trap entry, not as it is
+when the fork syscall runs: the dispatch has overwritten windows and pushed
+images since.  The ring is not reconstructible from the LIFO alone (a SAVE
+into a valid window overwrites it without a push), so a ring-3 software trap
+records a snapshot next to its frame before entering C: all eight windows,
+WIM and the per-window LIFO depths.  `context_prepare_fork` copies that
+snapshot into the child, rewinds the child's LIFO copy to the recorded depths
+(the dispatch only pushed above them, so the images below are untouched) and
+points the child at a synthesized copy of the TA frame with `%o0 = 0` (the
+fork result).  The child then replays the parent's ring-3 return path and
+continues the parent's user call chain.  A suspended trap chain is always
+anchored at the full trap stack top: a resume restores the depth for the
+nesting bookkeeping but must not shift the frames by it.
+
 Port note (M4): the classic spill area of window `w` is `[%sp(w)]`, so for
 a user ring the memory-resident part of the chain would live on the user
 stack - a store to a ring-3-chosen address on spill and a supervisor read
