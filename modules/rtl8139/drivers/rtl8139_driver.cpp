@@ -47,15 +47,25 @@ class rtl8139_driver final : public astia::hw::driver {
 
         astia::dev::irq* irq = astia::dev::pci_irq_for(*stable);
 
+#if !defined(__powerpc64__)
         if (irq == nullptr)
             co_return -ENODEV;
+#endif
 
         auto* controller = new rtl8139;
 
         if (controller == nullptr)
             co_return -ENOMEM;
 
+#if defined(__powerpc64__)
+        // Bring-up: the pseries port cannot deliver INTx yet, so the
+        // controller runs in probed_no_irq and the idle/syscall path polls
+        // it.  Remove when XICS interrupt delivery lands.
+        if (irq != nullptr)
+            controller->use(*irq);
+#else
         controller->use(*irq);
+#endif
 
         if (controller->probe(stable) != 0) {
             delete controller;
