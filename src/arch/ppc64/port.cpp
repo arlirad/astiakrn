@@ -9,6 +9,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/pci.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/timer_source.hpp>
@@ -156,18 +157,13 @@ namespace astia::arch {
     }
 
     mmio_window_bounds pci_high_window() {
-        return {0, 0};
+        return {ppc64::mmio_window_base,
+                ppc64::mmio_window_base + ppc64::mmio_window_size};
     }
 
     bool write_combining_supported() {
         return false;
     }
-
-    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
-        return false;
-    }
-
-    void pci_mmio_unmap(u64, u64) {}
 
     void cpu::halt() {
         while (true) {

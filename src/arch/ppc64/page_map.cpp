@@ -45,6 +45,9 @@ namespace astia::arch {
         constexpr u64 hpte_r_rpn_mask  = 0x0ffffffffffff000;
         constexpr u64 hpte_r_n         = 0x0000000000000004;
         constexpr u64 hpte_r_pp        = 0x0000000000000003;
+        constexpr u64 hpte_r_g         = 0x0000000000000008;
+        constexpr u64 hpte_r_i         = 0x0000000000000020;
+        constexpr u64 hpte_r_w         = 0x0000000000000040;
         constexpr u64 hpte_r_wimg      = 0x0000000000000078;
 
         constexpr u64 hpte_r_m = 0x0000000000000010;
@@ -253,10 +256,28 @@ namespace astia::arch {
         /// matrix: supervisor (Ks) entries are PP=0 writable / PP=3
         /// read+exec, problem (Kp) entries PP=2 writable / PP=1 read+exec.
         u64 hpte_r_for(u64 phys, page_flags flags) {
-            u64 value = (phys & hpte_r_rpn_mask) | hpte_r_m | hpte_r_r;
+            u64 value = (phys & hpte_r_rpn_mask) | hpte_r_r;
 
             if (has_flag(flags, page_flags::writable))
                 value |= hpte_r_c;
+
+            // WIMG.  Normal memory is cacheable and memory-coherent (M).
+            // Device MMIO must be cache inhibited (I); guarded (G) keeps
+            // speculative accesses from touching a device register.  The
+            // generic MMIO flag pair (cache_disable + write_through) is the
+            // other spelling of the same device intent.
+            if (has_flag(flags, page_flags::device)) {
+                value |= hpte_r_i | hpte_r_g;
+            }
+            else {
+                value |= hpte_r_m;
+
+                if (has_flag(flags, page_flags::cache_disable))
+                    value |= hpte_r_i;
+
+                if (has_flag(flags, page_flags::write_through))
+                    value |= hpte_r_w;
+            }
 
             u64 pp = 0;
 
