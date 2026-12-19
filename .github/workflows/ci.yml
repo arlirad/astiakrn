@@ -242,3 +242,37 @@ jobs:
 
       - name: Check the image
         run: file build/src/astia_${{ matrix.arch }}_bringup
+
+      - name: Build the rtl8139 module
+        if: matrix.arch == 'riscv32'
+        run: cmake --build build --parallel 4 --target rtl8139_module
+
+      - name: Check the rtl8139 MMIO stores are wide
+        if: matrix.arch == 'riscv32'
+        run: |
+          # RBSTART (0x30) and RCR (0x44) must be programmed with one wide
+          # store each.  x86 tolerates unaligned accesses, so only this
+          # target's codegen proves the endian/regs volatile path stays wide;
+          # a byte-split store would silently work on x86 and fail here.
+          image=$(find build -name rtl8139.km -print -quit)
+          test -n "$image"
+          disassembly=$(llvm-objdump -d \
+            --disassemble-symbols=_ZN7rtl813918configure_hardwareEv "$image")
+          printf '%s\n' "$disassembly"
+          if ! printf '%s\n' "$disassembly" | grep -qE '^[[:space:]]+[0-9a-f]+:'; then
+            echo 'configure_hardware not found in the module' >&2
+            exit 1
+          fi
+          for offset in 0x30 0x44; do
+            if ! printf '%s\n' "$disassembly" |
+              grep -Eq "sw[[:space:]]+[a-z0-9]+, ${offset}\\("; then
+              echo "no wide store to ${offset} in configure_hardware" >&2
+              exit 1
+            fi
+          done
+          if printf '%s\n' "$disassembly" |
+            grep -Eq "sb[[:space:]]+[a-z0-9]+, 0x(3[0-3]|4[4-7])\\("; then
+            echo 'MMIO store split into byte accesses in configure_hardware' >&2
+            exit 1
+          fi
+          echo 'rtl8139 MMIO stores are wide'
