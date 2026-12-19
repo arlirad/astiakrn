@@ -4,6 +4,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mips/cp0.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_intx.hpp>
 #include <astia/hw/pci.hpp>
@@ -80,6 +81,19 @@ namespace astia::boot::mips::malta {
     /// dependency; SMP bring-up is a separate milestone.
     astia::core::task<void> step_smp(astia::init::context&) {
         co_return astia::error_t::enone;
+    }
+
+    /// Publish Malta's PCI memory window and BAR mapper before the late PCI
+    /// enumeration binds drivers: with a -kernel boot no firmware assigns
+    /// BARs, and the generic assignment path is a no-op without a window.
+    astia::core::task<void> step_pci_resources(astia::init::context&) {
+        // GT64120 PCI0 memory window as programmed by QEMU's bootloader.
+        const bool window =
+            astia::hw::pci_add_bar_window({0x10000000ull, 0x18000000ull, false});
+        const bool mapper = astia::hw::pci_set_mmio_mapper(astia::arch::pci_mmio_map,
+                                                           astia::arch::pci_mmio_unmap);
+
+        co_return window&& mapper ? astia::error_t::enone : astia::error_t::eio;
     }
 
     /// Exercise the device-line dispatch path with a software interrupt:
@@ -346,6 +360,8 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::mips::malta::step_console, "f
                 "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::mips::malta::step_smp, "boot_info",
                 "interrupts")
+ASTIA_INIT_STEP(devices, pci_resources, astia::boot::mips::malta::step_pci_resources,
+                "boot_info")
 ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch, "smp")
 ASTIA_INIT_STEP(late, atomic64, astia::boot::mips::malta::step_atomic64, "smp")
 ASTIA_INIT_STEP(late, isa_irq, astia::boot::mips::malta::step_isa_irq, "smp")
