@@ -227,6 +227,33 @@ The ragged edge of the ring is also why `start.S` seeds every window's `%o6`
 inside the stage stack - those values are the real stack pointers a returning
 window needs - and seeds the boot spill LIFO with the flushed window images.
 
+## Lance Ethernet
+
+The generic sun4m kernel drives the on-board AMD Lance behind the LEDMA SBus
+DMA controller (`src/plat/sparc-sun4m/lance.cpp`). The Lance register pair is
+at `0x78c00000` (RDP at +0, RAP at +2), the LEDMA registers are the four
+32-bit words at `0x78400010`, and the IOMMU is at `0x10000000`; the Lance DMA
+request is Slavio source 16, routed to level 6. The driver owns the IOMMU
+page table for now: it maps its own DMA allocation into a 16 MiB DVMA window
+(`dmaregs[3] = 0xff000000`), because the Lance only emits 24 address bits.
+
+The rings are the classic 8-byte Lance RMD/TMD descriptors, 16 entries each,
+with the initialization block holding the MAC address, an accept-all
+multicast filter, the ring pointers and the packet buffers. The SS-5 has no
+MAC PROM and the OpenBIOS `le` node exposes no MAC property, so the driver
+programs a stable locally administered address (`02:53:75:6e:34:6d`).
+
+The boot self-test (`lance: selftest: ...`) registers a temporary Ethernet
+link through the net driver bus, transmits one ARP request for the QEMU
+user-mode gateway (10.0.2.2) from 10.0.2.15, and asserts the gateway's reply
+on the receive path. It also reports the Slavio source-16 pending bit before
+and after servicing the rings. The interrupt source is enabled only after
+that exchange has acknowledged every condition, because the port's trap entry
+cannot yet nest a device interrupt under a deep kernel call chain without
+exhausting the three-level trap budget. The handler itself stays shallow
+(acknowledge CSR0, record the event); draining the rings and running the net
+stack from an interrupt remains deferred work for the trap path.
+
 ## Verification
 
 `scripts/run-sparc-sun4m-smoke.sh` configures, builds and boots the image,

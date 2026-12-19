@@ -3,6 +3,7 @@
 #include "board.hpp"
 #include "emergency_console.hpp"
 #include "intc.hpp"
+#include "lance.hpp"
 #include "power.hpp"
 #include "timer.hpp"
 
@@ -15,7 +16,10 @@ namespace astia::boot::sparc::sun4m::irq {
         constexpr u32 cpu_timer_pil     = 14;
 
         volatile u32 delivered = 0;
-        u32          wanted    = 0;
+        // The early-boot timer proof arms a finite budget with start_timer();
+        // the generic kernel never does and expects the tick to keep running,
+        // so the default is "no budget".
+        u32 wanted = ~0u;
     } // namespace
 
     void dispatch(u32 level) {
@@ -46,6 +50,11 @@ namespace astia::boot::sparc::sun4m::irq {
 
             return;
         }
+
+        // Device sources route through the Slavio master controller; the
+        // platform driver owning a source installs a handler there.
+        if (platform::intc::dispatch_level(level))
+            return;
 
         emergency::put_text("\nASTIA SPARC SUN4M BOOT: IRQ UNEXPECTED level=0x");
         emergency::put_hex(level);
