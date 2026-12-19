@@ -646,6 +646,32 @@ namespace {
     }
 } // namespace
 
+ASTIA_TEST(unix_socket_poll_reports_readiness_after_write) {
+    using namespace astia;
+
+    mm::shptr<fs::open_file> first;
+    mm::shptr<fs::open_file> second;
+
+    ASTIA_CHECK(fs::unix_socketpair(first, second, SOCK_STREAM) == 0);
+    ASTIA_CHECK(first && second);
+
+    // Empty: nothing to read yet.
+    ASTIA_CHECK(first->poll(POLLIN) == 0);
+
+    const u8 byte = 'x';
+
+    auto write = second->write(span<const u8>(&byte, 1));
+
+    while (!write.done()) {
+        write.resume();
+    }
+
+    ASTIA_CHECK(!write.failed());
+
+    // The peer now has a byte queued: POLLIN is reported immediately.
+    ASTIA_CHECK(first->poll(POLLIN) == POLLIN);
+}
+
 ASTIA_TEST(unix_socket_accept_retains_queued_connection_when_fds_exhausted) {
     using namespace astia::io::aio::test_support;
 
