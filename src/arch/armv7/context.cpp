@@ -201,7 +201,7 @@ namespace astia::arch {
 
         fpexc &= ~0x80000000u;
 
-        __asm__ volatile(".fpu vfpv4\n\tvmsr fpexc, %0" : : "r"(fpexc) : "memory");
+        __asm__ volatile(".fpu vfpv4\n\tvmsr fpexc, %0\n\tisb" : : "r"(fpexc) : "memory");
 
         // Install the empty file into the live registers as well: the new
         // image must not read the previous one's VFP registers.
