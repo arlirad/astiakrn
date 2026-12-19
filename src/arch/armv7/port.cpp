@@ -459,6 +459,11 @@ namespace astia::arch {
     // Identity-mapped kernel: the image is linked inside the RAM window.
     const u64 kernel_base = 0x40000000ull;
 
+#if defined(ASTIA_ARMV7_DEVICE_WINDOW_BASE) && ASTIA_ARMV7_DEVICE_WINDOW_BASE != 0
+    static_assert(user_layout_policy::kernel_window_base < ASTIA_ARMV7_DEVICE_WINDOW_BASE,
+                  "user space must end before the identity device window");
+#endif
+
     mmio_window_bounds mmio_window() {
         // The generic window lives in the kernel half of the address space
         // ([kernel_window_base, kernel_base)): process page tables only
@@ -466,7 +471,18 @@ namespace astia::arch {
         // would exist solely in the kernel root and fault as soon as a user
         // address space is installed.  The null page is therefore never
         // handed out either.
-        return {user_layout_policy::kernel_window_base, kernel_base};
+        //
+        // On platforms with an identity-mapped device window the allocator is
+        // capped below it: first-fit would otherwise hand out addresses that
+        // split those sections once the free gap is exhausted.
+        u64 high = kernel_base;
+
+#if defined(ASTIA_ARMV7_DEVICE_WINDOW_BASE) && ASTIA_ARMV7_DEVICE_WINDOW_BASE != 0
+        if (ASTIA_ARMV7_DEVICE_WINDOW_BASE < high)
+            high = ASTIA_ARMV7_DEVICE_WINDOW_BASE;
+#endif
+
+        return {user_layout_policy::kernel_window_base, high};
     }
 
     mmio_window_bounds pci_high_window() {
