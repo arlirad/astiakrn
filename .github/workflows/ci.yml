@@ -85,6 +85,24 @@ jobs:
       - name: Run the host test suite
         run: ctest --test-dir build --output-on-failure
 
+      - name: Expose the host C++ headers for the i686 compile database
+        run: |
+          # clang-tidy also analyses the i686 TUs (build-i686), and the i686
+          # toolchain discovers the host libstdc++ headers.  Export the same
+          # include paths the cross-build matrix uses so the tidy job sees
+          # them; the host glibc headers go last because libstdc++'s own
+          # headers include <features.h>.
+          version=$(g++ -dumpversion)
+          paths=
+          for dir in "/usr/include/c++/$version" \
+                     "/usr/include/$(g++ -dumpmachine)/c++/$version"; do
+            if [ -d "$dir" ]; then
+              paths="${paths:+$paths:}$dir"
+            fi
+          done
+          echo "CPLUS_INCLUDE_PATH=$paths" >> "$GITHUB_ENV"
+          echo "C_INCLUDE_PATH=/usr/include:/usr/include/$(g++ -dumpmachine)" >> "$GITHUB_ENV"
+
       - name: Run clang-tidy on changed sources
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
