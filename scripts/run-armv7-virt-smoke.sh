@@ -109,6 +109,7 @@ port_require_marker 'vfp: switch ok'
 port_require_marker 'ASTIA ARMV7 VIRT BOOT: SCHEDULER OK'
 port_require_marker 'vfp: signal ok'
 port_require_marker 'vfp: fork ok'
+port_require_marker 'vfp: exec ok'
 
 port_require_marker 'ASTIA ARMV7 VIRT BOOT: SVC PROBE'
 port_require_pattern '^svc: imm=0x00000042 lr=0x[0-9a-f]{8} spsr=0x[0-9a-f]{8}$'
@@ -133,6 +134,7 @@ port_require_ordered \
     'ASTIA ARMV7 VIRT BOOT: SCHEDULER OK' \
     'vfp: signal ok' \
     'vfp: fork ok' \
+    'vfp: exec ok' \
     'ASTIA ARMV7 VIRT BOOT: SVC PROBE' \
     'ASTIA ARMV7 VIRT BOOT: SVC RETURNED' \
     'ASTIA ARMV7 VIRT BOOT: USER MODE' \
