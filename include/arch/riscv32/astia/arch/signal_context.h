@@ -1,5 +1,11 @@
 #pragma once
 
+/* The restorer is entered with sp pointing at the slot just below the saved
+ * context (the kernel stores the restorer address there), so the context is
+ * a fixed 8-byte step above the restorer's stack pointer.  The kernel falls
+ * back to that slot when the trampoline's argument register is unusable. */
+#define ASTIA_SIGNAL_CONTEXT_STACK_OFFSET 8
+
 #include <stdint.h>
 
 /* Saved user context for the RISC-V 32-bit signal path.  The arch
