@@ -12,6 +12,13 @@
 # interrupt path logs its first TX completion, so the serial log proves the
 # NIC asserted INTx and it reached the driver through the MPIC.
 #
+# It then runs the SSH topology without sshd: the init listens on TCP port 22
+# and this script connects to QEMU's hostfwd on 127.0.0.1:2206, sends one
+# line, and requires the guest's marker reply.  Both sides are asserted - the
+# serial log must show the accepted connection, the received payload and the
+# sent reply, and the host client must read the marker - so a one-way TCP
+# path or a silent listener fails the probe.
+#
 # The kernel loads every `mod/*.km` in the initrd at boot (there is no
 # `mod/boot` split in this image, so userspace keeps none of them).
 #
@@ -94,6 +101,16 @@ void* memcpy(void* destination, const void* source, unsigned long length) {
 }
 
 static astia_rings* ring;
+
+enum { netlink_reply_capacity = 512 };
+
+/* One bounded reply buffer shared by every netlink dump: the probe init is
+ * single-threaded, and keeping the capacity in one place makes it checkable
+ * against the largest row the probe parses. */
+static unsigned char netlink_reply[netlink_reply_capacity];
+
+_Static_assert(netlink_reply_capacity >= sizeof(astia_nlmsghdr) + sizeof(astia_nl_address),
+               "netlink reply buffer must hold a full address row");
 
 /* One SQE at a time: claim, fill, submit, wait for its CQE. */
 static astia_sqe* claim(uint32_t op) {
@@ -220,6 +237,11 @@ static long netlink_request(int fd, unsigned short type, const void* body,
                             unsigned long length, unsigned seq) {
     static unsigned char request[sizeof(astia_nlmsghdr) + sizeof(astia_nl_address)];
 
+    /* The only body this probe sends is an address row; refuse anything that
+     * would not fit instead of overflowing the static request buffer. */
+    if (length > sizeof request - sizeof(astia_nlmsghdr))
+        return -20;
+
     astia_nlmsghdr* header = (astia_nlmsghdr*) request;
 
     header->length = (uint32_t) (sizeof *header + length);
@@ -238,14 +260,12 @@ static long netlink_request(int fd, unsigned short type, const void* body,
         return -13;
 
     for (;;) {
-        static unsigned char reply[512];
-
-        const long received = netlink_receive(fd, reply, sizeof reply);
+        const long received = netlink_receive(fd, netlink_reply, sizeof netlink_reply);
 
         if (received < (long) sizeof(astia_nlmsghdr))
             return -15;
 
-        const astia_nlmsghdr* answer = (const astia_nlmsghdr*) reply;
+        const astia_nlmsghdr* answer = (const astia_nlmsghdr*) netlink_reply;
 
         /* Never trust the header's own length past what was received, and
          * only rows of the reply to our request. */
@@ -258,7 +278,7 @@ static long netlink_request(int fd, unsigned short type, const void* body,
                 return -18;
 
             const astia_nlmsgerr* error =
-                (const astia_nlmsgerr*) (reply + sizeof *answer);
+                (const astia_nlmsgerr*) (netlink_reply + sizeof *answer);
 
             return error->error;
         }
@@ -286,14 +306,12 @@ static int query_eth0(int fd, unsigned* flags) {
     *flags = 0;
 
     for (;;) {
-        static unsigned char reply[512];
-
-        const long received = netlink_receive(fd, reply, sizeof reply);
+        const long received = netlink_receive(fd, netlink_reply, sizeof netlink_reply);
 
         if (received < (long) sizeof(astia_nlmsghdr))
             return -15;
 
-        const astia_nlmsghdr* header = (const astia_nlmsghdr*) reply;
+        const astia_nlmsghdr* header = (const astia_nlmsghdr*) netlink_reply;
 
         if (header->length < sizeof *header ||
             header->length > (unsigned long) received || header->seq != request.seq)
@@ -308,7 +326,7 @@ static int query_eth0(int fd, unsigned* flags) {
         if (header->type == ASTIA_NL_GETLINK &&
             header->length >= sizeof *header + sizeof(astia_nl_link)) {
             const astia_nl_link* row =
-                (const astia_nl_link*) (reply + sizeof *header);
+                (const astia_nl_link*) (netlink_reply + sizeof *header);
 
             if (same_name(row->name, "eth0")) {
                 present = 1;
@@ -336,14 +354,12 @@ static int query_eth0_address(int fd, astia_nl_address* found) {
     int present = 0;
 
     for (;;) {
-        static unsigned char reply[512];
-
-        const long received = netlink_receive(fd, reply, sizeof reply);
+        const long received = netlink_receive(fd, netlink_reply, sizeof netlink_reply);
 
         if (received < (long) sizeof(astia_nlmsghdr))
             return -15;
 
-        const astia_nlmsghdr* header = (const astia_nlmsghdr*) reply;
+        const astia_nlmsghdr* header = (const astia_nlmsghdr*) netlink_reply;
 
         if (header->length < sizeof *header ||
             header->length > (unsigned long) received || header->seq != request.seq)
@@ -358,7 +374,7 @@ static int query_eth0_address(int fd, astia_nl_address* found) {
         if (header->type == ASTIA_NL_GETADDR &&
             header->length >= sizeof *header + sizeof(astia_nl_address)) {
             const astia_nl_address* row =
-                (const astia_nl_address*) (reply + sizeof *header);
+                (const astia_nl_address*) (netlink_reply + sizeof *header);
 
             if (same_name(row->name, "eth0")) {
                 present = 1;
@@ -368,6 +384,117 @@ static int query_eth0_address(int fd, astia_nl_address* found) {
     }
 
     return present ? 0 : -1;
+}
+
+/* TCP: one listener, one accepted connection, a line in and a marker out. */
+static long tcp_socket(void) {
+    astia_sqe* sqe = claim(OP_SOCKET);
+
+    if (sqe == 0)
+        return -30;
+
+    sqe->fd       = AF_INET;
+    sqe->op_flags = SOCK_STREAM;
+
+    return complete();
+}
+
+static long tcp_bind(int fd, unsigned short port) {
+    astia_sockaddr local = {0};
+
+    local.len     = 8;
+    local.family  = AF_INET;
+    local.data[0] = (unsigned char) (port >> 8);
+    local.data[1] = (unsigned char) (port & 0xff);
+    /* data[2..5] stay zero: listen on every local address. */
+
+    astia_sqe* sqe = claim(OP_BIND);
+
+    if (sqe == 0)
+        return -31;
+
+    sqe->fd      = fd;
+    sqe->address = (uint64_t) (uintptr_t) &local;
+
+    return complete();
+}
+
+static long tcp_listen(int fd, unsigned backlog) {
+    astia_sqe* sqe = claim(OP_LISTEN);
+
+    if (sqe == 0)
+        return -32;
+
+    sqe->fd  = fd;
+    sqe->aux = backlog;
+
+    return complete();
+}
+
+static long tcp_accept(int fd, astia_sockaddr* peer) {
+    astia_sqe* sqe = claim(OP_ACCEPT);
+
+    if (sqe == 0)
+        return -33;
+
+    sqe->fd      = fd;
+    sqe->address = (uint64_t) (uintptr_t) peer;
+
+    return complete();
+}
+
+/* Receive until the newline that ends the host's line, or the buffer fills. */
+static long tcp_receive_line(int fd, char* buffer, unsigned long capacity) {
+    unsigned long used = 0;
+
+    while (used + 1 < capacity) {
+        astia_sqe* sqe = claim(OP_RECV);
+
+        if (sqe == 0)
+            return -34;
+
+        sqe->fd      = fd;
+        sqe->address = (uint64_t) (uintptr_t) (buffer + used);
+        sqe->length  = (uint32_t) (capacity - 1 - used);
+
+        const long received = complete();
+
+        if (received <= 0)
+            return received < 0 ? received : -35;
+
+        used += (unsigned long) received;
+
+        if (buffer[used - 1] == '\n')
+            break;
+    }
+
+    buffer[used] = '\0';
+
+    return (long) used;
+}
+
+static long tcp_send_all(int fd, const char* data, unsigned long length) {
+    unsigned long sent = 0;
+
+    while (sent < length) {
+        astia_sqe* sqe = claim(OP_SEND);
+
+        if (sqe == 0)
+            return -36;
+
+        sqe->fd      = fd;
+        sqe->address = (uint64_t) (uintptr_t) (data + sent);
+        sqe->length  = (uint32_t) (length - sent);
+
+        const long written = complete();
+
+        if (written <= 0)
+            return written < 0 ? written : -37;
+
+        sent += (unsigned long) written;
+    }
+
+    return (long) sent;
 }
 
 void init_main(unsigned long* stack) {
@@ -508,6 +635,61 @@ void init_main(unsigned long* stack) {
 
     (void) say(sent, sizeof sent - 1);
 
+    /* The SSH topology without sshd: listen on 22, accept the host's
+     * forwarded connection, read one line, answer with a marker. */
+    static const char tcp_fail[]  = "ppc net probe: tcp failed\n";
+    static const char listening[] = "ppc net probe: tcp listening 0.0.0.0:22\n";
+    static const char accepted[]  = "ppc net probe: tcp accepted\n";
+    static const char recv_tag[]  = "ppc net probe: tcp recv ";
+    static const char reply[]     = "astia-ppc32-tcp-ok\n";
+    static const char replied[]   = "ppc net probe: tcp reply sent\n";
+
+    const long listener = tcp_socket();
+
+    if (listener < 0 || tcp_bind((int) listener, 22) != 0 ||
+        tcp_listen((int) listener, 4) != 0) {
+        (void) say(tcp_fail, sizeof tcp_fail - 1);
+        astia_exit(8);
+    }
+
+    (void) say(listening, sizeof listening - 1);
+
+    astia_sockaddr peer = {0};
+    const long     connection = tcp_accept((int) listener, &peer);
+
+    if (connection < 0) {
+        (void) say(tcp_fail, sizeof tcp_fail - 1);
+        astia_exit(9);
+    }
+
+    (void) say(accepted, sizeof accepted - 1);
+
+    static char line[128];
+
+    const long received = tcp_receive_line((int) connection, line, sizeof line);
+
+    if (received <= 0) {
+        (void) say(tcp_fail, sizeof tcp_fail - 1);
+        astia_exit(10);
+    }
+
+    unsigned long text = (unsigned long) received;
+
+    if (line[text - 1] == '\n')
+        --text;
+
+    (void) say(recv_tag, sizeof recv_tag - 1);
+    (void) say(line, text);
+    (void) say("\n", 1);
+
+    if (tcp_send_all((int) connection, reply, sizeof reply - 1) !=
+        (long) (sizeof reply - 1)) {
+        (void) say(tcp_fail, sizeof tcp_fail - 1);
+        astia_exit(11);
+    }
+
+    (void) say(replied, sizeof replied - 1);
+
     for (;;)
         astia_yield();
 }
@@ -551,8 +733,12 @@ done
 )
 
 serial="${work}/serial.log"
+: >"${serial}"
 
 # Exactly the VM device line from /vid/vm/astia.ppc32/run, minus stdio serial.
+# Serial goes to stdout so the log is readable while the guest is still
+# running: the script waits for the guest's listener, drives the host side of
+# the TCP exchange through QEMU's hostfwd, and only then stops the VM.
 set +e
 timeout --foreground -k 5 "${TIMEOUT}" "${QEMU}" \
     -machine ppce500 -m 128M \
@@ -560,14 +746,68 @@ timeout --foreground -k 5 "${TIMEOUT}" "${QEMU}" \
     -netdev user,id=net0,hostfwd=tcp::2206-:22 \
     -nic none \
     -display none -monitor none -no-reboot \
-    -serial "file:${serial}" \
+    -serial stdio \
     -kernel "${KERNEL}" \
-    -initrd "${work}/initrd.cpio"
+    -initrd "${work}/initrd.cpio" \
+    </dev/null >"${serial}" 2>"${work}/qemu.err" &
+qemu_pid=$!
+set -e
+
+listening=0
+for ((tick = 0; tick < TIMEOUT * 10; ++tick)); do
+    if grep -Fq 'ppc net probe: tcp listening' "${serial}"; then
+        listening=1
+        break
+    fi
+    kill -0 "${qemu_pid}" 2>/dev/null || break
+    sleep 0.1
+done
+
+host_status=0
+host_reply=
+if [[ "${listening}" -ne 1 ]]; then
+    echo "probe: FAIL - guest never reported a TCP listener" >&2
+    host_status=1
+# QEMU's hostfwd owns 127.0.0.1:2206; /dev/tcp is the bash client.
+elif ! exec 3<>/dev/tcp/127.0.0.1/2206; then
+    echo "probe: FAIL - host could not connect to 127.0.0.1:2206" >&2
+    host_status=1
+else
+    printf 'hello from host\n' >&3
+    if ! IFS= read -r -t 10 host_reply <&3; then
+        echo "probe: FAIL - host read no reply from the guest" >&2
+        host_status=1
+    fi
+    exec 3<&- 3>&-
+fi
+
+# The host can read the reply before the guest has finished logging that it
+# sent it; give the serial marker a bounded moment to land before stopping
+# the VM.
+if [[ "${host_status}" -eq 0 ]]; then
+    for ((tick = 0; tick < 50; ++tick)); do
+        grep -Fq 'ppc net probe: tcp reply sent' "${serial}" && break
+        sleep 0.1
+    done
+fi
+
+kill "${qemu_pid}" 2>/dev/null || true
+set +e
+wait "${qemu_pid}" 2>/dev/null
 status=$?
 set -e
 
-echo "qemu exit status: ${status} (124 is the timeout kill)"
+echo "qemu exit status: ${status} (143 is the probe's stop, 124 the timeout kill)"
 echo "serial log: ${serial}"
+
+if [[ "${host_status}" -eq 0 ]]; then
+    if [[ "${host_reply}" == 'astia-ppc32-tcp-ok' ]]; then
+        echo "host: connected 127.0.0.1:2206, sent 'hello from host', received '${host_reply}'"
+    else
+        echo "probe: FAIL - host reply '${host_reply}' is not 'astia-ppc32-tcp-ok'" >&2
+        host_status=1
+    fi
+fi
 
 echo "== pci =="
 grep -iE 'pci|8139|10ec' "${serial}" || echo "(no pci lines)"
@@ -599,6 +839,10 @@ for expected in \
     'ppc net probe: eth0 up' \
     'ppc net probe: addr 10.0.2.15/24 gw 10.0.2.2' \
     'ppc net probe: udp sent' \
+    'ppc net probe: tcp listening 0.0.0.0:22' \
+    'ppc net probe: tcp accepted' \
+    'ppc net probe: tcp recv hello from host' \
+    'ppc net probe: tcp reply sent' \
     'rtl8139::irq: rx packet' \
     'rtl8139::irq: tx completion'; do
     if ! grep -Fq "${expected}" "${serial}"; then
@@ -610,8 +854,13 @@ if [ "${missing}" -ne 0 ]; then
     echo "probe: FAIL - eth0 did not come up or did not move a packet (see above)" >&2
     exit 1
 fi
+if [[ "${host_status}" -ne 0 ]]; then
+    echo "probe: FAIL - host-side TCP exchange did not complete (see above)" >&2
+    exit 1
+fi
 echo "probe: eth0 up via netlink, address/gateway set, UDP datagram sent"
 echo "probe: rtl8139 asserted INTx (rx packet and tx completion reached the driver)"
+echo "probe: TCP handshake and bidirectional data over rtl8139 (host <-> guest)"
 echo "== errors =="
 grep -iE 'error|failed|panic|fault|rejected' "${serial}" || echo "(no error lines)"
 echo "== tail =="
