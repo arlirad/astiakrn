@@ -3,7 +3,8 @@
  *
  * context layout (see context.hpp):
  *   0 r1, 8 r2, 16 r13, 24..168 r14..r31, 168 lr, 176 cr,
- *   184 fpscr, 192 vscr, 200 vrsave, 208..1231 vsr0..vsr63.
+ *   184 fpscr, 192 vscr, 200 vrsave, 208..1231 vsr0..vsr63,
+ *   1232 used, 1240 magic, 1248 generation, 1256 srr0, 1264 srr1.
  *
  * The kernel MSR keeps FP, VEC and VSX enabled (start.S), so the full
  * vector-scalar register file is accessible here.  The kernel is built
@@ -42,6 +43,13 @@ context_switch:
     std 0, 168(3)
     mfcr 0
     std 0, 176(3)
+    /* SRR0/SRR1 belong to this context too: a thread switched out from
+       inside an exception handler must rfid with its own state, not the
+       state the next thread leaves in the shared SPRs. */
+    mfsrr0 0
+    std 0, 1256(3)
+    mfsrr1 0
+    std 0, 1264(3)
 
     /* Floating-point and vector state of the outgoing context.  The kernel
        may run with FP/VEC/VSX disabled, so enable them (with EE masked) just
@@ -353,9 +361,20 @@ context_switch:
     ld 31, 160(4)
     ld 0, 168(4)
     mtlr 0
+    /* A zero link register would jump to the reset vector; catch the
+       corrupted context here instead of executing firmware IVT code. */
+    cmpdi 0, 0
+    beq 9f
     ld 0, 176(4)
     mtcrf 0xff, 0
+    /* Mirror the save: resume with this context's own rfid state. */
+    ld 0, 1256(4)
+    mtsrr0 0
+    ld 0, 1264(4)
+    mtsrr1 0
     blr
+9:
+    trap
     .size context_switch, . - context_switch
 
 /*
@@ -365,8 +384,20 @@ context_switch:
     .globl astia_ppc64_context_start
     .type astia_ppc64_context_start, @function
 astia_ppc64_context_start:
+    cmpdi 14, 0
+    beq 1f
+    /* ELFv2 global entry computes its TOC from r12: an indirect branch must
+       leave the target address there, exactly like a PLT call would. */
+    mr 12, 14
+    /* The callee owns the caller's 32-byte linkage area (it saves LR at
+       sp+16), and this is the first frame on the stack: carve that area out
+       so the prologue cannot write past the stack top into the next heap
+       block. */
+    addi 1, 1, -32
     mtctr 14
     bctr
+1:
+    trap
     .size astia_ppc64_context_start, . - astia_ppc64_context_start
 
 /*
@@ -376,6 +407,26 @@ astia_ppc64_context_start:
     .globl astia_ppc64_user_bootstrap
     .type astia_ppc64_user_bootstrap, @function
 astia_ppc64_user_bootstrap:
+    /* r14 is the image.  The C call below needs a real caller frame, so
+       give it 96 bytes BELOW the image: its linkage area saves LR at +16,
+       which would otherwise overwrite image GPR2. */
+    addi 1, 14, -96
+    /* r14 must really point at a prepared user image: a context whose r14
+       and LR were crossed would otherwise interpret arbitrary kernel memory
+       as srr0/srr1.  r0/r5 are reloaded from the image below and CR is loaded
+       later, so both are safe scratch here. */
+    lwz 0, 8*38(14)
+    lis 5, 0x4150
+    ori 5, 5, 0x5036
+    cmpw 0, 5
+    beq 1f
+    .long 0x7fe00008 /* trap */
+1:
+    /* The rfid invariant needs a C call; LR/r3/r4 are reloaded from the
+       image below. */
+    ld 3, 8*36(14)
+    ld 4, 8*37(14)
+    bl astia_ppc64_check_return
     mr 1, 14
     ld 0, 8*32(1)
     mtcrf 0xff, 0

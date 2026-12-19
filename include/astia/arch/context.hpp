@@ -89,6 +89,21 @@ namespace astia::arch {
     bool context_prepare_fork(context*, u64 kernel_stack_top, const user_context* image);
     void context_destroy(context*);
 
+    /// Opaque token identifying one claim of a context.  A port that can
+    /// hand the same address out again uses it to tell an old owner from a
+    /// new one; ports without ownership tracking leave it zero.
+    using context_token = u64;
+
+    /// Optional ownership hooks for ports with recyclable contexts.  The
+    /// generic thread code captures the token right after context_create()
+    /// and presents it at destruction, falling back to context_destroy()
+    /// when the port does not define them.  Weak so every other port keeps
+    /// its one-argument destroy.
+    extern "C" context_token
+    astia_context_claim_token(const context*) __attribute__((weak));
+    extern "C" bool
+    astia_context_destroy_owned(context*, context_token) __attribute__((weak));
+
     /// Mark a context that will never resume (a thread that finished inside a
     /// trap).  Ports that keep trap state in the context clear it here so the
     /// stack-lifetime invariant stays meaningful.  Only defined by ports that

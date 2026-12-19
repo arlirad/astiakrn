@@ -21,6 +21,15 @@ target_include_directories(boot_pseries PRIVATE
 
 target_link_libraries(boot_pseries PUBLIC libcore)
 
+option(ASTIA_PPC64_SPAWN_SMOKE
+        "Build the concurrent spawn-loop smoke init step into the pseries kernel" OFF)
+
+if (ASTIA_PPC64_SPAWN_SMOKE)
+    # Test-only: the step spawns workers concurrently and checks context
+    # identity and stack canaries.  Compiled out of production images.
+    target_compile_definitions(boot_pseries PRIVATE ASTIA_PPC64_SPAWN_SMOKE=1)
+endif ()
+
 if (ASTIA_PPC64_GENERIC)
     target_sources(boot_pseries PRIVATE
             generic_boot.cpp
