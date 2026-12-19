@@ -223,8 +223,13 @@ endif ()
 if (ARCH STREQUAL "armv7")
     set(ASTIA_ARMV7_KERNEL_WINDOW_BASE "0x08000000" CACHE STRING
             "First address of the ARMv7 kernel identity window")
+    # Lowest identity-mapped device address, so the generic MMIO window can
+    # stop below it.  0 means no cap: the window runs to kernel_base.
+    set(ASTIA_ARMV7_DEVICE_WINDOW_BASE "0" CACHE STRING
+            "Lowest identity-mapped ARMv7 device address (0: no cap)")
     add_compile_definitions(
-            ASTIA_ARMV7_KERNEL_WINDOW_BASE=${ASTIA_ARMV7_KERNEL_WINDOW_BASE})
+            ASTIA_ARMV7_KERNEL_WINDOW_BASE=${ASTIA_ARMV7_KERNEL_WINDOW_BASE}
+            ASTIA_ARMV7_DEVICE_WINDOW_BASE=${ASTIA_ARMV7_DEVICE_WINDOW_BASE})
 endif ()
 
 # Generate compile_commands.json for tooling
