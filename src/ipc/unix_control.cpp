@@ -29,7 +29,9 @@ namespace astia::fs {
         }
 #endif
 
-        constexpr u32 cmsg_alignment = sizeof(u64);
+        /// cmsg headers are aligned like the userspace CMSG_ALIGN macro:
+        /// sizeof(size_t), which is 4 on the 32-bit ports and 8 on 64-bit.
+        constexpr u32 cmsg_alignment = sizeof(usz);
 
         constexpr u32 align_cmsg(u32 value) {
             return (value + cmsg_alignment - 1) & ~(cmsg_alignment - 1);

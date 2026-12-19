@@ -206,6 +206,17 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
 
     namespace emergency = astia::boot::sparc::sun4m::emergency;
 
+    // FPU disabled: the floating-point file is carried by the context switch,
+    // so a ring-3 FP instruction only needs PSR.EF restored and the
+    // instruction re-executed.  A kernel-mode FP trap is a kernel bug and
+    // falls through to the fatal report below.
+    if (type == 0x04 && frame != nullptr && (psr & 0x40) == 0 &&
+        (frame->psr & 0x1000) == 0) {
+        frame->psr |= 0x1000;
+
+        return;
+    }
+
     // Only the MMU data faults carry SFSR/SFAR state.  Trap 0x07 (memory
     // address not aligned) is raised by the alignment check before the MMU is
     // consulted and leaves both registers stale: classify it by PC/TBR.

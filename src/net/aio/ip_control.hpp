@@ -7,7 +7,7 @@
 
 namespace astia::fs {
     namespace ip_control_detail {
-        inline constexpr u32 alignment = sizeof(u64);
+        inline constexpr u32 alignment = sizeof(usz);
 
         constexpr u32 aligned(u32 value) {
             return (value + alignment - 1) & ~(alignment - 1);
