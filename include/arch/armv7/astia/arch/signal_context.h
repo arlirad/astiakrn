@@ -83,3 +83,5 @@ ASTIA_ARMv7_ABI_PIN(offsetof(astia_armv7_signal_context_t, fault_pc) == 88);
 ASTIA_ARMv7_ABI_PIN(sizeof(astia_armv7_signal_context_t) == 92);
 
 ASTIA_ARMv7_ABI_PIN(ASTIA_SIGNAL_CONTEXT_STACK_OFFSET == 8);
+
+#undef ASTIA_ARMv7_ABI_PIN
