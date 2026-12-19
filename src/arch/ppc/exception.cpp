@@ -55,6 +55,25 @@ namespace astia::arch::ppc {
     extern "C" volatile u32 ppc_trap_record[4] = {0, 0, 0, 0};
 
     namespace {
+        /// Compile-time mirror of the nesting record, which vectors.S indexes
+        /// with TRAP_ACTIVE/TRAP_EXCEPTION/TRAP_SRR0/TRAP_SRR1 (0/4/8/12).
+        /// The assembly owns the real record; the mirror pins what each C++
+        /// index of ppc_trap_record means.
+        struct trap_record_layout {
+            u32 active;
+            u32 exception;
+            u32 srr0;
+            u32 srr1;
+        };
+
+        static_assert(sizeof(trap_record_layout) == sizeof(ppc_trap_record));
+        static_assert(__builtin_offsetof(trap_record_layout, active) == 0);
+        static_assert(__builtin_offsetof(trap_record_layout, exception) == 4);
+        static_assert(__builtin_offsetof(trap_record_layout, srr0) == 8);
+        static_assert(__builtin_offsetof(trap_record_layout, srr1) == 12);
+    } // namespace
+
+    namespace {
         // IVPR is SPR 0x03F; IVOR0..15 are SPR 400..415.
         constexpr u32 spr_ivpr   = 63;
         constexpr u32 ivor_base  = 400;
