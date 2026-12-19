@@ -28,7 +28,6 @@
        in the C prologue would turn into a machine check. */
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
-1:
     li 3, \vector
     /* ELFv2 global entry computes the TOC from r12, so a plain branch has
        to leave the function address there. */
@@ -146,9 +145,10 @@ fatal_stub __ppc64_vector_program, 0x700
 
 /*
  * Decrementer: re-arm a bounded number of ticks, then leave MSR[EE] clear in
- * the saved SRR1 so the return drops to the masked context.  The interrupted
- * stack pointer is used to save the registers the handler clobbers; SPRG0 is
- * deliberately not touched because the firmware's hypercall path owns it.
+ * the saved SRR1 so the return drops to the masked context.  The registers
+ * the handler clobbers are saved on the interrupted stack when it is
+ * addressable, otherwise on this CPU's exception stack; SPRG0 is deliberately
+ * not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
  *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR,
@@ -260,6 +260,7 @@ __ppc64_decrementer_handler:
     andc 3, 3, 0
     mtsrr1 3
 2:
+#ifdef ASTIA_PPC64_GENERIC
     /* The tick touches heap objects, which only exist in the translated
        kernel half; the interrupt cleared MSR[IR|DR].  rfid restores the
        interrupted MSR from SRR1, so this does not need undoing here. */
@@ -275,6 +276,7 @@ __ppc64_decrementer_handler:
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
     bl astia_ppc64_decrementer_tick
+#endif
     ld 2, 136(1)
     ld 0, 128(1)
     mtcrf 0xff, 0
