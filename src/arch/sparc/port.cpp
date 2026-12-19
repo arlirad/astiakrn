@@ -16,16 +16,19 @@
 #include <astia/arch/timer.hpp>
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
+#include <astia/core/timer.hpp>
 #include <astia/dev/uart_platform.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../core/panic.hpp"
+#include "../../sys/aio.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "intc.hpp"
 #include "mmu.hpp"
 #include "power.hpp"
+#include "timer_source.hpp"
 
 extern "C" char         trap_stack[];
 extern "C" char         trap_stack_top[];
@@ -170,14 +173,6 @@ namespace astia::arch {
         ipi_targets        online_targets;
         astia::atomic<u32> online_cpu_total{1};
         timer_hook         tick_hook = nullptr;
-
-        /// Software tick counter advanced by the timer interrupt path.
-        volatile u64 tick_count = 0;
-
-        /// Interval between two counted ticks.  tick_count advances once per
-        /// Slavio system-timer interrupt, not once per 500 ns counter period,
-        /// so the nanosecond conversion must use the programmed interval.
-        u32 tick_interval_ms = astia::plat::sparc_sun4m::timer::interrupt_interval_ms;
 
         per_cpu& local() {
             return cpus[0];
@@ -716,9 +711,17 @@ namespace astia::arch {
     }
 
     bool init_interrupts() {
-        // The C++ trap router and Slavio source table are a later milestone;
-        // the stage dispatcher still handles traps.
-        return false;
+        namespace sparc_timer = astia::arch::sparc::timer;
+
+        if (!sparc_timer::available() &&
+            !sparc_timer::install_source(sparc_timer::slavio_source()))
+            return false;
+
+        // The generic IRQ router is still the stage dispatcher; what the
+        // generic timer contract needs from this hook is the running Slavio
+        // tick and its source descriptor.
+        return sparc_timer::start_periodic(
+            astia::plat::sparc_sun4m::timer::interrupt_interval_ms);
     }
 
     u64 breakpoint_hits() {
@@ -726,34 +729,26 @@ namespace astia::arch {
     }
 
     u64 timer_ticks() {
-        return tick_count;
+        return astia::arch::sparc::timer::ticks();
     }
 
     u32 timer_hz() {
-        return 1000u / tick_interval_ms;
+        return astia::arch::sparc::timer::tick_hz();
     }
 
     u64 timer_ns() {
-        return tick_count * static_cast<u64>(tick_interval_ms) * 1000000u;
+        return astia::arch::sparc::timer::now_ns();
     }
 
     u32 timer_resolution_ns() {
-        return tick_interval_ms * 1000000u;
+        return astia::arch::sparc::timer::resolution_ns();
     }
 
     void arm_next_event(u64 deadline_ns) {
-        /*
-         * The Slavio system timer is the periodic tick and it never stops:
-         * timer_ns() is derived from its interrupt count, so every parked
-         * wait advances with it.  Earlier events are serviced by the tick
-         * hook (io_poll_tick) at the next interrupt instead of reprogramming
-         * the comparator: shortening the period would make tick_count - and
-         * therefore the clock itself - run faster than real time, and
-         * disabling it for "no event" froze the clock entirely, so a deadline
-         * already in the past computed a zero limit and never fired.
-         * stop_periodic_timer() is the only path that disarms the timer.
-         */
-        (void) deadline_ns;
+        // Shortens the comparator for an earlier deadline (or drops the
+        // deadline for 0); the periodic tick keeps its absolute deadline and
+        // is always reinstated by the interrupt handler.
+        astia::arch::sparc::timer::arm_next_event_ns(deadline_ns);
     }
 
     timer_source current_timer_source() {
@@ -771,8 +766,6 @@ namespace astia::arch {
 
     namespace sparc {
         void notify_timer_tick(bool from_user) {
-            tick_count = tick_count + 1;
-
             if (tick_hook != nullptr)
                 tick_hook(from_user);
         }
@@ -783,34 +776,36 @@ namespace astia::arch {
         }
 
         void start_periodic_timer(u32 interval_ms) {
-            tick_interval_ms = interval_ms;
-
-            astia::plat::sparc_sun4m::intc::disable(
-                astia::plat::sparc_sun4m::interrupt_master_base, 0x7fffffffu);
-            astia::plat::sparc_sun4m::intc::set_target_cpu(
-                astia::plat::sparc_sun4m::interrupt_master_base, 0);
-            astia::plat::sparc_sun4m::timer::set_limit(
-                astia::plat::sparc_sun4m::system_timer_base,
-                astia::plat::sparc_sun4m::timer::limit_for_milliseconds(interval_ms));
-            astia::plat::sparc_sun4m::intc::enable(
-                astia::plat::sparc_sun4m::interrupt_master_base,
-                1u << astia::plat::sparc_sun4m::timer_irq_bit);
+            (void) timer::start_periodic(interval_ms);
         }
 
         void stop_periodic_timer() {
-            astia::plat::sparc_sun4m::intc::disable(
-                astia::plat::sparc_sun4m::interrupt_master_base,
-                1u << astia::plat::sparc_sun4m::timer_irq_bit);
-            astia::plat::sparc_sun4m::timer::set_limit(
-                astia::plat::sparc_sun4m::system_timer_base, 0);
+            timer::stop_periodic();
         }
     } // namespace sparc
 } // namespace astia::arch
 
-// Weakly referenced from the stage trap dispatcher: account Slavio timer
-// interrupts in the generic tick counter.
-extern "C" void astia_sparc_timer_tick() {
-    astia::arch::sparc::notify_timer_tick(false);
+// Weakly referenced from the stage IRQ dispatcher: the generic image owns the
+// Slavio timer through the shared source.  The dispatcher already
+// acknowledged the limit; this accounts the period, runs whatever expired,
+// and reinstates the earliest deadline (the periodic tick never stops here).
+extern "C" void astia_sparc_timer_interrupt() {
+    namespace sparc_timer = astia::arch::sparc::timer;
+
+    const sparc_timer::event what = sparc_timer::interrupt();
+
+    if (what == sparc_timer::event::tick) {
+        astia::arch::sparc::notify_timer_tick(false);
+    }
+    else if (what == sparc_timer::event::deadline) {
+        // A parked deadline fired between two ticks: service it without
+        // charging a scheduler tick.  io_poll_tick folds the AIO deadlines
+        // back in through arm_next_event.
+        astia::core::run_timers(sparc_timer::now_ns());
+        astia::sys::io_poll_tick();
+    }
+
+    sparc_timer::rearm();
 }
 
 namespace astia::dev {

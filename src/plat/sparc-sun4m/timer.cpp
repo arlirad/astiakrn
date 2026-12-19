@@ -30,17 +30,22 @@ namespace astia::plat::sparc_sun4m::timer {
     }
 
     u32 limit_for_milliseconds(u32 milliseconds) {
-        // One counter period is 500 ns, and the counter advances by
-        // 2^timer_period_shift per period.  The product is 64-bit so the
-        // conversion itself cannot wrap; the limit register is 31 bits with
-        // the low shift bits fixed at zero, so longer intervals saturate.
-        constexpr u32 max_periods = limit_mask >> timer_period_shift;
-        const u32 periods = static_cast<u32>((static_cast<u64>(milliseconds) * 1000000u) /
-                                             timer_period_ns);
+        return limit_for_periods(
+            periods_for_nanoseconds(static_cast<u64>(milliseconds) * 1000000u));
+    }
 
+    u64 periods_for_nanoseconds(u64 nanoseconds) {
+        // Round up: the limit fires when the counter reaches it, so a
+        // truncated value would fire early.
+        return (nanoseconds + timer_period_ns - 1) / timer_period_ns;
+    }
+
+    u32 limit_for_periods(u64 periods) {
+        // The limit register is 31 bits with the low shift bits fixed at
+        // zero, so longer intervals saturate instead of wrapping.
         if (periods > max_periods)
-            return max_periods << timer_period_shift;
+            periods = max_periods;
 
-        return periods << timer_period_shift;
+        return static_cast<u32>(periods << timer_period_shift);
     }
 } // namespace astia::plat::sparc_sun4m::timer

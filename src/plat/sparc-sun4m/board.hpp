@@ -62,8 +62,4 @@ namespace astia::plat::sparc_sun4m {
     inline constexpr u32 timer_irq_bit = 19;
     /// CPU interrupt level the timer bit is routed to.
     inline constexpr u32 timer_pil = 10;
-
-    /// Counter period: the 31-bit counter advances by 512 every 500 ns.
-    inline constexpr u32 timer_period_shift = 9;
-    inline constexpr u32 timer_period_ns    = 500;
 } // namespace astia::plat::sparc_sun4m
