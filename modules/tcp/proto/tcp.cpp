@@ -21,15 +21,27 @@ namespace astia::tcp::test_hooks {
 #endif
 
 namespace astia::tcp {
+    enum class state_lock_mode {
+        blocking,
+        /// Never wait: the RX path runs in trap context, where the holder of
+        /// the protocol lock may be the very context the trap interrupted.
+        /// Spinning there deadlocks the CPU, so a contended segment is
+        /// dropped and left to TCP retransmission instead.
+        nonblocking,
+    };
+
     /// Locks the protocol state, and delivers any wakeups only after the
     /// lock is released: completions may resume a waiter inline, and that
     /// waiter is allowed to re-enter the protocol.
     struct state_scope {
-        explicit state_scope(tcp_protocol& owner) : _owner(owner) {
-            _owner._state_lock.lock();
-        }
+        explicit state_scope(tcp_protocol&   owner,
+                             state_lock_mode mode = state_lock_mode::blocking)
+            : _owner(owner), _locked(acquire(owner, mode)) {}
 
         ~state_scope() {
+            if (!_locked)
+                return;
+
             connection* list = _owner._wake_head;
 
             _owner._wake_head = nullptr;
@@ -47,9 +59,24 @@ namespace astia::tcp {
         state_scope(const state_scope&)            = delete;
         state_scope& operator=(const state_scope&) = delete;
 
+        bool locked() const {
+            return _locked;
+        }
+
         private:
+        static bool acquire(tcp_protocol& owner, state_lock_mode mode) {
+            if (mode == state_lock_mode::blocking) {
+                owner._state_lock.lock();
+
+                return true;
+            }
+
+            return owner._state_lock.try_lock();
+        }
+
         tcp_protocol&         _owner;
         arch::interrupt_guard _gate;
+        bool                  _locked;
     };
 
     namespace {
@@ -229,7 +256,13 @@ namespace astia::tcp {
 
     void tcp_protocol::path_mtu(const net::address& source,
                                 const net::address& destination, u16 mtu) {
-        state_scope scope(*this);
+        // ICMP feedback arrives in trap context like RX: a contended lock
+        // must not be waited on there.  Losing the hint only delays path-MTU
+        // recovery, so skip it.
+        state_scope scope(*this, state_lock_mode::nonblocking);
+
+        if (!scope.locked())
+            return;
 
         // 20-byte IPv4 header plus our 32-byte TCP header ceiling (20 bytes
         // plus the timestamp option).  Keep a sane floor for tiny MTUs.
@@ -602,7 +635,10 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::receive(const net::protocol_packet& packet) {
-        state_scope scope(*this);
+        state_scope scope(*this, state_lock_mode::nonblocking);
+
+        if (!scope.locked())
+            return;
 
         if (packet.egress == nullptr || packet.payload.length < header_bytes)
             return;
@@ -798,8 +834,6 @@ namespace astia::tcp {
 
         value->parent        = static_cast<u16>(listener - _connections);
         value->reuse_address = listener->reuse_address;
-
-        notify(*listener, event_child);
 
         const u16 synack = static_cast<u16>(
             flag_syn | flag_ack | (value->ecn_enabled ? static_cast<u16>(flag_ece) : 0u));
@@ -1095,7 +1129,8 @@ namespace astia::tcp {
 
                 // An async accept() waits on the listener, so the child
                 // becoming acceptable has to wake it.
-                if (value.parent != connection::no_parent)
+                if (value.parent != connection::no_parent &&
+                    value.parent < max_connections && _connections[value.parent].used)
                     notify(_connections[value.parent], event_child);
 
                 restart_keepalive(value);
