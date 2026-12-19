@@ -28,4 +28,18 @@ namespace astia::arch::ppc64 {
                       u32 last_bus);
 
     bool pci_rtas_configured();
+
+    /// One host-bridge address window: a PCI address range that the PHB
+    /// translates to a CPU address range (the device-tree `ranges` entry).
+    struct pci_window {
+        u32 flags       = 0; ///< PCI space code in bits 24..31.
+        u64 pci_address = 0;
+        u64 cpu_address = 0;
+        u64 size        = 0;
+    };
+
+    /// Publish the host bridge windows discovered by the boot stage.  Device
+    /// BARs are translated through them before mapping; an address outside
+    /// every window is refused (fail closed).
+    bool set_pci_windows(const pci_window* values, u32 count);
 } // namespace astia::arch::ppc64
