@@ -90,6 +90,10 @@ namespace astia::plat::ppc_e500 {
 
         constexpr u32 outbound_window_offsets[] = {0xC20, 0xC40, 0xC60, 0xC80};
         constexpr u32 inbound_window_offsets[]  = {0xDE0, 0xDC0, 0xDA0};
+
+        /// The config window must hold CFGADDR/CFGDATA and every ATMU
+        /// register: the last one is PIWAR of inbound window 3 at 0xDF0.
+        constexpr u64 reg_window_required = 0xDF4;
         constexpr u32 outbound_window_count =
             sizeof(outbound_window_offsets) / sizeof(outbound_window_offsets[0]);
         constexpr u32 inbound_window_count =
@@ -466,8 +470,11 @@ namespace astia::plat::ppc_e500 {
 
         void unmap_pci_mmio(u64 virtual_address, u64 size) {
             for (pci_mapping& entry : mappings) {
+                // map_pci_mmio reports the page-rounded size, so match that
+                // field: a sub-page BAR (rtl8139 is 256 B) would otherwise
+                // never be found and its window would leak.
                 if (!entry.used || entry.requested != virtual_address ||
-                    entry.size < size)
+                    entry.map_size < size)
                     continue;
 
                 release_tlb_windows(entry.window_mask);
@@ -486,7 +493,7 @@ namespace astia::plat::ppc_e500 {
     bool configure_pci(const pci_host_parameters& parameters) {
         if (pci_configured || parameters.ccsr_effective_base == 0 ||
             parameters.ccsr_physical_base == 0 || parameters.ccsr_size == 0 ||
-            parameters.reg_size < 8 || parameters.mmio_size == 0 ||
+            parameters.reg_size < reg_window_required || parameters.mmio_size == 0 ||
             parameters.mmio_child_base == 0 || parameters.mmio_parent_base == 0 ||
             parameters.mpic_physical_base == 0 || parameters.mpic_size == 0)
             return false;
