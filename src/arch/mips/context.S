@@ -227,6 +227,76 @@ astia_mips_user_bootstrap:
     nop
 .size astia_mips_user_bootstrap, . - astia_mips_user_bootstrap
 
+/*
+ * First entry of a forked user context.  context_prepare_fork staged the O32
+ * user image (src/arch/mips/port.cpp user_image) near the top of this kernel
+ * stack and set s0 to its base.  Restore the image and eret to user mode.
+ *
+ * The image fields are u64 slots but O32 registers are 32-bit: on this
+ * big-endian target the low word of a slot at offset O is at O+4.
+ */
+.equ IMAGE_V0, 0x0c
+.equ IMAGE_V1, 0x14
+.equ IMAGE_A0, 0x1c
+.equ IMAGE_A1, 0x24
+.equ IMAGE_A2, 0x2c
+.equ IMAGE_A3, 0x34
+.equ IMAGE_EPC, 0x4c
+.equ IMAGE_STATUS, 0x54
+.equ IMAGE_SP, 0x5c
+.equ IMAGE_S0, 0x64
+.equ IMAGE_S1, 0x6c
+.equ IMAGE_S2, 0x74
+.equ IMAGE_S3, 0x7c
+.equ IMAGE_S4, 0x84
+.equ IMAGE_S5, 0x8c
+.equ IMAGE_S6, 0x94
+.equ IMAGE_S7, 0x9c
+.equ IMAGE_FP, 0xa4
+.equ IMAGE_RA, 0xac
+.equ IMAGE_GP, 0xb4
+.equ IMAGE_HI, 0xbc
+.equ IMAGE_LO, 0xc4
+
+.align 2
+.global astia_mips_user_fork_bootstrap
+.type astia_mips_user_fork_bootstrap, @function
+astia_mips_user_fork_bootstrap:
+    move $k0, $s0
+    /* EPC and Status first; EXL stays set in the image status, so the CPU
+       stays in kernel mode until eret. */
+    lw $k1, IMAGE_EPC($k0)
+    mtc0 $k1, $14, 0
+    ehb
+    lw $k1, IMAGE_STATUS($k0)
+    mtc0 $k1, $12, 0
+    ehb
+    lw $k1, IMAGE_HI($k0)
+    mthi $k1
+    lw $k1, IMAGE_LO($k0)
+    mtlo $k1
+    lw $v0, IMAGE_V0($k0)
+    lw $v1, IMAGE_V1($k0)
+    lw $a0, IMAGE_A0($k0)
+    lw $a1, IMAGE_A1($k0)
+    lw $a2, IMAGE_A2($k0)
+    lw $a3, IMAGE_A3($k0)
+    lw $s0, IMAGE_S0($k0)
+    lw $s1, IMAGE_S1($k0)
+    lw $s2, IMAGE_S2($k0)
+    lw $s3, IMAGE_S3($k0)
+    lw $s4, IMAGE_S4($k0)
+    lw $s5, IMAGE_S5($k0)
+    lw $s6, IMAGE_S6($k0)
+    lw $s7, IMAGE_S7($k0)
+    lw $fp, IMAGE_FP($k0)
+    lw $ra, IMAGE_RA($k0)
+    lw $gp, IMAGE_GP($k0)
+    lw $sp, IMAGE_SP($k0)
+    eret
+    nop
+.size astia_mips_user_fork_bootstrap, . - astia_mips_user_fork_bootstrap
+
 .equ USER_HANDOFF_S0, 0
 .equ USER_HANDOFF_S1, 4
 .equ USER_HANDOFF_S2, 8

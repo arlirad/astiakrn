@@ -674,6 +674,7 @@ namespace astia::arch {
     } // namespace
 
     extern "C" void astia_mips_context_bootstrap();
+    extern "C" void astia_mips_user_fork_bootstrap();
 
     context* context_create() {
         for (u32 index = 0; index < context_pool_size; ++index) {
@@ -766,9 +767,30 @@ namespace astia::arch {
         return true;
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        // User-mode entry is M2b.
-        return false;
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
+            return false;
+
+        const u64 image_bytes = sizeof(user_image);
+        const u64 image_base  = (kernel_stack_top - image_bytes) & ~u64{15};
+
+        if (image_base == 0 || image_base >= kernel_stack_top)
+            return false;
+
+        // The fork bootstrap on this context restores the image and erets.
+        *reinterpret_cast<user_image*>(image_base) =
+            *reinterpret_cast<const user_image*>(image->data());
+
+        *value = context{};
+        // Keep the bootstrap's kernel sp below the staged image: an exception
+        // before it loads the user sp builds its 0x90-byte frame at sp - 0x90,
+        // which must not overwrite the image it is about to restore.
+        value->sp = static_cast<u32>(image_base);
+        value->ra = reinterpret_cast<u64>(&astia_mips_user_fork_bootstrap);
+        value->s0 = static_cast<u32>(image_base);
+
+        return true;
     }
 
     void context_abandon(context* value) {
@@ -839,15 +861,18 @@ namespace astia::arch {
 
         auto& out = *static_cast<user_image*>(result.data());
 
-        out        = user_image{};
-        out.mode   = static_cast<u64>(return_mode::ordinary);
-        out.a0     = a0;
-        out.a1     = a1;
-        out.a2     = a2;
-        out.a3     = a3;
-        out.arg4   = a4;
-        out.arg5   = a5;
-        out.epc    = image.raw_.epc;
+        out      = user_image{};
+        out.mode = static_cast<u64>(return_mode::ordinary);
+        out.a0   = a0;
+        out.a1   = a1;
+        out.a2   = a2;
+        out.a3   = a3;
+        out.arg4 = a4;
+        out.arg5 = a5;
+        // The child resumes after the syscall, like the parent's advanced
+        // EPC.  The image carries no branch-delay bit, and a syscall in a
+        // delay slot is not emitted.
+        out.epc    = image.raw_.epc + 4;
         out.status = image.raw_.status;
         out.sp     = image.raw_.sp;
 
@@ -883,7 +908,7 @@ namespace astia::arch {
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
-                               u64 hi, u64 lo) {
+                               u64 gp, u64 hi, u64 lo) {
         auto& out = *reinterpret_cast<user_image*>(&image);
 
         out        = user_image{};
@@ -904,16 +929,14 @@ namespace astia::arch {
 
         out.fp = fp;
         out.ra = ra;
+        out.gp = gp;
         out.hi = hi;
         out.lo = lo;
-
-        // gp has no exception-frame slot yet (astiakrn#349), so it stays zero
-        // and is not restored on return.
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
-                              u64& sp, u64* callee, u64& fp, u64& ra, u64& hi, u64& lo,
-                              i64 result) {
+                              u64& sp, u64* callee, u64& fp, u64& ra, u64& gp, u64& hi,
+                              u64& lo, i64 result) {
         auto& in = *reinterpret_cast<user_image*>(&image);
 
         args[0] = static_cast<u64>(result);
@@ -931,6 +954,7 @@ namespace astia::arch {
 
         fp = in.fp;
         ra = in.ra;
+        gp = in.gp;
         hi = in.hi;
         lo = in.lo;
     }
