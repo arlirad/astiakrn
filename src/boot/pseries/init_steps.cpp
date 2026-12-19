@@ -1,11 +1,14 @@
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
+#include <astia/arch/ppc64/pci.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/ppc64/user_layout.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/task.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -185,6 +188,135 @@ namespace astia::boot::pseries::early {
         astia::arch::ppc64::decrementer_start(static_cast<astia::u32>(interval),
                                               0xffffffffu);
         astia::arch::ppc64::interrupts_enable();
+
+        co_return astia::error_t::enone;
+    }
+
+    /// Publish the RTAS configuration-space backend: the instantiated firmware
+    /// entry point, the config token pair and the PHB BUID/bus range.
+    core::task<void> step_pci_rtas(init::context&) {
+        astia::plat::pseries::console output{0};
+
+        const boot_info& platform = platform_information();
+
+        if (platform.pci_node_count == 0) {
+            output.write_line("ppc64-init: pci-rtas no host bridge");
+
+            co_return astia::error_t::enone;
+        }
+
+        const boot_info::pci_node& node = platform.pci_nodes[0];
+
+        const u64 buid      = (static_cast<u64>(node.cells[0]) << 32) | node.cells[1];
+        const u32 first_bus = node.bus_first;
+        const u32 last_bus  = node.has_bus_range ? node.bus_last : node.bus_first;
+
+        const bool configured = astia::arch::ppc64::set_pci_rtas(
+            platform.rtas_entry, platform.rtas_read_pci_config_token,
+            platform.rtas_write_pci_config_token, buid, first_bus, last_bus);
+
+        output.write("ppc64-init: pci-rtas entry=0x");
+        output.write_hex(platform.rtas_entry, 16);
+        output.write(" buid=0x");
+        output.write_hex(buid, 16);
+        output.write(" bus=");
+        output.write_hex(first_bus, 4);
+        output.write("..");
+        output.write_hex(last_bus, 4);
+        output.write_line(configured ? " status=ok" : " status=FAILED");
+
+        // PCI is a device subsystem: an unusable host bridge must not stop
+        // the kernel, but the boot log records it.
+        co_return astia::error_t::enone;
+    }
+
+    /// Register the ppc64 PCI MMIO mapper before the late enumeration binds
+    /// drivers: a driver's BAR acquire goes through this hook.
+    core::task<void> step_pci_mmio(init::context&) {
+        const bool registered = astia::hw::pci_set_mmio_mapper(
+            astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
+
+        astia::plat::pseries::console{0}.write_line(
+            registered ? "ppc64-init: pci mmio mapper registered"
+                       : "ppc64-init: pci mmio mapper registration FAILED");
+
+        co_return astia::error_t::enone;
+    }
+
+    /// Late diagnostic: dump the enumerated functions with their
+    /// configuration identity and probed BARs.  The ppc64 boot log then
+    /// proves that RTAS configuration access reached the devices and that
+    /// BARs are readable, without depending on a driver probe.
+    core::task<void> step_pci_report(init::context&) {
+        astia::plat::pseries::console output{0};
+
+        astia::hw::pci_registry& registry = astia::hw::pci_devices();
+        const boot_info&         platform = platform_information();
+
+        const boot_info::pci_node* phb =
+            platform.pci_node_count == 0 ? nullptr : &platform.pci_nodes[0];
+
+        output.write("ppc64-pci: functions=");
+        output.write_hex(registry.count(), 8);
+        output.write_line("");
+
+        for (astia::u32 index = 0; index < registry.count(); ++index) {
+            const astia::hw::pci_device* device = registry.at(index);
+            if (device == nullptr)
+                continue;
+
+            output.write("ppc64-pci: ");
+            output.write_hex(device->bdf.bus, 2);
+            output.write(":");
+            output.write_hex(device->bdf.device, 2);
+            output.write(".");
+            output.write_hex(device->bdf.function, 1);
+            output.write(" vendor=0x");
+            output.write_hex(device->vendor_id, 4);
+            output.write(" device=0x");
+            output.write_hex(device->device_id, 4);
+            output.write(" class=0x");
+            output.write_hex(device->class_code, 2);
+            output.write_hex(device->subclass, 2);
+            output.write_line("");
+
+            for (astia::u8 bar = 0; bar < device->bar_count; ++bar) {
+                const astia::hw::pci_bar& value = device->bars[bar];
+
+                if (!value.present)
+                    continue;
+
+                output.write("ppc64-pci:   bar");
+                output.write_hex(bar, 1);
+                output.write(" address=0x");
+                output.write_hex(value.address, 16);
+                output.write(" size=0x");
+                output.write_hex(value.size, 16);
+                output.write(value.io ? " io" : " mem");
+
+                if (!value.io && phb != nullptr) {
+                    for (u32 range = 0; range < phb->range_count; ++range) {
+                        const boot_info::pci_range& window = phb->ranges[range];
+
+                        const u32 space = window.flags >> 24;
+
+                        if ((space != 0x02 && space != 0x03) ||
+                            value.address < window.pci_address ||
+                            value.address - window.pci_address >= window.size)
+                            continue;
+
+                        output.write(" cpu=0x");
+                        output.write_hex(window.cpu_address +
+                                             (value.address - window.pci_address),
+                                         16);
+
+                        break;
+                    }
+                }
+
+                output.write_line(value.probe_failed ? " probe-failed" : "");
+            }
+        }
 
         co_return astia::error_t::enone;
     }
@@ -385,12 +517,17 @@ namespace astia::boot::pseries::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::pseries::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::pseries::early::step_paging, "frames")
+ASTIA_INIT_STEP(devices, pci_rtas, astia::boot::pseries::early::step_pci_rtas,
+                "boot_info", "paging")
+ASTIA_INIT_STEP(devices, pci_mmio, astia::boot::pseries::early::step_pci_mmio, "paging")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::pseries::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, console_tty, astia::boot::pseries::early::step_console, "fs",
                 "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::pseries::early::step_smp, "boot_info",
                 "interrupts")
+ASTIA_INIT_STEP(late, ppc64_pci_report, astia::boot::pseries::early::step_pci_report,
+                "pci")
 #if defined(ASTIA_PPC64_SPAWN_SMOKE)
 ASTIA_INIT_STEP(subsystems, ppc64_spawn_smoke,
                 astia::boot::pseries::early::step_spawn_smoke, "scheduler_arch")

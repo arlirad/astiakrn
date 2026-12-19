@@ -420,19 +420,4 @@ namespace astia::arch {
 
         return false;
     }
-
-    // PCI config space needs the pseries PHB ECAM window from the device tree;
-    // until that driver lands, report an absent device.
-    u32 pci_config_read32(pci_bdf device, u16 offset) {
-        (void) device;
-        (void) offset;
-
-        return 0xffffffffu;
-    }
-
-    void pci_config_write32(pci_bdf device, u16 offset, u32 value) {
-        (void) device;
-        (void) offset;
-        (void) value;
-    }
 } // namespace astia::arch
