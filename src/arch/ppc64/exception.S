@@ -128,14 +128,15 @@ __ppc64_vector_data_storage:
     ld 0, 224(1)
     cmpdi 0, 0
     beq 3f
+    /* Install SRR while r0 is still scratch, then restore the GPRs.  r1 is
+       the frame base, so it is the very last load. */
     ld 0, 240(1)
     mtsrr0 0
     ld 0, 248(1)
     mtsrr1 0
     ld 2, 232(1)
-    ld 1, 200(1)
-    /* r0 last: the SRR loads above used it as scratch. */
     ld 0, 96(1)
+    ld 1, 200(1)
     rfid
 3:
     lis 1, __ppc64_exception_stack_end@h
@@ -329,6 +330,7 @@ __ppc64_decrementer_handler:
     mtsrr0 0
     ld 0, 248(1)
     mtsrr1 0
+    /* Same ordering rule: the frame base in r1 goes last. */
     ld 0, 104(1)
     ld 1, 96(1)
     rfid
