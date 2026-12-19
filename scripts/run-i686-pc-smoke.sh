@@ -23,11 +23,16 @@ PORT_BUILD_DIR="${ASTIA_I686_KERNEL_BUILD:-${root}/build/i686-pc}"
 PORT_TARGET="astia_i686_bringup"
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_i686_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_QEMU="${QEMU:-qemu-system-i386}"
-PORT_QEMU_ARGS=(-M pc -cpu qemu32 -m 128M -display none -monitor none
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load i686-pc || {
+    echo "no QEMU recipe for i686-pc" >&2
+    exit 2
+}
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
+PORT_QEMU_ARGS=($PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -display none -monitor none
         -serial stdio -no-reboot -nic none)
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_I686_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_I686_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_CMAKE="${CMAKE:-cmake}"
 
 # shellcheck source=port-smoke-common.sh

@@ -11,6 +11,7 @@ else()
     set(ASTIA_SOURCE_TREE_ROOT "${ASTIA_KERNEL_SOURCE_DIR}")
 endif()
 include("${ASTIA_CMAKE_DIR}/AstiaCTest.cmake")
+include("${ASTIA_CMAKE_DIR}/port-qemu.cmake")
 
 # The test allocation shim deliberately returns null to exercise the kernel's
 # out-of-memory paths.  That violates operator new's nonnull contract on
@@ -3812,8 +3813,11 @@ if (ARCH STREQUAL "x86_64")
         add_custom_target(astia_production_exit_initrd ALL
                 DEPENDS ${_fix_dir}/production_exit_initrd.cpio)
 
+        port_qemu_load(x86_64-pc)
+        set(_port_qemu_timeout ${PORT_QEMU_TIMEOUT})
+
         astia_add_qemu_boot_test(astia_initrd_boot
-                TIMEOUT 300
+                TIMEOUT ${_port_qemu_timeout}
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio
@@ -3890,7 +3894,7 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/boot_initrd.cpio)
 
         astia_add_qemu_boot_test(astia_initrd_boot_gzip
-                TIMEOUT 300
+                TIMEOUT ${_port_qemu_timeout}
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.gz
@@ -3909,7 +3913,7 @@ if (ARCH STREQUAL "x86_64")
         )
 
         astia_add_qemu_boot_test(astia_initrd_boot_zstd
-                TIMEOUT 300
+                TIMEOUT ${_port_qemu_timeout}
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.zst
