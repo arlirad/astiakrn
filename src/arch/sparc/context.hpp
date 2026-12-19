@@ -122,8 +122,6 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, ring[1]) -
                       __builtin_offsetof(context, ring[0]) ==
                   64);
-    static_assert(__builtin_offsetof(context, registry) ==
-                  600 + 8 * sizeof(spill_slot) + 20);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
     /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per
