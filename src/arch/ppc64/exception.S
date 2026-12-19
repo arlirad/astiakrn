@@ -23,16 +23,17 @@
     mtsprg 2, 2
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
-    /* An exception taken from problem state must not use the user stack in
-       real mode: the stack VA is not a physical address.  SRR1[PR] says the
-       interrupted context was user mode. */
-    mfsrr1 12
-    andi. 12, 12, 0x4000
-    beq 1f
+    /* Report on the dedicated exception stack: a kernel fault can arrive
+       with r1 pointing at a translated heap address, which a real-mode store
+       in the C prologue would turn into a machine check. */
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
 1:
     li 3, \vector
+    /* ELFv2 global entry computes the TOC from r12, so a plain branch has
+       to leave the function address there. */
+    lis 12, fatal_exception@h
+    ori 12, 12, fatal_exception@l
     b fatal_exception
     .size \name, . - \name
 .endm
@@ -129,6 +130,8 @@ __ppc64_vector_data_storage:
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     li 3, 0x300
+    lis 12, fatal_exception@h
+    ori 12, 12, fatal_exception@l
     b fatal_exception
     .size __ppc64_vector_data_storage, . - __ppc64_vector_data_storage
 #else
@@ -148,39 +151,53 @@ fatal_stub __ppc64_vector_program, 0x700
  * deliberately not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
- *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR.
+ *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR,
+ *   136 r2, 144 can-preempt.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
  */
     .globl __ppc64_decrementer_handler
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
-    /* Do not build the frame on the user stack in real mode.  SPRG1 keeps
-       the interrupted r12 until it is saved; the interrupted r1 is stashed
-       in r12 until it is saved in the frame.  The full volatile set is
-       saved: the handler body is free to use any of these registers, and a
-       returning interrupt must not corrupt the interrupted kernel code. */
+    /* The full volatile set is saved: the handler body is free to use any of
+       these registers, and a returning interrupt must not corrupt the
+       interrupted kernel code.  SPRG1/2/3 park r12, CR and r0 until the frame
+       exists; SPRG0 is deliberately not touched because the firmware's
+       hypercall path owns it. */
     mtsprg 1, 12
-    /* The PR test needs CR0, but the interrupted CR must survive: park it
-       in SPRG2 until the frame is ready (a few instructions). */
     mfcr 12
     mtsprg 2, 12
+    mtsprg 3, 0
+    mr 0, 1              /* interrupted r1; the original r0 is in SPRG3 */
     mfsrr1 12
     andi. 12, 12, 0x4000
-    beq 1f
-    mr 12, 1
-    lis 1, __ppc64_exception_stack_end@h
-    ori 1, 1, __ppc64_exception_stack_end@l
-    b 2f
-1:
-    mr 12, 1
-2:
+    bne 3f               /* from user: never build the frame on the user stack */
+    mfmsr 12
+    andi. 12, 12, 0x10
+    beq 3f               /* kernel in real mode: interrupted r1 may not be addressable */
+    li 12, 1             /* kernel, translated: preemption is safe on this stack */
+    b 4f
+3:
+    /* Build the frame on this CPU's exception stack.  A switched-out frame
+       must not live here (another thread on the CPU would reuse it), so the
+       tick is told not to let the scheduler act on it. */
+    mfspr 12, 1023
+    rlwinm 12, 12, 0, 24, 31
+    sldi 12, 12, 13
+    addis 12, 12, __ppc64_decrementer_stacks@h
+    addi 12, 12, __ppc64_decrementer_stacks@l
+    addi 12, 12, 8192
+    mr 1, 12
+    li 12, 0
+4:
     /* 512 bytes of the interrupted stack are the ELFv2 protected zone: the
        frame starts below it, at SP-688 (512 + 176), and the saved state sits
-       at 8..135 of the frame, i.e. SP-680..SP-553. */
+       at 8..143 of the frame, i.e. SP-680..SP-545. */
     stdu 1, -688(1)
-    std 12, 8(1)          /* interrupted r1 */
-    std 0, 16(1)
+    std 0, 8(1)           /* interrupted r1 */
+    std 12, 144(1)        /* may the scheduler act on this tick? */
+    mfsprg 0, 3
+    std 0, 16(1)          /* interrupted r0 */
     std 3, 24(1)
     std 4, 32(1)
     std 5, 40(1)
@@ -254,6 +271,7 @@ __ppc64_decrementer_handler:
        interrupted value is restored from the frame afterwards. */
     mfsrr0 3
     mfsrr1 4
+    ld 5, 144(1)
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
     bl astia_ppc64_decrementer_tick
@@ -423,3 +441,10 @@ __ppc64_syscall_stack_top:
 __ppc64_exception_stack:
     .space 16384
 __ppc64_exception_stack_end:
+
+    /* 8 KiB per CPU for decrementer frames that cannot live on the
+       interrupted stack (user context, or kernel context in real mode).
+       Indexed by (PIR & 0xff), matching the syscall stacks. */
+    .align 4
+__ppc64_decrementer_stacks:
+    .space 8192 * 256
