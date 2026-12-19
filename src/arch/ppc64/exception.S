@@ -127,7 +127,6 @@ __ppc64_vector_data_storage:
     ld 12, 176(1)
     ld 0, 224(1)
     cmpdi 0, 0
-    ld 0, 96(1)
     beq 3f
     ld 0, 240(1)
     mtsrr0 0
@@ -135,6 +134,8 @@ __ppc64_vector_data_storage:
     mtsrr1 0
     ld 2, 232(1)
     ld 1, 200(1)
+    /* r0 last: the SRR loads above used it as scratch. */
+    ld 0, 96(1)
     rfid
 3:
     lis 1, __ppc64_exception_stack_end@h
