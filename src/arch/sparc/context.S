@@ -479,14 +479,38 @@ context_switch:
         /*
          * With the incoming stack pointer installed, traps can be enabled:
          * the C trampoline's first SAVE may then overflow a window and be
-         * serviced normally instead of halting in error mode.  The user-entry
-         * trampoline clears ET again before its RETT.
+         * serviced normally instead of halting in error mode.
+         *
+         * Only the C kernel trampoline needs that.  Every assembly
+         * trampoline (user entry, fork entry) clears ET itself right before
+         * its RETT; if traps stayed enabled there, a timer interrupt taken
+         * at that WRPSR would resume with ET set by the interrupt's RETT,
+         * and the trampoline's own RETT would then raise an
+         * illegal-instruction trap.  Select by target address, not PSR.PS:
+         * PS records the previous mode, and a kernel context created from a
+         * user syscall has S=1, PS=0.
+         *
+         * Both paths rewrite PSR: the compare sets ICC, and an assembly
+         * return must restore the context's condition codes too (with ET
+         * clear), not just the kernel path's.
          */
+        set     (astia_sparc_context_entry - 8), %g5
+        cmp     %g6, %g5
+        bne     7f
+        nop
         or      %g3, 0x20, %g1
         wr      %g1, %psr
         nop
         nop
         nop
+        ba      8f
+        nop
+7:
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+8:
         jmp     %g6 + 8
         nop
         .size context_switch, . - context_switch

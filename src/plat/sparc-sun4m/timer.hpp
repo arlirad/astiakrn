@@ -17,6 +17,14 @@ namespace astia::plat::sparc_sun4m::timer {
     /// Mask kept by the limit register (bit 31 is the "reached" flag).
     inline constexpr u32 limit_mask = 0x7fffffff;
 
+    /// Counter period: the 31-bit counter advances by 512 every 500 ns.
+    inline constexpr u32 timer_period_shift = 9;
+    inline constexpr u32 timer_period_ns    = 500;
+
+    /// Largest period count the limit can hold: 22 bits (31 bits of limit
+    /// with the counter's nine fixed low bits).
+    inline constexpr u32 max_periods = limit_mask >> timer_period_shift;
+
     /// Periodic system-timer interval programmed by the boot step (and the
     /// stage proof) and assumed by the arch timer accounting.  One place so
     /// the programming and tick-to-nanoseconds conversion cannot disagree.
@@ -40,4 +48,12 @@ namespace astia::plat::sparc_sun4m::timer {
 
     /// Convert a millisecond interval into a limit value.
     u32 limit_for_milliseconds(u32 milliseconds);
+
+    /// Convert a counter period count into a limit value, saturating at the
+    /// largest representable interval.
+    u32 limit_for_periods(u64 periods);
+
+    /// Counter periods covering `nanoseconds`, rounded up: a caller arming a
+    /// deadline must never fire before the requested time.
+    u64 periods_for_nanoseconds(u64 nanoseconds);
 } // namespace astia::plat::sparc_sun4m::timer

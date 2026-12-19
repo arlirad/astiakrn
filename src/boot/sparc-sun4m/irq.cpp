@@ -7,6 +7,10 @@
 #include "power.hpp"
 #include "timer.hpp"
 
+// Implemented by the generic arch timer (arch/sparc/port.cpp) when the
+// generic kernel graph is linked; the bring-up stage has no timer source.
+extern "C" void astia_sparc_timer_interrupt(void) __attribute__((weak));
+
 namespace astia::boot::sparc::sun4m::irq {
     namespace {
         namespace platform = astia::plat::sparc_sun4m;
@@ -27,12 +31,22 @@ namespace astia::boot::sparc::sun4m::irq {
             auto* limit = reinterpret_cast<volatile u32*>(
                 static_cast<usz>(platform::system_timer_base));
 
-            // Reading the limit clears the condition; re-arming restarts the
-            // interval.
+            // Reading the limit clears the condition.
             const u32 value = *limit;
 
             delivered = delivered + 1;
 
+            // The generic image owns the timer through the shared source:
+            // it accounts the period, services the expired event and always
+            // reinstates the periodic deadline.
+            if (astia_sparc_timer_interrupt != nullptr) {
+                astia_sparc_timer_interrupt();
+
+                return;
+            }
+
+            // Early-boot proof: re-arm while the budget lasts, then close the
+            // source.  Re-arming restarts the interval.
             if (delivered < wanted)
                 *limit = value;
             else
