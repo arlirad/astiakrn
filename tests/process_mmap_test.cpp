@@ -115,6 +115,73 @@ ASTIA_TEST(process_mmap_protect_write_fault) {
     ASTIA_CHECK(!p->memory_space().writable(base));
 }
 
+ASTIA_TEST(process_mmap_fault_retry_terminates) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+
+    // A fault the kernel reports as handled must leave the access satisfied:
+    // the iret retry then cannot fault again.  The mips64 loader hang has
+    // exactly that signature - a fault "handled" without changing the mapping.
+    auto handled_or_clean = [&](u64 address, bool write) {
+        const bool handled = p->cow_fault(address, write);
+        if (handled) {
+            ASTIA_CHECK(p->memory_space().translate(address) !=
+                        mm::address_space::invalid);
+
+            if (write) {
+                ASTIA_CHECK(p->memory_space().writable(address));
+            }
+        }
+        else {
+            // A refusal must not have half-repaired anything: the access
+            // still faults - no user mapping at all, or not writable for a
+            // write.
+            ASTIA_CHECK(p->memory_space().translate(address) ==
+                            mm::address_space::invalid ||
+                        (write && !p->memory_space().writable(address)));
+        }
+
+        return handled;
+    };
+
+    // CoW split after a fork-like extra reference: resolved and writable.
+    const u64 cow =
+        p->map_anonymous(0, 2 * page, read_write, map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(cow != 0);
+
+    auto* vma = p->find_region(cow);
+
+    ASTIA_CHECK(vma != nullptr);
+    ASTIA_CHECK(vma->backing->share_range(vma->region_page, vma->pages));
+
+    ASTIA_CHECK(handled_or_clean(cow, true));
+    ASTIA_CHECK(p->memory_space().writable(cow));
+
+    // Read-only VMA: a clean refusal, never a handled retry.
+    ASTIA_CHECK(p->protect(cow, page, map_protection::read) == 0);
+    ASTIA_CHECK(!handled_or_clean(cow, true));
+
+    // No VMA at all: clean refusal.
+    ASTIA_CHECK(!handled_or_clean(0xdead0000u, true));
+
+    // Demand-zero stack page: fault a page the initial mapping does not
+    // materialise, so grow_stack actually runs.
+    const u64 stack =
+        p->map_anonymous(0, 4 * page, read_write,
+                         map_flags::priv | map_flags::anonymous | map_flags::stack);
+
+    ASTIA_CHECK(stack != 0);
+    ASTIA_CHECK(handled_or_clean(stack + page, true));
+}
+
 ASTIA_TEST(process_mmap_protect_write_fault_interleaved) {
     using namespace astia;
 
