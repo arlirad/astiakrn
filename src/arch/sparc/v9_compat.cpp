@@ -95,8 +95,13 @@ namespace astia::arch {
             static_cast<u32>(static_cast<i32>(frame->pc) + displacement * 4);
 
         if (condition_holds(cond, frame->psr)) {
-            frame->pc  = target;
-            frame->npc = target + 4;
+            // Taken: the delay slot executes before the transfer.  Resume at
+            // the delay slot with nPC already at the branch target - exactly
+            // the (PC, nPC) a V8 CPU installs for a taken delayed branch.
+            // Moving PC straight to the target drops the delay slot's side
+            // effect (a V9 BPcc is only ever trapped, never executed).
+            frame->pc  = frame->pc + 4;
+            frame->npc = target;
         }
         else if (annul) {
             // Annulled: the delay slot does not execute.
