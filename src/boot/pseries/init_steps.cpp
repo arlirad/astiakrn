@@ -274,6 +274,12 @@ namespace astia::boot::pseries::early {
         using astia::proc::scheduler::spawn_kernel;
 
         astia::plat::pseries::console{0}.write_line("ppc64-spawn-smoke: start");
+
+        // Exercise the TLB invalidate path on an unused segment: under the
+        // pseries hash MMU a global tlbie is hypervisor-privileged and traps,
+        // so this must be the local tlbiel form.
+        astia::arch::kernel_page_map()->invalidate(0x0f000000);
+
         astia::plat::pseries::console{0}.write("ppc64-spawn-smoke: rounds=");
         astia::plat::pseries::console{0}.write_hex(smoke_rounds, 8);
         astia::plat::pseries::console{0}.write(" workers=");
