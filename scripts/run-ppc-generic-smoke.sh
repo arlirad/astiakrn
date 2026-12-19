@@ -1513,6 +1513,15 @@ static int same_bytes(const char* a, const char* b, unsigned long length) {
 #define SQE_WAIT_YIELDS 1000000ul
 #define SQE_TIMED_OUT   (-1000L)
 
+/* Tag of the cancel submitted when a wait times out.  Distinct from every
+ * request tag the pty helpers use (0x900-0x904). */
+#define SQE_CANCEL_TAG 0x9ff
+
+/* A cancel settles promptly; bound its drain separately so the timeout path
+ * cannot stall the staged exit for another full SQE wait. */
+#define SQE_CANCEL_NANOS  500000000ull
+#define SQE_CANCEL_YIELDS 100000ul
+
 static unsigned long long monotonic_nanos(void) {
     astia_timespec now;
 
@@ -1524,6 +1533,59 @@ static unsigned long long monotonic_nanos(void) {
 
     return (unsigned long long) now.tv_sec * 1000000000ull +
            (unsigned long long) now.tv_nsec;
+}
+
+/* Submit a cancel for `target` and reap both its acknowledgement and the
+ * target's own completion, so the timed-out request cannot complete later
+ * against a reused SQ slot. */
+static void cancel_sqe(astia_rings* ring, const astia_sqe* target) {
+    const uint64_t target_tag = target->user_data;
+    astia_sqe*     cancel     = astia_sqe_slot(ring);
+
+    if (cancel == 0)
+        return;
+
+    cancel->op        = OP_CANCEL;
+    cancel->flags     = 0;
+    cancel->fd        = 0;
+    cancel->op_flags  = 0;
+    cancel->offset    = target_tag;
+    cancel->address   = 0;
+    cancel->length    = 0;
+    cancel->aux       = 0;
+    cancel->user_data = SQE_CANCEL_TAG;
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0)
+        return;
+
+    const unsigned long long deadline = monotonic_nanos() + SQE_CANCEL_NANOS;
+
+    int           target_done = 0;
+    int           cancel_done = 0;
+    unsigned long yields      = 0;
+
+    while (!target_done || !cancel_done) {
+        astia_cqe* cqe = astia_cq_peek(ring);
+
+        if (cqe == 0) {
+            if (yields++ >= SQE_CANCEL_YIELDS || monotonic_nanos() > deadline)
+                return;
+
+            astia_yield();
+            continue;
+        }
+
+        if (cqe->user_data == target_tag)
+            target_done = 1;
+        else if (cqe->user_data == SQE_CANCEL_TAG)
+            cancel_done = 1;
+        else
+            return; /* not ours: leave it queued */
+
+        astia_cq_consume(ring, 1);
+    }
 }
 
 /* Fill one SQE, publish it, kick the ring and wait for its completion. */
@@ -1543,8 +1605,10 @@ static long run_sqe(astia_rings* ring, astia_sqe* sqe) {
     unsigned long yields = 0;
 
     while ((cqe = astia_cq_peek(ring)) == 0) {
-        if (yields++ >= SQE_WAIT_YIELDS || monotonic_nanos() > deadline)
+        if (yields++ >= SQE_WAIT_YIELDS || monotonic_nanos() > deadline) {
+            cancel_sqe(ring, sqe);
             return SQE_TIMED_OUT;
+        }
 
         astia_yield();
     }
@@ -1817,7 +1881,9 @@ static int pty_check(astia_rings* ring) {
 
     const long hangup = pty_read(ring, (int) second_slave, buffer, 1);
 
-    if (hangup > 0 || hangup == SQE_TIMED_OUT)
+    /* EOF is 0 and a hung-up slave may also report EIO; anything else (the
+     * bounded wait timing out, or another errno) is a failure. */
+    if (hangup != 0 && hangup != -EIO)
         return 19;
 
     if (pty_close(ring, (int) second_slave) < 0)
