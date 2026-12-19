@@ -45,7 +45,25 @@ typedef struct astia_i686_signal_context {
     /* Resume eip of a fault image; 0 for a syscall-exit image.  sigreturn
      * treats a context that still resumes here as an unhandled fault. */
     uint32_t fault_eip;
+    /* x87/MMX control state and the eight 80-bit registers (the low 10
+     * bytes of each FXSAVE slot), plus MXCSR: the compact form of the
+     * 512-byte FX area, which does not fit the 256-byte context budget. */
+    uint16_t fp_control;
+    uint16_t fp_status;
+    uint16_t fp_tag;
+    uint32_t mxcsr;
+    uint8_t  fp_st[8][10];
 } astia_i686_signal_context_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Restore the x87/MXCSR image of a validated signal context (kernel side,
+ * src/arch/i686/cpu/context.cpp). */
+void astia_i686_restore_signal_fp(const void* context);
+#ifdef __cplusplus
+}
+#endif
 
 ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, eax) ==
                              0 * sizeof(uint32_t),
@@ -86,7 +104,14 @@ ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, alt_sta
 ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, fault_eip) ==
                              12 * sizeof(uint32_t),
                          "signal context: fault_eip offset");
-ASTIA_I686_SIGNAL_ASSERT(sizeof(astia_i686_signal_context_t) == 13 * sizeof(uint32_t),
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, fp_control) ==
+                             52,
+                         "signal context: fp_control offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, mxcsr) == 60,
+                         "signal context: mxcsr offset");
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, fp_st) == 64,
+                         "signal context: fp_st offset");
+ASTIA_I686_SIGNAL_ASSERT(sizeof(astia_i686_signal_context_t) == 144,
                          "signal context: size");
 
 #undef ASTIA_I686_SIGNAL_ASSERT
