@@ -207,6 +207,12 @@ namespace astia::dev {
         return tty != nullptr && tty->inject_input(byte);
     }
 
+    bool virtual_terminal_input_has_space() {
+        virtual_tty* tty = active_tty();
+
+        return tty != nullptr && tty->input_has_space();
+    }
+
     bool virtual_terminal_usb_input(const void* buffer, u32 length) {
         if (buffer == nullptr && length != 0)
             return false;

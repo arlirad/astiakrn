@@ -70,9 +70,19 @@ namespace {
                  drained < receive_drain_limit && !uart.receive_empty(); ++drained) {
                 if (!astia::dev::tty_input_write(uart.read_byte())) {
                     // The tty ring is full and dropped the byte.  Mask the
-                    // receive sources so the level line stops asserting;
-                    // input_space() re-arms them once a read drains the ring.
+                    // receive sources so the level line stops asserting.
+                    //
+                    // Order matters on SMP: a reader can drain the ring and
+                    // run input_space() (which re-enables RX) between the
+                    // failed write and this mask.  If the mask landed after
+                    // that re-arm, nothing would enable RX again.  Masking
+                    // first closes that window: the re-check below either
+                    // sees the freed space and re-arms now, or leaves RX
+                    // masked and the reader's later input_space() does it.
                     uart.disable_receive_interrupt();
+
+                    if (astia::dev::tty_input_has_space())
+                        uart.enable_receive_interrupt();
 
                     break;
                 }

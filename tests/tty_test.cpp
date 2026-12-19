@@ -315,6 +315,8 @@ ASTIA_TEST(tty_read_from_a_full_ring_reopens_input) {
 
     set_termios(tty, 0, 0, 0);
 
+    ASTIA_CHECK(tty.input_has_space());
+
     // Fill the raw RX ring; the next byte is dropped.
     astia::u32 accepted = 0;
 
@@ -323,6 +325,7 @@ ASTIA_TEST(tty_read_from_a_full_ring_reopens_input) {
     }
 
     ASTIA_CHECK(accepted != 0);
+    ASTIA_CHECK(!tty.input_has_space());
     ASTIA_CHECK(!tty.inject_input_for_test('b'));
     ASTIA_CHECK(tty.input_space_notifications == 0);
 
@@ -330,6 +333,7 @@ ASTIA_TEST(tty_read_from_a_full_ring_reopens_input) {
     char byte = 0;
 
     ASTIA_CHECK(tty.read(&byte, 1, 0) == 1 && byte == 'a');
+    ASTIA_CHECK(tty.input_has_space());
     ASTIA_CHECK(tty.input_space_notifications == 1);
 
     // The ring is no longer full: later reads have nothing to re-open.

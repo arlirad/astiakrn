@@ -8,6 +8,11 @@ namespace astia::dev {
     /// terminal line discipline.
     bool tty_input_write(u8 byte);
 
+    /// True when the active terminal can accept another input byte.  A
+    /// receiver that masked itself after tty_input_write() dropped a byte
+    /// re-checks this before deciding to stay masked.
+    bool tty_input_has_space();
+
     /// Number of virtual terminals behind the input path (0 when the
     /// platform has no console).
     u32 tty_terminal_count();
