@@ -1,4 +1,5 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/entropy.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_intx.hpp>
@@ -269,6 +270,8 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
     }
 
     console.write_line("fdt: parsed");
+
+    astia::arch::set_boot_entropy_seed(info.boot_entropy_seed, info.boot_entropy_words);
 
     astia::arch::riscv64::csr::write_stvec(reinterpret_cast<astia::u64>(&__trap_vector));
 
