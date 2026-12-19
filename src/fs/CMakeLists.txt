@@ -25,6 +25,7 @@ add_library(fs STATIC
         filesystems/tmpfs/tmpfs_tree.cpp
         unix_pathname.cpp
         ready.cpp
+        readiness_waiter.cpp
         socketer.cpp
         init.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/pipe.cpp
