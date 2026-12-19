@@ -254,6 +254,10 @@ ASTIA_TEST(mmap_place_pages_fit_in_bytes) {
     ASTIA_CHECK(astia::proc::pages_fit_in_bytes(~u64{0}, 1));
 }
 
+// The debug contract trap in place_mapping (unsorted, overlapping or
+// unaligned regions) is only exercised by real corruption: a host test
+// cannot catch the trap without aborting the whole test binary.
+
 ASTIA_TEST(mmap_place_steps_below_an_occupied_slice) {
     mmap_region busy{};
 
