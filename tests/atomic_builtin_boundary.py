@@ -200,6 +200,17 @@ def self_test():
         write_fixture(root, "kernel/src/arch/sparc/runtime.cpp")
         write_fixture(root, "libc/src/process/pthread.c")
         write_fixture(root, "libc/src/process/semaphore.c")
+
+        # The gnulib tree is optional in a checkout: the same root must
+        # validate before it exists (the absent-tree branch of #950).
+        configure(root)
+        for error in validate_allowlist(root):
+            print(error, file=sys.stderr)
+            print("atomic boundary self-test rejects a checkout without gnulib",
+                  file=sys.stderr)
+
+            return False
+
         (root / "user" / "gnulib").mkdir(parents=True)
         write_fixture(
             root,
