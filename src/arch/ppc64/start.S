@@ -65,6 +65,27 @@ _start:
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
 
+    /* Run C++ static constructors (.init_array) before any C++ code.
+       Namespace-scope objects with virtual functions only get their vtable
+       pointers installed here; a kernel that links modules resident (rather
+       than loading them through the ET_REL loader, which runs their init
+       array itself) would otherwise call through a null vptr.  The SLOF
+       handoff registers are parked in r14-r18, which the callees preserve. */
+    lis 30, __init_array_start@h
+    ori 30, 30, __init_array_start@l
+    lis 31, __init_array_end@h
+    ori 31, 31, __init_array_end@l
+.Linit_array:
+    cmpld 30, 31
+    bge .Linit_array_done
+    ld 11, 0(30)
+    mr 12, 11
+    mtctr 11
+    bctrl
+    addi 30, 30, 8
+    b .Linit_array
+.Linit_array_done:
+
     mr 3, 14
     mr 4, 15
     mr 5, 16
