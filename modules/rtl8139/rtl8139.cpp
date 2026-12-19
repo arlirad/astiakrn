@@ -18,7 +18,7 @@ void poll_rtl8139() {
 
     if (!ran) {
         ran = true;
-        rtl8139_logs::info("poll ran");
+        astia::log::context<"eth">::info("rtl8139 poll ran");
     }
 
     if (polled_device != nullptr)
@@ -373,7 +373,7 @@ void rtl8139::poll_debug() {
 
         last_cbr = cbr;
         last_isr = isr;
-        rtl8139_logs::info("poll cbr=%x isr=%x capr=%x", cbr, isr, capr);
+        astia::log::context<"eth">::info("rtl8139 poll cbr=%x isr=%x capr=%x", cbr, isr, capr);
     }
 
     irq();
