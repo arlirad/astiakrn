@@ -1154,7 +1154,18 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     // window, the PCI/CPU memory window and the INTx interrupt-map.  The
     // platform programs the address-translation windows (nothing else has
     // with a -kernel boot) and publishes config space, BAR mapping and INTx.
-    if (info.pci.present && info.pci.reg.size != 0 && info.memory_count != 0) {
+    //
+    // Only from a handoff the parser vouched for: after a failed walk or a
+    // rejected interrupt-map the /pci fields are partial, and programming
+    // real address windows from half-read properties would target arbitrary
+    // physical addresses.  A missing memory or console node does not
+    // invalidate the PCI data.
+    const bool pci_handoff_complete = parse_error == error::none ||
+                                      parse_error == error::missing_memory ||
+                                      parse_error == error::missing_console;
+
+    if (pci_handoff_complete && info.pci.present && info.pci.reg.size != 0 &&
+        info.memory_count != 0) {
         const astia::boot::ppc::virt::pci_range* memory_range =
             astia::boot::ppc::virt::memory_range(info.pci);
         if (memory_range != nullptr) {
