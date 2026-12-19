@@ -16,9 +16,12 @@ namespace astia::arch::armv7::mmu {
         constexpr u32 descriptor_tex_shift = 12;
 
         // TEX=001, C=1, B=1: outer and inner write-back write-allocate.
+        // Non-shareable: the A10 is a uniprocessor with no external
+        // coherency monitor, and exclusive accesses (LDREX/STREX) to
+        // shareable memory can fail forever there.
         constexpr u32 normal_attributes = descriptor_b | descriptor_c |
                                           (1u << descriptor_tex_shift) |
-                                          descriptor_ap_full | descriptor_s;
+                                          descriptor_ap_full;
         // TEX=000, C=0, B=1: shareable device.
         constexpr u32 device_attributes =
             descriptor_b | descriptor_ap_full | descriptor_s | descriptor_xn;
@@ -96,7 +99,15 @@ namespace astia::arch::armv7::mmu {
 
         invalidate_caches_and_tlb();
 
-        sctlr |= 1u;
+        // VBAR is authoritative: high vectors would send every exception
+        // to 0xffff0000, which is not mapped here.
+        sctlr &= ~(1u << 13);
+
+        // MMU and caches on.  The Cortex-A8's exclusive monitor only
+        // guarantees LDREX/STREX progress on cacheable memory: with the
+        // data cache off the slab allocator and the lock-free reference
+        // counts retry forever on real silicon (QEMU does not model this).
+        sctlr |= 1u | (1u << 2) | (1u << 12);
 
         __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(sctlr) : "memory");
         __asm__ volatile("isb");
