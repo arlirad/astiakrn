@@ -1,10 +1,12 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_intx.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/boot.hpp>
 #include <astia/boot/riscv64/fdt.hpp>
 #include <astia/common.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/hw/uart16550.hpp>
 #include <astia/mm/memory_map.hpp>
 
@@ -39,7 +41,7 @@ namespace {
     constexpr astia::u64 cause_supervisor_timer    = 5;
     constexpr astia::u64 cause_supervisor_external = 9;
 
-    constexpr astia::u32 plic_context = 1;
+    astia::u32 plic_context = astia::arch::riscv64::plic::context_for_hart(0);
 
     astia::hw::uart16550 console{uart_base};
     bool                 console_ready = false;
@@ -142,6 +144,17 @@ namespace {
                 return false;
         }
 
+        // QEMU virt's PCI host bridge exposes BAR MMIO in this identity-mapped
+        // window. Map it as device memory before probing PCI functions so the
+        // direct PCI BAR mapper can safely borrow the addresses.
+        for (astia::u64 address = astia::arch::riscv64::virt_layout::pci_mmio_base;
+             address < astia::arch::riscv64::virt_layout::pci_mmio_base +
+                           astia::arch::riscv64::virt_layout::pci_mmio_size;
+             address += block_2m) {
+            if (!map->map_2m(address, address, device_flags))
+                return false;
+        }
+
         map->activate();
         console.write_line("page-map: activated");
 
@@ -228,6 +241,9 @@ namespace {
 // generic kernel.
 extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
                                                       astia::u64 dtb_hint) {
+    plic_context =
+        astia::arch::riscv64::plic::context_for_hart(static_cast<astia::u32>(hart_id));
+
     ensure_console();
     console.write_line("ASTIA RISCV GENERIC BOOT: EARLY STAGE");
 
@@ -270,6 +286,8 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
     console.write_line("");
 
     astia::arch::riscv64::plic::initialize(info.plic.base, plic_context);
+    astia::arch::riscv64::configure_plic_irq_context(info.plic.base, plic_context);
+    astia::arch::riscv64::install_pci_intx(info.pci_intx, info.plic.base, plic_context);
 
     const astia::u32 frequency =
         info.timebase_frequency != 0 ? info.timebase_frequency : 10000000;
@@ -277,11 +295,24 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
     astia::arch::riscv64::timer::set_frequency(frequency);
     astia::arch::riscv64::timer::set_interval(frequency / 100);
     astia::arch::riscv64::csr::set_sie(
-        astia::arch::riscv64::timer::supervisor_timer_interrupt);
+        astia::arch::riscv64::timer::supervisor_timer_interrupt |
+        astia::arch::riscv64::plic::supervisor_external_interrupt);
 
     console.write_line("ASTIA RISCV GENERIC BOOT: TIMER READY");
 
     build_boot_info(info, dtb_base);
+
+    astia::hw::pci_reset_bar_windows();
+
+    const astia::hw::pci_bar_window pci_bar_window{
+        astia::arch::riscv64::virt_layout::pci_mmio_base,
+        astia::arch::riscv64::virt_layout::pci_mmio_base +
+            astia::arch::riscv64::virt_layout::pci_mmio_size,
+        false};
+
+    (void) astia::hw::pci_add_bar_window(pci_bar_window);
+    (void) astia::hw::pci_set_mmio_mapper(astia::arch::pci_mmio_map,
+                                          astia::arch::pci_mmio_unmap);
 
     kmain_entry(nullptr);
     halt();

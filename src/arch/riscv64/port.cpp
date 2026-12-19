@@ -15,6 +15,7 @@
 
 #include "../../proc/scheduler.hpp"
 #include "csr.hpp"
+#include "plic.hpp"
 #include "sbi.hpp"
 #include "smp.hpp"
 #include "virt_layout.hpp"
@@ -39,6 +40,7 @@ namespace astia::arch {
             irq_callback_leave  leave           = nullptr;
             irq_callback*       callbacks       = nullptr;
             bool                claimed         = false;
+            bool                masked          = false;
         };
 
         struct vector_slot {
@@ -52,11 +54,15 @@ namespace astia::arch {
             u64  size            = 0;
             u64  virtual_address = 0;
             bool used            = false;
+            bool pci_owned       = false;
         };
 
         irq_slot         irq_lines[max_irq_lines]{};
+        u64              riscv_plic_base    = 0;
+        u32              riscv_plic_context = 0;
         vector_slot      vectors[max_vectors]{};
         mmio_reservation reservations[max_mmio_reservations]{};
+        core::spinlock   mmio_lock;
         u32              next_vector_owner = 1;
 
         [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
@@ -276,19 +282,30 @@ namespace astia::arch {
     }
 
     namespace riscv64 {
+        void configure_plic_irq_context(u64 base, u32 context) {
+            riscv_plic_base    = base;
+            riscv_plic_context = context;
+        }
+
         bool dispatch_irq(u32 irq) {
             if (irq >= max_irq_lines)
                 return false;
 
             irq_slot& slot = irq_lines[irq];
 
-            if (!slot.claimed || slot.handler == nullptr)
+            if (!slot.claimed || slot.masked || slot.handler == nullptr)
                 return false;
 
             if (slot.enter != nullptr && !slot.enter(slot.context))
                 return false;
 
             slot.handler();
+
+            for (irq_callback* callback = slot.callbacks; callback != nullptr;
+                 callback               = callback->next) {
+                if (callback->handler != nullptr)
+                    callback->handler(callback->context);
+            }
 
             if (slot.leave != nullptr)
                 slot.leave(slot.context);
@@ -342,9 +359,13 @@ namespace astia::arch {
         if (slot.claimed)
             return false;
 
-        slot         = irq_slot{};
-        slot.handler = handler;
-        slot.claimed = true;
+        irq_callback* callbacks = slot.callbacks;
+
+        slot           = irq_slot{};
+        slot.callbacks = callbacks;
+        slot.handler   = handler;
+        slot.claimed   = true;
+        slot.masked    = false;
 
         return true;
     }
@@ -359,19 +380,22 @@ namespace astia::arch {
         if (slot.claimed)
             return false;
 
-        slot         = irq_slot{};
-        slot.handler = handler;
-        slot.enter   = enter;
-        slot.leave   = leave;
-        slot.context = context;
-        slot.claimed = true;
+        irq_callback* callbacks = slot.callbacks;
+
+        slot           = irq_slot{};
+        slot.callbacks = callbacks;
+        slot.handler   = handler;
+        slot.enter     = enter;
+        slot.leave     = leave;
+        slot.context   = context;
+        slot.claimed   = true;
+        slot.masked    = false;
 
         return true;
     }
 
     bool register_irq_callback(u8 irq, irq_callback& callback) {
-        if (irq >= max_irq_lines || !irq_lines[irq].claimed ||
-            callback.handler == nullptr)
+        if (irq >= max_irq_lines || callback.handler == nullptr)
             return false;
 
         callback.next            = irq_lines[irq].callbacks;
@@ -409,11 +433,25 @@ namespace astia::arch {
     }
 
     bool mask_irq_handler(u8 irq) {
-        return irq < max_irq_lines && irq_lines[irq].claimed;
+        if (irq >= max_irq_lines || !irq_lines[irq].claimed)
+            return false;
+
+        irq_lines[irq].masked = true;
+
+        riscv64::plic::disable(riscv_plic_base, riscv_plic_context, irq);
+
+        return true;
     }
 
     bool unmask_irq_handler(u8 irq) {
-        return irq < max_irq_lines && irq_lines[irq].claimed;
+        if (irq >= max_irq_lines || !irq_lines[irq].claimed)
+            return false;
+
+        riscv64::plic::enable(riscv_plic_base, riscv_plic_context, irq);
+
+        irq_lines[irq].masked = false;
+
+        return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
@@ -494,7 +532,8 @@ namespace astia::arch {
                 continue;
 
             if (ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
-                return mmio_conflict_status::generic_owned;
+                return reservation.pci_owned ? mmio_conflict_status::pci_owned
+                                             : mmio_conflict_status::generic_owned;
         }
 
         return mmio_conflict_status::direct_mapped;
@@ -530,6 +569,7 @@ namespace astia::arch {
         free_entry->size            = mapped_bytes;
         free_entry->virtual_address = virtual_address;
         free_entry->used            = true;
+        free_entry->pci_owned       = false;
 
         return mmio_reserve_result::ok;
     }
@@ -550,18 +590,75 @@ namespace astia::arch {
 
     bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
                       pci_mmio_mapping& mapping) {
-        (void) physical;
-        (void) size;
         (void) prefetchable;
 
         mapping = pci_mmio_mapping{};
 
-        return false;
+        if (size == 0 || physical > ~u64{0} - size)
+            return false;
+
+        const u64 window_end =
+            riscv64::virt_layout::pci_mmio_base + riscv64::virt_layout::pci_mmio_size;
+        const u64 mapped_base  = physical & ~(page_bytes - 1);
+        const u64 physical_end = physical + size;
+
+        if (mapped_base < riscv64::virt_layout::pci_mmio_base ||
+            physical_end > window_end || physical_end > ~u64{0} - (page_bytes - 1))
+            return false;
+
+        const u64 mapped_end  = (physical_end + page_bytes - 1) & ~(page_bytes - 1);
+        const u64 mapped_size = mapped_end - mapped_base;
+
+        auto* map = kernel_page_map();
+
+        if (map == nullptr || !map->valid())
+            return false;
+
+        astia::arch::interrupt_spinlock_guard guard(mmio_lock);
+
+        mmio_reservation* free_entry = nullptr;
+
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used) {
+                if (free_entry == nullptr)
+                    free_entry = &reservation;
+
+                continue;
+            }
+
+            if (ranges_overlap(mapped_base, mapped_size, reservation.base,
+                               reservation.size))
+                return false;
+        }
+
+        if (free_entry == nullptr)
+            return false;
+
+        for (u64 address = mapped_base; address < mapped_end; address += page_bytes) {
+            if (map->translate(address) != address)
+                return false;
+        }
+
+        *free_entry = {mapped_base, mapped_size, physical, true, true};
+        mapping     = {physical, physical, mapped_base, size};
+
+        return true;
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
-        (void) virtual_address;
         (void) size;
+
+        astia::arch::interrupt_spinlock_guard guard(mmio_lock);
+
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used || !reservation.pci_owned ||
+                reservation.virtual_address != virtual_address)
+                continue;
+
+            reservation = mmio_reservation{};
+
+            return;
+        }
     }
 
     // RISC-V uses TLS variant I: tp points at the thread control block and

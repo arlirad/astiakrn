@@ -5,6 +5,7 @@ add_library(arch_riscv64 STATIC
         context.cpp
         cpu.cpp
         page_map.cpp
+        pci_intx.cpp
         plic.cpp
         port.cpp
         sbi.cpp
