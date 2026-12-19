@@ -3,7 +3,8 @@
  *
  * context layout (see context.hpp):
  *   0 r1, 8 r2, 16 r13, 24..168 r14..r31, 168 lr, 176 cr,
- *   184 fpscr, 192 vscr, 200 vrsave, 208..1231 vsr0..vsr63.
+ *   184 fpscr, 192 vscr, 200 vrsave, 208..1231 vsr0..vsr63,
+ *   1232 used, 1240 magic, 1248 generation, 1256 srr0, 1264 srr1.
  *
  * The kernel MSR keeps FP, VEC and VSX enabled (start.S), so the full
  * vector-scalar register file is accessible here.  The kernel is built
@@ -42,6 +43,13 @@ context_switch:
     std 0, 168(3)
     mfcr 0
     std 0, 176(3)
+    /* SRR0/SRR1 belong to this context too: a thread switched out from
+       inside an exception handler must rfid with its own state, not the
+       state the next thread leaves in the shared SPRs. */
+    mfsrr0 0
+    std 0, 1256(3)
+    mfsrr1 0
+    std 0, 1264(3)
 
     /* Floating-point and vector state of the outgoing context.  The kernel
        may run with FP/VEC/VSX disabled, so enable them (with EE masked) just
