@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/pci_intx.hpp>
 #include <astia/common.hpp>
 
 // Typed handoff produced by the RISC-V `virt` device-tree parser.  Only the
@@ -21,14 +22,16 @@ namespace astia::boot::riscv64::virt {
 
         address_range console{};
         address_range plic{};
+        u32           plic_phandle = 0;
 
         u64 initrd_start = 0;
         u64 initrd_end   = 0;
 
-        u32  hart_ids[max_harts]{};
-        u32  hart_count         = 0;
-        u32  timebase_frequency = 0;
-        u32  dtb_size           = 0;
-        char console_path[console_path_capacity]{};
+        u32                         hart_ids[max_harts]{};
+        u32                         hart_count         = 0;
+        u32                         timebase_frequency = 0;
+        u32                         dtb_size           = 0;
+        astia::arch::pci_intx_table pci_intx{};
+        char                        console_path[console_path_capacity]{};
     };
 } // namespace astia::boot::riscv64::virt
