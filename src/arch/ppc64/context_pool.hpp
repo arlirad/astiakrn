@@ -7,105 +7,133 @@
 //
 // The original pool did a non-atomic check-then-claim over an array of
 // `used` flags, so two concurrent spawns could be handed the same context
-// and then overwrite each other's continuation (r14 vs LR).  Claiming is
-// now one atomic fetch_or of a bitmask: a slot is owned by exactly one
-// caller, and destroy has to present the generation it was handed before
-// it may clear the bit.  No lock is needed, so the pool is safe from
-// interrupt context too.
+// and then overwrite each other's continuation (r14 vs LR).
 //
-// Kept header-only and independent of the ppc64 register layout so the
-// host concurrency test can hammer the same code the kernel runs.
+// Each slot now has one atomic state word: generation << 2 | phase, with
+// phases free -> claimed -> releasing -> free.  create() claims with a
+// compare-exchange that bumps the generation; destroy() must present the
+// token create() returned, and validate-and-release is another
+// compare-exchange, so two destroys (or a destroy racing a create) cannot
+// both win.  A stale pointer from a recycled slot carries an old generation
+// and is refused.
+//
+// Kept header-only and independent of the ppc64 register layout so the host
+// concurrency test can hammer the same code the kernel runs.
 
 namespace astia::arch::ppc64 {
     template <typename Context, u32 Capacity>
     class context_pool {
-        static_assert(Capacity > 0 && Capacity <= 64,
-                      "the claim bitmask is one 64-bit word");
+        static_assert(Capacity > 0, "a pool needs at least one slot");
 
         public:
-        /// Claim and initialize a free slot.  Returns nullptr when every
+        /// One successful claim: the slot and the token that identifies this
+        /// generation of it.  destroy() only accepts the pair.
+        struct claim {
+            Context* value = nullptr;
+            u64      token = 0;
+        };
+
+        /// Claim and initialize a free slot.  Returns a null claim when every
         /// slot is owned; the caller decides whether that is fatal.
-        Context* create() {
-            u64 observed = _claimed.load(memory_order::acquire);
+        claim create() {
+            for (u32 index = 0; index < Capacity; ++index) {
+                u64 state = _states[index].load(memory_order::acquire);
 
-            while (true) {
-                if ((observed & all_bits) == all_bits)
-                    return nullptr;
+                while (phase_of(state) == phase_free) {
+                    const u64 generation = generation_of(state) + 1;
+                    const u64 desired    = encode(generation, phase_claimed);
 
-                const u64 free     = ~observed & all_bits;
-                const u64 bit      = free & (~free + 1);
-                const u64 previous = _claimed.fetch_or(bit, memory_order::acq_rel);
+                    if (_states[index].compare_exchange_strong(state, desired,
+                                                               memory_order::acq_rel,
+                                                               memory_order::acquire)) {
+                        Context& slot = _slots[index];
 
-                if ((previous & bit) == 0) {
-                    const u32 index = slot_of(bit);
-                    Context&  slot  = _slots[index];
+                        slot = Context{};
 
-                    slot = Context{};
+                        slot.used       = true;
+                        slot.magic      = Context::live_magic;
+                        slot.generation = generation;
 
-                    slot.used       = true;
-                    slot.magic      = Context::live_magic;
-                    slot.generation = ++_generations[index];
-
-                    return &slot;
+                        return {&slot, generation};
+                    }
                 }
-
-                // Someone else won the race for this bit; retry with the
-                // mask they published.
-                observed = previous;
             }
+
+            return {};
         }
 
-        /// Release a slot.  False for a pointer the pool never handed out
-        /// and for a slot that is already free (a second destroy of the same
-        /// claim).  Once a slot has been recycled its old pointer aliases the
-        /// new owner, so the pool cannot tell the two apart: a context is
-        /// single-owner and is destroyed exactly once.
-        bool destroy(Context* value) {
-            if (value == nullptr)
+        /// Release the claim identified by `token`.  False for a pointer the
+        /// pool never handed out, a token from an earlier generation, and a
+        /// second destroy of the same claim (including one racing the first).
+        bool destroy(Context* value, u64 token) {
+            if (value == nullptr || token == 0)
                 return false;
 
             for (u32 index = 0; index < Capacity; ++index) {
-                Context& slot = _slots[index];
-
-                if (&slot != value)
+                if (&_slots[index] != value)
                     continue;
 
-                if (!slot.used || slot.magic != Context::live_magic ||
-                    slot.generation != _generations[index])
+                u64 state = _states[index].load(memory_order::acquire);
+
+                if (phase_of(state) != phase_claimed || generation_of(state) != token)
                     return false;
 
-                const u64 bit = u64{1} << index;
+                const u64 releasing = encode(token, phase_releasing);
 
-                // Clear the identity before publishing the slot as free:
-                // a stale pointer then fails the checks above even if it
-                // races the next claim.
+                // Exactly one destroy can move claimed -> releasing.
+                if (!_states[index].compare_exchange_strong(
+                        state, releasing, memory_order::acq_rel, memory_order::acquire))
+                    return false;
+
+                Context&   slot       = _slots[index];
+                const bool consistent = slot.used && slot.magic == Context::live_magic &&
+                                        slot.generation == token;
+
+                // We own the transition: no create can touch the slot until
+                // it is published free again.
                 slot.magic      = 0;
                 slot.used       = false;
                 slot.generation = 0;
 
-                _claimed.fetch_and(~bit, memory_order::release);
+                _states[index].store(encode(token, phase_free), memory_order::release);
 
-                return true;
+                return consistent;
             }
 
             return false;
         }
 
         u32 live_count() const {
-            return static_cast<u32>(
-                __builtin_popcountll(_claimed.load(memory_order::acquire)));
+            u32 count = 0;
+
+            for (u32 index = 0; index < Capacity; ++index) {
+                if (phase_of(_states[index].load(memory_order::acquire)) != phase_free)
+                    ++count;
+            }
+
+            return count;
         }
 
         private:
-        static constexpr u64 all_bits =
-            Capacity == 64 ? ~u64{0} : ((u64{1} << Capacity) - 1);
+        static constexpr u64 phase_bits      = 2;
+        static constexpr u64 phase_mask      = (u64{1} << phase_bits) - 1;
+        static constexpr u64 phase_free      = 0;
+        static constexpr u64 phase_claimed   = 1;
+        static constexpr u64 phase_releasing = 2;
 
-        static u32 slot_of(u64 bit) {
-            return static_cast<u32>(__builtin_ctzll(bit));
+        static constexpr u64 encode(u64 generation, u64 phase) {
+            return (generation << phase_bits) | phase;
+        }
+
+        static constexpr u64 generation_of(u64 state) {
+            return state >> phase_bits;
+        }
+
+        static constexpr u64 phase_of(u64 state) {
+            return state & phase_mask;
         }
 
         Context            _slots[Capacity]{};
-        astia::atomic<u64> _claimed{0};
-        u64                _generations[Capacity]{};
+        astia::atomic<u64> _states[Capacity]{};
     };
 } // namespace astia::arch::ppc64

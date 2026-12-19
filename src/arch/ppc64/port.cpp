@@ -493,7 +493,18 @@ namespace astia::arch {
     }
 
     context* context_create() {
-        return context_slots.create();
+        return context_slots.create().value;
+    }
+
+    /// Optional ownership hooks the generic thread code uses when present:
+    /// it captures the token at claim time and presents it at destruction, so
+    /// a recycled slot cannot be freed by its previous owner.
+    extern "C" u64 astia_context_claim_token(const context* value) {
+        return context_live(value) ? value->generation : 0;
+    }
+
+    extern "C" bool astia_context_destroy_owned(context* value, u64 token) {
+        return context_slots.destroy(value, token);
     }
 
     void context_reset_fp(context* value) {
@@ -664,7 +675,13 @@ namespace astia::arch {
     }
 
     void context_destroy(context* value) {
-        (void) context_slots.destroy(value);
+        // Fallback for callers without a saved token.  The release itself is
+        // atomic, so a concurrent double destroy is still refused; a stale
+        // pointer to a recycled slot is indistinguishable here, which is why
+        // the token-aware hook above is the ownership path.
+        const u64 token = value != nullptr ? value->generation : 0;
+
+        (void) context_slots.destroy(value, token);
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
