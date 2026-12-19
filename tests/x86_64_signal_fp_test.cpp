@@ -1,13 +1,13 @@
 // Host test for the x86_64 signal-context FXSAVE round trip.
 //
 // The host build is x86_64, so the shipping src/arch/x86_64/cpu/context.cpp is
-// compiled in and driven directly: capture loads known x87/XMM/MXCSR values
-// and checks the FXSAVE image, restore reloads an (edited) image and checks
-// the live registers afterwards.  Both this file and context.cpp are built
-// with -mgeneral-regs-only, the same guarantee the kernel relies on: nothing
-// between the inline asm and the capture/restore calls touches the FP unit.
-// The zero-initialized buffers are declared before the FP values are loaded,
-// because their memset can use XMM0 even in a -mgeneral-regs-only caller.
+// compiled in (with -mgeneral-regs-only, the same guarantee the kernel relies
+// on) and driven directly: capture loads known x87/XMM/MXCSR values and checks
+// the FXSAVE image, restore reloads an (edited) image and checks the live
+// registers afterwards.  This TU itself cannot use -mgeneral-regs-only because
+// the host C++ headers require long-double support; the FP values are set and
+// read only through inline asm with memory clobbers, and the zero-initialized
+// buffers are declared before the FP values are loaded.
 
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/signal.hpp>
@@ -60,8 +60,9 @@ namespace {
 ASTIA_TEST(x86_64_signal_capture_saves_x87_xmm_and_mxcsr) {
     alignas(16) u8 markers[256];
 
-    for (usz i = 0; i < sizeof markers; ++i)
+    for (usz i = 0; i < sizeof markers; ++i) {
         markers[i] = static_cast<u8>(0xA0 + i);
+    }
 
     alignas(16) astia_x86_64_fx_t expected;
     syscall_return                image;
@@ -95,8 +96,9 @@ ASTIA_TEST(x86_64_signal_capture_saves_x87_xmm_and_mxcsr) {
 ASTIA_TEST(x86_64_signal_restore_reloads_fx_image) {
     alignas(16) u8 markers[256];
 
-    for (usz i = 0; i < sizeof markers; ++i)
+    for (usz i = 0; i < sizeof markers; ++i) {
         markers[i] = static_cast<u8>(0x30 + i);
+    }
 
     alignas(16) astia_x86_64_fx_t expected;
     alignas(16) u8                storage[context_capacity]{};
@@ -119,8 +121,9 @@ ASTIA_TEST(x86_64_signal_restore_reloads_fx_image) {
     saved.fx.fcw = 0x027F;
 
     for (usz reg = 0; reg < 16; ++reg) {
-        for (usz byte = 0; byte < 16; ++byte)
+        for (usz byte = 0; byte < 16; ++byte) {
             saved.fx.xmm[reg][byte] ^= 0x5A;
+        }
     }
 
     saved.fx.mxcsr = 0xDEAD0000u | known_mxcsr;

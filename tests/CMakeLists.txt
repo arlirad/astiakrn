@@ -504,8 +504,12 @@ add_executable(astia_x86_64_signal_fp_test
 set_target_properties(astia_x86_64_signal_fp_test PROPERTIES LINK_OPTIONS "")
 target_link_libraries(astia_x86_64_signal_fp_test PRIVATE c astia_test_support)
 target_include_directories(astia_x86_64_signal_fp_test PRIVATE ${_astia_test_includes})
+# The shipping TU keeps the kernel's -mgeneral-regs-only guarantee; the test
+# TU cannot use it because the host C++ headers require long-double support.
+set_source_files_properties(${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/context.cpp
+        PROPERTIES COMPILE_OPTIONS "-mgeneral-regs-only")
 target_compile_options(astia_x86_64_signal_fp_test PRIVATE
-        -mgeneral-regs-only -ffunction-sections -fdata-sections)
+        -ffunction-sections -fdata-sections)
 target_link_options(astia_x86_64_signal_fp_test PRIVATE -Wl,--gc-sections)
 if (ASTIA_HOST_TEST_LAUNCHER)
     add_test(NAME astia_x86_64_signal_fp_test
