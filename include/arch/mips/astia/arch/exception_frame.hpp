@@ -54,6 +54,7 @@ namespace astia::arch::mips {
     inline constexpr u32 cause_exception_code_mask  = 0x1fu;
     inline constexpr u32 cause_branch_delay_bit     = 31;
     inline constexpr u32 exception_code_interrupt   = 0;
+    inline constexpr u32 exception_code_tlb_modify  = 1;
     inline constexpr u32 exception_code_tlb_load    = 2;
     inline constexpr u32 exception_code_tlb_store   = 3;
     inline constexpr u32 exception_code_syscall     = 8;

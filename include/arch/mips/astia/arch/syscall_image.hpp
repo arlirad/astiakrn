@@ -37,9 +37,16 @@ namespace astia::arch {
         }
 
         void set_resume_point(u64 epc, u64 sp, u64 status) noexcept {
-            raw_.epc    = epc;
-            raw_.sp     = sp;
-            raw_.status = status;
+            raw_.epc = epc;
+            raw_.sp  = sp;
+            // MIPS keeps the trap's privilege level and interrupt mask.
+            // The saved status already names user mode, has EXL set (so the
+            // return sequence can reload Status without switching mode
+            // early) and carries the enabled IM lines; `status` is a
+            // PSTATE-style flag word that is zero on this port.  Replacing
+            // Status with it would return to the new image in kernel mode
+            // with interrupts off.
+            raw_.status |= status;
         }
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,

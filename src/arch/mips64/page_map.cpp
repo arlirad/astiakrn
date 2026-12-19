@@ -387,7 +387,18 @@ namespace astia::arch {
         if (entry == nullptr)
             return false;
 
+        // A remap replaces the leaf in place, so a stale TLB entry for the
+        // old frame or old protection must be dropped.
+        u64        previous_physical = 0;
+        u64        previous_flags    = 0;
+        const bool replacing =
+            entry->table.translate(virt, previous_physical, previous_flags);
+
         const bool mapped = entry->table.map_4k(virt, phys, to_pte_flags(flags));
+
+        if (mapped && replacing)
+            invalidate_page(virt, entry->asid);
+
         if (!mapped)
             astia::log::context<"arch">::child<"mips">::error(
                 "map_4k failed virt=%llx phys=%llx root=%llx",
