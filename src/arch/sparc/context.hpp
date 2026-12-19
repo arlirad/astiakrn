@@ -89,7 +89,15 @@ namespace astia::arch {
     };
 
     // 20 bytes of trap state plus the 12-byte registry link.
+    //
+    // These pins are the contract with context.S and trap.S: every field the
+    // assembly addresses by offset is asserted here.  They exist because the
+    // layout has drifted before - the registry link was added at the end of
+    // the context, and the trap fields moved when trap_stack_top became a
+    // diagnostic snapshot beside the authoritative trap_stack_base/depth.
     static_assert(sizeof(context) == 600 + 8 * sizeof(spill_slot) + 32);
+    static_assert(__builtin_offsetof(context, sp) == 0);
+    static_assert(__builtin_offsetof(context, o7) == 4);
     static_assert(__builtin_offsetof(context, psr) == 8);
     static_assert(__builtin_offsetof(context, l) == 12);
     static_assert(__builtin_offsetof(context, i) == 44);
@@ -110,6 +118,10 @@ namespace astia::arch {
                   600 + 8 * sizeof(spill_slot) + 16);
     static_assert(__builtin_offsetof(context, registry) ==
                   600 + 8 * sizeof(spill_slot) + 20);
+    // context.S walks the saved ring window by window, one 64-byte stride.
+    static_assert(__builtin_offsetof(context, ring[1]) -
+                      __builtin_offsetof(context, ring[0]) ==
+                  64);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
     /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per
