@@ -7207,12 +7207,21 @@ int main(int argc, char** argv) {
         pthread_t                    writer;
         void*                        result = NULL;
 
-        if (pthread_rwlock_init(&lock, NULL) != 0 || pthread_rwlock_wrlock(&lock) != 0 ||
-            pthread_create(&reader, NULL, libc_rwlock_try_reader_worker, &reader_probe) !=
-                0 ||
-            pthread_create(&writer, NULL, libc_rwlock_try_writer_worker, &writer_probe) !=
-                0)
+        /* Distinct codes: the boot harness only sees the exit status, and
+           169 alone cannot tell a lock failure from thread exhaustion. */
+        if (pthread_rwlock_init(&lock, NULL) != 0)
             return 169;
+
+        if (pthread_rwlock_wrlock(&lock) != 0)
+            return 173;
+
+        if (pthread_create(&reader, NULL, libc_rwlock_try_reader_worker, &reader_probe) !=
+            0)
+            return 174;
+
+        if (pthread_create(&writer, NULL, libc_rwlock_try_writer_worker, &writer_probe) !=
+            0)
+            return 175;
 
         if (pthread_join(reader, &result) != 0 || result != NULL ||
             reader_probe.result != EBUSY)
