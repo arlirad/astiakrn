@@ -14,6 +14,13 @@ namespace {
 extern "C" void (*astia_ppc64_poll_devices)();
 
 void poll_rtl8139() {
+    static bool ran = false;
+
+    if (!ran) {
+        ran = true;
+        rtl8139_logs::info("poll ran");
+    }
+
     if (polled_device != nullptr)
         polled_device->poll_debug();
 }
@@ -287,6 +294,25 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     }
 
     guard.committed = true;
+
+#if defined(__powerpc64__)
+    {
+        const u32 dump_cmd     = _registers.ref(_registers.command);
+        const u32 dump_rbstart = _registers.ref(_registers.rx_buffer_start);
+        const u32 dump_rcr     = _registers.ref(_registers.rx_config);
+        const u16 dump_isr     = _registers.ref(_registers.interrupt_status);
+        const u16 dump_cbr     = _registers.ref(_registers.current_buffer);
+
+        rtl8139_logs::info(
+            "regs cmd=%x rbstart=%x rcr=%x isr=%x cbr=%x bar=%llx len=%llx",
+            static_cast<unsigned>(dump_cmd), static_cast<unsigned>(dump_rbstart),
+            static_cast<unsigned>(dump_rcr), static_cast<unsigned>(dump_isr),
+            static_cast<unsigned>(dump_cbr),
+            static_cast<unsigned long long>(_bar.base()),
+            static_cast<unsigned long long>(_bar.length()));
+        rtl8139_logs::info("poll hook installed");
+    }
+#endif
 
     rtl8139_logs::info("probe ok");
 
