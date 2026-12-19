@@ -85,7 +85,8 @@ namespace astia::arch::ppc64 {
                         state, releasing, memory_order::acq_rel, memory_order::acquire))
                     return false;
 
-                Context&   slot       = _slots[index];
+                Context& slot = _slots[index];
+
                 const bool consistent = slot.used && slot.magic == Context::live_magic &&
                                         slot.generation == token;
 
