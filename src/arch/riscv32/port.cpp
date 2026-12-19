@@ -322,14 +322,14 @@ namespace astia::arch {
 
         irq_slot& slot = irq_lines[irq];
 
-        if (slot.claimed)
+        // Route first: a handler that the PLIC will never deliver must not
+        // be recorded as claimed.
+        if (slot.claimed || !riscv32::plic::route_irq(irq))
             return false;
 
         slot         = irq_slot{};
         slot.handler = handler;
         slot.claimed = true;
-
-        riscv32::plic::route_irq(irq);
 
         return true;
     }
@@ -341,7 +341,7 @@ namespace astia::arch {
 
         irq_slot& slot = irq_lines[irq];
 
-        if (slot.claimed)
+        if (slot.claimed || !riscv32::plic::route_irq(irq))
             return false;
 
         slot         = irq_slot{};
@@ -350,8 +350,6 @@ namespace astia::arch {
         slot.leave   = leave;
         slot.context = context;
         slot.claimed = true;
-
-        riscv32::plic::route_irq(irq);
 
         return true;
     }
