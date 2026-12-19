@@ -68,7 +68,10 @@ namespace astia::arch {
             return cpus[processor_id()];
         }
 
-        ppc64::context_pool<context, 8> context_slots;
+        // 64 slots covers every thread that can be live at once on a 256-CPU
+        // machine many times over; slots are recycled, so this bounds
+        // concurrency, not the number of threads ever created.
+        ppc64::context_pool<context, 64> context_slots;
 
         /// A slot the pool currently owns.  Prepare may only rewrite the
         /// payload of such a slot: the magic/generation pair is what makes
@@ -494,7 +497,7 @@ namespace astia::arch {
     }
 
     void context_reset_fp(context* value) {
-        if (value != nullptr) {
+        if (context_live(value)) {
             for (usz slot = 0; slot < context::vsx_slots; ++slot) {
                 for (usz byte = 0; byte < sizeof value->vsx[slot]; ++byte) {
                     value->vsx[slot][byte] = 0;
@@ -665,7 +668,7 @@ namespace astia::arch {
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
-        if (value != nullptr) {
+        if (context_live(value)) {
             // ppc64 has no FS/GS base; the ELFv2 thread pointer is r13.
             value->registers[2] = fs_base;
         }
