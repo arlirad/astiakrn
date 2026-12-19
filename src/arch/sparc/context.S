@@ -86,17 +86,20 @@ context_switch:
         st      %g4, [%g6 + (CTX_TRAP_STACK_TOP - CTX_TRAP_DEPTH)]
 
         /*
-         * Derive the incoming thread's top from its authoritative base and
-         * depth: top = base + (TRAP_MAX_NEST - depth) * slice.
+         * Rebuild the incoming thread's top from its authoritative base.
+         * The live frames of a suspended chain stay anchored at the full
+         * top: level k is at top - k * slice - TRAP_LEVEL_BYTES, so a resume
+         * at depth d must find level d-1 exactly where the trap entry left
+         * it.  Shifting the top down by the depth would move every resumed
+         * frame by one slice per level and return into an unwritten frame.
+         * The depth itself is still restored for the nesting bookkeeping.
          */
         add     %g2, %g5, %g6
         ld      [%g6], %g4
         sethi   %hi(trap_nest_depth), %g3
         st      %g4, [%g3 + %lo(trap_nest_depth)]
         ld      [%g6 + (CTX_TRAP_STACK_BASE - CTX_TRAP_DEPTH)], %g5
-        mov     TRAP_MAX_NEST, %g3
-        sub     %g3, %g4, %g3
-        sll     %g3, TRAP_SLICE_SHIFT, %g3
+        set     (TRAP_MAX_NEST << TRAP_SLICE_SHIFT), %g3
         add     %g5, %g3, %g5
         sethi   %hi(astia_sparc_trap_stack_top), %g3
         st      %g5, [%g3 + %lo(astia_sparc_trap_stack_top)]
