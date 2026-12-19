@@ -38,13 +38,18 @@ namespace astia::arch {
         /// slot's current value, so a second destroy of the same claim is
         /// rejected even before the slot is recycled.
         u64 generation = 0;
+        /// SRR0/SRR1 at the moment this context was switched out.  A context
+        /// saved inside an exception handler must resume with ITS rfid state:
+        /// the pair lives in SPRs shared by every thread on the CPU.
+        u64 srr0 = 0;
+        u64 srr1 = 0;
     };
 
     static_assert(context::fpscr_offset == 184);
     static_assert(context::vscr_offset == 192);
     static_assert(context::vsx_offset == 208);
     static_assert(context::vsx_offset + context::vsx_bytes == 1232);
-    static_assert(sizeof(context) == 1264);
+    static_assert(sizeof(context) == 1280);
     static_assert(alignof(context) == 16);
 
     // Field-by-field pins against the offsets context.S hard-codes.
@@ -56,6 +61,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, used) == 1232);
     static_assert(__builtin_offsetof(context, magic) == 1240);
     static_assert(__builtin_offsetof(context, generation) == 1248);
+    static_assert(__builtin_offsetof(context, srr0) == 1256);
+    static_assert(__builtin_offsetof(context, srr1) == 1264);
 
     extern "C" void astia_ppc64_context_start();
     extern "C" void astia_ppc64_user_bootstrap();
