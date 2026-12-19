@@ -6,6 +6,7 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
+#include "context.hpp"
 #include "fault_dispatch.hpp"
 #include "signal_context.hpp"
 
@@ -68,6 +69,35 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(interrupt_frame, cpsr) ==
                   armv7::exception_frame_cpsr_offset);
 
+    // The sigreturn side of the context ABI: adopt the saved integer image
+    // and reinstall the VFP/NEON file the handler received.  Whatever the
+    // handler wrote into the context in user memory is honoured - the same
+    // trust the GPR image gets after validate_signal_context accepted it.
+    i64 syscall_return::restore_signal(const void* storage) noexcept {
+        if (storage == nullptr)
+            return -1;
+
+        const auto& saved = *static_cast<const astia_armv7_signal_context_t*>(storage);
+
+        raw_      = layout{};
+        raw_.mode = static_cast<u32>(return_mode::sigreturn);
+
+        for (u32 index = 0; index < 7; ++index) {
+            raw_.r[index]      = saved.image.r[index];
+            raw_.callee[index] = saved.image.callee[index];
+        }
+
+        raw_.pc   = saved.image.pc;
+        raw_.cpsr = saved.image.cpsr;
+        raw_.sp   = saved.image.sp;
+        raw_.fp   = saved.image.fp;
+        raw_.lr   = saved.image.lr;
+
+        armv7::armv7_vfp_restore(&saved.vfp);
+
+        return static_cast<i64>(raw_.r[0]);
+    }
+
     usz signal_context_bytes() {
         return sizeof(astia_armv7_signal_context_t);
     }
@@ -100,6 +130,10 @@ namespace astia::arch {
         out.blocked  = blocked;
         out.flags    = alt_stack ? armv7::signal_context_alt_stack : 0;
         out.fault_pc = 0;
+
+        // The interrupted thread's hardware floating-point file.  The kernel
+        // is soft-float, so the live registers are still the caller's.
+        armv7::armv7_vfp_save(&out.vfp);
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -131,6 +165,10 @@ namespace astia::arch {
         out.flags   = (alt_stack ? armv7::signal_context_alt_stack : 0) |
                     armv7::signal_context_fault;
         out.fault_pc = frame.pc;
+
+        // The faulting thread's VFP/NEON file, saved before the handler can
+        // clobber it.
+        armv7::armv7_vfp_save(&out.vfp);
     }
 
     signal_restore_state validate_signal_context(const void* storage) {

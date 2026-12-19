@@ -27,11 +27,14 @@ namespace astia::arch {
         constexpr u32 fork_frame_words =
             fork_frame_word_offset + armv7::exception_frame_size / sizeof(u32);
 
-        static_assert(sizeof(context) == 4 * sizeof(u32));
+        static_assert(sizeof(context) == 69 * sizeof(u32));
         static_assert(__builtin_offsetof(context, sp) == 0);
         static_assert(__builtin_offsetof(context, tpidr) == sizeof(u32));
         static_assert(__builtin_offsetof(context, user_sp) == 2 * sizeof(u32));
         static_assert(__builtin_offsetof(context, user_lr) == 3 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, vfp) == 4 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, vfp.fpscr) == 4 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, vfp.d) == 5 * sizeof(u32));
         static_assert(fork_frame_words * sizeof(u32) ==
                       (frame_words + 2) * sizeof(u32) + armv7::exception_frame_size);
 
@@ -88,6 +91,9 @@ namespace astia::arch {
             frame[link_index]     = static_cast<u32>(link);
 
             value->sp = static_cast<u32>(reinterpret_cast<usz>(frame));
+            // A fresh context starts with a cleared VFP file; the switch
+            // installs it before the thread's first instruction runs.
+            value->vfp = {};
 
             return true;
         }
@@ -285,6 +291,11 @@ namespace astia::arch {
 
         value->sp    = static_cast<u32>(reinterpret_cast<usz>(words));
         value->tpidr = in.tpidr;
+
+        // The child inherits the parent's hardware floating-point file.  The
+        // parent is the running thread here, so the live registers are its
+        // state (a preempted parent is restored before it resumes).
+        armv7::armv7_vfp_save(&value->vfp);
 
         return true;
     }

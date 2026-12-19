@@ -11,6 +11,7 @@
 
 .syntax unified
 .arm
+.fpu vfpv3-d16
 .section .text.boot, "ax"
 .align 4
 .global _start
@@ -40,6 +41,19 @@ _start:
     .inst 0xe12ef303                /* msr ELR_hyp, r3 */
     .inst 0xe160006e                /* eret */
 0:
+    /*
+     * Enable VFP/NEON before any code can execute a VFP instruction: grant
+     * PL0/PL1 access to CP10/CP11 through CPACR, then set FPEXC.EN so the
+     * instructions run instead of trapping.  The kernel is soft-float but
+     * the context switch and the signal/fork movers use the register file.
+     */
+    mrc p15, 0, r3, c1, c0, 2       /* CPACR */
+    orr r3, r3, #0x00f00000         /* CP10/CP11 full access */
+    mcr p15, 0, r3, c1, c0, 2
+    isb
+    mov r3, #0x40000000             /* FPEXC.EN */
+    vmsr fpexc, r3
+
     mov r4, r0
     mov r5, r1
     mov r6, r2

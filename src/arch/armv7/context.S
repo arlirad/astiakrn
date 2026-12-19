@@ -10,10 +10,19 @@
  * save the outgoing thread's value and install the incoming thread's before
  * resuming it.  A kernel thread has no TP and gets zero.  TPIDRPRW holds the
  * kernel's per-CPU index and is deliberately left alone.
+ *
+ * The VFP/NEON file travels the same way.  CP10/CP11 are enabled at boot
+ * (start.S and the SMP entry), so the switch can move d0-d31 and FPSCR
+ * directly; the kernel itself is soft-float and touches no VFP register, so
+ * the live file between an exception and this switch is exactly the
+ * interrupted thread's.  Cortex-A15 has 32 doubles; the Cortex-A10 (sun4i)
+ * has 16 and touching d16 is an undefined instruction, so the high half is
+ * guarded by MVFR0[19:16] (0 = 16 registers, 1 = 32).
  */
 
 .syntax unified
 .arm
+.fpu vfpv4
 .section .text, "ax"
 
 .global armv7_context_switch
@@ -23,11 +32,71 @@ armv7_context_switch:
     mrc p15, 0, r2, c13, c0, 3       /* r2 = outgoing TPIDRURO */
     str sp, [r0]
     str r2, [r0, #4]
+
+    /* Save the outgoing VFP/NEON file. */
+    vmrs r2, fpscr
+    str r2, [r0, #16]
+    add r2, r0, #20
+    vstmia r2!, {d0-d15}
+    vmrs r3, mvfr0
+    tst r3, #0x00010000
+    beq .Lswitch_saved_high
+    vstmia r2, {d16-d31}
+.Lswitch_saved_high:
+
+    /* Install the incoming file. */
+    ldr r2, [r1, #16]
+    add r3, r1, #20
+    vldmia r3!, {d0-d15}
+    vmrs r12, mvfr0
+    tst r12, #0x00010000
+    beq .Lswitch_loaded_high
+    vldmia r3, {d16-d31}
+.Lswitch_loaded_high:
+    vmsr fpscr, r2
+
     ldr sp, [r1]
     ldr r2, [r1, #4]
     mcr p15, 0, r2, c13, c0, 3       /* TPIDRURO = incoming thread pointer */
     pop {r4-r12, pc}
 .size armv7_context_switch, . - armv7_context_switch
+
+/*
+ * armv7_vfp_save(void* state) / armv7_vfp_restore(const void* state).
+ *
+ * `state` is { u32 fpscr; u32 d[64]; } - the shared VFP area layout of
+ * arch::vfp_state and the signal context.  These are the only C-callable
+ * VFP movers in the port; keeping them in asm lets the kernel stay
+ * soft-float while the signal and fork paths still capture the file.
+ */
+.global armv7_vfp_save
+.type armv7_vfp_save, %function
+armv7_vfp_save:
+    vmrs r1, fpscr
+    str r1, [r0]
+    add r0, r0, #4
+    vstmia r0!, {d0-d15}
+    vmrs r2, mvfr0
+    tst r2, #0x00010000
+    bxeq lr
+    vstmia r0, {d16-d31}
+    bx lr
+.size armv7_vfp_save, . - armv7_vfp_save
+
+.global armv7_vfp_restore
+.type armv7_vfp_restore, %function
+armv7_vfp_restore:
+    ldr r1, [r0]
+    add r0, r0, #4
+    vldmia r0!, {d0-d15}
+    vmrs r2, mvfr0
+    tst r2, #0x00010000
+    beq .Lvfp_restore_fpscr
+    vldmia r0, {d16-d31}
+.Lvfp_restore_fpscr:
+    vmsr fpscr, r1
+    bx lr
+.size armv7_vfp_restore, . - armv7_vfp_restore
 
 /* r4 holds the entry point and r5 the argument (see context_prepare). */
 .global armv7_context_bootstrap
