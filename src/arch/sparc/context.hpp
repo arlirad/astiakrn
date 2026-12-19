@@ -112,11 +112,61 @@ namespace astia::arch {
                   600 + 8 * sizeof(spill_slot) + 20);
 
     /// Trap stack geometry.  trap.S keeps the same numbers as assembly
-    /// constants (TRAP_SLICE_SHIFT and TRAP_MAX_NEST): one 32 KiB slice per
-    /// nesting level, three levels.  The deepest kernel path measured about
-    /// 15.2 KiB, so a 16 KiB slice left too little margin.
+    /// constants (TRAP_SLICE_SHIFT, TRAP_MAX_NEST, TRAP_FRAME_BYTES,
+    /// TRAP_SNAPSHOT_BYTES, TRAP_CALLEE_BYTES): one 32 KiB slice per nesting
+    /// level, three levels.  The deepest kernel path measured about 15.2 KiB,
+    /// so a 16 KiB slice left too little margin.
     inline constexpr u32 trap_slice_bytes = 0x8000;
     inline constexpr u32 trap_max_nest    = 3;
+
+    /// Bytes of the trap entry frame at the top of a nesting level's slice
+    /// (trap.S TRAP_FRAME_BYTES).
+    inline constexpr u32 trap_frame_bytes = 160;
+
+    /// The ring snapshot a ring-3 software trap records next to its frame
+    /// (trap.S): eight 16-word windows, WIM, eight spill depths, one pad
+    /// word.  It is the full ring state at the point the C dispatch starts,
+    /// which is exactly the state the return path expects to unwind, and it
+    /// is what a forked child resumes from.
+    inline constexpr u32 trap_snapshot_windows = 8;
+    inline constexpr u32 trap_snapshot_words   = trap_snapshot_windows * 16 + 1 + 8 + 1;
+    inline constexpr u32 trap_snapshot_bytes   = trap_snapshot_words * sizeof(u32);
+    inline constexpr u32 trap_snapshot_wim     = trap_snapshot_windows * 16;
+    inline constexpr u32 trap_snapshot_depth   = trap_snapshot_wim + 1;
+
+    /// Space below the frame the C dispatch's frame bottom may use (64-byte
+    /// register save area and the 6-word argument area).
+    inline constexpr u32 trap_callee_bytes = 96;
+
+    /// Bytes reserved per nesting level, and the offset of the frame from the
+    /// level's slice top: sp = top - level * slice - trap_level_bytes, and
+    /// the frame sits trap_callee_bytes above sp.
+    inline constexpr u32 trap_level_bytes =
+        trap_frame_bytes + trap_snapshot_bytes + trap_callee_bytes;
+
+    /// Frame address of level `level` for a trap stack whose full top is
+    /// `top`.
+    inline constexpr u32 trap_frame_for(u32 top, u32 level) {
+        return top - level * trap_slice_bytes - trap_level_bytes + trap_callee_bytes;
+    }
+
+    /// The ring-3 image a forked child resumes from.  It mirrors the
+    /// syscall_return layout exactly (mode, %o0-%o5, pc, npc, psr, sp, o7,
+    /// %l0-%l7, %i0-%i7, thread pointer), so a syscall_return can be copied
+    /// into it opaquely.  Shared by generic_support.cpp (capture, caller
+    /// image, signal context) and port.cpp (fork context preparation).
+    struct user_image {
+        u64 mode;
+        u64 o[6];
+        u64 pc;
+        u64 npc;
+        u64 psr;
+        u64 sp;
+        u64 o7;
+        u64 l[8];
+        u64 i[8];
+        u64 tp;
+    };
 
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);

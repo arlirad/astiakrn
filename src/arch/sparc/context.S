@@ -45,6 +45,10 @@
 /* Same geometry as context.hpp and trap.S. */
 .equ TRAP_SLICE_SHIFT,  15
 .equ TRAP_MAX_NEST,     3
+.equ TRAP_FRAME_BYTES,  160
+.equ TRAP_SNAPSHOT_BYTES, 552
+.equ TRAP_CALLEE_BYTES,  96
+.equ TRAP_LEVEL_BYTES,  (TRAP_FRAME_BYTES + TRAP_SNAPSHOT_BYTES + TRAP_CALLEE_BYTES)
 
         .section .text, "ax"
         .align 4
@@ -420,6 +424,131 @@ astia_sparc_user_entry:
         jmp     %l1
         rett    %l2
         .size astia_sparc_user_entry, . - astia_sparc_user_entry
+
+/*
+ * Capture the live register ring, WIM and spill LIFO into a context
+ * (context_prepare_fork).  The caller runs with device interrupts masked, so
+ * nothing can change the ring between the window reads and the LIFO copy.
+ *
+ * The ring is read by rotating CWP with WRPSR, which never consults WIM: no
+ * window trap can fire and no spill/fill state changes.  The original CWP is
+ * restored before returning.  Only %g1-%g5 are touched; %g6/%g7 (callee-saved)
+ * and the caller's window stay intact.
+ *
+ * %o0 = context*.
+ */
+        .align 4
+        .global astia_sparc_capture_ring
+        .type astia_sparc_capture_ring, #function
+astia_sparc_capture_ring:
+        mov     %o0, %g1
+        rd      %psr, %g3
+        rd      %wim, %g4
+        st      %g4, [%g1 + CTX_WIM]
+        st      %g3, [%g1 + CTX_PSR]
+        /*
+         * Mask device interrupts for the duration: a trap taken while CWP is
+         * rotated would save and service windows against a ring that is not
+         * the running code's.  The saved PSR is restored at the end.
+         */
+        or      %g3, 0xf00, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        or      %g3, 0xf00, %g3
+        mov     0, %g2
+1:
+        and     %g3, -32, %g4
+        or      %g4, %g2, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g2, 6, %g4
+        add     %g1, %g4, %g4
+        add     %g4, CTX_RING, %g4
+        st      %l0, [%g4 + 0x00]
+        st      %l1, [%g4 + 0x04]
+        st      %l2, [%g4 + 0x08]
+        st      %l3, [%g4 + 0x0c]
+        st      %l4, [%g4 + 0x10]
+        st      %l5, [%g4 + 0x14]
+        st      %l6, [%g4 + 0x18]
+        st      %l7, [%g4 + 0x1c]
+        st      %i0, [%g4 + 0x20]
+        st      %i1, [%g4 + 0x24]
+        st      %i2, [%g4 + 0x28]
+        st      %i3, [%g4 + 0x2c]
+        st      %i4, [%g4 + 0x30]
+        st      %i5, [%g4 + 0x34]
+        st      %i6, [%g4 + 0x38]
+        st      %i7, [%g4 + 0x3c]
+        inc     %g2
+        cmp     %g2, 8
+        bne     1b
+        nop
+        /*
+         * Copy the active spill LIFO into the context while the ring snapshot
+         * still matches it: the copy below must not run after any SAVE or
+         * RESTORE that could push or pop an image.  %g3 is reloaded from the
+         * saved PSR afterwards, so it carries data here.
+         */
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g4
+        add     %g1, CTX_SPILL, %g5
+        set     SPILL_STATE_WORDS, %g2
+2:
+        ld      [%g4], %g3
+        st      %g3, [%g5]
+        add     %g4, 4, %g4
+        add     %g5, 4, %g5
+        subcc   %g2, 1, %g2
+        bnz     2b
+        nop
+        ld      [%g1 + CTX_PSR], %g3
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+        retl
+        nop
+        .size astia_sparc_capture_ring, . - astia_sparc_capture_ring
+
+/*
+ * First entry of a forked child.  context_prepare_fork captured the parent's
+ * ring, WIM and spill LIFO and staged a trap frame at the top of the child's
+ * trap stack, and stored the parent's trap-window CWP in the saved PSR, so
+ * this code runs in the parent's trap window.  It hands the frame to the
+ * ordinary ring-3 return tail (trap.S) with traps off, exactly as a syscall
+ * return would.
+ */
+        .align 4
+        .global astia_sparc_user_fork_entry
+        .type astia_sparc_user_fork_entry, #function
+astia_sparc_user_fork_entry:
+        /*
+         * context_prepare_fork has already rebuilt the trap-entry ring in
+         * the child context (registers, WIM and spill depths), so this runs
+         * in the trap window with the ring exactly as the parent saw it on
+         * entry.  Hand the staged frame to the ordinary ring-3 return tail
+         * with traps off, exactly as a syscall return would.
+         */
+        sethi   %hi(astia_sparc_trap_stack_top), %g1
+        ld      [%g1 + %lo(astia_sparc_trap_stack_top)], %g1
+        sub     %g1, TRAP_LEVEL_BYTES, %g1
+        add     %g1, TRAP_CALLEE_BYTES, %g1
+        mov     %g1, %l5
+        rd      %psr, %g2
+        andn    %g2, 0x20, %g2
+        wr      %g2, %psr
+        nop
+        nop
+        nop
+        sethi   %hi(trap_return_frame), %g1
+        jmp     %g1 + %lo(trap_return_frame)
+        nop
+        .size astia_sparc_user_fork_entry, . - astia_sparc_user_fork_entry
 
 /* Minimal ring-3 probe: one syscall, then spin. */
         .align 4
