@@ -98,6 +98,11 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write(" console=");
     console.write_line(info.console_path);
 
+    // Install the vector base before the MMU is enabled: with SCTLR.V
+    // cleared, an exception between the enable and the VBAR write would
+    // vector through whatever VBAR still held.
+    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+
     // Identity-map the device windows below RAM and the RAM window above
     // it.  The user address range below the first device section stays
     // unmapped; the image, stack, and DTB all live in RAM.
@@ -119,11 +124,17 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_hex(console.read_flags(), 8);
     console.write_line("");
 
-    astia::arch::armv7::cpu::install_vector_base(__vector_table);
-
     console.write("exception: vbar=0x");
-    console.write_hex(reinterpret_cast<astia::u32>(__vector_table), 8);
+    console.write_hex(astia::arch::armv7::cpu::read_vector_base(), 8);
     console.write_line("");
+
+    // The MMU enable must not have disturbed the vector base.
+    if (astia::arch::armv7::cpu::read_vector_base() !=
+        reinterpret_cast<astia::u32>(__vector_table)) {
+        console.write_line("exception: vbar mismatch");
+        halt();
+    }
+
     console.write_line("ASTIA ARMV7 VIRT BOOT: EXCEPTION VECTORS");
 
     if (!astia::arch::armv7::gicv2::initialize(
