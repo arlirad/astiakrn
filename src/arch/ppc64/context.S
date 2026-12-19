@@ -353,9 +353,15 @@ context_switch:
     ld 31, 160(4)
     ld 0, 168(4)
     mtlr 0
+    /* A zero link register would jump to the reset vector; catch the
+       corrupted context here instead of executing firmware IVT code. */
+    cmpdi 0, 0
+    beq 9f
     ld 0, 176(4)
     mtcrf 0xff, 0
     blr
+9:
+    trap
     .size context_switch, . - context_switch
 
 /*
@@ -365,8 +371,20 @@ context_switch:
     .globl astia_ppc64_context_start
     .type astia_ppc64_context_start, @function
 astia_ppc64_context_start:
+    cmpdi 14, 0
+    beq 1f
+    /* ELFv2 global entry computes its TOC from r12: an indirect branch must
+       leave the target address there, exactly like a PLT call would. */
+    mr 12, 14
+    /* The callee owns the caller's 32-byte linkage area (it saves LR at
+       sp+16), and this is the first frame on the stack: carve that area out
+       so the prologue cannot write past the stack top into the next heap
+       block. */
+    addi 1, 1, -32
     mtctr 14
     bctr
+1:
+    trap
     .size astia_ppc64_context_start, . - astia_ppc64_context_start
 
 /*
