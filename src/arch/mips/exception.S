@@ -122,6 +122,7 @@ __mips_exception_handler:
     sw $t9, EXC_FRAME_T9($sp)
     sw $ra, EXC_FRAME_RA($sp)
     sw $fp, EXC_FRAME_FP($sp)
+    sw $gp, EXC_FRAME_GP($sp)
 
     mfhi $k0
     sw $k0, EXC_FRAME_HI($sp)
@@ -224,6 +225,7 @@ __mips_exception_handler:
     lw $t9, EXC_FRAME_T9($sp)
     lw $ra, EXC_FRAME_RA($sp)
     lw $fp, EXC_FRAME_FP($sp)
+    lw $gp, EXC_FRAME_GP($sp)
 
     move $sp, $k1
     eret

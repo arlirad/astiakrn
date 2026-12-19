@@ -43,7 +43,7 @@ namespace astia::arch {
         u32 cause;
         u32 status;
         u32 badvaddr;
-        u32 reserved0;
+        u32 gp;
         u32 reserved1;
     };
 
