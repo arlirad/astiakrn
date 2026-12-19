@@ -799,8 +799,6 @@ namespace astia::tcp {
         value->parent        = static_cast<u16>(listener - _connections);
         value->reuse_address = listener->reuse_address;
 
-        notify(*listener, event_child);
-
         const u16 synack = static_cast<u16>(
             flag_syn | flag_ack | (value->ecn_enabled ? static_cast<u16>(flag_ece) : 0u));
 
@@ -1095,7 +1093,8 @@ namespace astia::tcp {
 
                 // An async accept() waits on the listener, so the child
                 // becoming acceptable has to wake it.
-                if (value.parent != connection::no_parent)
+                if (value.parent != connection::no_parent &&
+                    value.parent < max_connections && _connections[value.parent].used)
                     notify(_connections[value.parent], event_child);
 
                 restart_keepalive(value);
