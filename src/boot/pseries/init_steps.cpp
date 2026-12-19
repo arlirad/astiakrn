@@ -282,6 +282,7 @@ namespace astia::boot::pseries::early {
 
         astia::u32 failures        = 0;
         astia::u32 unique_contexts = 0;
+        astia::u32 distinct_rounds = 0;
 
         for (astia::u32 round = 0; round < smoke_rounds; ++round) {
             for (astia::u32 index = 0; index < smoke_workers; ++index) {
@@ -317,6 +318,8 @@ namespace astia::boot::pseries::early {
                 astia::proc::scheduler::yield();
             }
 
+            astia::u32 distinct = 0;
+
             for (astia::u32 index = 0; index < smoke_workers; ++index) {
                 failures +=
                     spawn_smoke_state[index].failures.load(astia::memory_order::acquire);
@@ -332,11 +335,18 @@ namespace astia::boot::pseries::early {
                 }
 
                 if (unique)
-                    ++unique_contexts;
+                    ++distinct;
             }
+
+            unique_contexts += distinct;
+
+            if (distinct == smoke_workers)
+                ++distinct_rounds;
+            else
+                ++failures;
         }
 
-        if (failures != 0) {
+        if (failures != 0 || distinct_rounds != smoke_rounds) {
             astia::plat::pseries::console{0}.write_line("ppc64-spawn-smoke: FAIL");
             astia::plat::pseries::console{0}.write("ppc64-spawn-smoke: failures=");
             astia::plat::pseries::console{0}.write_hex(failures, 8);
