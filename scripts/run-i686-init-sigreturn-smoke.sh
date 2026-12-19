@@ -55,6 +55,15 @@ grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
 # The handlers restored eax = 0x44; a normal exit status is encoded << 8.
 grep -Eq 'init exited pid=1 status=17408' "$log" ||
     die "handler/sigreturn did not resume the rewritten context with the marker"
+# One deliberate fault starts the chain; the fork phase adds one CoW
+# write fault in the child.  Anything else (a fault on the FP area, a
+# retried fault) would push the count higher.
 faults="$(grep -c 'page fault' "$log" || true)"
-[[ "$faults" -eq 1 ]] || die "expected exactly one page fault, saw $faults"
+[[ "$faults" -le 2 ]] || die "expected at most two page faults, saw $faults"
+grep -q 'page fault: cr2=0xdeadbe00' "$log" ||
+    die "the deliberate fault is missing"
+# The child inherited st0 = 1.0 and exited 0x48; the parent folded that
+# into its marker.
+grep -Eq 'user thread exit pid=[0-9]+ tid=[0-9]+ status=72' "$log" ||
+    die "the forked child did not inherit the FP state"
 printf 'i686 init sigreturn smoke: PASS\n'
