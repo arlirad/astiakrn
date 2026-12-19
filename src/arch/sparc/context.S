@@ -383,6 +383,20 @@ context_switch:
         cmp     %g5, 8
         bne     2b
         nop
+        /*
+         * A context suspended inside a trap resumes its dispatch, which runs
+         * with external interrupts masked at PIL 15.  The captured PSR can
+         * still hold a lower level (a lock release inside the trap restored
+         * one that was recorded before the mask), so re-apply the trap mask
+         * here: otherwise a pending device interrupt re-enters the dispatcher
+         * on top of the suspended levels.  RETT restores the interrupted PSR.
+         */
+        ld      [%g2 + CTX_TRAP_DEPTH], %g4
+        cmp     %g4, 0
+        be      3f
+        nop
+        or      %g3, 0xf00, %g3
+3:
         wr      %g3, %psr
         nop
         nop

@@ -95,7 +95,13 @@ namespace astia::arch {
     class interrupt_guard {
         public:
         interrupt_guard() : _open(cpu::check_interrupts()) {
-            cpu::nointerrupts();
+            // Only the guard that actually opened the gate owns the mask.
+            // Calling nointerrupts() unconditionally increments the port's
+            // nesting count without a matching decrement (unlock() is a
+            // no-op when _open is false), so every nested guard would leak
+            // one level and the count would never reach zero again.
+            if (_open)
+                cpu::nointerrupts();
         }
 
         ~interrupt_guard() {
