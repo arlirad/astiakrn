@@ -823,4 +823,25 @@ namespace astia::arch {
     page_map* kernel_page_map() {
         return &kernel_map_storage;
     }
+
+    namespace ppc64 {
+        /// Bring-up probe: look up the installed HPTE for `virt` in the kernel
+        /// page map.  Returns false when no segment or HPTE exists.
+        bool read_hpte_debug(u64 virt, u64& hpte_v, u64& hpte_r, u64& hpte_index) {
+            page_map* map = kernel_page_map();
+
+            if (map == nullptr || !map->valid() || htab_bits == 0)
+                return false;
+
+            interrupt_spinlock_guard guard(global_lock);
+
+            root_table& root = *root_of(*map);
+
+            hpte_v     = 0;
+            hpte_r     = 0;
+            hpte_index = 0;
+
+            return find_hpte(root, virt, hpte_v, hpte_r, &hpte_index);
+        }
+    } // namespace ppc64
 } // namespace astia::arch

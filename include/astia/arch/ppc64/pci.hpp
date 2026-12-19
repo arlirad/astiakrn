@@ -16,7 +16,7 @@
 namespace astia::arch::ppc64 {
     /// Kernel virtual window for device MMIO that the low identity map
     /// cannot reach (high PCI BARs).
-    inline constexpr u64 mmio_window_base = 0xE000000000000000ull;
+    inline constexpr u64 mmio_window_base = 0x40000000ull;
     inline constexpr u64 mmio_window_size = 0x40000000ull; // 1 GiB
 
     /// Publish the RTAS configuration-space backend discovered by the boot

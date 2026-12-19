@@ -1,6 +1,15 @@
 #include "rtl8139.hpp"
 
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/page_map.hpp>
+
+#if defined(__powerpc64__)
+#include "../../src/plat/pseries/console.hpp"
+
+namespace astia::arch::ppc64 {
+    bool read_hpte_debug(u64 virt, u64& hpte_v, u64& hpte_r, u64& hpte_index);
+}
+#endif
 
 device_state rtl8139::state() const {
     return _state.load(astia::memory_order::acquire);
@@ -185,6 +194,10 @@ void rtl8139::fail_attach() {
 }
 
 int rtl8139::attach(astia::hw::pci_device* device) {
+#if defined(__powerpc64__)
+    astia::plat::pseries::console{0}.write_line("rtl8139: attach enter");
+#endif
+
     if (!pci_match(device) || state() != device_state::detached)
         return -19;
 
@@ -206,8 +219,16 @@ int rtl8139::attach(astia::hw::pci_device* device) {
 
         _pci = nullptr;
 
+#if defined(__powerpc64__)
+        astia::plat::pseries::console{0}.write_line("rtl8139: bar acquire FAILED");
+#endif
+
         return -19;
     }
+
+#if defined(__powerpc64__)
+    astia::plat::pseries::console{0}.write_line("rtl8139: bar acquired");
+#endif
 
     struct attach_rollback {
         rtl8139& owner;
@@ -222,14 +243,34 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     const u64 mapped = _bar.base();
     const u64 size   = _bar.length();
 
+    {
+        auto out = astia::plat::pseries::console{0};
+        out.write("rtl8139: mapped=");
+        out.write_hex(mapped, 16);
+        out.write(" size=");
+        out.write_hex(size, 8);
+        out.write_line("");
+    }
+
     if (mapped == 0 || size < 0x100)
         return -19;
 
     _registers = rtl8139_regs(reinterpret_cast<volatile u8*>(mapped));
 
-    if (!_rx_ring_dma.allocate(astia::rtl8139::rx_ring_pages, true) ||
-        !reset_hardware() || !configure_hardware())
+    if (!_rx_ring_dma.allocate(astia::rtl8139::rx_ring_pages, true)) {
+        astia::plat::pseries::console{0}.write_line("rtl8139: rx dma FAILED");
         return -12;
+    }
+
+    if (!reset_hardware()) {
+        astia::plat::pseries::console{0}.write_line("rtl8139: reset FAILED");
+        return -12;
+    }
+
+    if (!configure_hardware()) {
+        astia::plat::pseries::console{0}.write_line("rtl8139: configure FAILED");
+        return -12;
+    }
 
     _rx_ring.reset(rx_buffer());
 
@@ -244,6 +285,37 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     if (mac_zero)
         rtl8139_logs::warning(
             "IDR reads as zero; check the PCI BAR mapping and the reset");
+
+#if defined(__powerpc64__)
+    {
+        auto out = astia::plat::pseries::console{0};
+
+        auto* map = astia::arch::kernel_page_map();
+        const u64 physical = map != nullptr ? map->translate(mapped) : 0;
+        u64       hpte_v   = 0;
+        u64       hpte_r   = 0;
+        u64       hpte_idx = 0;
+        const bool hpte_ok = astia::arch::ppc64::read_hpte_debug(
+            mapped, hpte_v, hpte_r, hpte_idx);
+        const volatile u8* raw = reinterpret_cast<const volatile u8*>(mapped);
+
+        out.write("rtl8139: va=");
+        out.write_hex(mapped, 16);
+        out.write(" pa=");
+        out.write_hex(physical, 16);
+        out.write(" hpte=");
+        out.write_hex(hpte_ok ? hpte_v : 0, 16);
+        out.write(":");
+        out.write_hex(hpte_ok ? hpte_r : 0, 16);
+        out.write(" idx=");
+        out.write_hex(hpte_idx, 8);
+        out.write(" idr=");
+        out.write_hex(raw[0], 2);
+        out.write(":");
+        out.write_hex(raw[1], 2);
+        out.write_line("");
+    }
+#endif
 
     set_kind(astia::net::link_kind::ethernet);
     set_mac(mac);
