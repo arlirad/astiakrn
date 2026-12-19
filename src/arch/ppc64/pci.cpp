@@ -40,6 +40,11 @@ namespace astia::arch {
         mmio_entry     mappings[max_mmio_mappings]{};
         core::spinlock mmio_lock;
 
+        constexpr u32 max_pci_windows = 8;
+
+        ppc64::pci_window windows[max_pci_windows]{};
+        u32        window_count = 0;
+
         /// RTAS argument structure, exactly as the firmware reads it:
         /// token, counts, then 16 argument cells.  Return values are written
         /// by RTAS over args[nargs...].
@@ -137,6 +142,32 @@ namespace astia::arch {
 
         constexpr bool add_overflow(u64 value, u64 delta) {
             return value > ~u64{0} - delta;
+        }
+
+        /// Translate a PCI address through the host-bridge windows.  Caller
+        /// holds mmio_lock.  An address outside every window is refused so a
+        /// BAR can never be mapped as if a PCI address were a CPU address.
+        bool translate_pci(u64 address, u64 size, u64& cpu) {
+            if (size == 0 || add_overflow(address, size))
+                return false;
+
+            for (u32 index = 0; index < window_count; ++index) {
+                const ppc64::pci_window& window = windows[index];
+
+                if (address < window.pci_address)
+                    continue;
+
+                const u64 offset = address - window.pci_address;
+
+                if (offset > window.size || size > window.size - offset)
+                    continue;
+
+                cpu = window.cpu_address + offset;
+
+                return true;
+            }
+
+            return false;
         }
 
         /// Lowest free virtual range in the window.  Caller holds mmio_lock.
@@ -238,6 +269,18 @@ namespace astia::arch {
                 return false;
             }
 
+            // Publish the extent in the generic MMIO ownership table so a
+            // second consumer cannot hand out the same physical range.
+            if (mmio_reserve_generic(physical_base, mapped_bytes, virtual_base) !=
+                mmio_reserve_result::ok) {
+                for (u64 done = 0; done < mapped_bytes; done += page_bytes) {
+                    if (map->unmap(virtual_base + done))
+                        page_map::invalidate(virtual_base + done);
+                }
+
+                return false;
+            }
+
             *slot   = {physical_base,         virtual_base, mapped_bytes,
                        virtual_base + offset, size,         true};
             visible = slot->visible;
@@ -259,6 +302,8 @@ namespace astia::arch {
                         if (map->unmap(entry.virtual_base + done))
                             page_map::invalidate(entry.virtual_base + done);
                     }
+
+                    (void) mmio_release_generic(entry.virtual_base, entry.mapped_bytes);
                 }
 
                 entry = {};
@@ -290,6 +335,25 @@ namespace astia::arch {
 
         bool pci_rtas_configured() {
             return rtas.ready;
+        }
+
+        bool set_pci_windows(const pci_window* values, u32 count) {
+            if (values == nullptr || count == 0)
+                return false;
+
+            astia::arch::interrupt_spinlock_guard guard(mmio_lock);
+
+            window_count = 0;
+
+            for (u32 index = 0; index < count && window_count < max_pci_windows;
+                 ++index) {
+                if (values[index].size == 0)
+                    continue;
+
+                windows[window_count++] = values[index];
+            }
+
+            return window_count != 0;
         }
     } // namespace ppc64
 
@@ -343,7 +407,12 @@ namespace astia::arch {
         {
             astia::arch::interrupt_spinlock_guard guard(mmio_lock);
 
-            if (!map_locked(physical, size, visible, virtual_base))
+            u64 cpu_address = 0;
+
+            if (!translate_pci(physical, size, cpu_address))
+                return false;
+
+            if (!map_locked(cpu_address, size, visible, virtual_base))
                 return false;
         }
 
