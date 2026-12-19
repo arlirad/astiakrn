@@ -113,6 +113,7 @@ cat >"$work/init.c" <<'EOF'
 #include <astia/api/errno.h>
 #include <astia/api/signal.h>
 #include <astia/api/syscalls.h>
+#include <astia/api/termios.h>
 
 #define STDOUT_FD 1
 
@@ -1489,6 +1490,236 @@ static void sigreturn_attack_check(void) {
 }
 #endif
 
+/* ---- pty master/slave ------------------------------------------------
+ * The SSH lane runs every command through a pseudo-terminal, so the pty
+ * data path is exercised here without sshd: open /dev/ptmx, unlock it,
+ * open the /dev/pts/N slave it publishes, then move bytes in both
+ * directions and compare them.  The slave is switched to raw mode first so
+ * the line discipline neither buffers bytes waiting for a newline nor
+ * echoes them back into the master queue. */
+static int same_bytes(const char* a, const char* b, unsigned long length) {
+    for (unsigned long i = 0; i < length; ++i) {
+        if (a[i] != b[i])
+            return 0;
+    }
+
+    return 1;
+}
+
+/* Fill one SQE, publish it, kick the ring and wait for its completion. */
+static long run_sqe(astia_rings* ring, astia_sqe* sqe) {
+    if (sqe == 0)
+        return -1;
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0)
+        return -1;
+
+    astia_cqe* cqe = 0;
+
+    while ((cqe = astia_cq_peek(ring)) == 0)
+        astia_yield();
+
+    const long result = cqe->result;
+
+    astia_cq_consume(ring, 1);
+
+    return result;
+}
+
+static long pty_open(astia_rings* ring, const char* path, uint32_t flags) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_OPENAT;
+    sqe->flags     = 0;
+    sqe->fd        = AT_FDCWD;
+    sqe->op_flags  = flags;
+    sqe->offset    = 0;
+    sqe->address   = (uint64_t) (uintptr_t) path;
+    sqe->length    = 0;
+    sqe->aux       = 0;
+    sqe->user_data = 0x900;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_ioctl(astia_rings* ring, int fd, uint64_t request, void* argument,
+                      uint32_t size) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_IOCTL;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = request;
+    sqe->address   = (uint64_t) (uintptr_t) argument;
+    sqe->length    = size;
+    sqe->aux       = 0;
+    sqe->user_data = 0x901;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_read(astia_rings* ring, int fd, void* buffer, uint32_t length) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_READ;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = 0;
+    sqe->address   = (uint64_t) (uintptr_t) buffer;
+    sqe->length    = length;
+    sqe->aux       = 0;
+    sqe->user_data = 0x902;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_write(astia_rings* ring, int fd, const void* buffer, uint32_t length) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_WRITE;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = 0;
+    sqe->address   = (uint64_t) (uintptr_t) buffer;
+    sqe->length    = length;
+    sqe->aux       = 0;
+    sqe->user_data = 0x903;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_close(astia_rings* ring, int fd) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_CLOSE;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = 0;
+    sqe->address   = 0;
+    sqe->length    = 0;
+    sqe->aux       = 0;
+    sqe->user_data = 0x904;
+
+    return run_sqe(ring, sqe);
+}
+
+/* Returns 0 when both directions carried their data intact, else the
+ * 1-based stage that failed (reported as exit status 0x70 + stage). */
+static int pty_check(astia_rings* ring) {
+    static const char master_path[] = "/dev/ptmx";
+    static const char down[]        = "master-to-slave";
+    static const char up[]          = "slave-to-master";
+
+    const long master = pty_open(ring, master_path, O_RDWR);
+
+    if (master < 0)
+        return 1;
+
+    int unlock = 0;
+
+    if (pty_ioctl(ring, (int) master, TIOCSPTLCK, &unlock, sizeof unlock) < 0)
+        return 2;
+
+    int index = -1;
+
+    if (pty_ioctl(ring, (int) master, TIOCGPTN, &index, sizeof index) < 0 || index < 0)
+        return 3;
+
+    char slave_path[32];
+    unsigned long length = 0;
+
+    static const char prefix[] = "/dev/pts/";
+
+    for (; length < sizeof prefix - 1; ++length)
+        slave_path[length] = prefix[length];
+
+    char digits[10];
+    int  count = 0;
+
+    do {
+        digits[count++] = (char) ('0' + index % 10);
+        index /= 10;
+    } while (index != 0);
+
+    while (count != 0)
+        slave_path[length++] = digits[--count];
+
+    slave_path[length] = '\0';
+
+    const long slave = pty_open(ring, slave_path, O_RDWR);
+
+    if (slave < 0)
+        return 4;
+
+    /* No libc here: zero the termios field by field so the compiler does
+     * not lower an aggregate initializer to a memset call. */
+    struct termios raw;
+
+    raw.c_iflag = 0;
+    raw.c_oflag = 0;
+    raw.c_cflag = CS8 | CREAD | CLOCAL;
+    raw.c_lflag = 0;
+    raw.c_line  = 0;
+
+    for (unsigned int i = 0; i < NCCS; ++i)
+        raw.c_cc[i] = 0;
+
+    raw.c_cc[VMIN] = 1;
+    raw.c_ispeed   = 0;
+    raw.c_ospeed   = 0;
+
+    if (pty_ioctl(ring, (int) slave, TCSETS, &raw, sizeof raw) < 0)
+        return 5;
+
+    char buffer[32];
+
+    if (pty_write(ring, (int) master, down, sizeof down - 1) !=
+        (long) (sizeof down - 1))
+        return 6;
+
+    if (pty_read(ring, (int) slave, buffer, sizeof down - 1) !=
+            (long) (sizeof down - 1) ||
+        !same_bytes(buffer, down, sizeof down - 1))
+        return 7;
+
+    if (pty_write(ring, (int) slave, up, sizeof up - 1) != (long) (sizeof up - 1))
+        return 8;
+
+    if (pty_read(ring, (int) master, buffer, sizeof up - 1) !=
+            (long) (sizeof up - 1) ||
+        !same_bytes(buffer, up, sizeof up - 1))
+        return 9;
+
+    if (pty_close(ring, (int) slave) < 0)
+        return 10;
+
+    if (pty_close(ring, (int) master) < 0)
+        return 11;
+
+    return 0;
+}
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
@@ -1556,6 +1787,17 @@ void init_main(unsigned long* initial_stack) {
 
     if (random_status != 0)
         astia_exit(random_status);
+
+    /* 0x70 + stage: /dev/ptmx or its slave did not carry data both ways. */
+    const int pty_status = pty_check(ring);
+
+    if (pty_status != 0)
+        astia_exit(0x70 + pty_status);
+
+    static const char pty_line[] = "ppc32: pty master/slave data ok\n";
+
+    if (emit(ring, pty_line, sizeof pty_line - 1, 0x720) < 0)
+        astia_exit(0x7e);
 
 #if WITH_THREAD_STRESS
     thread_stress_check();
@@ -1716,6 +1958,10 @@ run_case() {
     # The CSPRNG seeded from QEMU's /chosen/rng-seed: getrandom returned a
     # full-length, nonzero buffer instead of EAGAIN.
     port_require_pattern 'ppc32: getrandom ok'
+    # /dev/ptmx opened, the slave /dev/pts/N was unlocked and opened, and
+    # bytes crossed the pty both ways (master -> slave, slave -> master)
+    # intact: the SSH PTY path's kernel half needs no sshd.
+    port_require_pattern 'ppc32: pty master/slave data ok'
     port_require_pattern "$expected"
 
     if [[ "$pci" -eq 1 ]]; then
