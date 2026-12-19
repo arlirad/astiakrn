@@ -789,6 +789,16 @@ namespace astia::plat::sparc_sun4m::lance {
             return;
 
         _registers.write(0, c0_stop);
+
+        // The LANCE clears STOP once it has halted.  Reinitializing the ring
+        // before that acknowledgement could let in-flight DMA overwrite the
+        // fresh descriptors.
+        for (u32 spins = 0; spins < 100000; ++spins) {
+            if ((_registers.read(0) & c0_stop) == 0)
+                return;
+        }
+
+        logs::error("controller did not acknowledge STOP");
     }
 
     bool lance_device::start() {
@@ -996,7 +1006,10 @@ namespace astia::plat::sparc_sun4m::lance {
 
             descriptor.message_length = 0;
             descriptor.length         = rx_length_value();
-            descriptor.flags          = r1_own;
+            // The descriptor words are plain memory: order the length and
+            // buffer writes before handing the descriptor back to the device.
+            astia::atomic_thread_fence(astia::memory_order::release);
+            descriptor.flags = r1_own;
 
             _rx_next = (_rx_next + 1) % rx_count;
 
