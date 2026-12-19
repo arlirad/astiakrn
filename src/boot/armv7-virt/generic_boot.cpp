@@ -251,6 +251,11 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     console.initialize(static_cast<astia::u32>(pl011_clock));
 
+    // Install the vector base before the MMU is enabled: with SCTLR.V
+    // cleared, an exception between the enable and the VBAR write would
+    // vector through whatever VBAR still held.
+    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+
     // Identity-map the device windows below RAM (GIC, PL011, PCIe) and the
     // RAM window above it.  The user address range below the first device
     // section stays unmapped and belongs to process address spaces.
@@ -266,7 +271,13 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
         }
     }
 
-    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+    // The MMU enable must not have disturbed the vector base.
+    if (astia::arch::armv7::cpu::read_vector_base() !=
+        reinterpret_cast<astia::u32>(__vector_table)) {
+        while (true) {
+            astia::arch::armv7::cpu::halt();
+        }
+    }
 
     if (!astia::arch::armv7::gicv2::initialize(
             static_cast<astia::u32>(info.gic_distributor.base),
