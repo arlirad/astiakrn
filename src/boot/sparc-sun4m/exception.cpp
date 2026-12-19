@@ -21,6 +21,7 @@ namespace astia::arch {
     bool offer_user_fault(u64 addr, bool write) __attribute__((weak));
     bool offer_user_fault_signal(interrupt_frame* frame, u64 addr, u64 error)
         __attribute__((weak));
+    bool emulate_v9_branch(interrupt_frame* frame) __attribute__((weak));
 } // namespace astia::arch
 
 namespace astia::proc {
@@ -217,6 +218,14 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
         return;
     }
 
+    // 32-bit user code built for a V9 subtarget may use V9 branch encodings
+    // the V8 CPU rejects.  Execute the ones that are just Bicc with a
+    // prediction bit; everything else stays a fault.
+    if (type == 0x02 && frame != nullptr && (psr & 0x40) == 0 &&
+        astia::arch::emulate_v9_branch != nullptr &&
+        astia::arch::emulate_v9_branch(frame))
+        return;
+
     // Only the MMU data faults carry SFSR/SFAR state.  Trap 0x07 (memory
     // address not aligned) is raised by the alignment check before the MMU is
     // consulted and leaves both registers stale: classify it by PC/TBR.
@@ -238,8 +247,10 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
         const astia::u32 addr  = is_data ? sfar : pc;
         const astia::u32 error = is_data ? sfsr : tbr;
 
-        // SRMMU fault status: SFSR bit 2 is the write access mode.
-        if (is_data && astia::arch::offer_user_fault(addr, (sfsr & 0x4) != 0))
+        // SRMMU fault status: the address-type field is SFSR[7:5]
+        // (bit 7 write, bit 6 instruction fetch, bit 5 supervisor), so a
+        // write fault is bit 7 - not the fault-type bit below it.
+        if (is_data && astia::arch::offer_user_fault(addr, (sfsr & 0x80) != 0))
             return;
 
         if (astia::arch::offer_user_fault_signal(image, addr, error))
