@@ -68,7 +68,14 @@ namespace {
 
             for (astia::u32 drained = 0;
                  drained < receive_drain_limit && !uart.receive_empty(); ++drained) {
-                (void) astia::dev::tty_input_write(uart.read_byte());
+                if (!astia::dev::tty_input_write(uart.read_byte())) {
+                    // The tty ring is full and dropped the byte.  Mask the
+                    // receive sources so the level line stops asserting;
+                    // input_space() re-arms them once a read drains the ring.
+                    uart.disable_receive_interrupt();
+
+                    break;
+                }
             }
 
             uart.clear_interrupts(pl011_uart::receive_interrupt_bits);
@@ -81,6 +88,13 @@ namespace {
             pl011_uart{base_}.enable_receive_interrupt();
 
             return true;
+        }
+
+        /// A tty read freed ring space: re-arm the receive sources masked
+        /// while the ring was full.
+        void input_space() override {
+            if (base_ != 0)
+                pl011_uart{base_}.enable_receive_interrupt();
         }
 
         private:

@@ -145,25 +145,44 @@ namespace astia::boot::armv7::virt::early {
 
         const auto& platform = astia::boot::armv7::virt::platform_info();
 
+        using logs = astia::log::context<"boot">::child<"console">;
+
+        // The INTID is the interrupt's identity everywhere on the port.  The
+        // generic IRQ layer's line table is u8-wide, so a line is the low
+        // eight bits of that INTID - the same namespace the timer PPI, the
+        // reschedule SGI and the PCI INTx bridge use.  The GIC programming
+        // below keeps the full u32 INTID.
         const astia::u32 intid = platform.console_irq;
 
-        // No routable interrupt specifier: leave the console write-only
-        // rather than guess a GIC line.
-        if (intid == 0)
-            co_return astia::error_t::enone;
+        // No routable interrupt specifier (none, a foreign interrupt
+        // parent, a PPI, or an INTID the u8 table cannot name): leave the
+        // console write-only rather than guess a GIC line, and say so
+        // instead of failing the boot.
+        if (intid == 0 || intid > 0xff) {
+            logs::warning("intid=%u is not routable through the u8 line table; "
+                          "console stays write-only",
+                          intid);
 
-        // The generic IRQ layer keys its line table by a u8 INTID.
-        if (intid > 0xff)
-            co_return astia::error_t::eio;
+            co_return astia::error_t::enone;
+        }
+
+        const astia::u8 line = static_cast<astia::u8>(intid);
 
         if (!astia::arch::register_irq_handler(
-                static_cast<astia::u8>(intid),
-                astia::boot::armv7::virt::serial_console_irq))
-            co_return astia::error_t::eio;
+                line, astia::boot::armv7::virt::serial_console_irq)) {
+            logs::warning("line=%u is already claimed; console stays write-only",
+                          static_cast<unsigned>(line));
+
+            co_return astia::error_t::enone;
+        }
 
         const astia::u32 target = astia::arch::armv7::smp::gic_target(0);
-        if (target == 0)
-            co_return astia::error_t::eio;
+        if (target == 0) {
+            logs::warning("no GIC target for line=%u; console stays write-only",
+                          static_cast<unsigned>(line));
+
+            co_return astia::error_t::enone;
+        }
 
         // Shared SPI configuration, as for PCI INTx: Group 1 when the GIC
         // has Security extensions, boot-CPU target, level trigger (the
@@ -178,9 +197,12 @@ namespace astia::boot::armv7::virt::early {
         astia::arch::armv7::gicv2::clear_pending(intid);
         astia::arch::armv7::gicv2::enable_interrupt(intid);
 
-        co_return astia::boot::armv7::virt::serial_console_enable_receive()
-            ? astia::error_t::enone
-            : astia::error_t::eio;
+        if (!astia::boot::armv7::virt::serial_console_enable_receive())
+            logs::warning("PL011 receive could not be enabled on line=%u; "
+                          "console stays write-only",
+                          static_cast<unsigned>(line));
+
+        co_return astia::error_t::enone;
     }
 
     /// Bring up every secondary CPU the FDT describes through PSCI, then
