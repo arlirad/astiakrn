@@ -100,34 +100,56 @@ namespace astia::boot::armv7::virt::vfp {
     } // namespace
 
     void load(const file& value) {
+        // MVFR0[19:16] is the D-register count (0 = 16, 1 = 32); d16 only
+        // exists on a D32 core, so the same guard as context.S applies.
         __asm__ volatile(".fpu vfpv4\n\t"
+                         "vmrs r12, mvfr0\n\t"
+                         "and r12, r12, #0x000f0000\n\t"
+                         "cmp r12, #0x00010000\n\t"
                          "vldr d0, [%0]\n\t"
                          "vldr d8, [%0, #8]\n\t"
-                         "vldr d16, [%0, #16]"
+                         "bne 1f\n\t"
+                         "vldr d16, [%0, #16]\n"
+                         "1:"
                          :
                          : "r"(&value)
-                         : "memory");
+                         : "memory", "cc", "r12");
     }
 
     file read() {
         file value{};
 
         __asm__ volatile(".fpu vfpv4\n\t"
+                         "vmrs r12, mvfr0\n\t"
+                         "and r12, r12, #0x000f0000\n\t"
+                         "cmp r12, #0x00010000\n\t"
                          "vstr d0, [%0]\n\t"
                          "vstr d8, [%0, #8]\n\t"
-                         "vstr d16, [%0, #16]"
+                         "bne 1f\n\t"
+                         "vstr d16, [%0, #16]\n"
+                         "1:"
                          :
                          : "r"(&value)
-                         : "memory");
+                         : "memory", "cc", "r12");
 
         return value;
+    }
+
+    bool has_d32() {
+        u32 mvfr0 = 0;
+
+        __asm__ volatile(".fpu vfpv4\n\tvmrs %0, mvfr0" : "=r"(mvfr0));
+
+        return (mvfr0 & 0x000f0000u) == 0x00010000u;
     }
 
     bool matches(const file& expected) {
         const file actual = read();
 
-        return actual.d0 == expected.d0 && actual.d8 == expected.d8 &&
-               actual.d16 == expected.d16;
+        if (actual.d0 != expected.d0 || actual.d8 != expected.d8)
+            return false;
+
+        return !has_d32() || actual.d16 == expected.d16;
     }
 
     void run() {

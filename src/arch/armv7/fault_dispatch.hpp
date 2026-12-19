@@ -2,6 +2,7 @@
 
 #include <astia/arch/exception_frame.hpp>
 #include <astia/common.hpp>
+#include <astia/signal.hpp>
 
 namespace astia::arch {
     /// Offer a user data abort to the process layer so it can repair the
@@ -15,9 +16,40 @@ namespace astia::arch {
     /// instruction).  The frame is rewritten in place when a handler frame
     /// is installed; true means the stub may return through RFEIA.
     bool deliver_user_fault(armv7::exception_frame& frame, u32 address, u32 status);
+
+    /// Offer a user undefined-instruction exception to the process layer.
+    /// `fp_exception` is true when the trap was a VFP exception (FPEXC.EX was
+    /// set): the thread gets SIGFPE, POSIX's arithmetic-exception signal.  A
+    /// plain undefined instruction - including a VFP instruction on a core
+    /// where the unit is unavailable or disabled - gets SIGILL.  Same
+    /// frame/return contract as deliver_user_fault.
+    bool deliver_user_undefined(armv7::exception_frame& frame, u32 address,
+                                bool fp_exception);
 } // namespace astia::arch
 
 namespace astia::arch::armv7 {
+    /// Error words the generic fault hook receives beyond its memory-fault
+    /// 0/1 word.  user_exception_signal() maps these to SIGILL (a plain
+    /// undefined instruction) and SIGFPE (a trapped VFP exception); they sit
+    /// outside 0/1 so the generic SEGV si_code derivation keeps its meaning.
+    inline constexpr u32 fault_error_ill = 2;
+    inline constexpr u32 fault_error_fpe = 3;
+
+    /// POSIX signal for an exception error word: SIGILL for a plain
+    /// undefined instruction, SIGFPE for a trapped VFP exception (FPEXC.EX).
+    /// signal_number{} (0) means "not classified" - the generic layer keeps
+    /// its SIGSEGV/SIGBUS mapping for memory faults.
+    [[nodiscard]] constexpr signal_number exception_signal(u32 error) noexcept {
+        switch (error) {
+        case fault_error_ill:
+            return signal_number::ill;
+        case fault_error_fpe:
+            return signal_number::fpe;
+        default:
+            return signal_number{};
+        }
+    }
+
     /// The ARMv7 fault classes the signal path distinguishes.  ARMv7 has two
     /// fault-status encodings: the short-descriptor format keeps the status in
     /// FSR[10,3:0] (FSR[9] clear), the long-descriptor (LPAE) format sets

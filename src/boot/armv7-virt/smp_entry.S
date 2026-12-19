@@ -61,6 +61,7 @@ astia_armv7_secondary_entry:
     isb
     mov r1, #0x40000000             /* FPEXC.EN */
     vmsr fpexc, r1
+    isb
 
     mov r0, r4
     bl astia_armv7_secondary_main
