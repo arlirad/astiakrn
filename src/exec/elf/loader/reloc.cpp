@@ -343,23 +343,40 @@ namespace astia::elf::loader {
         // absolute, and a direct REL24 leaves no room for a distant kernel
         // symbol.  The stub is `lis r12, hi; ori r12, r12, lo; mtctr r12;
         // bctr`, which preserves LR so the callee returns to the call site.
+        //
+        // The count must cover every relocation the apply pass below will
+        // bounce through a stub: both RELA and REL section forms (ppc32
+        // modules may use either) and the same `.TOC.` exclusion.  Counting
+        // more than needed only wastes stub space; counting less would let
+        // the apply pass run past the reservation.
         u64 external_rel24_count = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
-            if (sh_type(v, i) != sht_rela || sh_info(v, i) >= v.shnum ||
-                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0 ||
-                sh_size(v, i) % rela_entsize(v) != 0 ||
+            const u32 section_type = sh_type(v, i);
+
+            const bool is_rela = section_type == sht_rela;
+
+            if (!is_rela && section_type != sht_rel)
+                continue;
+
+            if (sh_info(v, i) >= v.shnum ||
+                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0)
+                continue;
+
+            const usz entry_size = is_rela ? rela_entsize(v) : rel_entsize(v);
+
+            if (sh_size(v, i) % entry_size != 0 ||
                 !in_bounds(sh_offset(v, i), sh_size(v, i), len))
                 continue;
 
-            const u8* rela = v.base + sh_offset(v, i);
+            const u8* entries = v.base + sh_offset(v, i);
 
-            const usz count = sh_size(v, i) / rela_entsize(v);
+            const usz count = sh_size(v, i) / entry_size;
 
             for (usz k = 0; k < count; ++k) {
-                const u8* entry = rela + k * rela_entsize(v);
+                const u8* entry = entries + k * entry_size;
 
-                const u32 type = rela_type(v, entry);
+                const u32 type = is_rela ? rela_type(v, entry) : rel_type(v, entry);
 
 #if defined(__powerpc64__)
                 if (type != r_ppc64_rel24)
@@ -369,7 +386,8 @@ namespace astia::elf::loader {
                     continue;
 #endif
 
-                const u32 symbol_index = rela_symbol(v, entry);
+                const u32 symbol_index =
+                    is_rela ? rela_symbol(v, entry) : rel_symbol(v, entry);
 
                 if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
                     continue;
@@ -952,7 +970,11 @@ namespace astia::elf::loader {
                         // An external call may be farther than the 24-bit
                         // branch field reaches: bounce through the reserved
                         // stub, which branches absolutely and keeps LR.
-                        if (symbol_shndx == shn_undef) {
+                        // `.TOC.` is resolved to the TOC base above and never
+                        // takes a stub - the counting pass reserves against
+                        // the same rule.
+                        if (symbol_shndx == shn_undef &&
+                            !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."))) {
                             if (s > 0xffffffffull)
                                 return false;
 

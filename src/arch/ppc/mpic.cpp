@@ -112,6 +112,13 @@ namespace astia::arch::ppc::mpic {
                 }
             }
 
+            // EOI always follows IACK: the acknowledge set the in-service bit
+            // for this vector and only EOI retires it.  Skipping EOI for an
+            // unhandled source would leave that priority blocking every later
+            // interrupt, and the source was masked above, so a still-asserted
+            // level line cannot storm.  Masking while servicing would add
+            // nothing: Book E keeps MSR[EE] clear until this handler returns,
+            // so the line cannot re-enter the dispatch.
             register_at(cpu_block + eoi_offset) = 0;
         }
     } // namespace
