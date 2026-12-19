@@ -1,14 +1,18 @@
 #include "unix_control.hpp"
 
 #include <astia/api/errno.h>
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
 #include <astia/log.hpp>
+#endif
 
 #include "../proc/process.hpp"
 
 namespace astia::fs {
     namespace {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
         /// This module's log source.
         using logs = astia::log::context<"fs">::child<"unix_control">;
+#endif
 
         constexpr u32 cmsg_alignment = sizeof(u64);
 
@@ -68,11 +72,14 @@ namespace astia::fs {
 
             if (header.cmsg_len < sizeof(astia_cmsghdr) ||
                 header.cmsg_len > control.length() - offset) {
-                if (is_legacy_ilp32_cmsg(control, offset))
+                if (is_legacy_ilp32_cmsg(control, offset)) {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
                     logs::warning("SCM_RIGHTS control uses the legacy 32-bit "
                                   "cmsghdr layout; the kernel ABI is 64-bit "
                                   "(see <astia/api/aio.h>), rebuild the sender "
                                   "with a 64-bit cmsg_len");
+#endif
+                }
 
                 return -EINVAL;
             }
