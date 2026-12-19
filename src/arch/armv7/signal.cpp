@@ -5,6 +5,7 @@
 #include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
+#include <astia/signal.hpp>
 
 #include "context.hpp"
 #include "fault_dispatch.hpp"
@@ -229,40 +230,61 @@ namespace astia::arch {
         return user_fault_hook != nullptr && user_fault_hook(far, write);
     }
 
-    bool deliver_user_fault(armv7::exception_frame& frame, u32 address, u32 status) {
-        if (user_fault_signal_hook == nullptr)
-            return false;
+    namespace {
+        /// Bridge the arch exception frame into the generic interrupt image,
+        /// hand it to the process layer's signal hook with `error`, then
+        /// publish any rewrite (handler entry) back into the frame the stub
+        /// restores.
+        [[nodiscard]] bool deliver_user_exception(armv7::exception_frame& frame,
+                                                  u32 address, u32 error) {
+            if (user_fault_signal_hook == nullptr)
+                return false;
 
-        // The vector stub and the generic signal boundary share one register
-        // image: bridge the arch frame into interrupt_frame, then publish any
-        // rewrite (handler entry) back into the frame the stub restores.
-        constexpr u32 gpr_count = armv7::exception_frame_gpr_count;
+            constexpr u32 gpr_count = armv7::exception_frame_gpr_count;
 
-        interrupt_frame image{};
+            interrupt_frame image{};
 
-        for (u32 index = 0; index < gpr_count; ++index) {
-            image.r[index] = frame.r[index];
+            for (u32 index = 0; index < gpr_count; ++index) {
+                image.r[index] = frame.r[index];
+            }
+
+            image.lr   = frame.lr;
+            image.pc   = frame.pc;
+            image.cpsr = frame.cpsr;
+
+            if (!user_fault_signal_hook(&image, address, error))
+                return false;
+
+            for (u32 index = 0; index < gpr_count; ++index) {
+                frame.r[index] = image.r[index];
+            }
+
+            frame.lr   = image.lr;
+            frame.pc   = image.pc;
+            frame.cpsr = image.cpsr;
+
+            return true;
         }
+    } // namespace
 
-        image.lr   = frame.lr;
-        image.pc   = frame.pc;
-        image.cpsr = frame.cpsr;
+    /// Classify the non-memory exceptions the fault paths hand over.  The
+    /// undefined dispatcher passes fault_error_ill for a plain undefined
+    /// instruction and fault_error_fpe when FPEXC.EX marked a trapped VFP
+    /// exception; everything else keeps the generic SIGSEGV/SIGBUS mapping.
+    signal_number user_exception_signal(u64 error) {
+        return armv7::exception_signal(static_cast<u32>(error));
+    }
 
+    bool deliver_user_fault(armv7::exception_frame& frame, u32 address, u32 status) {
         // The generic hook decodes an x86-style error word; hand it the ARM
         // fault class in that shape instead of the raw DFSR/IFSR.
-        const u32 error = armv7::generic_fault_error(status);
+        return deliver_user_exception(frame, address, armv7::generic_fault_error(status));
+    }
 
-        if (!user_fault_signal_hook(&image, address, error))
-            return false;
-
-        for (u32 index = 0; index < gpr_count; ++index) {
-            frame.r[index] = image.r[index];
-        }
-
-        frame.lr   = image.lr;
-        frame.pc   = image.pc;
-        frame.cpsr = image.cpsr;
-
-        return true;
+    bool deliver_user_undefined(armv7::exception_frame& frame, u32 address,
+                                bool fp_exception) {
+        return deliver_user_exception(frame, address,
+                                      fp_exception ? armv7::fault_error_fpe
+                                                   : armv7::fault_error_ill);
     }
 } // namespace astia::arch

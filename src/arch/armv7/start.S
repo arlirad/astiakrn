@@ -53,6 +53,7 @@ _start:
     isb
     mov r3, #0x40000000             /* FPEXC.EN */
     vmsr fpexc, r3
+    isb
 
     mov r4, r0
     mov r5, r1

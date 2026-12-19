@@ -1,6 +1,7 @@
 #include <astia/arch/exception_frame.hpp>
 #include <astia/common.hpp>
 
+#include "../../arch/armv7/context.hpp"
 #include "../../arch/armv7/fault_dispatch.hpp"
 #include "board.hpp"
 #include "pl011.hpp"
@@ -206,14 +207,24 @@ armv7_prefetch_abort_dispatch(astia::arch::armv7::exception_frame* frame) {
     armv7_exception_report(3, frame->pc + 4);
 }
 
-// Undefined instruction: there is no fault address register, so report the
-// instruction itself with a zero syndrome (the generic hook maps it to
-// SIGSEGV).
+// Undefined instruction: there is no fault address register.  A VFP
+// instruction that traps lands here too:
+//
+//  - FPEXC.EX set means a VFP exception (FPSCR trap enable, or an exception
+//    the hardware could not complete).  POSIX delivers it as SIGFPE.  EX
+//    stays set until software clears it, so take it before the handler can
+//    resume; the FPSCR exception flags stay for the handler.
+//  - Otherwise it is a plain undefined instruction - including a VFP
+//    instruction on a core where the unit is unavailable or disabled - and
+//    the thread gets SIGILL.
 extern "C" void armv7_undefined_dispatch(astia::arch::armv7::exception_frame* frame) {
     if (frame == nullptr)
         return;
 
-    if (from_user(frame->cpsr) && astia::arch::deliver_user_fault(*frame, frame->pc, 0)) {
+    const bool user         = from_user(frame->cpsr);
+    const bool fp_exception = user && astia::arch::armv7::armv7_vfp_take_exception();
+
+    if (user && astia::arch::deliver_user_undefined(*frame, frame->pc, fp_exception)) {
         user_fault_epilogue();
 
         return;

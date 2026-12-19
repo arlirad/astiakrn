@@ -46,9 +46,12 @@ armv7_vector_reset:
 
 armv7_vector_undefined:
     /* Undefined instruction: LR is the undefined instruction plus four
-       (the port is ARM-state only).  Save the interrupted context so the
-       dispatcher can deliver the fault as a signal; RFEIA returns to the
-       handler or the SVC stub's frame is abandoned when the thread dies. */
+       (the port is ARM-state only).  A trapped VFP exception arrives here
+       too, with FPEXC.EX set: the dispatcher clears it and signals SIGFPE
+       (a plain undefined instruction gets SIGILL).  Save the interrupted
+       context so the dispatcher can deliver the fault as a signal; RFEIA
+       returns to the handler or the SVC stub's frame is abandoned when the
+       thread dies. */
     sub lr, lr, #4
     srsdb sp!, #0x13
     cps #0x13
