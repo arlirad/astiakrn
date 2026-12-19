@@ -86,6 +86,14 @@ namespace astia::arch {
         };
 
         static_assert(sizeof(layout) == bytes);
+        static_assert(__builtin_offsetof(layout, mode) == 0);
+        static_assert(__builtin_offsetof(layout, r) == 4);
+        static_assert(__builtin_offsetof(layout, pc) == 32);
+        static_assert(__builtin_offsetof(layout, cpsr) == 36);
+        static_assert(__builtin_offsetof(layout, sp) == 40);
+        static_assert(__builtin_offsetof(layout, callee) == 44);
+        static_assert(__builtin_offsetof(layout, fp) == 72);
+        static_assert(__builtin_offsetof(layout, lr) == 76);
 
         layout raw_{};
 
