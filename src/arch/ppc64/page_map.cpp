@@ -775,9 +775,16 @@ namespace astia::arch {
     void page_map::invalidate(vaddr_t virt) {
         const u64 address = virt & segment_mask;
 
-        asm volatile("tlbie %0" : : "r"(address) : "memory");
+        // The pseries hypervisor runs the guest hash MMU with LPCR[GTSE]=0
+        // (PAPR: "Hash options ... GTSE == no"), which makes a global tlbie
+        // hypervisor-privileged: it raises a program interrupt at the tlbie.
+        // tlbiel is the local form the guest is allowed to use, and this
+        // port runs the OS on one CPU; a future SMP shootdown has to IPI the
+        // other CPUs for their local invalidations.
+        asm volatile("tlbiel %0" : : "r"(address) : "memory");
         asm volatile("eieio" : : : "memory");
-        asm volatile("tlbsync" : : : "memory");
+        // No tlbsync: it is the hypervisor-level completion for a global
+        // tlbie, and this guest is not allowed to execute it either.
         asm volatile("sync" : : : "memory");
     }
 
