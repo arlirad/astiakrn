@@ -979,6 +979,7 @@ target_link_options(astia_power_syscall_test PRIVATE
 astia_add_host_test(astia_console_test
         console_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/console.cpp)
+target_link_libraries(astia_console_test PRIVATE Threads::Threads)
 astia_add_host_test(astia_ownership_test ownership_test.cpp)
 astia_add_host_test(astia_signal_test signal_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp)

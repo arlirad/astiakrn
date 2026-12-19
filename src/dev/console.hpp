@@ -42,6 +42,11 @@ namespace astia::dev {
     /// from the early UART console shows the log from the earliest retained
     /// line.  The previous backend stays as the mirror and is not replayed
     /// into, because it already received those bytes live.
+    ///
+    /// The history is a single-consumer boot buffer: a handover consumes it,
+    /// so a later handover to another backend only receives output since the
+    /// previous one, not the whole boot log.  Handing over to the backend
+    /// that is already selected only retries a refused backlog.
     bool console_handover(console_backend* backend);
     /// Allow the graphical console to take over when a framebuffer exists.
     /// Test kernels keep the serial console so their QEMU harness can read it.

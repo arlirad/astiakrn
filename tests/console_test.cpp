@@ -13,6 +13,7 @@
 #include "../src/dev/console.hpp"
 
 #include <cstring>
+#include <thread>
 
 namespace {
     const char* opened_path = nullptr;
@@ -90,36 +91,6 @@ ASTIA_TEST(console_mirror_putc_skips_the_selected_backend) {
     ASTIA_CHECK(serial_backend.bytes == 1);
 }
 
-ASTIA_TEST(console_handover_replays_retained_output_without_mirror_duplicates) {
-    counting_backend serial;
-    counting_backend discarded;
-    counting_backend graphical;
-
-    // The console history is shared with the earlier cases in this file;
-    // drain it into a throwaway backend so this case starts at a known
-    // cursor.
-    ASTIA_CHECK(astia::dev::console_handover(&discarded));
-    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial));
-
-    constexpr char text[] = "boot";
-
-    for (const char* p = text; *p != '\0'; ++p) {
-        ASTIA_CHECK(astia::dev::console_putc(static_cast<astia::u8>(*p)));
-    }
-
-    ASTIA_CHECK(serial.bytes == sizeof(text) - 1);
-
-    ASTIA_CHECK(astia::dev::console_handover(&graphical));
-
-    ASTIA_CHECK(graphical.bytes == sizeof(text) - 1);
-    ASTIA_CHECK(serial.bytes == sizeof(text) - 1);
-
-    ASTIA_CHECK(astia::dev::console_putc('!'));
-
-    ASTIA_CHECK(graphical.bytes == sizeof(text));
-    ASTIA_CHECK(serial.bytes == sizeof(text));
-}
-
 namespace {
     struct recording_backend final : astia::dev::console_backend {
         std::vector<char> data;
@@ -130,12 +101,66 @@ namespace {
             return true;
         }
     };
+
+    struct refusing_backend final : astia::dev::console_backend {
+        std::vector<char> data;
+        unsigned          refusals = 0;
+
+        bool write_byte(astia::u8 byte) override {
+            if (refusals != 0) {
+                --refusals;
+
+                return false;
+            }
+
+            data.push_back(static_cast<char>(byte));
+
+            return true;
+        }
+    };
+
+    // Static so the console keeps valid backends across test cases.
+    counting_backend  discard_backend;
+    recording_backend graphical_backend;
+    refusing_backend  backlog_backend;
+    recording_backend threaded_backend;
 } // namespace
 
-ASTIA_TEST(console_handover_keeps_only_the_bounded_tail) {
-    counting_backend serial;
+ASTIA_TEST(console_handover_replays_retained_output_without_mirror_duplicates) {
+    serial_backend.bytes      = 0;
+    framebuffer_backend.bytes = 0;
 
-    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial));
+    // The console history is shared with the earlier cases in this file;
+    // drain it into a throwaway backend so this case starts at a known
+    // point.
+    ASTIA_CHECK(astia::dev::console_handover(&discard_backend));
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial_backend));
+
+    constexpr char text[] = "boot";
+
+    for (const char* p = text; *p != '\0'; ++p) {
+        ASTIA_CHECK(astia::dev::console_putc(static_cast<astia::u8>(*p)));
+    }
+
+    ASTIA_CHECK(serial_backend.bytes == sizeof(text) - 1);
+
+    ASTIA_CHECK(astia::dev::console_handover(&framebuffer_backend));
+
+    ASTIA_CHECK(framebuffer_backend.bytes == sizeof(text) - 1);
+    ASTIA_CHECK(serial_backend.bytes == sizeof(text) - 1);
+
+    ASTIA_CHECK(astia::dev::console_putc('!'));
+
+    ASTIA_CHECK(framebuffer_backend.bytes == sizeof(text));
+    ASTIA_CHECK(serial_backend.bytes == sizeof(text));
+}
+
+ASTIA_TEST(console_handover_keeps_only_the_bounded_tail) {
+    serial_backend.bytes = 0;
+
+    graphical_backend.data.clear();
+
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial_backend));
 
     // Write more than the history can retain, so the replayed window must be
     // a suffix of the pattern rather than the whole run.
@@ -145,22 +170,116 @@ ASTIA_TEST(console_handover_keeps_only_the_bounded_tail) {
         ASTIA_CHECK(astia::dev::console_putc(static_cast<astia::u8>('a' + i % 26)));
     }
 
-    recording_backend graphical;
+    ASTIA_CHECK(astia::dev::console_handover(&graphical_backend));
 
-    ASTIA_CHECK(astia::dev::console_handover(&graphical));
+    ASTIA_CHECK(!graphical_backend.data.empty());
+    ASTIA_CHECK(graphical_backend.data.size() < total);
 
-    ASTIA_CHECK(!graphical.data.empty());
-    ASTIA_CHECK(graphical.data.size() < total);
-
-    const unsigned retained = static_cast<unsigned>(graphical.data.size());
+    const unsigned retained = static_cast<unsigned>(graphical_backend.data.size());
 
     bool sequential = true;
 
     for (unsigned i = 0; i < retained; ++i) {
         sequential =
-            sequential &&
-            graphical.data[i] == static_cast<char>('a' + (total - retained + i) % 26);
+            sequential && graphical_backend.data[i] ==
+                              static_cast<char>('a' + (total - retained + i) % 26);
     }
 
     ASTIA_CHECK(sequential);
+}
+
+ASTIA_TEST(console_handover_retries_a_refused_backlog_in_order) {
+    serial_backend.bytes = 0;
+
+    backlog_backend.data.clear();
+
+    backlog_backend.refusals = 1;
+
+    ASTIA_CHECK(astia::dev::console_handover(&discard_backend));
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial_backend));
+
+    ASTIA_CHECK(astia::dev::console_putc('a'));
+    ASTIA_CHECK(astia::dev::console_putc('b'));
+
+    // The first byte is refused, so the whole suffix stays in the ring.
+    ASTIA_CHECK(astia::dev::console_handover(&backlog_backend));
+    ASTIA_CHECK(backlog_backend.data.empty());
+
+    // New output retries the backlog first and stays behind it.
+    ASTIA_CHECK(astia::dev::console_putc('c'));
+
+    ASTIA_CHECK(backlog_backend.data == std::vector<char>({'a', 'b', 'c'}));
+}
+
+ASTIA_TEST(console_handover_serializes_with_live_output) {
+    serial_backend.bytes = 0;
+
+    threaded_backend.data.clear();
+
+    ASTIA_CHECK(astia::dev::console_handover(&discard_backend));
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial_backend));
+
+    constexpr unsigned writer_count = 4;
+    constexpr unsigned per_writer   = 500;
+
+    astia::atomic<bool>     start{false};
+    astia::atomic<unsigned> produced{0};
+
+    std::vector<std::thread> writers;
+
+    for (unsigned writer = 0; writer < writer_count; ++writer) {
+        writers.emplace_back([writer, &start, &produced] {
+            while (!start.load(astia::memory_order::acquire)) {
+                std::this_thread::yield();
+            }
+
+            for (unsigned i = 0; i < per_writer; ++i) {
+                (void) astia::dev::console_putc(static_cast<astia::u8>('A' + writer));
+                (void) produced.fetch_add(1, astia::memory_order::relaxed);
+            }
+        });
+    }
+
+    start.store(true, astia::memory_order::release);
+
+    // Hand over while the writers are still producing, so the replay races
+    // live output on both sides of the switch.
+    while (produced.load(astia::memory_order::acquire) < per_writer) {
+        std::this_thread::yield();
+    }
+
+    ASTIA_CHECK(astia::dev::console_handover(&threaded_backend));
+
+    for (auto& writer : writers) {
+        writer.join();
+    }
+
+    ASTIA_CHECK(astia::dev::console_putc('!'));
+
+    // Every byte reaches the new backend exactly once: the pre-handover ones
+    // through the replay, the later ones live.
+    unsigned counts[writer_count]{};
+    unsigned exclamations = 0;
+
+    for (const char byte : threaded_backend.data) {
+        if (byte == '!') {
+            ++exclamations;
+
+            continue;
+        }
+
+        const unsigned index =
+            static_cast<unsigned>(static_cast<unsigned char>(byte)) - 'A';
+
+        ASTIA_CHECK(index < writer_count);
+
+        if (index < writer_count)
+            ++counts[index];
+    }
+
+    ASTIA_CHECK(exclamations == 1);
+
+    for (unsigned writer = 0; writer < writer_count; ++writer) {
+        ASTIA_CHECK(counts[writer] == per_writer);
+    }
 }
