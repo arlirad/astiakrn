@@ -53,9 +53,15 @@ namespace astia::arch {
             saved->callee[index] = image.raw_.callee[index];
         }
 
-        saved->ra         = image.raw_.ra;
-        saved->tp         = image.raw_.tp;
-        saved->gp         = image.raw_.gp;
+        saved->ra = image.raw_.ra;
+        saved->tp = image.raw_.tp;
+        saved->gp = image.raw_.gp;
+
+        for (usz index = 0; index < user_fp_register_count; ++index) {
+            saved->f[index] = image.f_[index];
+        }
+
+        saved->fcsr       = image.fcsr_;
         saved->blocked    = blocked;
         saved->flags      = alt_stack ? flag_alt_stack : 0;
         saved->fault_sepc = image.raw_.sepc;
@@ -82,9 +88,18 @@ namespace astia::arch {
             saved->callee[index] = frame.x[callee_slots[index]];
         }
 
-        saved->ra         = frame.x[1];
-        saved->tp         = frame.x[4];
-        saved->gp         = frame.x[3];
+        saved->ra = frame.x[1];
+        saved->tp = frame.x[4];
+        saved->gp = frame.x[3];
+
+        if ((frame.sstatus & sstatus_fs_mask) == sstatus_fs_dirty) {
+            for (usz index = 0; index < user_fp_register_count; ++index) {
+                saved->f[index] = frame.f[index];
+            }
+
+            saved->fcsr = frame.fcsr;
+        }
+
         saved->blocked    = blocked;
         saved->flags      = (alt_stack ? flag_alt_stack : 0) | flag_fault;
         saved->fault_sepc = frame.sepc;

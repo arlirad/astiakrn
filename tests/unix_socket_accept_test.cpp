@@ -3299,6 +3299,63 @@ ASTIA_TEST(unix_stream_poll_tracks_readiness) {
     ASTIA_CHECK(left->poll(POLLOUT) == POLLOUT);
 }
 
+ASTIA_TEST(unix_stream_poll_wakes_after_empty_registration) {
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    ASTIA_CHECK(left->poll(POLLIN) == 0);
+
+    const u8 payload = 0x22;
+
+    auto sent = right->write(span<const u8>(&payload, 1));
+
+    ASTIA_CHECK(sent.resume());
+    ASTIA_CHECK(sent.done());
+    ASTIA_CHECK(!sent.failed());
+    ASTIA_CHECK(left->poll(POLLIN) == POLLIN);
+}
+
+ASTIA_TEST(unix_stream_poll_is_ready_when_registered_after_write) {
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    const u8 payload = 0x33;
+
+    auto sent = right->write(span<const u8>(&payload, 1));
+
+    ASTIA_CHECK(sent.resume());
+    ASTIA_CHECK(sent.done());
+    ASTIA_CHECK(!sent.failed());
+    ASTIA_CHECK(left->poll(POLLIN) == POLLIN);
+}
+
+ASTIA_TEST(unix_stream_poll_reports_the_second_ready_descriptor) {
+    mm::shptr<fs::open_file> first_left;
+    mm::shptr<fs::open_file> first_right;
+    mm::shptr<fs::open_file> second_left;
+    mm::shptr<fs::open_file> second_right;
+
+    if (!make_stream_pair(first_left, first_right) ||
+        !make_stream_pair(second_left, second_right))
+        return;
+
+    const u8 payload = 0x44;
+
+    auto sent = second_right->write(span<const u8>(&payload, 1));
+
+    ASTIA_CHECK(sent.resume());
+    ASTIA_CHECK(sent.done());
+    ASTIA_CHECK(!sent.failed());
+    ASTIA_CHECK(first_left->poll(POLLIN) == 0);
+    ASTIA_CHECK(second_left->poll(POLLIN) == POLLIN);
+}
+
 ASTIA_TEST(aio_accept_cancel_completes_e_canceled_and_listener_survives) {
     using namespace astia::io::aio::test_support;
 
