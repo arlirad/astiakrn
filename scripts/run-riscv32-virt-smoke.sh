@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load riscv32-virt || {
+    echo "no QEMU recipe for riscv32-virt" >&2
+    exit 2
+}
 
 PORT_NAME=riscv32
 PORT_ARCH=riscv32
@@ -12,15 +17,15 @@ PORT_BUILD_DIR="${ASTIA_RISCV32_KERNEL_BUILD:-${PORT_ROOT}/build/riscv32-virt}"
 PORT_TARGET=astia_riscv32_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_riscv32_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_TIMEOUT="${ASTIA_RISCV32_VIRT_TIMEOUT:-20}"
-PORT_QEMU="${QEMU:-qemu-system-riscv32}"
+PORT_TIMEOUT="${ASTIA_RISCV32_VIRT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-readelf}"
 # The stage shuts down through SBI SRST, so a timeout is a real failure.
 PORT_QEMU_STRICT_EXIT=1
 PORT_QEMU_ARGS=(
-    -machine virt
+    $PORT_QEMU_MACHINE
     -bios default
-    -m 256M
+    -m "$PORT_QEMU_MEMORY"
     -smp 1
     -nographic
 )
