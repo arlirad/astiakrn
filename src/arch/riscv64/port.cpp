@@ -232,7 +232,7 @@ namespace astia::arch {
         const u32 copied = capacity < boot_entropy_words ? capacity : boot_entropy_words;
 
         for (u32 index = 0; index < copied; ++index) {
-            words[index] = boot_entropy_seed[index];
+            words[index]             = boot_entropy_seed[index];
             boot_entropy_seed[index] = 0;
         }
 
