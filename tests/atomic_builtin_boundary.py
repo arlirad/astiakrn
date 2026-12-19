@@ -51,8 +51,11 @@ def configure(root):
             ("kernel/tests/init_libc.c", "kernel", ".c"),
             ("libc/src/process/pthread.c", "libc", ".c"),
             ("libc/src/process/semaphore.c", "libc", ".c"),
-            ("user/gnulib/**", "user", None),
         )
+        # The gnulib tree is not part of every checkout; only exempt it when
+        # it is actually present.
+        if (root / "user" / "gnulib").is_dir():
+            OUT_OF_SCOPE_ALLOWLIST += (("user/gnulib/**", "user", None),)
         SCAN_ROOTS = ("kernel", "modules")
     else:
         CPP_ALLOWLIST = (
