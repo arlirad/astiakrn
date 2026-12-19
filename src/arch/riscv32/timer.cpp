@@ -127,10 +127,8 @@ namespace astia::arch {
             deadline_ns > pending_deadline)
             return;
 
-        u64 target = deadline_ns;
-
-        if (pending_deadline > now_ns && pending_deadline < target)
-            target = pending_deadline;
+        const u64 target = riscv32::timer::next_comparator_deadline(pending_deadline,
+                                                                    now_ns, deadline_ns);
 
         pending_deadline = target;
 
