@@ -32,6 +32,8 @@ ASTIA_TEST(sparc_timer_period_conversion) {
     ASTIA_CHECK(timer::periods_for_nanoseconds(500) == 1);
     ASTIA_CHECK(timer::periods_for_nanoseconds(501) == 2);
     ASTIA_CHECK(timer::periods_for_nanoseconds(1000000) == 2000);
+    ASTIA_CHECK(timer::periods_for_nanoseconds(~u64{0}) ==
+                ~u64{0} / timer::timer_period_ns + 1);
 
     ASTIA_CHECK(timer::limit_for_periods(0) == 0);
     ASTIA_CHECK(timer::limit_for_periods(1) == 0x200);

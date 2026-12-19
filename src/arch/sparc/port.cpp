@@ -795,7 +795,17 @@ extern "C" void astia_sparc_timer_interrupt() {
     const sparc_timer::event what = sparc_timer::interrupt();
 
     if (what == sparc_timer::event::tick) {
-        astia::arch::sparc::notify_timer_tick(false);
+        // A scheduler hook normally services the tick (it runs the timer
+        // queues and the AIO poll).  Before the scheduler registers, or in a
+        // bare bring-up, a deadline coinciding with the tick must still be
+        // serviced here.
+        if (astia::arch::tick_hook != nullptr) {
+            astia::arch::sparc::notify_timer_tick(false);
+        }
+        else {
+            astia::core::run_timers(sparc_timer::now_ns());
+            astia::sys::io_poll_tick();
+        }
     }
     else if (what == sparc_timer::event::deadline) {
         // A parked deadline fired between two ticks: service it without
