@@ -2181,12 +2181,20 @@ astia_add_arena_test(astia_address_space_test
 astia_add_arena_test(astia_process_mmap_test
         process_mmap_test.cpp
         readiness_waiter_test.cpp
+        pipe_fork_test.cpp
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/readiness_waiter.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
+        support/device_ready_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp

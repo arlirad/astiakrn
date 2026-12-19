@@ -29,7 +29,10 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::fs {
-    open_file::~open_file() = default;
+    open_file::~open_file() {
+        if (_parent)
+            _parent->close(_flags);
+    }
 } // namespace astia::fs
 
 namespace {
