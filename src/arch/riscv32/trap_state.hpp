@@ -33,10 +33,11 @@
 #include <astia/common.hpp>
 
 namespace astia::arch::riscv32 {
-    constexpr u32 trap_nesting_cap   = RISCV32_TRAP_NESTING_CAP;
-    constexpr u32 trap_stack_bytes   = RISCV32_TRAP_STACK_BYTES;
-    constexpr u32 trap_frame_bytes   = RISCV32_TRAP_FRAME_BYTES;
-    constexpr u32 trap_level_reserve = RISCV32_TRAP_LEVEL_RESERVE;
+    inline constexpr u32 max_harts          = 8;
+    constexpr u32        trap_nesting_cap   = RISCV32_TRAP_NESTING_CAP;
+    constexpr u32        trap_stack_bytes   = RISCV32_TRAP_STACK_BYTES;
+    constexpr u32        trap_frame_bytes   = RISCV32_TRAP_FRAME_BYTES;
+    constexpr u32        trap_level_reserve = RISCV32_TRAP_LEVEL_RESERVE;
 
     // A full nesting chain must fit in the boot trap stack with room to
     // spare; if the cap or the budget changes, this fails at build time
