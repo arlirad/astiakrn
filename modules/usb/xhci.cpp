@@ -19,6 +19,7 @@
 #include <astia/proc/thread.hpp>
 
 #include "ecm.hpp"
+#include "ehci.hpp"
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
 #include "ncm.hpp"
@@ -124,7 +125,19 @@ namespace astia::usb::xhci {
         static_assert(sizeof(erst_entry) == 16, "xHCI event ring segment layout");
 
         void memory_barrier() {
+#if defined(__x86_64__) || defined(__i386__)
             asm volatile("mfence" ::: "memory");
+#else
+            asm volatile("" ::: "memory");
+#endif
+        }
+
+        void cpu_relax() {
+#if defined(__x86_64__) || defined(__i386__)
+            asm volatile("pause");
+#else
+            asm volatile("" ::: "memory");
+#endif
         }
 
         void clear_bytes(void* address, unsigned length) {
@@ -185,7 +198,7 @@ namespace astia::usb::xhci {
             ecm,
         };
 
-        class controller final : public enumeration_transport {
+        class controller final : public enumeration_transport, public function_host {
             astia::hw::pci_device*    pci_ = nullptr;
             mmio                      common_{};
             mmio                      doorbells_{};
@@ -396,7 +409,7 @@ namespace astia::usb::xhci {
                     astia::arch::timer_ticks() + (ticks == 0 ? 1 : ticks);
 
                 while (astia::arch::timer_ticks() < deadline) {
-                    asm volatile("pause");
+                    cpu_relax();
                 }
             }
 
@@ -857,7 +870,7 @@ namespace astia::usb::xhci {
                     if ((common_.read<uint32_t>(operational(4)) & mask) == expected)
                         return true;
 
-                    asm volatile("pause");
+                    cpu_relax();
                 }
 
                 return false;
@@ -1274,7 +1287,7 @@ namespace astia::usb::xhci {
                     trb event{};
 
                     if (!next_event(event)) {
-                        asm volatile("pause");
+                        cpu_relax();
                         continue;
                     }
 
@@ -2858,6 +2871,16 @@ namespace astia::usb::xhci {
                     detach_network();
             }
 
+            // function_host: the controller-neutral interface the shared
+            // class drivers use.
+            int host_start_function(int protocol, uint8_t port) override {
+                return static_cast<int>(start_function(protocol, port));
+            }
+
+            void host_stop_function(int protocol) override {
+                stop_function(protocol);
+            }
+
             private:
             void deactivate_keyboard() {
                 {
@@ -3006,7 +3029,7 @@ namespace astia::usb::xhci {
                     if ((status & port_reset) == 0)
                         break;
 
-                    asm volatile("pause");
+                    cpu_relax();
                 }
 
                 if ((status & port_reset) != 0 || (status & port_enabled) == 0) {
@@ -3135,7 +3158,7 @@ namespace astia::usb::xhci {
                     trb event{};
 
                     if (!next_event(event)) {
-                        asm volatile("pause");
+                        cpu_relax();
                         continue;
                     }
 
@@ -3177,7 +3200,7 @@ namespace astia::usb::xhci {
                         trb event{};
 
                         if (!next_event(event)) {
-                            asm volatile("pause");
+                            cpu_relax();
                             continue;
                         }
 
@@ -3664,12 +3687,12 @@ namespace astia::usb::xhci {
             start(const astia::hw::device_info& device) override {
                 const auto& function =
                     static_cast<const astia::hw::usb_function&>(device);
-                auto* self = static_cast<controller*>(function.context());
+                auto* self = static_cast<function_host*>(function.context());
 
                 if (self == nullptr)
                     co_return -ENODEV;
 
-                co_return self->start_function(
+                co_return self->host_start_function(
                     static_cast<int>(_protocol),
                     static_cast<astia::u8>(function.argument() & 0xffu));
             }
@@ -3690,10 +3713,10 @@ namespace astia::usb::xhci {
                 const auto& function =
                     static_cast<const astia::hw::usb_function&>(device);
 
-                auto* self = static_cast<controller*>(function.context());
+                auto* self = static_cast<function_host*>(function.context());
 
                 if (self != nullptr)
-                    self->stop_function(static_cast<int>(_protocol));
+                    self->host_stop_function(static_cast<int>(_protocol));
             }
 
             const char*                  _name;
@@ -3821,6 +3844,13 @@ astia::core::task<void> module_main() {
             astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
+
+#if defined(__arm__)
+    // The A10 has no PCI host bridge: its EHCI controllers live in the
+    // identity-mapped platform window, so the bring-up probes them directly
+    // instead of waiting for a PCI function to match.
+    (void) astia::usb::ehci::probe_sun4i();
+#endif
 
     co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
 }
