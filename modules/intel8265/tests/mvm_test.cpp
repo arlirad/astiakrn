@@ -419,8 +419,7 @@ int main() {
         const mvm_command_desc step = mvm_interface_sequence()[index];
 
         if (step.cmd == hcmd_phy_db || step.cmd == hcmd_mac_context ||
-            step.cmd == hcmd_add_sta || step.cmd == hcmd_paging_block ||
-            step.cmd == hcmd_leds)
+            step.cmd == hcmd_paging_block)
             continue;
 
         check(mvm_step_payload(step, step_payload, sizeof step_payload, step_length),
