@@ -324,6 +324,14 @@ ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, tail) == 64, "sq tail line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, head) == 0, "cq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, tail) == 64, "cq tail line");
 
+// RISC-V ILP32 aligns u64 to 8 bytes (unlike i386's 4), so the 32-bit API
+// keeps the 64-bit iovec size.  The block below skips every 32-bit API port;
+// pin riscv32 here without changing the others.
+#if defined(ASTIA_API_32BIT) && defined(__riscv)
+ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
+#endif
+
 #if !defined(ASTIA_API_32BIT)
 ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_stat) == 128, "stat ABI");
