@@ -20,6 +20,8 @@
 \name:
     /* C++ global data is addressed through r2, which still holds the
        interrupted context's TOC; stash it and load the kernel TOC. */
+    mflr 4               /* interrupted LR (the fault handler clobbers it) */
+    mr 5, 1              /* interrupted stack pointer, for the backchain */
     mtsprg 2, 2
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
@@ -142,6 +144,8 @@ __ppc64_vector_data_storage:
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     li 3, 0x300
+    li 4, 0
+    li 5, 0
     lis 12, fatal_exception@h
     ori 12, 12, fatal_exception@l
     b fatal_exception
@@ -529,6 +533,26 @@ __ppc64_syscall_entry:
     bl astia_syscall_dispatch
 
     std 3, 536(1)         /* user return value */
+
+    /* execve hands the new entry point over in the syscall image instead of
+       switching contexts.  Mode 0 (ordinary) with a moved srr0 is an exec:
+       adopt its srr0/srr1/stack before the cross-context check validates the
+       new pair.  Signal delivery (mode 1) and sigreturn (mode 2) are not
+       consumed on this return path yet. */
+    ld 0, 160(1)
+    cmpdi 0, 0
+    bne .Lresume_done
+    ld 0, 216(1)
+    ld 9, 648(1)
+    cmpld 0, 9
+    beq .Lresume_done
+    std 0, 648(1)
+    ld 0, 224(1)
+    std 0, 656(1)
+    ld 0, 232(1)
+    std 0, 520(1)
+.Lresume_done:
+
     /* Last chance to catch a crossed context before rfid: srr0/srr1 must
        agree on user vs kernel, then give the scheduler its pending tick. */
     ld 3, 648(1)

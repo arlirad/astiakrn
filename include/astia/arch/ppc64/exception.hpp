@@ -47,6 +47,8 @@ namespace astia::arch::ppc64 {
         u64 dar    = 0;
         u64 dsisr  = 0;
         u64 msr    = 0;
+        u64 lr     = 0;
+        u64 sp     = 0;
     };
 
     using fatal_reporter = void (*)(const exception_state&);
@@ -63,5 +65,5 @@ namespace astia::arch::ppc64 {
 
     /// Fatal exception entry called from the vector stubs with the IVT offset
     /// in r3.  Reports and halts.
-    extern "C" [[noreturn]] void fatal_exception(u64 vector);
+    extern "C" [[noreturn]] void fatal_exception(u64 vector, u64 lr, u64 sp);
 } // namespace astia::arch::ppc64
