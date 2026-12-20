@@ -378,6 +378,40 @@ context_switch:
     .size context_switch, . - context_switch
 
 /*
+ * Snapshot the live FP/vector register file into a context slot.
+ * context_prepare_fork runs inside the parent's syscall with the parent's
+ * user state still live (the kernel is soft-float and never touches
+ * FPR/VSR), so this is exactly the register file a forked child inherits.
+ * Same MSR dance as context_switch: enable FP/VEC/VSX with EE masked, then
+ * restore the caller's MSR.  Volatile GPRs only (r0, r5, r6, r7).
+ */
+    .globl astia_ppc64_context_snapshot_fp
+    .type astia_ppc64_context_snapshot_fp, @function
+astia_ppc64_context_snapshot_fp:
+    mfmsr 6
+    ori 5, 6, 0x2000
+    oris 5, 5, 0x0280
+    rlwinm 5, 5, 0, 17, 15
+    mtmsr 5
+    isync
+    addi 5, 3, 208
+    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63
+    stxvd2x \n, 0, 5
+    addi 5, 5, 16
+    .endr
+    mffs 0
+    stfd 0, 184(3)
+    mfvscr 0
+    mfvsrwz 7, 0
+    stw 7, 192(3)
+    mfspr 0, 256
+    std 0, 200(3)
+    mtmsr 6
+    isync
+    blr
+    .size astia_ppc64_context_snapshot_fp, . - astia_ppc64_context_snapshot_fp
+
+/*
  * First entry of a fresh context: r14 carries the entry point.
  * context_switch has already restored the new stack and TOC.
  */
