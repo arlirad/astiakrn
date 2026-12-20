@@ -1,5 +1,6 @@
 #include "handoff.hpp"
 
+#include <astia/arch/armv7/entropy.hpp>
 #include <astia/boot/fdt.hpp>
 
 #include "board.hpp"
@@ -214,6 +215,13 @@ namespace astia::boot::armv7::sun4i {
                 else if (equal_text(value.name, "linux,initrd-end")) {
                     initrd_end_ = be_value(value);
                     initrd_seen_ |= 0x2u;
+                }
+                else if (equal_text(value.name, "rng-seed")) {
+                    // The bootloader's per-boot entropy, if it provides one.
+                    // QEMU's cubieboard machine has no FDT of its own, so
+                    // this only fires when the handed-over DTB carries it.
+                    astia::arch::armv7::install_boot_random_seed(value.value,
+                                                                 value.length);
                 }
 
                 if (initrd_seen_ == 0x3u && initrd_end_ > initrd_start_ &&
