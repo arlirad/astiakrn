@@ -44,6 +44,7 @@ namespace astia::arch::riscv64::timer {
         if (index < max_timer_harts &&
             timer_ticks_to_ns(ticks, boot_timer.frequency_hz, interval_ns)) {
             const u64 now = timer_ns();
+
             scheduler_deadlines[index] =
                 now > ~u64{0} - interval_ns ? ~u64{0} : now + interval_ns;
         }
