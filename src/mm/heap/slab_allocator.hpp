@@ -34,7 +34,7 @@ namespace astia::mm::heap::detail {
         u32   class_index_for(usz bytes) const;
         u8*   object(slab* s, u32 index) const;
         void  initialize_slab(slab* s, u32 class_index);
-        slab* carve(u32 class_index);
+        slab* carve(u32 class_index, u32& generation);
         void  push_partial(class_state& cls, slab* s);
         slab* pop_partial(class_state& cls);
         bool  try_alloc(slab* s, u8*& out);
@@ -49,4 +49,10 @@ namespace astia::mm::heap::detail {
         atomic<usz> _end{0};
         atomic<usz> _cursor{0};
     };
+
+#if defined(ASTIA_HOST_TEST)
+    /// Test hook: runs after carve() and before the class-lock publication,
+    /// so a test can inject a reset() at exactly that interleaving.
+    inline void (*slab_carve_test_hook)() = nullptr;
+#endif
 } // namespace astia::mm::heap::detail
