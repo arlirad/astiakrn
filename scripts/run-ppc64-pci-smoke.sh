@@ -51,7 +51,7 @@ printf '%s\n' '--- end QEMU serial output ---'
 # instantiates the image and reports its entry point.
 grep -Eq '^rtas: base=0x[0-9a-f]{16} entry=0x[0-9a-f]{16} size=0x[0-9a-f]{8} read-token=0x[0-9a-f]{8} write-token=0x[0-9a-f]{8}$' \
     "$log" || die "RTAS was not instantiated from the device tree"
-grep -Eq '^ppc64-init: pci-rtas entry=0x[0-9a-f]{16} buid=0x[0-9a-f]{16} bus=[0-9a-f]{4}\.\.[0-9a-f]{4} status=ok$' \
+grep -Eq '^ppc64-init: pci-rtas entry=0x[0-9a-f]{16} buid=0x[0-9a-f]{16} bus=[0-9a-f]{4}\.\.[0-9a-f]{4} ranges=[0-9a-f]{4} status=ok$' \
     "$log" || die "the RTAS configuration backend was not published"
 grep -Fq 'ppc64-init: pci mmio mapper registered' "$log" ||
     die "the PCI MMIO mapper was not registered"
@@ -72,5 +72,11 @@ awk '
     }
     END { exit !found }
 ' "$log" || die "no BAR of the rtl8139 was readable"
+
+# The rtl8139 driver claims its BAR through the ppc64 MMIO window and reads
+# the controller.  If the kernel runs with MSR[SF] clear, the window address
+# aliases to low RAM, the reset never completes and the probe fails.
+grep -Fq 'rtl8139: probe ok' "$log" ||
+    die "the rtl8139 driver did not attach through the MMIO window"
 
 printf 'ppc64 pci smoke: PASS\n'

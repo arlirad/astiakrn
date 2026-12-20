@@ -86,6 +86,12 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_line("");
     output.write_line("ASTIA PPC64 PSERIES GENERIC: EARLY STAGE");
 
+    // The firmware hands off in 32-bit mode and start.S switches to 64-bit.
+    // If MSR[SF] stayed clear, every kernel address above 4 GiB (the PCI
+    // MMIO window) silently aliases to its low 32 bits, so refuse to run.
+    if ((astia::arch::ppc64::read_msr() & (u64{1} << 63)) == 0)
+        fail(output, "entry did not enter 64-bit mode (MSR[SF])");
+
     const handoff registers{handoff_r3, handoff_r4, handoff_r5, handoff_r6, handoff_r7};
     device_tree   tree{};
 
