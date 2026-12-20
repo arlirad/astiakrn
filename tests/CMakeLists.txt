@@ -394,6 +394,10 @@ target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
         ASTIA_RISCV32_GENERIC=1)
 astia_add_test_label(astia_riscv32_page_map_publish_test
         "riscv32;page_map;host;deterministic")
+astia_add_host_test(astia_heap_slab_race_test
+        heap_slab_race_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap/slab_allocator.cpp)
+astia_add_test_label(astia_heap_slab_race_test "mm;heap;host;deterministic")
 astia_add_host_test(astia_riscv32_timer_test riscv32_timer_test.cpp)
 astia_add_test_label(astia_riscv32_timer_test "arch;timer;riscv32;host;deterministic")
 astia_add_arena_test(astia_riscv64_page_map_publish_test
