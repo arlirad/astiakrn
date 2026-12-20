@@ -751,6 +751,52 @@ namespace astia::intel8265 {
         }
     } // namespace
 
+    bool parse_shared_mem_cfg(span<const u8> payload, shared_mem_cfg& out) {
+        out = {};
+
+        if (payload.size() < shared_mem_cfg_bytes)
+            return false;
+
+        usz position = 0;
+
+        out.shared_mem_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.shared_mem_size = get_le32(payload.data() + position);
+        position += 4;
+        out.sample_buff_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.sample_buff_size = get_le32(payload.data() + position);
+        position += 4;
+        out.txfifo_addr = get_le32(payload.data() + position);
+        position += 4;
+
+        for (usz index = 0; index < shared_mem_txfifo_count; ++index) {
+            out.txfifo_size[index] = get_le32(payload.data() + position);
+            position += 4;
+        }
+
+        for (usz index = 0; index < shared_mem_rxfifo_count; ++index) {
+            out.rxfifo_size[index] = get_le32(payload.data() + position);
+            position += 4;
+        }
+
+        out.page_buff_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.page_buff_size = get_le32(payload.data() + position);
+        position += 4;
+        out.rxfifo_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.internal_txfifo_addr = get_le32(payload.data() + position);
+        position += 4;
+
+        for (usz index = 0; index < shared_mem_internal_txfifo_count; ++index) {
+            out.internal_txfifo_size[index] = get_le32(payload.data() + position);
+            position += 4;
+        }
+
+        return true;
+    }
+
     bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
                           usz& length, const mvm_calibration* calibration,
                           usz* phy_db_index) {
