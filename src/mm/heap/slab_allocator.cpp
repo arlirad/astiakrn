@@ -87,9 +87,11 @@ namespace astia::mm::heap::detail {
         }
     }
 
-    slab* slab_allocator::carve(u32 class_index) {
+    slab* slab_allocator::carve(u32 class_index, u32& generation_out) {
         const u32 generation = _generation.load(astia::memory_order::acquire);
         const usz base       = _base.load(astia::memory_order::acquire);
+
+        generation_out = generation;
 
         if (base == 0)
             return nullptr;
@@ -229,10 +231,23 @@ namespace astia::mm::heap::detail {
             // Carve outside the class lock: the arena bump is atomic and the
             // zeroing is local to the new slab, so it must not stretch the
             // critical section that protects the class lists.
-            slab* fresh = carve(class_index);
+            u32 carve_generation = 0;
+
+            slab* fresh = carve(class_index, carve_generation);
+
+#if defined(ASTIA_HOST_TEST)
+            if (slab_carve_test_hook != nullptr)
+                slab_carve_test_hook();
+#endif
 
             {
                 arch::interrupt_spinlock_guard guard(cls.lock);
+
+                // A reset() after the carve invalidates the window: never
+                // publish a slab carved from it (that slice is lost until
+                // the next reset).
+                if (_generation.load(astia::memory_order::acquire) != carve_generation)
+                    return false;
 
                 if (astia::atomic_ref<slab*>(cls.current)
                         .load(astia::memory_order::acquire) != s) {
