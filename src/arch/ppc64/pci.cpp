@@ -13,6 +13,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_config.hpp>
+#include <astia/arch/ppc64/hypercall.hpp>
 #include <astia/arch/ppc64/pci.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
@@ -56,13 +57,16 @@ namespace astia::arch {
         };
 
         struct rtas_config {
-            u64  entry       = 0;
-            u64  buid        = 0;
-            u32  read_token  = 0;
-            u32  write_token = 0;
-            u32  first_bus   = 0;
-            u32  last_bus    = 0;
-            bool ready       = false;
+            u64  entry            = 0;
+            u64  buid             = 0;
+            u32  read_token       = 0;
+            u32  write_token      = 0;
+            u32  ddw_query_token  = 0;
+            u32  ddw_create_token = 0;
+            u32  ddw_remove_token = 0;
+            u32  first_bus        = 0;
+            u32  last_bus         = 0;
+            bool ready            = false;
         };
 
         rtas_config    rtas{};
@@ -323,6 +327,202 @@ namespace astia::arch {
 
             return false;
         }
+
+        // --- DMA window (TCE table) -------------------------------------
+        //
+        // PAPR 3.2.2.2: the TCE table itself is owned by the hypervisor; the
+        // OS fills it through H_PUT_TCE with the PE's LIOBN and an I/O bus
+        // address.  A TCE is (real page address | page mapping and control),
+        // with 0b11 = system address space, read/write.
+        constexpr u32 h_put_tce_opcode = 0x20;
+        constexpr u64 tce_read_write   = 0x3;
+
+        /// First TCE is never handed out: I/O address 0 stays unmapped so a
+        /// device cannot treat a zeroed descriptor field as a valid buffer.
+        constexpr u64 reserved_tce_pages = 1;
+        constexpr u32 max_dma_extents    = 128;
+
+        struct dma_window_state {
+            u32  liobn      = 0;
+            u64  bus_base   = 0;
+            u64  size       = 0;
+            u32  page_shift = 12;
+            u64  page_count = 0;
+            bool ready      = false;
+        };
+
+        /// One live TCE range, in window pages relative to the window base.
+        struct dma_extent {
+            u64  first_page = 0;
+            u64  pages      = 0;
+            bool used       = false;
+        };
+
+        dma_window_state dma_window{};
+        dma_extent       dma_extents[max_dma_extents]{};
+        core::spinlock   dma_lock;
+
+        u64 dma_page_bytes() {
+            return 1ULL << dma_window.page_shift;
+        }
+
+        /// Rounds a buffer span up to whole I/O pages and returns the page
+        /// count.  `offset` is the buffer's byte offset inside its first page.
+        bool dma_span_pages(u64 offset, u64 size, u64& pages) {
+            const u64 page_bytes = dma_page_bytes();
+
+            if (size == 0 || offset > ~u64{0} - size)
+                return false;
+
+            const u64 span = offset + size;
+
+            if (span > ~u64{0} - (page_bytes - 1))
+                return false;
+
+            pages = (span + page_bytes - 1) >> dma_window.page_shift;
+
+            return pages != 0;
+        }
+
+        /// Lowest free run of `pages` in the window.  Caller holds dma_lock.
+        bool find_free_pages(u64 pages, u64& first_page) {
+            if (!dma_window.ready || pages == 0 ||
+                pages > dma_window.page_count - reserved_tce_pages)
+                return false;
+
+            u64  candidate = reserved_tce_pages;
+            bool moved     = true;
+
+            while (moved) {
+                moved = false;
+
+                for (const dma_extent& extent : dma_extents) {
+                    if (!extent.used)
+                        continue;
+
+                    // Overlap of the whole run, not just its first page: a
+                    // short gap before a later extent must not be handed out.
+                    const u64 extent_end = extent.first_page + extent.pages;
+
+                    if (candidate < extent_end && extent.first_page < candidate + pages) {
+                        candidate = extent_end;
+                        moved     = true;
+                    }
+                }
+            }
+
+            if (candidate > dma_window.page_count ||
+                pages > dma_window.page_count - candidate)
+                return false;
+
+            first_page = candidate;
+
+            return true;
+        }
+
+        bool put_tce(u64 page, u64 tce) {
+            return ppc64::hypercall(h_put_tce_opcode, dma_window.liobn,
+                                    dma_window.bus_base + (page << dma_window.page_shift),
+                                    tce) == 0;
+        }
+
+        bool map_dma_locked(u64 physical, u64 size, u64& bus_address) {
+            const u64 page_bytes = dma_page_bytes();
+            const u64 page_mask  = page_bytes - 1;
+
+            if (!dma_window.ready || physical > ~u64{0} - size)
+                return false;
+
+            const u64 offset = physical & page_mask;
+            const u64 base   = physical - offset;
+
+            u64 pages = 0;
+
+            if (!dma_span_pages(offset, size, pages))
+                return false;
+
+            u64 first_page = 0;
+
+            if (!find_free_pages(pages, first_page))
+                return false;
+
+            dma_extent* slot = nullptr;
+
+            for (dma_extent& extent : dma_extents) {
+                if (!extent.used) {
+                    slot = &extent;
+
+                    break;
+                }
+            }
+
+            if (slot == nullptr)
+                return false;
+
+            u64 programmed = 0;
+
+            for (; programmed < pages; ++programmed) {
+                if (!put_tce(first_page + programmed,
+                             (base + programmed * page_bytes) | tce_read_write))
+                    break;
+            }
+
+            if (programmed != pages) {
+                for (u64 done = 0; done < programmed; ++done) {
+                    (void) put_tce(first_page + done, 0);
+                }
+
+                return false;
+            }
+
+            // PAPR 14.5.4.2.2: the hcall does not make the TCE globally
+            // visible; the OS must sync before it signals the device.
+            asm volatile("sync" : : : "memory");
+
+            *slot = {first_page, pages, true};
+
+            bus_address =
+                dma_window.bus_base + (first_page << dma_window.page_shift) + offset;
+
+            return true;
+        }
+
+        void unmap_dma_locked(u64 bus_address, u64 size) {
+            const u64 page_bytes = dma_page_bytes();
+            const u64 page_mask  = page_bytes - 1;
+
+            if (!dma_window.ready || bus_address < dma_window.bus_base)
+                return;
+
+            const u64 offset = bus_address & page_mask;
+            const u64 base   = bus_address - offset;
+
+            u64 pages = 0;
+
+            if (!dma_span_pages(offset, size, pages))
+                return;
+
+            if (base < dma_window.bus_base)
+                return;
+
+            const u64 first_page = (base - dma_window.bus_base) >> dma_window.page_shift;
+
+            for (dma_extent& extent : dma_extents) {
+                if (!extent.used || extent.first_page != first_page ||
+                    extent.pages != pages)
+                    continue;
+
+                for (u64 page = 0; page < pages; ++page) {
+                    (void) put_tce(first_page + page, 0);
+                }
+
+                asm volatile("sync" : : : "memory");
+
+                extent = {};
+
+                return;
+            }
+        }
     } // namespace
 
     namespace ppc64 {
@@ -364,6 +564,75 @@ namespace astia::arch {
             }
 
             return window_count != 0;
+        }
+
+        bool set_pci_dma_window(u32 liobn, u64 bus_base, u64 size, u32 page_shift) {
+            if (size == 0 || page_shift < 12 || page_shift > 30)
+                return false;
+
+            const u64 page_bytes = 1ULL << page_shift;
+
+            if ((bus_base & (page_bytes - 1)) != 0 || (size & (page_bytes - 1)) != 0)
+                return false;
+
+            astia::arch::interrupt_spinlock_guard guard(dma_lock);
+
+            dma_window = {};
+
+            for (dma_extent& extent : dma_extents) {
+                extent = {};
+            }
+
+            dma_window.liobn      = liobn;
+            dma_window.bus_base   = bus_base;
+            dma_window.size       = size;
+            dma_window.page_shift = page_shift;
+            dma_window.page_count = size >> page_shift;
+            dma_window.ready      = dma_window.page_count > reserved_tce_pages;
+
+            return dma_window.ready;
+        }
+
+        bool pci_dma_window_map(u64 physical, u64 size, u64& bus_address) {
+            astia::arch::interrupt_spinlock_guard guard(dma_lock);
+
+            return map_dma_locked(physical, size, bus_address);
+        }
+
+        void pci_dma_window_unmap(u64 bus_address, u64 size) {
+            astia::arch::interrupt_spinlock_guard guard(dma_lock);
+
+            unmap_dma_locked(bus_address, size);
+        }
+
+        void set_pci_ddw_tokens(u32 query, u32 create, u32 remove) {
+            rtas.ddw_query_token  = query;
+            rtas.ddw_create_token = create;
+            rtas.ddw_remove_token = remove;
+        }
+
+        bool pci_dma_query_window(pci_bdf address, dma_window_query& result) {
+            result = {};
+
+            if (!rtas.ready || rtas.ddw_query_token == 0 || !address.valid())
+                return false;
+
+            const u32 in[3] = {config_address(address, 0), buid_high(), buid_low()};
+            u32       out[5]{};
+
+            // Number Outputs 5 is the PAPR 2.7 form; the 6-output extension
+            // (64-bit PE TCEs) needs ibm,ddw-extensions support we do not
+            // require here.
+            if (!rtas_call(rtas.ddw_query_token, 3, 5, in, out))
+                return false;
+
+            result.status            = out[0];
+            result.windows_available = out[1];
+            result.pe_tces           = out[2];
+            result.io_page_sizes     = out[3];
+            result.migration_capable = out[4];
+
+            return result.status == 0;
         }
     } // namespace ppc64
 

@@ -145,7 +145,13 @@ namespace astia::boot::pseries {
             u32                  child_address_cells = 3;
             u32                  child_size_cells    = 2;
             boot_info::pci_range ranges[boot_info::max_pci_ranges]{};
-            u32                  range_count        = 0;
+            u32                  range_count       = 0;
+            u32                  dma_address_cells = 2;
+            u32                  dma_size_cells    = 2;
+            const u8*            dma_window_value  = nullptr;
+            u32                  dma_window_length = 0;
+            u32                  ddw_tokens[3]{};
+            bool                 has_ddw            = false;
             u32                  path_length_before = 0;
         };
 
@@ -340,6 +346,34 @@ namespace astia::boot::pseries {
                 if (state.is_pci && text_equals(value.name, "ranges"))
                     decode_pci_ranges(state, value);
 
+                // The DMA window address/size cell counts precede the window
+                // property in practice, but decode the window at end_node so
+                // the order in the blob cannot matter.
+                if (state.is_pci && text_equals(value.name, "ibm,#dma-address-cells") &&
+                    value.length == 4) {
+                    state.dma_address_cells = astia::core::be<u32>::load(value.value);
+                }
+
+                if (state.is_pci && text_equals(value.name, "ibm,#dma-size-cells") &&
+                    value.length == 4) {
+                    state.dma_size_cells = astia::core::be<u32>::load(value.value);
+                }
+
+                if (state.is_pci && text_equals(value.name, "ibm,dma-window")) {
+                    state.dma_window_value  = value.value;
+                    state.dma_window_length = value.length;
+                }
+
+                if (state.is_pci && text_equals(value.name, "ibm,ddw-applicable") &&
+                    value.length >= 12) {
+                    for (u32 token = 0; token < 3; ++token) {
+                        state.ddw_tokens[token] =
+                            astia::core::be<u32>::load(value.value + token * 4);
+                    }
+
+                    state.has_ddw = true;
+                }
+
                 return true;
             }
 
@@ -359,9 +393,34 @@ namespace astia::boot::pseries {
                     entry.bus_last      = state.bus_last;
                     entry.has_bus_range = state.has_bus_range;
                     entry.range_count   = state.range_count;
+                    entry.has_ddw       = state.has_ddw;
+
+                    for (u32 token = 0; token < 3; ++token) {
+                        entry.ddw_tokens[token] = state.ddw_tokens[token];
+                    }
 
                     for (u32 range = 0; range < state.range_count; ++range) {
                         entry.ranges[range] = state.ranges[range];
+                    }
+
+                    // ibm,dma-window: LIOBN, bus address, size, with the
+                    // address/size cell counts advertised by the node.
+                    const u32 dma_address_cells = state.dma_address_cells;
+                    const u32 dma_size_cells    = state.dma_size_cells;
+
+                    if (state.dma_window_value != nullptr && dma_address_cells >= 1 &&
+                        dma_address_cells <= 2 && dma_size_cells >= 1 &&
+                        dma_size_cells <= 2 &&
+                        state.dma_window_length >=
+                            4 + 4 * (dma_address_cells + dma_size_cells)) {
+                        entry.dma_liobn =
+                            astia::core::be<u32>::load(state.dma_window_value);
+                        entry.dma_bus_base = ::astia::boot::pseries::read_cells(
+                            state.dma_window_value + 4, dma_address_cells);
+                        entry.dma_size = ::astia::boot::pseries::read_cells(
+                            state.dma_window_value + 4 + dma_address_cells * 4,
+                            dma_size_cells);
+                        entry.has_dma_window = entry.dma_size != 0;
                     }
 
                     for (u32 cell = 0; cell < 4 && (cell + 1) * 4 <= state.reg_length;

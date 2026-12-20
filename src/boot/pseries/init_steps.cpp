@@ -11,6 +11,8 @@
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/net/control.hpp>
+#include <astia/net/registry.hpp>
 
 #include "../../proc/proc.hpp"
 #include "../../proc/scheduler.hpp"
@@ -228,6 +230,19 @@ namespace astia::boot::pseries::early {
         const bool windows_configured =
             astia::arch::ppc64::set_pci_windows(windows, window_count);
 
+        // The default DMA window is hypervisor-owned: the property names its
+        // LIOBN and the I/O bus range the PE may use.  Without it the arch
+        // DMA mapper refuses every buffer instead of programming a device
+        // with a CPU address the PHB cannot translate.
+        const bool dma_configured =
+            node.has_dma_window &&
+            astia::arch::ppc64::set_pci_dma_window(node.dma_liobn, node.dma_bus_base,
+                                                   node.dma_size, node.dma_page_shift);
+
+        if (node.has_ddw)
+            astia::arch::ppc64::set_pci_ddw_tokens(node.ddw_tokens[0], node.ddw_tokens[1],
+                                                   node.ddw_tokens[2]);
+
         output.write("ppc64-init: pci-rtas entry=0x");
         output.write_hex(platform.rtas_entry, 16);
         output.write(" buid=0x");
@@ -240,6 +255,19 @@ namespace astia::boot::pseries::early {
         output.write_hex(window_count, 4);
         output.write_line(configured && windows_configured ? " status=ok"
                                                            : " status=FAILED");
+
+        output.write("ppc64-init: dma-window liobn=0x");
+        output.write_hex(node.dma_liobn, 8);
+        output.write(" bus=0x");
+        output.write_hex(node.dma_bus_base, 16);
+        output.write(" size=0x");
+        output.write_hex(node.dma_size, 16);
+        output.write(" pages=");
+        output.write_hex(
+            node.dma_page_shift == 0 ? 0 : node.dma_size >> node.dma_page_shift, 8);
+        output.write(" ddw=");
+        output.write_hex(node.has_ddw ? 3 : 0, 1);
+        output.write_line(dma_configured ? " status=ok" : " status=FAILED");
 
         // PCI is a device subsystem: an unusable host bridge must not stop
         // the kernel, but the boot log records it.
@@ -255,6 +283,17 @@ namespace astia::boot::pseries::early {
         astia::plat::pseries::console{0}.write_line(
             registered ? "ppc64-init: pci mmio mapper registered"
                        : "ppc64-init: pci mmio mapper registration FAILED");
+
+        // The TCE mapper is registered even when no window was published: it
+        // then refuses every DMA buffer, which keeps the failure at attach
+        // instead of letting a device DMA to an untranslated address.
+        const bool dma_registered =
+            astia::hw::pci_set_dma_mapper(astia::arch::ppc64::pci_dma_window_map,
+                                          astia::arch::ppc64::pci_dma_window_unmap);
+
+        astia::plat::pseries::console{0}.write_line(
+            dma_registered ? "ppc64-init: pci dma mapper registered"
+                           : "ppc64-init: pci dma mapper registration FAILED");
 
         co_return astia::error_t::enone;
     }
@@ -296,6 +335,21 @@ namespace astia::boot::pseries::early {
             output.write_hex(device->subclass, 2);
             output.write_line("");
 
+            // Dynamic DMA Window capability of this function's PE.  The
+            // default window is what a 32-bit DMA master uses; this only
+            // reports what RTAS could additionally hand out.
+            astia::arch::ppc64::dma_window_query query{};
+
+            if (astia::arch::ppc64::pci_dma_query_window(device->bdf, query)) {
+                output.write("ppc64-pci:   ddw windows=");
+                output.write_hex(query.windows_available, 8);
+                output.write(" tces=0x");
+                output.write_hex(query.pe_tces, 16);
+                output.write(" pages=0x");
+                output.write_hex(query.io_page_sizes, 8);
+                output.write_line("");
+            }
+
             for (astia::u8 bar = 0; bar < device->bar_count; ++bar) {
                 const astia::hw::pci_bar& value = device->bars[bar];
 
@@ -333,6 +387,39 @@ namespace astia::boot::pseries::early {
                 output.write_line(value.probe_failed ? " probe-failed" : "");
             }
         }
+
+        co_return astia::error_t::enone;
+    }
+
+    /// The resident network stack is loaded before PCI enumeration, so the
+    /// QEMU user-net address it assigns early lands on the loopback device.
+    /// Once the NIC driver has attached, give the ethernet interface the same
+    /// address so slirp's ARP requests (and forwarded TCP) reach it.
+    core::task<void> step_net_address(init::context&) {
+        astia::net::registry::reader view{astia::net::devices()};
+
+        u32 configured = 0;
+
+        for (u32 index = 0; index < view.count(); ++index) {
+            astia::net::netdev* device = view.at(index);
+
+            if (device == nullptr || device->kind() != astia::net::link_kind::ethernet ||
+                astia::net::has_address(*device, astia::net::protocol_id::ipv4))
+                continue;
+
+            const u8 address[] = {10, 0, 2, 15};
+
+            (void) astia::net::set_admin_up(*device, true);
+
+            if (astia::net::set_address(*device, astia::net::protocol_id::ipv4,
+                                        astia::span<const u8>(address, sizeof address),
+                                        24) == 0)
+                ++configured;
+        }
+
+        astia::plat::pseries::console{0}.write("ppc64-init: net ipv4 interfaces=");
+        astia::plat::pseries::console{0}.write_hex(configured, 8);
+        astia::plat::pseries::console{0}.write_line("");
 
         co_return astia::error_t::enone;
     }
@@ -543,6 +630,8 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::pseries::early::step_console,
 ASTIA_INIT_STEP(devices, smp, astia::boot::pseries::early::step_smp, "boot_info",
                 "interrupts")
 ASTIA_INIT_STEP(late, ppc64_pci_report, astia::boot::pseries::early::step_pci_report,
+                "pci")
+ASTIA_INIT_STEP(late, ppc64_net_address, astia::boot::pseries::early::step_net_address,
                 "pci")
 #if defined(ASTIA_PPC64_SPAWN_SMOKE)
 ASTIA_INIT_STEP(subsystems, ppc64_spawn_smoke,
