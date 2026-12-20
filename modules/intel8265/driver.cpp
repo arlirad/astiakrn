@@ -849,12 +849,15 @@ namespace astia::intel8265 {
                         parse_shared_mem_cfg(
                             span<const u8>(response.payload, response.payload_length),
                             _shared_mem))
-                        logs::info("smem addr=%x size=%x page=%x page_size=%x rx=%x",
+                        logs::info("smem addr=%x size=%x page=%x page_size=%x rx=%x "
+                                   "tx7=%x tx0=%x",
                                    static_cast<unsigned>(_shared_mem.shared_mem_addr),
                                    static_cast<unsigned>(_shared_mem.shared_mem_size),
                                    static_cast<unsigned>(_shared_mem.page_buff_addr),
                                    static_cast<unsigned>(_shared_mem.page_buff_size),
-                                   static_cast<unsigned>(_shared_mem.rxfifo_addr));
+                                   static_cast<unsigned>(_shared_mem.rxfifo_addr),
+                                   static_cast<unsigned>(_shared_mem.txfifo_size[7]),
+                                   static_cast<unsigned>(_shared_mem.txfifo_size[0]));
 
                     _tx.reclaim();
 
