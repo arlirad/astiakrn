@@ -79,6 +79,12 @@ namespace astia::gfx {
 
         long take_master(gfx_file& file);
         long drop_master(gfx_file& file);
+
+        /// Detach a dying master without touching it.  Used when
+        /// drop_master() cannot run because a latch is in flight: the
+        /// scanout teardown and console resume happen when the latch
+        /// completes, so _master never outlives the gfx_file.
+        void abandon_master(gfx_file& file);
         bool master_is(const gfx_file& file) const;
 
         u64 vblank_sequence() const;
@@ -121,7 +127,8 @@ namespace astia::gfx {
         mm::shptr<gfx_buffer> _current{};
 
         mm::shptr<gfx_buffer> _latch_buffer{};
-        bool                  _latching = false;
+        bool                  _latching         = false;
+        bool                  _release_deferred = false;
 
         u64 _vblank_sequence    = 0;
         u64 _next_ticket        = 0;
