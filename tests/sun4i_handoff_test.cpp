@@ -311,6 +311,7 @@ namespace {
         builder.property_u32("linux,initrd-end", 0x41100000);
 
         const u8 rng_seed[] = {0x12, 0x34, 0x56, 0x78};
+
         builder.property("rng-seed", rng_seed, sizeof rng_seed);
         builder.end_node();
         builder.end_node();

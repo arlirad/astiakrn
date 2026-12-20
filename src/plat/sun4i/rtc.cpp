@@ -68,6 +68,7 @@ namespace astia::plat::sun4i::rtc {
         // Reject a few impossible day/month pairs without a full calendar.
         static constexpr u8 month_days[12] = {31, 29, 31, 30, 31, 30,
                                               31, 31, 30, 31, 30, 31};
+
         if (day > month_days[month - 1])
             return false;
 
