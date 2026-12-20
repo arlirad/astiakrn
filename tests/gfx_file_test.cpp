@@ -191,6 +191,10 @@ namespace {
             file = astia::mm::share<astia::gfx::gfx_file>(display);
 
             ASTIA_CHECK(file);
+
+            // The VFS binds this in open_file; a directly-created file binds
+            // itself so flip events can hold a weak owner reference.
+            file->bind_self(file);
         }
 
         astia::gfx::gfx_file& target() {
@@ -685,10 +689,18 @@ ASTIA_TEST(gfx_master_release_is_deferred_while_latching) {
     ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
 
     struct context {
-        fixture* f;
-        bool     busy      = false;
-        bool     abandoned = false;
+        fixture*              f;
+        astia::gfx::gfx_file* other     = nullptr;
+        bool                  busy      = false;
+        bool                  abandoned = false;
+        bool                  rejected  = false;
     } state{&f};
+
+    auto other = astia::mm::share<astia::gfx::gfx_file>(f.display);
+
+    ASTIA_CHECK(other);
+
+    state.other = other.get();
 
     f.device.blit_hook = [](void* raw) {
         auto* state = static_cast<context*>(raw);
@@ -699,6 +711,7 @@ ASTIA_TEST(gfx_master_release_is_deferred_while_latching) {
             state->f->display.abandon_master(*state->f->file);
 
             state->abandoned = true;
+            state->rejected  = state->f->display.take_master(*state->other) == -EBUSY;
         }
     };
     f.device.blit_context = &state;
@@ -707,8 +720,13 @@ ASTIA_TEST(gfx_master_release_is_deferred_while_latching) {
 
     ASTIA_CHECK(state.busy);
     ASTIA_CHECK(state.abandoned);
+    ASTIA_CHECK(state.rejected);
     ASTIA_CHECK(!f.display.master_is(*f.file));
     ASTIA_CHECK(f.console.resumes == 1);
+
+    // Once the deferred release finished, another master can take over.
+    ASTIA_CHECK(f.display.take_master(*other) == 0);
+    ASTIA_CHECK(f.display.drop_master(*other) == 0);
 
     release.handle = second.handle;
 
@@ -716,6 +734,28 @@ ASTIA_TEST(gfx_master_release_is_deferred_while_latching) {
     ASTIA_CHECK(f.device.live_surfaces() == 0);
 
     // The display is masterable again; it did not stay owned by a dead file.
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
+}
+
+ASTIA_TEST(gfx_abandon_master_releases_when_the_latch_already_finished) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    gfx_handle release{};
+
+    release.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+    f.display.abandon_master(*f.file);
+
+    ASTIA_CHECK(!f.display.master_is(*f.file));
+    ASTIA_CHECK(f.console.resumes == 1);
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
 }
 

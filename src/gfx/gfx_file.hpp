@@ -83,7 +83,8 @@ namespace astia::gfx {
         /// Detach a dying master without touching it.  Used when
         /// drop_master() cannot run because a latch is in flight: the
         /// scanout teardown and console resume happen when the latch
-        /// completes, so _master never outlives the gfx_file.
+        /// completes, so _master never outlives the gfx_file.  When the
+        /// latch already finished, the release happens here instead.
         void abandon_master(gfx_file& file);
         bool master_is(const gfx_file& file) const;
 
@@ -92,8 +93,9 @@ namespace astia::gfx {
         long create_scanout(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
                             const gfx_scanout_desc& desc);
         long destroy_scanout(gfx_file& file);
-        long flip(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
-                  const gfx_flip& request, u64& sequence);
+        long flip(gfx_file& file, const mm::shweak<gfx_file>& owner,
+                  const mm::shptr<gfx_buffer>& buffer, const gfx_flip& request,
+                  u64& sequence);
         long wait_vblank(u64& sequence);
 
         /// Complete one vertical blank: advance the counter and finish a
@@ -105,7 +107,7 @@ namespace astia::gfx {
         struct pending_flip {
             bool                  active = false;
             mm::shptr<gfx_buffer> buffer{};
-            gfx_file*             file      = nullptr;
+            mm::shweak<gfx_file>  owner{};
             u64                   user_data = 0;
             u64                   ticket    = 0;
             u64                   sequence  = 0;
