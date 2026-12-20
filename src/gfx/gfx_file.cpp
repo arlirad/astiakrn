@@ -53,7 +53,7 @@ namespace astia::gfx {
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
-            if (_master != nullptr)
+            if (_master != nullptr || _release_deferred)
                 return -EBUSY;
 
             _master = &file;
@@ -126,17 +126,40 @@ namespace astia::gfx {
     }
 
     void display::abandon_master(gfx_file& file) {
-        arch::interrupt_spinlock_guard guard(_lock);
+        console_owner*        console = nullptr;
+        scanout               released{};
+        mm::shptr<gfx_buffer> detached{};
+        pending_flip          pending{};
 
-        if (_master != &file)
-            return;
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
 
-        // Never dereference `file` here: it may be mid-destruction.  The
-        // scanout and console are released by the latch completion below.
-        _master = nullptr;
+            if (_master != &file)
+                return;
 
-        if (_latching)
-            _release_deferred = true;
+            // Never dereference `file` here: it may be mid-destruction.
+            _master = nullptr;
+
+            if (_latching) {
+                _release_deferred = true;
+
+                return;
+            }
+
+            // The latch already finished between drop_master() and this
+            // lock, so finish the release now instead of leaving the
+            // scanout active and the console suspended.
+            released        = static_cast<scanout&&>(_scanout);
+            _scanout_active = false;
+            _scanout_height = 0;
+            detached        = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+            pending         = static_cast<pending_flip&&>(_pending);
+            _pending        = {};
+            console         = _console;
+        }
+
+        if (console != nullptr)
+            console->resume_graphics();
     }
 
     long display::create_scanout(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
@@ -238,8 +261,9 @@ namespace astia::gfx {
         return 0;
     }
 
-    long display::flip(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
-                       const gfx_flip& request, u64& sequence) {
+    long display::flip(gfx_file& file, const mm::shweak<gfx_file>& owner,
+                       const mm::shptr<gfx_buffer>& buffer, const gfx_flip& request,
+                       u64& sequence) {
         if (!buffer)
             return -EINVAL;
 
@@ -273,7 +297,7 @@ namespace astia::gfx {
 
             _pending.active    = true;
             _pending.buffer    = buffer;
-            _pending.file      = &file;
+            _pending.owner     = owner;
             _pending.user_data = request.user_data;
             _pending.event     = want_event;
             _pending.ticket    = ++_next_ticket;
@@ -317,7 +341,7 @@ namespace astia::gfx {
     }
 
     void display::vblank() {
-        gfx_file* owner = nullptr;
+        mm::shweak<gfx_file> owner{};
 
         u64  user_data = 0;
         u64  sequence  = 0;
@@ -336,7 +360,7 @@ namespace astia::gfx {
                 _completed_ticket   = _pending.ticket;
                 _completed_sequence = sequence;
 
-                owner     = _pending.file;
+                owner     = _pending.owner;
                 user_data = _pending.user_data;
                 event     = _pending.event;
 
@@ -385,8 +409,13 @@ namespace astia::gfx {
                 console->resume_graphics();
         }
 
-        if (owner != nullptr && event)
-            owner->push_event(GFX_EVENT_FLIP_COMPLETE, sequence, user_data);
+        if (event) {
+            // The weak owner keeps the file alive across the event push; a
+            // file that died during the latch simply gets no event.
+            mm::shptr<gfx_file> file = owner.lock();
+            if (file)
+                file->push_event(GFX_EVENT_FLIP_COMPLETE, sequence, user_data);
+        }
     }
 
     // --- gfx_file --------------------------------------------------------
@@ -717,9 +746,15 @@ namespace astia::gfx {
         if (!buffer)
             return -EINVAL;
 
+        mm::shweak<gfx_file> owner{};
+        mm::shptr<fs::file>  self = self_reference();
+
+        if (self)
+            owner = mm::shptr<gfx_file>(self).weak();
+
         u64 sequence = 0;
 
-        const long result = _display.flip(*this, buffer, *request, sequence);
+        const long result = _display.flip(*this, owner, buffer, *request, sequence);
 
         if (result < 0)
             return result;
