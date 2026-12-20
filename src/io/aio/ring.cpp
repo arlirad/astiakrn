@@ -637,6 +637,11 @@ namespace astia::io::aio::ring {
                 clear_slot(slot, slot.cleanup);
                 slot.cleanup.release();
 
+                // The pool lock is still held: the slot was taken above and
+                // must not stay claimed after a failed setup (the early
+                // paths and destroy do the same).
+                slot.used = false;
+
                 return rc;
             }
 
@@ -649,6 +654,10 @@ namespace astia::io::aio::ring {
             unmap_ring_user(slot, owner);
             clear_slot(slot, slot.cleanup);
             slot.cleanup.release();
+
+            // Same as above: release the claimed slot under the held pool
+            // lock instead of leaking it until the process exits.
+            slot.used = false;
 
             return -EFAULT;
         }
