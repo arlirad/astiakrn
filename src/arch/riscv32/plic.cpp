@@ -1,5 +1,6 @@
 #include "plic.hpp"
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 
 namespace astia::arch::riscv32::plic {
@@ -57,7 +58,7 @@ namespace astia::arch::riscv32::plic {
     }
 
     void enable(u32 base, u32 context, u32 irq) {
-        astia::core::spinlock_guard guard(route_lock);
+        astia::arch::interrupt_spinlock_guard guard(route_lock);
 
         volatile u32* enable_word =
             word(base, enable_base + context * enable_stride + (irq / 32) * 4);
