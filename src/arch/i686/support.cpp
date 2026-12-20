@@ -309,30 +309,162 @@ bool astia_atomic_compare_exchange(astia::usz size, void* pointer, void* expecte
     }
 }
 
-// Size-specific 8-byte entry points: clang emits these for a known-width
-// atomic (fetch-and, store) where 32-bit libgcc has no helper.  Same
-// interrupt-masked approach as the generic ABI above.
-astia::u64 astia_atomic_fetch_and_8(volatile void* pointer, astia::u64 value,
-                                    int) __asm__("__atomic_fetch_and_8");
-void       astia_atomic_store_8(volatile void* pointer, astia::u64 value,
-                                int) __asm__("__atomic_store_8");
+// The size-specific 8-byte entry points clang emits for a known-width
+// atomic: 32-bit libgcc does not carry them all, and linking libatomic for
+// them would drag in pthread.  Same interrupt-masked approach as the generic
+// ABI above (see the note there), so every form goes through two helpers.
+namespace {
+    using binary_op = astia::u64 (*)(astia::u64, astia::u64);
 
-astia::u64 astia_atomic_fetch_and_8(volatile void* pointer, astia::u64 value, int) {
-    auto* slot = static_cast<volatile astia::u64*>(pointer);
+    astia::u64 masked_rmw_8(volatile void* pointer, astia::u64 value, binary_op op) {
+        auto* slot = static_cast<volatile astia::u64*>(pointer);
 
-    const astia::u32 flags    = interrupt_save();
-    const astia::u64 previous = load_64(slot);
+        const astia::u32 flags    = interrupt_save();
+        const astia::u64 previous = load_64(slot);
 
-    store_64(slot, previous & value);
+        store_64(slot, op(previous, value));
+        interrupt_restore(flags);
+
+        return previous;
+    }
+
+    astia::u64 masked_update_8(volatile void* pointer, astia::u64 value, binary_op op) {
+        auto* slot = static_cast<volatile astia::u64*>(pointer);
+
+        const astia::u32 flags   = interrupt_save();
+        const astia::u64 updated = op(load_64(slot), value);
+
+        store_64(slot, updated);
+        interrupt_restore(flags);
+
+        return updated;
+    }
+} // namespace
+
+extern "C" astia::u64 __atomic_load_8(const volatile void* pointer, int) {
+    const astia::u32 flags = interrupt_save();
+    const astia::u64 value = load_64(static_cast<const volatile astia::u64*>(pointer));
+
     interrupt_restore(flags);
 
-    return previous;
+    return value;
 }
 
-void astia_atomic_store_8(volatile void* pointer, astia::u64 value, int) {
+extern "C" void __atomic_store_8(volatile void* pointer, astia::u64 value, int) {
     const astia::u32 flags = interrupt_save();
 
     store_64(static_cast<volatile astia::u64*>(pointer), value);
     interrupt_restore(flags);
+}
+
+extern "C" astia::u64 __atomic_exchange_8(volatile void* pointer, astia::u64 value, int) {
+    return masked_rmw_8(pointer, value,
+                        [](astia::u64, astia::u64 operand) { return operand; });
+}
+
+extern "C" bool __atomic_compare_exchange_8(volatile void* pointer, void* expected,
+                                            void* desired, bool, int, int) {
+    auto* slot  = static_cast<volatile astia::u64*>(pointer);
+    auto* saved = static_cast<astia::u64*>(expected);
+
+    const astia::u32 flags   = interrupt_save();
+    const astia::u64 current = load_64(slot);
+
+    bool exchanged = false;
+
+    if (current == *saved) {
+        store_64(slot, *static_cast<astia::u64*>(desired));
+
+        exchanged = true;
+    }
+    else {
+        *saved = current;
+    }
+
+    interrupt_restore(flags);
+
+    return exchanged;
+}
+
+extern "C" astia::u64 __atomic_fetch_add_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_rmw_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous + operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_fetch_sub_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_rmw_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous - operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_fetch_and_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_rmw_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous & operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_fetch_or_8(volatile void* pointer, astia::u64 value, int) {
+    return masked_rmw_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous | operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_fetch_xor_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_rmw_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous ^ operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_fetch_nand_8(volatile void* pointer, astia::u64 value,
+                                            int) {
+    return masked_rmw_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return ~(previous & operand);
+    });
+}
+
+extern "C" astia::u64 __atomic_add_fetch_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_update_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous + operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_sub_fetch_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_update_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous - operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_and_fetch_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_update_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous & operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_or_fetch_8(volatile void* pointer, astia::u64 value, int) {
+    return masked_update_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous | operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_xor_fetch_8(volatile void* pointer, astia::u64 value,
+                                           int) {
+    return masked_update_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return previous ^ operand;
+    });
+}
+
+extern "C" astia::u64 __atomic_nand_fetch_8(volatile void* pointer, astia::u64 value,
+                                            int) {
+    return masked_update_8(pointer, value, [](astia::u64 previous, astia::u64 operand) {
+        return ~(previous & operand);
+    });
 }
 }
