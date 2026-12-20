@@ -299,6 +299,8 @@ jobs:
           fi
 
       - name: Expose the host C++ headers
+        # mips/mips64 use -nostdinc++ with the freestanding shim (arlirad/astiakrn#1013).
+        if: matrix.arch != 'mips' && matrix.arch != 'mips64'
         run: |
           # Bare-metal clang has no C++ standard library of its own and the
           # kernel only needs the freestanding subset, so point at the host
