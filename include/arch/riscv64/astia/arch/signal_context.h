@@ -15,6 +15,7 @@ typedef struct astia_riscv64_signal_context {
     uint64_t ra;
     uint64_t tp;
     uint64_t gp;
+    uint64_t t[7];
     uint64_t f[32];
     uint64_t fcsr;
     uint64_t blocked;
@@ -46,17 +47,19 @@ ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, tp) == 184,
                             "signal tp ABI offset");
 ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, gp) == 192,
                             "signal gp ABI offset");
-ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, f) == 200,
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, t) == 200,
+                            "signal t0-t6 ABI offset");
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, f) == 256,
                             "signal FP register ABI offset");
-ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, fcsr) == 456,
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, fcsr) == 512,
                             "signal fcsr ABI offset");
-ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, blocked) == 464,
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, blocked) == 520,
                             "signal blocked ABI offset");
-ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, flags) == 472,
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, flags) == 528,
                             "signal flags ABI offset");
-ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, fault_sepc) == 480,
+ASTIA_RISCV64_SIGNAL_ASSERT(offsetof(astia_riscv64_signal_context_t, fault_sepc) == 536,
                             "signal fault_sepc ABI offset");
-ASTIA_RISCV64_SIGNAL_ASSERT(sizeof(astia_riscv64_signal_context_t) == 488,
+ASTIA_RISCV64_SIGNAL_ASSERT(sizeof(astia_riscv64_signal_context_t) == 544,
                             "signal context ABI size");
 
 #undef ASTIA_RISCV64_SIGNAL_ASSERT
