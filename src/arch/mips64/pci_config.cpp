@@ -21,17 +21,27 @@ namespace astia::arch {
             return ((value & 0x000000ffu) << 24) | ((value & 0x0000ff00u) << 8) |
                    ((value & 0x00ff0000u) >> 8) | ((value & 0xff000000u) >> 24);
         }
+
+        /// The data register is little-endian too: on this big-endian bus the
+        /// value must be byte-swapped - except for the host bridge itself,
+        /// which QEMU (like the hardware) leaves unswapped.
+        u32 data_value(pci_bdf address, u32 value) {
+            if (address.bus == 0 && address.device == 0)
+                return value;
+
+            return __builtin_bswap32(value);
+        }
     } // namespace
 
     u32 pci_config_read32(pci_bdf address, u16 offset) {
         *reinterpret_cast<volatile u32*>(config_address) = address_value(address, offset);
 
-        return *reinterpret_cast<volatile const u32*>(config_data);
+        return data_value(address, *reinterpret_cast<volatile const u32*>(config_data));
     }
 
     void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
         *reinterpret_cast<volatile u32*>(config_address) = address_value(address, offset);
-        *reinterpret_cast<volatile u32*>(config_data)    = value;
+        *reinterpret_cast<volatile u32*>(config_data)    = data_value(address, value);
     }
 
     void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
