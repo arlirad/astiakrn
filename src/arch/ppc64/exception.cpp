@@ -94,12 +94,13 @@ namespace astia::arch::ppc64 {
         return vectors;
     }
 
-    extern "C" [[noreturn]] void fatal_exception(u64 vector, u64 lr, u64 sp) {
+    extern "C" [[noreturn]] void fatal_exception(u64 vector, u64 lr, u64 sp, u64 frame) {
         exception_state state{};
 
         state.vector = vector;
         state.lr     = lr;
         state.sp     = sp;
+        state.frame  = frame;
         state.srr0   = read_spr<26>(); // SRR0
         state.srr1   = read_spr<27>(); // SRR1
         state.dar    = read_spr<19>(); // DAR

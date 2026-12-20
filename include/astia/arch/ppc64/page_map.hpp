@@ -35,4 +35,10 @@ namespace astia::arch::ppc64 {
     /// Reload the SLB for root `index`.  Used to put the interrupted address
     /// space back after a fault repair ran under the kernel map.
     void reactivate_root(u32 index);
+
+    /// Service a user segment miss (0x380/0x480): add the segment to the
+    /// active address space when it has never seen it, then load it into
+    /// this CPU's SLB.  False when `ea` is not a user address, no user
+    /// address space is active, or the SLB has no user slot left.
+    bool ensure_user_segment(u64 ea);
 } // namespace astia::arch::ppc64
