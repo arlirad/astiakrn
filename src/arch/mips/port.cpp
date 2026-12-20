@@ -673,6 +673,8 @@ namespace astia::arch {
             u64 gp;
             u64 hi;
             u64 lo;
+            u64 at;
+            u64 t[10]; ///< t0-t9.
         };
 
         static_assert(sizeof(user_image) <= max_user_context_bytes);
@@ -792,6 +794,9 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(user_image, callee) + 4 == 0x64);
         static_assert(__builtin_offsetof(user_image, ra) + 4 == 0xac);
         static_assert(__builtin_offsetof(user_image, gp) + 4 == 0xb4);
+        static_assert(__builtin_offsetof(user_image, at) + 4 == 0xcc);
+        static_assert(__builtin_offsetof(user_image, t) + 4 == 0xd4);
+        static_assert(__builtin_offsetof(user_image, t) + 9 * 8 + 4 == 0x11c);
 
         if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
             return false;
@@ -912,11 +917,22 @@ namespace astia::arch {
             out.callee[index] = image.raw_.callee[index];
         }
 
-        out.fp = image.raw_.fp;
-        out.ra = image.raw_.ra;
-        out.gp = image.raw_.gp;
-        out.hi = image.raw_.hi;
-        out.lo = image.raw_.lo;
+        out.fp   = image.raw_.fp;
+        out.ra   = image.raw_.ra;
+        out.gp   = image.raw_.gp;
+        out.hi   = image.raw_.hi;
+        out.lo   = image.raw_.lo;
+        out.at   = image.raw_.at;
+        out.t[0] = image.raw_.t0;
+        out.t[1] = image.raw_.t1;
+        out.t[2] = image.raw_.t2;
+        out.t[3] = image.raw_.t3;
+        out.t[4] = image.raw_.t4;
+        out.t[5] = image.raw_.t5;
+        out.t[6] = image.raw_.t6;
+        out.t[7] = image.raw_.t7;
+        out.t[8] = image.raw_.t8;
+        out.t[9] = image.raw_.t9;
 
         return result;
     }
@@ -940,7 +956,7 @@ namespace astia::arch {
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
-                               u64 gp, u64 hi, u64 lo) {
+                               u64 gp, u64 at, const u64* temporaries, u64 hi, u64 lo) {
         auto& out = *reinterpret_cast<user_image*>(&image);
 
         out        = user_image{};
@@ -964,11 +980,16 @@ namespace astia::arch {
         out.gp = gp;
         out.hi = hi;
         out.lo = lo;
+        out.at = at;
+
+        for (u32 index = 0; index < 10; ++index) {
+            out.t[index] = temporaries[index];
+        }
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
-                              u64& sp, u64* callee, u64& fp, u64& ra, u64& gp, u64& hi,
-                              u64& lo, i64 result) {
+                              u64& sp, u64* callee, u64& fp, u64& ra, u64& gp, u64& at,
+                              u64* temporaries, u64& hi, u64& lo, i64 result) {
         auto& in = *reinterpret_cast<user_image*>(&image);
 
         args[0] = static_cast<u64>(result);
@@ -989,6 +1010,11 @@ namespace astia::arch {
         gp = in.gp;
         hi = in.hi;
         lo = in.lo;
+        at = in.at;
+
+        for (u32 index = 0; index < 10; ++index) {
+            temporaries[index] = in.t[index];
+        }
     }
 } // namespace astia::arch
 

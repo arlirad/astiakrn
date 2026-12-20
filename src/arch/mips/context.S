@@ -257,6 +257,17 @@ astia_mips_user_bootstrap:
 .equ IMAGE_GP, 0xb4
 .equ IMAGE_HI, 0xbc
 .equ IMAGE_LO, 0xc4
+.equ IMAGE_AT, 0xcc
+.equ IMAGE_T0, 0xd4
+.equ IMAGE_T1, 0xdc
+.equ IMAGE_T2, 0xe4
+.equ IMAGE_T3, 0xec
+.equ IMAGE_T4, 0xf4
+.equ IMAGE_T5, 0xfc
+.equ IMAGE_T6, 0x104
+.equ IMAGE_T7, 0x10c
+.equ IMAGE_T8, 0x114
+.equ IMAGE_T9, 0x11c
 
 .align 2
 .global astia_mips_user_fork_bootstrap
@@ -292,6 +303,17 @@ astia_mips_user_fork_bootstrap:
     lw $fp, IMAGE_FP($k0)
     lw $ra, IMAGE_RA($k0)
     lw $gp, IMAGE_GP($k0)
+    lw $t0, IMAGE_T0($k0)
+    lw $t1, IMAGE_T1($k0)
+    lw $t2, IMAGE_T2($k0)
+    lw $t3, IMAGE_T3($k0)
+    lw $t4, IMAGE_T4($k0)
+    lw $t5, IMAGE_T5($k0)
+    lw $t6, IMAGE_T6($k0)
+    lw $t7, IMAGE_T7($k0)
+    lw $t8, IMAGE_T8($k0)
+    lw $t9, IMAGE_T9($k0)
+    lw $at, IMAGE_AT($k0)
     lw $sp, IMAGE_SP($k0)
     eret
     nop
