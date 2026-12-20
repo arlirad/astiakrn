@@ -240,11 +240,23 @@ namespace astia::intel8265 {
     void build_phy_config_from_calibration(const mvm_calibration& calibration,
                                            u8                     out[phy_cfg_cmd_bytes]);
 
+    /// Identifies one occurrence in the captured sequences, so commands
+    /// that repeat with different payloads can be told apart.
+    enum class mvm_step_id : u8 {
+        none,
+        leds_off,
+        leds_on,
+        mcc_zz,
+        mcc_world,
+        add_sta,
+    };
+
     /// One host command in the order iwlwifi sends it.
     struct mvm_command_desc {
         u8          cmd;
         u8          group;
         const char* name;
+        mvm_step_id id = mvm_step_id::none;
     };
 
     /// Commands sent while the runtime image starts (after ALIVE).
