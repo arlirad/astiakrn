@@ -9658,7 +9658,12 @@ int main(int argc, char** argv) {
 
         errno = 0;
 
-        if (getrandom(a, 16, GRND_NONBLOCK) != -1 || errno != EINVAL)
+        if (getrandom(a, 16, GRND_NONBLOCK) != (ssize_t) 16)
+            return 105;
+
+        errno = 0;
+
+        if (getrandom(a, 16, 0x80000000u) != -1 || errno != EINVAL)
             return 105;
 
         errno = 0;
