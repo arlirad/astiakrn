@@ -22,6 +22,11 @@
 #include "context.hpp"
 #include "context_pool.hpp"
 #include "msr.hpp"
+#include "user_image.hpp"
+
+// Saves the live FP/vector register file into a context slot (context.S).
+// context_prepare_fork calls it while the parent's user state is still live.
+extern "C" void astia_ppc64_context_snapshot_fp(astia::arch::context* value);
 
 // Per-CPU syscall stack tops, indexed by the hardware processor id (PIR) in
 // the assembly 0xC00 entry.  One word per CPU: a shared word let concurrent
@@ -608,24 +613,10 @@ namespace astia::arch {
     }
 
     namespace {
-        // User resume image built on the kernel stack for the bootstrap in
-        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1, guard.
-        struct user_image {
-            u64 gpr[32];
-            u64 cr;
-            u64 lr;
-            u64 ctr;
-            u64 xer;
-            u64 srr0;
-            u64 srr1;
-            u32 guard;
-            u32 reserved;
-        };
+        using ppc64::user_image;
 
-        /// Checked by astia_ppc64_user_bootstrap before it trusts the image:
-        /// a context whose r14 is not a prepared user image (the crossed
-        /// r14/LR case) fails here instead of rfid'ing into a heap address.
-        constexpr u32 user_image_guard = 0x41505036; // "APP6"
+        // The bootstrap's C call frame lives below the staged image.
+        constexpr usz fork_image_guard_bytes = 128;
     } // namespace
 
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
@@ -656,7 +647,7 @@ namespace astia::arch {
         image->gpr[13] = fs_base;
         image->srr0    = entry;
         image->srr1    = ppc64::user_msr_image;
-        image->guard   = user_image_guard;
+        image->guard   = ppc64::user_image::guard_value;
 
         context_reset_payload(value);
 
@@ -666,6 +657,63 @@ namespace astia::arch {
 
         value->registers[3]  = slot; // r14: image pointer for the bootstrap
         value->registers[21] = reinterpret_cast<u64>(astia_ppc64_user_bootstrap);
+
+        return true;
+    }
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (!context_live(value) || image == nullptr || kernel_stack_top == 0 ||
+            (kernel_stack_top & 15u) != 0)
+            return false;
+
+        constexpr usz image_bytes = sizeof(user_image);
+
+        if (kernel_stack_top < image_bytes + fork_image_guard_bytes)
+            return false;
+
+        const u64 slot = (kernel_stack_top - image_bytes) & ~static_cast<u64>(15);
+
+        auto* staged = reinterpret_cast<user_image*>(slot);
+
+        *staged = *static_cast<const user_image*>(image->data());
+
+        if (staged->guard != user_image::guard_value)
+            return false;
+
+        // fork() returns 0 in the child; every other register is the
+        // parent's at its syscall instruction, handed over by caller_image.
+        staged->gpr[3] = 0;
+
+        context_reset_payload(value);
+
+        value->registers[0] = kernel_stack_top;
+
+        asm volatile("mr %0, 2" : "=r"(value->registers[1]));
+
+        // r13 is the ELFv2 thread pointer: the bootstrap restores the user's
+        // from the image before rfid, so the kernel-side staging value stays
+        // zero like a first user entry.
+        value->registers[2] = 0;
+        value->registers[3] = slot; // r14: image pointer for the bootstrap
+
+        // context_switch restores r14..r31 before branching to the
+        // bootstrap.  r14 is the image pointer the bootstrap consumes (it
+        // restores the user's r14 from the image), so the parent's callee
+        // image travels starting at r15.
+        for (u32 index = 1; index < context::saved_gpr_count; ++index) {
+            value->registers[3 + index] = staged->gpr[context::saved_gpr_first + index];
+        }
+
+        value->registers[21] = reinterpret_cast<u64>(astia_ppc64_user_bootstrap);
+        value->registers[22] = staged->cr;
+        value->srr0          = staged->srr0;
+        value->srr1          = staged->srr1;
+
+        // The kernel is soft-float, so the live FP/vector file is still the
+        // parent's user state: snapshot it so the child inherits it (POSIX
+        // forks register state, not just memory).
+        astia_ppc64_context_snapshot_fp(value);
 
         return true;
     }

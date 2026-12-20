@@ -23,6 +23,7 @@
 
 #include "context.hpp"
 #include "msr.hpp"
+#include "user_image.hpp"
 
 namespace astia::arch {
     namespace {
@@ -269,12 +270,14 @@ namespace astia::arch {
     }
 
     u64 user_context::stack_pointer() const noexcept {
-        return 0;
+        // The bootstrap image keeps the interrupted stack in r1.
+        return reinterpret_cast<const ppc64::user_image*>(storage_)->gpr[1];
     }
 
     user_context caller_image(const syscall_return& image, u64 r3, u64 r4, u64 r5, u64 r6,
                               u64 r7, u64 r8, u64 r13) {
-        (void) image;
+        // Every register is already in the image the syscall entry saved;
+        // the argument window copies would only duplicate r3..r8.
         (void) r3;
         (void) r4;
         (void) r5;
@@ -283,16 +286,40 @@ namespace astia::arch {
         (void) r8;
         (void) r13;
 
-        return user_context{};
-    }
+        user_context result;
 
-    bool context_prepare_fork(context* value, u64 kernel_stack_top,
-                              const user_context* image) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) image;
+        auto& out = *static_cast<ppc64::user_image*>(result.data());
 
-        return false;
+        out = ppc64::user_image{};
+
+        out.gpr[0]  = image.raw_.r0;
+        out.gpr[1]  = image.raw_.sp;
+        out.gpr[2]  = image.raw_.r2;
+        out.gpr[3]  = image.raw_.r3;
+        out.gpr[4]  = image.raw_.r4;
+        out.gpr[5]  = image.raw_.r5;
+        out.gpr[6]  = image.raw_.r6;
+        out.gpr[7]  = image.raw_.r7;
+        out.gpr[8]  = image.raw_.r8;
+        out.gpr[9]  = image.raw_.r9;
+        out.gpr[10] = image.raw_.r10;
+        out.gpr[11] = image.raw_.r11;
+        out.gpr[12] = image.raw_.r12;
+        out.gpr[13] = image.raw_.r13;
+
+        for (u32 index = 0; index < 18; ++index) {
+            out.gpr[14 + index] = image.raw_.callee[index];
+        }
+
+        out.cr    = image.raw_.cr;
+        out.lr    = image.raw_.lr;
+        out.ctr   = image.raw_.ctr;
+        out.xer   = image.raw_.xer;
+        out.srr0  = image.raw_.srr0;
+        out.srr1  = image.raw_.srr1;
+        out.guard = ppc64::user_image::guard_value;
+
+        return result;
     }
 
     void capture_signal_context(void* storage, const syscall_return& image, i64 result,
