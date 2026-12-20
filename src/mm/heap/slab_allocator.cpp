@@ -84,9 +84,13 @@ namespace astia::mm::heap::detail {
         // slab once it decides to keep it, so zeroing 64 KiB does not stretch
         // the critical section that protects the class lists.
         const usz start = _cursor.fetch_add(slab_bytes, astia::memory_order::acq_rel);
+        const usz base  = reinterpret_cast<usz>(_base);
         const usz end   = reinterpret_cast<usz>(_end);
 
-        if (start > end || end - start < slab_bytes)
+        // A reset() racing this bump can leave the cursor at zero while the
+        // (non-atomic) base/end reads still see the old window; a zero start
+        // would otherwise pass the bounds check and initialize a null slab.
+        if (start < base || start > end || end - start < slab_bytes)
             return nullptr;
 
         auto* s = reinterpret_cast<slab*>(start);
