@@ -46,6 +46,21 @@
 - A warm restart of a running uCode never releases the CPU again. Closed for
   good after plain resets, a full tx_stop/rx_stop with FH idle waits, and an
   NMI-first variant all failed to boot even the init image.
+- A PCI power-state reset does not change that: a guest PMCSR write really
+  reaches the passed-through card (D3hot reads back 0x3 in both the GT VM
+  and Astia), and D3hot-to-D0 is a device-level reset iwlwifi itself relies
+  on for suspend/resume.  Replicating iwlwifi's complete handoff - SCD
+  deactivate, FH TX/RX DMA stop with idle waits, MAC access release, master
+  stop, software reset, INIT_DONE clear, software reset, power reset, then
+  prepare/init/prepare/init - still leaves the CPU in reset: every step
+  reports success and the runtime image uploads, but ALIVE never arrives.
+- iwlwifi only reaches that handoff after the init image completes
+  calibration (INIT_COMPLETE).  Our init image serves TX_ANT and
+  PHY_CONFIGURATION right after ALIVE (two TFDs, SCD drains them) but sends
+  no CALIB_RES_NOTIF_PHY_DB and no INIT_COMPLETE within 8 seconds.
+  NVM_ACCESS reads of sections 0-7 get short error responses and the queue
+  stops fetching afterwards; an older run read section 10 (the HW section,
+  548 bytes) successfully.
 - The init image also stops serving the queue once the NVM sequence has run,
   so calibration cannot yet be collected for the two-cold-boot hand-off.
 - PCIe FLR is not advertised by the device.
