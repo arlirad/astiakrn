@@ -1240,6 +1240,18 @@ astia_add_host_test(astia_gfx_i915_cmd_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/i915/i915_cmd.cpp)
 target_include_directories(astia_gfx_i915_cmd_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/i915)
+astia_add_arena_test(astia_gfx_file_test
+        gfx_file_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/gfx_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_HEAP_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        support/arena.cpp
+        support/interrupts_host.cpp)
+target_link_libraries(astia_gfx_file_test PRIVATE fs)
+target_include_directories(astia_gfx_file_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx)
 target_include_directories(astia_framebuffer_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty)
 astia_add_host_test(astia_pseudo_test

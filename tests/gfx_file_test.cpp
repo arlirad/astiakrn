@@ -1,0 +1,674 @@
+#include <astia/api/gfx.h>
+#include <astia/mm/share.hpp>
+
+#include "gfx_file.hpp"
+#include "mm_arena.hpp"
+#include "test.hpp"
+
+namespace astia::gfx::detail {
+    device* probe_i915(const boot::framebuffer_info&) {
+        return nullptr;
+    }
+
+    device* probe_amdgpu(const boot::framebuffer_info&) {
+        return nullptr;
+    }
+
+    device* probe_boot(const boot::framebuffer_info&) {
+        return nullptr;
+    }
+} // namespace astia::gfx::detail
+
+namespace {
+    using astia::u32;
+    using astia::u64;
+    using astia::u8;
+
+    constexpr u32 test_width  = 4;
+    constexpr u32 test_height = 2;
+    constexpr u32 test_pitch  = test_width * 4;
+
+    class fake_device final : public astia::gfx::device {
+        public:
+        static constexpr u32 slot_count = 8;
+
+        const char* name() const override {
+            return "fake-gfx";
+        }
+
+        astia::gfx::mode_info display_mode() const override {
+            return astia::gfx::mode_info{test_width, test_height, test_pitch,
+                                         astia::boot::framebuffer_pixel_format::bgrx8888};
+        }
+
+        astia::optional<astia::gfx::surface>
+        alloc_surface(const astia::gfx::surface_desc& desc) override {
+            u32 index = 0;
+
+            while (index < slot_count && _slots[index].used)
+                ++index;
+
+            if (index == slot_count)
+                return astia::error_t::enospc;
+
+            slot& entry = _slots[index];
+
+            entry.used          = true;
+            entry.handle        = ++_next_handle;
+            entry.info          = {};
+            entry.info.width    = desc.width;
+            entry.info.height   = desc.height;
+            entry.info.pitch    = desc.pitch != 0 ? desc.pitch : desc.width * 4;
+            entry.info.format   = desc.format;
+            entry.info.physical = index + 1;
+            entry.info.size =
+                static_cast<astia::usz>(entry.info.pitch) * entry.info.height;
+            entry.info.pixels = entry.pixels;
+
+            ++_live;
+
+            return make_surface(entry.handle, entry.info);
+        }
+
+        astia::optional<astia::gfx::scanout>
+        create_scanout(const astia::gfx::scanout_desc& desc) override {
+            if (desc.width == 0 || desc.visible_height == 0 || desc.pitch == 0)
+                return astia::error_t::einval;
+
+            astia::gfx::surface_info info{};
+
+            info.width       = desc.width;
+            info.height      = desc.visible_height;
+            info.pitch       = desc.pitch;
+            info.format      = desc.format;
+            info.physical    = 0x100;
+            info.gpu_address = 0x100;
+            info.size        = sizeof _scanout_pixels;
+            info.pixels      = _scanout_pixels;
+
+            astia::gfx::canvas view{};
+
+            view.pixels = _scanout_pixels;
+            view.width  = desc.width;
+            view.height = desc.visible_height;
+            view.pitch  = desc.pitch;
+            view.format = desc.format;
+
+            return make_scanout(make_surface(0, info), view, desc.ring_rows, 0);
+        }
+
+        bool pan(u32, u32) override {
+            return false;
+        }
+
+        bool flush() override {
+            return true;
+        }
+
+        bool wait_vblank(u32) override {
+            ++vblank_calls;
+
+            if (wait_hook != nullptr)
+                wait_hook(wait_context);
+
+            return true;
+        }
+
+        void release_surface(u32 handle) override {
+            if (handle == 0)
+                return;
+
+            for (slot& entry : _slots) {
+                if (entry.used && entry.handle == handle) {
+                    entry.used = false;
+
+                    --_live;
+
+                    return;
+                }
+            }
+        }
+
+        u32 live_surfaces() const {
+            return _live;
+        }
+
+        void (*wait_hook)(void*) = nullptr;
+        void* wait_context       = nullptr;
+        u32   vblank_calls       = 0;
+
+        private:
+        struct slot {
+            bool                     used   = false;
+            u32                      handle = 0;
+            astia::gfx::surface_info info{};
+            alignas(16) u8 pixels[64]{};
+        };
+
+        slot _slots[slot_count]{};
+        u32  _next_handle = 0;
+        u32  _live        = 0;
+        alignas(16) u8 _scanout_pixels[64]{};
+    };
+
+    class fake_console final : public astia::gfx::console_owner {
+        public:
+        bool suspend_graphics() override {
+            ++suspends;
+
+            return allow;
+        }
+
+        void resume_graphics() override {
+            ++resumes;
+        }
+
+        bool allow    = true;
+        u32  suspends = 0;
+        u32  resumes  = 0;
+    };
+
+    struct fixture {
+        fixture() {
+            astia_test::init_mm_world();
+
+            display.attach_console(&console);
+
+            file = astia::mm::share<astia::gfx::gfx_file>(display);
+
+            ASTIA_CHECK(file);
+        }
+
+        astia::gfx::gfx_file& target() {
+            return *file;
+        }
+
+        fake_device                            device;
+        astia::gfx::display                    display{device};
+        fake_console                           console;
+        astia::mm::shptr<astia::gfx::gfx_file> file;
+    };
+
+    template <typename T>
+    long ioctl(fixture& f, u64 request, T& argument) {
+        auto task = f.file->ioctl(request, &argument, sizeof argument, {});
+
+        while (!task.done()) {
+            task.resume();
+        }
+
+        if (task.failed())
+            return static_cast<long>(astia::error_errno(task.error()));
+
+        return static_cast<long>(*task.value());
+    }
+
+    long ioctl_none(fixture& f, u64 request) {
+        auto task = f.file->ioctl(request, nullptr, 0, {});
+
+        while (!task.done()) {
+            task.resume();
+        }
+
+        if (task.failed())
+            return static_cast<long>(astia::error_errno(task.error()));
+
+        return static_cast<long>(*task.value());
+    }
+
+    astia::i64 read_events(fixture& f, gfx_event* events, astia::usz capacity) {
+        astia::fs::buffer entry{events, capacity * sizeof(gfx_event)};
+
+        const astia::span<const astia::fs::buffer> buffers(&entry, 1);
+
+        auto task = f.file->readv(buffers, 0, {}, true);
+
+        while (!task.done()) {
+            task.resume();
+        }
+
+        if (task.failed())
+            return astia::error_errno(task.error());
+
+        return *task.value();
+    }
+
+    gfx_buffer_info alloc(fixture& f, u32 width = test_width, u32 height = test_height,
+                          u32 usage = GFX_USAGE_CPU_WRITE | GFX_USAGE_SCANOUT) {
+        gfx_alloc request{};
+
+        request.desc.width  = width;
+        request.desc.height = height;
+        request.desc.format = GFX_FORMAT_XRGB8888;
+        request.desc.usage  = usage;
+
+        ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == 0);
+
+        return request.info;
+    }
+
+    long create_scanout(fixture& f, const gfx_buffer_info& info) {
+        gfx_scanout_desc request{};
+
+        request.buffer.handle  = info.handle;
+        request.width          = info.width;
+        request.visible_height = info.height;
+        request.pitch          = info.pitch;
+        request.format         = info.format;
+
+        return ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request);
+    }
+
+    long flip(fixture& f, u32 handle, u32 flags, u64 user_data = 0,
+              u64* sequence = nullptr) {
+        gfx_flip request{};
+
+        request.buffer.handle = handle;
+        request.flags         = flags;
+        request.user_data     = user_data;
+
+        const long result = ioctl(f, GFX_IOCTL_PAGE_FLIP, request);
+
+        if (sequence != nullptr)
+            *sequence = request.sequence;
+
+        return result;
+    }
+
+    void take_master(fixture& f) {
+        ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
+    }
+} // namespace
+
+ASTIA_TEST(gfx_get_info_reports_the_display) {
+    fixture  f;
+    gfx_info info{};
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_GET_INFO, info) == 0);
+    ASTIA_CHECK(info.abi_version == GFX_ABI_VERSION);
+    ASTIA_CHECK(info.display_count == 1);
+    ASTIA_CHECK(info.width == test_width);
+    ASTIA_CHECK(info.height == test_height);
+    ASTIA_CHECK(info.pitch == test_pitch);
+    ASTIA_CHECK(info.format == GFX_FORMAT_XRGB8888);
+    ASTIA_CHECK(info.max_buffers == astia::gfx::gfx_max_buffers);
+    ASTIA_CHECK(info.vblank_sequence == 0);
+}
+
+ASTIA_TEST(gfx_alloc_assigns_unique_handles) {
+    fixture f;
+
+    const gfx_buffer_info first  = alloc(f);
+    const gfx_buffer_info second = alloc(f);
+
+    ASTIA_CHECK(first.handle != 0);
+    ASTIA_CHECK(second.handle != 0);
+    ASTIA_CHECK(first.handle != second.handle);
+    ASTIA_CHECK(first.width == test_width);
+    ASTIA_CHECK(first.height == test_height);
+    ASTIA_CHECK(first.format == GFX_FORMAT_XRGB8888);
+    ASTIA_CHECK(f.device.live_surfaces() == 2);
+}
+
+ASTIA_TEST(gfx_free_releases_the_surface) {
+    fixture f;
+
+    const gfx_buffer_info info = alloc(f);
+
+    gfx_handle request{};
+
+    request.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, request) == 0);
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, request) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_scanout_keeps_a_freed_buffer_alive) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    gfx_handle request{};
+
+    request.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, request) == 0);
+    ASTIA_CHECK(f.device.live_surfaces() == 1);
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+}
+
+ASTIA_TEST(gfx_master_suspends_and_resumes_the_console) {
+    fixture f;
+
+    take_master(f);
+
+    ASTIA_CHECK(f.console.suspends == 1);
+    ASTIA_CHECK(f.console.resumes == 0);
+
+    auto second = astia::mm::share<astia::gfx::gfx_file>(f.display);
+
+    ASTIA_CHECK(second);
+
+    auto task = second->ioctl(GFX_IOCTL_TAKE_MASTER, nullptr, 0, {});
+
+    while (!task.done()) {
+        task.resume();
+    }
+
+    ASTIA_CHECK(!task.failed());
+    ASTIA_CHECK(*task.value() == -EBUSY);
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(f.console.resumes == 1);
+}
+
+ASTIA_TEST(gfx_console_can_refuse_the_takeover) {
+    fixture f;
+
+    f.console.allow = false;
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == -EBUSY);
+    ASTIA_CHECK(f.console.suspends == 1);
+    ASTIA_CHECK(f.console.resumes == 0);
+}
+
+ASTIA_TEST(gfx_non_master_cannot_control_the_display) {
+    fixture f;
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == -EPERM);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -EPERM);
+
+    gfx_vblank vblank{};
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, vblank) == -EPERM);
+}
+
+ASTIA_TEST(gfx_flip_requires_a_scanout) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -ENODEV);
+}
+
+ASTIA_TEST(gfx_async_flip_completes_on_vblank) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT, 7) == 0);
+
+    gfx_event events[4]{};
+
+    ASTIA_CHECK(read_events(f, events, 4) == -EAGAIN);
+
+    f.display.vblank();
+
+    const astia::i64 bytes = read_events(f, events, 4);
+
+    ASTIA_CHECK(bytes == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[0].user_data == 7);
+    ASTIA_CHECK(events[0].sequence == 1);
+}
+
+ASTIA_TEST(gfx_pending_flip_makes_the_scanout_busy) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -EBUSY);
+
+    f.display.vblank();
+
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
+}
+
+ASTIA_TEST(gfx_same_buffer_flip_paces_on_the_next_vblank) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    u64 sequence = 0;
+
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_BLOCK, 0, &sequence) == 0);
+    ASTIA_CHECK(sequence == 1);
+    ASTIA_CHECK(f.device.vblank_calls == 1);
+}
+
+ASTIA_TEST(gfx_vblank_sequence_is_monotonic) {
+    fixture f;
+
+    take_master(f);
+
+    gfx_vblank first{};
+    gfx_vblank second{};
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, first) == 0);
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, second) == 0);
+    ASTIA_CHECK(first.sequence == 1);
+    ASTIA_CHECK(second.sequence == 2);
+
+    gfx_vblank ahead{};
+
+    ahead.sequence = 5;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, ahead) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_master_loss_cancels_a_pending_flip) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
+
+    gfx_handle request{};
+
+    request.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, request) == 0);
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    gfx_event        events[4]{};
+    const astia::i64 bytes = read_events(f, events, 4);
+
+    ASTIA_CHECK(bytes == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_MASTER_LOST);
+
+    // The context is at end of events after master loss.
+    ASTIA_CHECK(read_events(f, events, 4) == 0);
+
+    // Taking master again revives the event stream instead of staying at EOF.
+    take_master(f);
+    ASTIA_CHECK(read_events(f, events, 4) == -EAGAIN);
+}
+
+ASTIA_TEST(gfx_blocking_flip_fails_when_master_drops) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    f.device.wait_hook = [](void* context) {
+        auto* value = static_cast<fixture*>(context);
+
+        (void) value->display.drop_master(*value->file);
+    };
+    f.device.wait_context = &f;
+
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_BLOCK) == -ENODEV);
+}
+
+ASTIA_TEST(gfx_event_queue_reports_overflow) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    for (u32 index = 0; index < 70; ++index) {
+        ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT, index) == 0);
+        f.display.vblank();
+    }
+
+    gfx_event        events[80]{};
+    const astia::i64 bytes = read_events(f, events, 80);
+
+    ASTIA_CHECK(bytes == static_cast<astia::i64>(65 * sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_OVERFLOW);
+    ASTIA_CHECK(events[0].user_data == 6);
+    ASTIA_CHECK(events[1].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[1].sequence == 7);
+    ASTIA_CHECK(events[1].user_data == 6);
+    ASTIA_CHECK(events[64].sequence == 70);
+    ASTIA_CHECK(events[64].user_data == 69);
+}
+
+ASTIA_TEST(gfx_ioctl_rejects_a_short_argument) {
+    fixture  f;
+    gfx_info info{};
+
+    auto task = f.file->ioctl(GFX_IOCTL_GET_INFO, &info, sizeof info - 1, {});
+
+    while (!task.done()) {
+        task.resume();
+    }
+
+    ASTIA_CHECK(!task.failed());
+    ASTIA_CHECK(*task.value() == -EINVAL);
+}
+
+ASTIA_TEST(gfx_alloc_rejects_unsupported_requests) {
+    fixture   f;
+    gfx_alloc request{};
+
+    request.desc.width  = test_width;
+    request.desc.height = test_height;
+    request.desc.format = 99;
+    request.desc.usage  = GFX_USAGE_CPU_WRITE;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    request.desc.format = GFX_FORMAT_XRGB8888;
+    request.desc.usage  = 1u << 31;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    request.desc.usage = GFX_USAGE_CPU_WRITE;
+    request.desc.pitch = 4;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    request.desc.pitch    = 0;
+    request.desc.reserved = 1;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    // A width whose byte size overflows 32 bits is still rejected.
+    request.desc.width    = 0x40000000;
+    request.desc.pitch    = 0x10;
+    request.desc.reserved = 0;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_flip_rejects_a_mismatched_buffer) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info scanout_buffer = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, scanout_buffer) == 0);
+
+    const gfx_buffer_info small = alloc(f, 2, 2);
+
+    ASTIA_CHECK(flip(f, small.handle, GFX_FLIP_EVENT) == -EINVAL);
+
+    gfx_flip request{};
+
+    request.buffer.handle = scanout_buffer.handle;
+    request.flags         = GFX_FLIP_EVENT;
+    request.reserved      = 1;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_PAGE_FLIP, request) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_scanout_rejects_wrong_geometry) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f, 2, 2);
+
+    ASTIA_CHECK(create_scanout(f, info) == -EINVAL);
+
+    gfx_scanout_desc request{};
+
+    request.buffer.handle  = info.handle;
+    request.width          = 2;
+    request.visible_height = 3;
+    request.pitch          = info.pitch;
+    request.format         = info.format;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request) == -EINVAL);
+
+    request.visible_height = 2;
+    request.reserved       = 1;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_close_with_pending_flip_releases_everything) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
+
+    gfx_handle request{};
+
+    request.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, request) == 0);
+
+    f.file = {};
+
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+    ASTIA_CHECK(f.console.resumes == 1);
+}
