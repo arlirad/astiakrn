@@ -1007,11 +1007,6 @@ namespace astia::elf::loader {
                         co_return fail(error_t::einval);
                     }
 
-                    // The userspace linker owning this image relocates it
-                    // itself; its bootstrap depends on the untouched slots.
-                    if (e.defer_relative_relocs)
-                        continue;
-
                     const u64 location_vaddr = rela_offset(v, entry);
                     const usz ptr_size       = pointer_size(v);
 
