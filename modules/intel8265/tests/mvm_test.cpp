@@ -605,6 +605,25 @@ int main() {
     idle_engine.skip();
     check(idle_engine.index() == 0, "skip without an outstanding command is a no-op");
 
+    u8 smem_payload[shared_mem_cfg_bytes]{};
+
+    for (usz index = 0; index < shared_mem_cfg_bytes; ++index) {
+        smem_payload[index] = static_cast<u8>(index);
+    }
+
+    shared_mem_cfg smem;
+
+    check(parse_shared_mem_cfg(span<const u8>(smem_payload, sizeof smem_payload), smem),
+          "the shared memory reply parses");
+    check(smem.shared_mem_addr == 0x03020100 && smem.shared_mem_size == 0x07060504,
+          "shared memory address fields");
+    check(smem.txfifo_size[0] == 0x17161514 && smem.rxfifo_size[0] == 0x37363534,
+          "fifo size fields");
+    check(smem.page_buff_addr == 0x3f3e3d3c && smem.internal_txfifo_addr == 0x4b4a4948,
+          "page buffer and internal fifo fields");
+    check(!parse_shared_mem_cfg(span<const u8>(smem_payload, 96), smem),
+          "a short shared memory reply is rejected");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
