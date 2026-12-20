@@ -51,7 +51,7 @@ namespace astia::arch {
     namespace mips {
         // Provided by src/arch/mips64/page_map.cpp: install the TLB entry
         // for a refill fault from the owning software page table.
-        bool handle_tlb_refill(u64 fault_address);
+        bool handle_tlb_refill(u64 fault_address, bool write);
     } // namespace mips
 
     // Provided by src/arch/mips64/port.cpp.
@@ -387,23 +387,23 @@ extern "C" int astia_mips64_tlb_refill(astia::u64 frame_address) {
     // must equal bit 31 of the address.
     bad = static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(bad))));
 
-    if (arch::mips::handle_tlb_refill(bad))
+    u64 cause = 0;
+
+    __asm__ volatile("mfc0 %0, $13" : "=r"(cause));
+
+    const u32  code  = (static_cast<u32>(cause) >> 2) & 0x1fu;
+    const bool write = code == 3 || code == 1;
+
+    if (arch::mips::handle_tlb_refill(bad, write))
         return 1;
 
     // A user page can be valid in the VMA but not yet backed (lazy stack,
-    // demand heap).  Offer the fault to the process layer, then retry.
-    {
-        u64 cause = 0;
-
-        __asm__ volatile("mfc0 %0, $13" : "=r"(cause));
-
-        const u32  code  = (static_cast<u32>(cause) >> 2) & 0x1fu;
-        const bool write = code == 3 || code == 1;
-
-        if (arch::offer_user_fault(bad & ~0xfffull, write) &&
-            arch::mips::handle_tlb_refill(bad))
-            return 1;
-    }
+    // demand heap), or present read-only because it is copy-on-write.  Offer
+    // the fault to the process layer, then retry: only it can break the CoW
+    // or materialize the page.
+    if (arch::offer_user_fault(bad & ~0xfffull, write) &&
+        arch::mips::handle_tlb_refill(bad, write))
+        return 1;
 
     auto& fault_frame = *reinterpret_cast<exception_frame*>(frame_address);
 
