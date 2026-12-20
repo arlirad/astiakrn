@@ -324,11 +324,16 @@ ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, tail) == 64, "sq tail line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, head) == 0, "cq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, tail) == 64, "cq tail line");
 
-// RISC-V ILP32 aligns u64 to 8 bytes (unlike i386's 4), so the 32-bit API
-// keeps the 64-bit iovec size.  The block below skips every 32-bit API port;
-// pin riscv32 here without changing the others.
+// Derived from the ABI rather than pinned per port: the iovec is a pointer
+// followed by a u64, so its size is the pointer padded to the u64 alignment
+// plus the u64.  i386's 4-byte u64 alignment gives 12; every 8-byte-aligned
+// 32-bit ABI (riscv32, armv7, ppc32, sparc, mips-o32) gives 16, as does
+// 64-bit.  This covers the 32-bit API ports the block below skips.
+ASTIA_STATIC_ASSERT(offsetof(astia_iovec, base) == 0, "iovec base ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == offsetof(astia_iovec, len) + sizeof(uint64_t),
+                    "iovec ABI");
+
 #if defined(ASTIA_API_32BIT) && defined(__riscv)
-ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
 #endif
 
