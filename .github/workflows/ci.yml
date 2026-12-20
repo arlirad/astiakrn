@@ -258,3 +258,79 @@ jobs:
           test -n "$image"
           scripts/check-rtl8139-mmio-width.sh "$image"
 
+
+  # The same ports, but configured for the generic kernel graph instead of the
+  # bring-up image, so generic-only breakage is visible in CI.  astiakrn is the
+  # target every port produces once ASTIA_<ARCH>_GENERIC is on.
+  cross-build-generic:
+    name: astia_build_matrix_generic (${{ matrix.arch }}, ${{ matrix.platform }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: *port-matrix
+    steps:
+      - name: Check out this kernel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            binutils clang-18 cmake g++ lld-18 llvm-18 ninja-build python3 xxd
+          # Per-port extras, installed only by the job that needs them: the
+          # aarch64-linux-gnu runtime, armv7's libgcc/headers and the i686
+          # host 32-bit libgcc (-lgcc) conflict with each other.
+          if [ -n "${{ matrix.apt_extra }}" ]; then
+            sudo apt-get install --no-install-recommends -y ${{ matrix.apt_extra }}
+          fi
+
+      - name: Expose the host C++ headers
+        # mips/mips64 use -nostdinc++ with the freestanding shim (arlirad/astiakrn#1013).
+        if: matrix.arch != 'mips' && matrix.arch != 'mips64'
+        run: |
+          # Bare-metal clang has no C++ standard library of its own and the
+          # kernel only needs the freestanding subset, so point at the host
+          # libstdc++ headers (the same approach the MIPS port takes).  The
+          # host glibc headers are exposed last because libstdc++'s own
+          # headers include <features.h>.
+          version=$(g++ -dumpversion)
+          paths=
+          for dir in "/usr/include/c++/$version" \
+                     "/usr/include/$(g++ -dumpmachine)/c++/$version"; do
+            if [ -d "$dir" ]; then
+              paths="${paths:+$paths:}$dir"
+            fi
+          done
+          echo "CPLUS_INCLUDE_PATH=$paths" >> "$GITHUB_ENV"
+
+      - name: Expose the pinned LLVM tools
+        run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: |
+          # The host C++ include path is for libstdc++ only; drop the host C
+          # include path so cross-compiled C (e.g. vendored zstd) cannot pick
+          # up the host glibc headers.
+          unset C_INCLUDE_PATH
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-${{ matrix.toolchain }}.cmake \
+            -DARCH=${{ matrix.arch }} \
+            -DPLATFORM=${{ matrix.platform }} \
+            -DBOOT=${{ matrix.boot }} \
+            -D${{ matrix.generic_flag }}=ON \
+            -DASTIA_BUILD_TESTS=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18
+
+      - name: Build the generic kernel
+        run: cmake --build build --parallel 4 --target astiakrn
+
+      - name: Check the image
+        run: file build/src/astiakrn
