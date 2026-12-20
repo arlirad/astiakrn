@@ -291,6 +291,10 @@ jobs:
 
       - name: Configure
         run: |
+          # The host C++ include path is for libstdc++ only; drop the host C
+          # include path so cross-compiled C (e.g. vendored zstd) cannot pick
+          # up the host glibc headers.
+          unset C_INCLUDE_PATH
           cmake -S . -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-${{ matrix.toolchain }}.cmake \
             -DARCH=${{ matrix.arch }} \
