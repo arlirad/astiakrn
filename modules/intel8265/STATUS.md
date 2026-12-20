@@ -99,3 +99,31 @@
 - Conclusion: the remaining limit is uCode-internal. The hardware path is
   parked pending Intel SCD documentation or a different instrumentation
   point.
+
+## Merged work
+
+- astiakrn: #473 (TFD ring, RX length, queue start after ALIVE, runtime cold
+  boot, radio published), #533 (mvm command layer), #557 (ADD_STA v10),
+  #570 (calibration collector and stash hand-off), #627 (AP ABI),
+  #645 (AP relay ABI), #651/#679 (station addressing in EAPOL),
+  #692/#696/#1012/#1014/#1017/#1019/#1020 (mvm payloads, full captured
+  sequence, step ids, SMEM decode, final ceiling record).
+- wpad: #1 (daemon control), #2 (handshake coverage), #3 (BSS security
+  match), #4 (random nonce), #5 (D-Bus scan), #6 (EAPOL group fix + harness),
+  #7 (authenticator), #9/#10 (AP daemon and per-station sessions),
+  #11 (relay harness), #12 (MIC rejection), #13 (station address), #14
+  (session table), #15 (connection state).
+- netctl: #8 (AP start/stop).
+- astia: #1718 (Wi-Fi stack architecture), #1723 (AP mode design),
+  #1724/#1726 (hwsim data-path note and implemented AP pieces).
+
+## Remaining hypothesis and what would unblock it
+
+- Hypothesis: the runtime uCode stops draining the channel-7 command FIFO
+  (0x180 bytes, about 3-4 frames) after the first commands because it waits
+  for state the init image normally produces (calibration results and DRAM
+  hand-off), and the init-to-runtime warm restart cannot substitute for it
+  because the CPU never leaves reset after a warm reset.
+- Unblock: Intel SCD/CPU power documentation or a supported reset method; a
+  way to run the init and runtime images in one cold boot; or a different
+  instrumentation point that exposes the SCD's internal state.
