@@ -176,6 +176,14 @@ namespace astia::hw {
         return true;
     }
 
+    bool pci_dma_map(u64 physical, u64 size, u64& bus_address) {
+        bus_address = physical;
+
+        return size != 0;
+    }
+
+    void pci_dma_unmap(u64, u64) {}
+
     bool pci_msix_disable(pci_msix_route*) {
         return true;
     }

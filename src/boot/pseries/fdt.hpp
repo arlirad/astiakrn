@@ -64,6 +64,21 @@ namespace astia::boot::pseries {
             bool      has_bus_range = false;
             pci_range ranges[max_pci_ranges]{};
             u32       range_count = 0;
+
+            /// Default DMA window from `ibm,dma-window`:
+            /// <LIOBN, bus address (ibm,#dma-address-cells),
+            ///  size (ibm,#dma-size-cells)>.  The default window always uses
+            /// 4 KiB I/O pages (PAPR R-7.3.30-4).
+            u32  dma_liobn      = 0;
+            u64  dma_bus_base   = 0;
+            u64  dma_size       = 0;
+            u32  dma_page_shift = 12;
+            bool has_dma_window = false;
+
+            /// `ibm,ddw-applicable`: RTAS tokens for
+            /// query/create/remove-pe-dma-window.
+            u32  ddw_tokens[3] = {};
+            bool has_ddw       = false;
         };
 
         pci_node pci_nodes[max_pci_nodes]{};
