@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/timer_deadline.hpp>
 #include <astia/arch/timer_source.hpp>
 #include <astia/common.hpp>
 
@@ -26,12 +27,6 @@ namespace astia::arch::riscv64::timer {
 
     /// Program the next timer interrupt `ticks` counter ticks from now.
     void set_interval(u64 ticks);
-
-    /// One comparator register: keep an earlier future deadline instead of
-    /// replacing it with a later arm.
-    constexpr u64 next_comparator_deadline(u64 pending, u64 now, u64 deadline) {
-        return pending > now && pending < deadline ? pending : deadline;
-    }
 
     /// Unmask the supervisor timer interrupt and enable global interrupts.
     void enable_interrupt();
