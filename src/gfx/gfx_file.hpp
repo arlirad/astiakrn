@@ -130,7 +130,6 @@ namespace astia::gfx {
 
         pending_flip _pending{};
 
-        core::wait_queue       _vblank_waiters;
         mutable core::spinlock _lock;
     };
 
@@ -197,7 +196,6 @@ namespace astia::gfx {
         mm::shptr<gfx_buffer> buffer_for(u32 handle);
         u32                   allocate_handle_locked();
         void                  release_buffers();
-        void                  wake_events();
 
         display& _display;
 

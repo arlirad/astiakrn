@@ -119,6 +119,7 @@ struct gfx_scanout_desc {
     uint32_t          visible_height;
     uint32_t          pitch;
     uint32_t          format;
+    uint32_t          reserved;
 };
 
 enum gfx_flip_flags {
@@ -135,7 +136,7 @@ struct gfx_flip {
 };
 
 struct gfx_vblank {
-    uint64_t sequence; /* in: 0 = next; out: observed */
+    uint64_t sequence; /* v1: must be 0 on input; out: observed */
     uint64_t reserved;
 };
 
@@ -156,6 +157,21 @@ struct gfx_event {
     uint64_t sequence;
     uint64_t user_data;
 };
+
+/*
+ * Events are read from the same descriptor with read().  Each record is a
+ * struct gfx_event and a read returns whole records only.  With O_NONBLOCK
+ * and no pending event, read returns -EAGAIN; poll() reports POLLIN while an
+ * event is pending.
+ *
+ * GFX_EVENT_MASTER_LOST ends master ownership: after it has been read and the
+ * queue is empty, read() returns 0 (end of stream) and poll() reports
+ * POLLERR.  Taking master again clears that state.
+ *
+ * GFX_EVENT_OVERFLOW is delivered lazily when events had to be dropped.  It
+ * precedes the surviving queued events and its user_data is the number of
+ * events dropped since the previous overflow report.
+ */
 
 /* ------------------------------------------------------------------ */
 /* ioctl requests                                                      */
@@ -213,7 +229,7 @@ GFX_LAYOUT_ASSERT(sizeof(struct gfx_alloc) == 56);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_handle) == 8);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_fd_export) == 16);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_fd_import) == 40);
-GFX_LAYOUT_ASSERT(sizeof(struct gfx_scanout_desc) == 24);
+GFX_LAYOUT_ASSERT(sizeof(struct gfx_scanout_desc) == 28);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_flip) == 32);
 GFX_LAYOUT_ASSERT(offsetof(struct gfx_flip, sequence) == 24);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_vblank) == 16);
