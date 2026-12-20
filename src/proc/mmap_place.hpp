@@ -5,6 +5,16 @@
 #include "mmap_region.hpp"
 
 namespace astia::proc {
+    /// Page-aligned candidates probed per hole before the hole is abandoned.
+    ///
+    /// The top slice of a hole can be rejected by a single translated page
+    /// that no VMA describes (a guard or a leftover entry just below the next
+    /// mapping), while the slice one or two pages lower is free.  A rejected
+    /// probe is cheap - it stops at the first translated page - so a small
+    /// bounded walk keeps one hole from costing unbounded probes while still
+    /// getting past such an obstacle.
+    inline constexpr u32 placement_candidate_attempts = 8;
+
     /// Top-down placement over a base-sorted VMA list.
     ///
     /// An aligned, free hint wins - a busy or below-floor hint is ignored,
@@ -21,29 +31,66 @@ namespace astia::proc {
     template <typename Overlaps, typename Available>
     u64 place_mapping(mmap_region* list, u64 hint, u64 want, u64 ceiling, u64 floor,
                       u64 page_bytes, Overlaps&& overlaps, Available&& available) {
+#ifndef NDEBUG
+        // Contract check: the hole walk below (and every overlap probe)
+        // assumes the list is base-sorted and non-overlapping.  A violation
+        // would silently place a mapping inside a live one, so trap on it.
+        u64 previous_end = 0;
+
+        for (mmap_region* it = list; it != nullptr; it = it->next) {
+            // The placement arithmetic below works in whole pages, so the
+            // boundaries must be page-aligned as well as ordered.
+            if (it->base < previous_end || it->end() < it->base ||
+                (it->base % page_bytes) != 0 || (it->end() % page_bytes) != 0)
+                __builtin_trap();
+
+            previous_end = it->end();
+        }
+#endif
+
         if (hint != 0 && (hint % page_bytes) == 0 && hint >= floor &&
             hint + want >= hint && hint + want <= ceiling && !overlaps(hint) &&
             available(hint))
             return hint;
 
-        // Each candidate is the top slice of one hole - [previous end, this
-        // base) - and the last hole runs to the ceiling.  Keeping the highest
-        // slice that fits preserves first-fit-from-the-top and can never hand
-        // out an address a live mapping already occupies.
+        // Each hole - [previous end, this base), the last one running to the
+        // ceiling - is searched from its top slice downwards, a bounded number
+        // of pages.  Keeping the lowest hole that yields a slice preserves
+        // first-fit-from-the-top and can never hand out an address a live
+        // mapping already occupies.
+        auto search_hole = [&](u64 hole_lower, u64 hole_upper) -> u64 {
+            if (hole_upper < hole_lower || hole_upper - hole_lower < want)
+                return 0;
+
+            u64 candidate = hole_upper - want;
+
+            for (u32 attempt = 0; attempt < placement_candidate_attempts; ++attempt) {
+                if (available(candidate))
+                    return candidate;
+
+                if (candidate < hole_lower + page_bytes)
+                    return 0;
+
+                candidate -= page_bytes;
+            }
+
+            return 0;
+        };
+
         u64 best  = 0;
         u64 lower = floor;
 
         for (mmap_region* it = list; it != nullptr; it = it->next) {
             const u64 upper = it->base < ceiling ? it->base : ceiling;
 
-            if (upper >= lower && upper - lower >= want && available(upper - want))
-                best = upper - want;
+            if (const u64 slice = search_hole(lower, upper); slice != 0)
+                best = slice;
 
             lower = it->end();
         }
 
-        if (ceiling >= lower && ceiling - lower >= want && available(ceiling - want))
-            best = ceiling - want;
+        if (const u64 slice = search_hole(lower, ceiling); slice != 0)
+            best = slice;
 
         return best;
     }
@@ -118,6 +165,13 @@ namespace astia::proc {
     /// untranslated (0 otherwise).  Deciding an absent slot costs one call
     /// and does not spend the page budget, so a large span is bounded by the
     /// present pages it actually has to inspect rather than by its length.
+    ///
+    /// Conservative on purpose: when the page budget runs out inside a
+    /// present slot, the rest of the span is walked slot by slot and the
+    /// request is REFUSED if any remaining slot is present - a present slot
+    /// may hold a translation the probe could not afford to inspect (device
+    /// or heap windows are not described by VMAs), so a free span may be
+    /// rejected rather than a mapped one accepted.
     template <typename Mapped, typename SlotAbsent>
     bool pages_absent(u64 at, u64 want, u64 page_bytes, Mapped&& mapped, u64 probe_limit,
                       SlotAbsent&& slot_absent) {
@@ -155,10 +209,22 @@ namespace astia::proc {
             ++index;
         }
 
-        // The final page of a span the budget stopped early is still checked
-        // exactly.
-        if (index < pages && mapped(at + (pages - 1) * page_bytes))
-            return false;
+        // The budget stopped early.  Every remaining slot that is present may
+        // hold a translation the probe could not afford to inspect (device or
+        // heap windows are not described by VMAs), so reject instead of
+        // accepting on the strength of the final page alone.
+        while (index < pages) {
+            const u64 page = at + index * page_bytes;
+            const u64 skip = slot_absent(page);
+
+            if (skip < page_bytes)
+                return false;
+
+            const u64 skipped = skip / page_bytes;
+            const u64 left    = pages - index;
+
+            index += skipped < left ? skipped : left;
+        }
 
         return true;
     }

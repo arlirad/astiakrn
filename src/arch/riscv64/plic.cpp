@@ -29,6 +29,14 @@ namespace astia::arch::riscv64::plic {
         *enable_word = *enable_word | (1u << (irq % 32));
     }
 
+    void disable(u64 base, u32 context, u32 irq) {
+        volatile u32* enable_word =
+            word(base, enable_base + static_cast<u64>(context) * enable_stride +
+                           static_cast<u64>(irq / 32) * 4);
+
+        *enable_word = *enable_word & ~(1u << (irq % 32));
+    }
+
     void set_threshold(u64 base, u32 context, u32 threshold) {
         *word(base, context_base + static_cast<u64>(context) * context_stride +
                         threshold_offset) = threshold;

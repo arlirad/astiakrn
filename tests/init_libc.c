@@ -7207,12 +7207,23 @@ int main(int argc, char** argv) {
         pthread_t                    writer;
         void*                        result = NULL;
 
-        if (pthread_rwlock_init(&lock, NULL) != 0 || pthread_rwlock_wrlock(&lock) != 0 ||
-            pthread_create(&reader, NULL, libc_rwlock_try_reader_worker, &reader_probe) !=
-                0 ||
-            pthread_create(&writer, NULL, libc_rwlock_try_writer_worker, &writer_probe) !=
-                0)
+        /* Distinct codes: the boot harness only sees the exit status, and one
+           code cannot tell a lock failure from thread exhaustion.  Every code
+           in this file must stay unique - 138, 139 and 238 are the remaining
+           gaps (codes above 255 collide after the status truncation). */
+        if (pthread_rwlock_init(&lock, NULL) != 0)
             return 169;
+
+        if (pthread_rwlock_wrlock(&lock) != 0)
+            return 138;
+
+        if (pthread_create(&reader, NULL, libc_rwlock_try_reader_worker, &reader_probe) !=
+            0)
+            return 139;
+
+        if (pthread_create(&writer, NULL, libc_rwlock_try_writer_worker, &writer_probe) !=
+            0)
+            return 238;
 
         if (pthread_join(reader, &result) != 0 || result != NULL ||
             reader_probe.result != EBUSY)
@@ -9647,7 +9658,12 @@ int main(int argc, char** argv) {
 
         errno = 0;
 
-        if (getrandom(a, 16, GRND_NONBLOCK) != -1 || errno != EINVAL)
+        if (getrandom(a, 16, GRND_NONBLOCK) != (ssize_t) 16)
+            return 105;
+
+        errno = 0;
+
+        if (getrandom(a, 16, 0x80000000u) != -1 || errno != EINVAL)
             return 105;
 
         errno = 0;

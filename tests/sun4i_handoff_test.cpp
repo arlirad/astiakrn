@@ -9,6 +9,22 @@
 // parse_blob() sees them on the target.
 
 namespace {
+    astia::u8  captured_rng_seed[16]{};
+    astia::usz captured_rng_seed_length = 0;
+} // namespace
+
+namespace astia::arch::armv7 {
+    void install_boot_random_seed(const astia::u8* bytes, astia::usz length) {
+        captured_rng_seed_length =
+            length < sizeof captured_rng_seed ? length : sizeof captured_rng_seed;
+
+        for (astia::usz index = 0; index < captured_rng_seed_length; ++index) {
+            captured_rng_seed[index] = bytes[index];
+        }
+    }
+} // namespace astia::arch::armv7
+
+namespace {
     using namespace astia;
     using namespace astia::boot::armv7::sun4i;
 
@@ -293,6 +309,10 @@ namespace {
         builder.property_text("bootargs", "console=ttyS0");
         builder.property_u32("linux,initrd-start", 0x41000000);
         builder.property_u32("linux,initrd-end", 0x41100000);
+
+        const u8 rng_seed[] = {0x12, 0x34, 0x56, 0x78};
+
+        builder.property("rng-seed", rng_seed, sizeof rng_seed);
         builder.end_node();
         builder.end_node();
         builder.end_structure();
@@ -314,6 +334,11 @@ namespace {
         ASTIA_CHECK(info.initrd.base == 0x41000000);
         ASTIA_CHECK(info.initrd.size == 0x00100000);
         ASTIA_CHECK(text_equals(info.cmdline, "console=ttyS0"));
+        ASTIA_CHECK(captured_rng_seed_length == sizeof rng_seed);
+
+        for (usz index = 0; index < sizeof rng_seed; ++index) {
+            ASTIA_CHECK(captured_rng_seed[index] == rng_seed[index]);
+        }
     }
 
     ASTIA_TEST(sun4i_handoff_rejects_garbage) {

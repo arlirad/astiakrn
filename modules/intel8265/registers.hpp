@@ -200,7 +200,6 @@ namespace astia::intel8265 {
 
     // Legacy host commands used during INIT.
     inline constexpr u8  hcmd_nvm_access    = 0x88;
-    inline constexpr u8  hcmd_echo          = 0x03;
     inline constexpr u16 nvm_section_sw     = 1;
     inline constexpr u32 fh_mem_rscsr_chnl0 = fh_mem_lower_bound + 0xbc0;
     inline constexpr u32 fh_mem_rcsr_chnl0  = fh_mem_lower_bound + 0xc00;

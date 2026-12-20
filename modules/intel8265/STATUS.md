@@ -46,6 +46,21 @@
 - A warm restart of a running uCode never releases the CPU again. Closed for
   good after plain resets, a full tx_stop/rx_stop with FH idle waits, and an
   NMI-first variant all failed to boot even the init image.
+- A PCI power-state reset does not change that: a guest PMCSR write really
+  reaches the passed-through card (D3hot reads back 0x3 in both the GT VM
+  and Astia), and D3hot-to-D0 is a device-level reset iwlwifi itself relies
+  on for suspend/resume.  Replicating iwlwifi's complete handoff - SCD
+  deactivate, FH TX/RX DMA stop with idle waits, MAC access release, master
+  stop, software reset, INIT_DONE clear, software reset, power reset, then
+  prepare/init/prepare/init - still leaves the CPU in reset: every step
+  reports success and the runtime image uploads, but ALIVE never arrives.
+- iwlwifi only reaches that handoff after the init image completes
+  calibration (INIT_COMPLETE).  Our init image serves TX_ANT and
+  PHY_CONFIGURATION right after ALIVE (two TFDs, SCD drains them) but sends
+  no CALIB_RES_NOTIF_PHY_DB and no INIT_COMPLETE within 8 seconds.
+  NVM_ACCESS reads of sections 0-7 get short error responses and the queue
+  stops fetching afterwards; an older run read section 10 (the HW section,
+  548 bytes) successfully.
 - The init image also stops serving the queue once the NVM sequence has run,
   so calibration cannot yet be collected for the two-cold-boot hand-off.
 - PCIe FLR is not advertised by the device.
@@ -71,3 +86,59 @@
   userspace (debugfs, sysfs BAR0 or host vfio).
 - uCode revision sweep: only 8265-34 and -36 are still published, and both
   stall identically.
+
+## SCD ceiling: final state
+
+- Symptom: after a clean iwlmvm init the command queue serves 3-4 host
+  commands (1 when the uCode state is dirty) and then the SCD stops fetching.
+  No error is recorded and every comparable register matches a healthy
+  iwlwifi run.
+- Concrete device resource: the firmware reports the channel-7 (host
+  command) TX FIFO as 0x180 bytes versus 0x1c00 for channel 0 - the same
+  magnitude as the observed command budget - so the uCode stops draining the
+  command FIFO after a few frames. Queue counts are iwlwifi's: 31 queues,
+  command queue 0 mapped to FIFO 7.
+- The card state persists across VM boots and warm reboots; a stock iwlwifi
+  init clears it.
+- Ruled out: TFD size and ring, RX length semantics, queue-start ordering,
+  byte-count table, queue context, SCD registers, GP_CTRL, aggregation and
+  chain selects, scheduler kicks and per-command re-arm, SCD context
+  clearing, FH TX credits, paging alignment, command group and header,
+  firmware revision (34 and 36 behave the same), and warm restart in every
+  variant including NMI-first.
+- Not obtainable: SCD-internal state (debugfs, sysfs BAR0, host vfio and a
+  custom ground-truth kernel module all fail), and firmware log decoding
+  (current iwlwifi carries no decoder or event strings).
+- iwlwifi itself has no revive path: a stuck queue is handled by a firmware
+  NMI and restart.
+- Conclusion: the remaining limit is uCode-internal. The hardware path is
+  parked pending Intel SCD documentation or a different instrumentation
+  point.
+
+## Merged work
+
+- astiakrn: #473 (TFD ring, RX length, queue start after ALIVE, runtime cold
+  boot, radio published), #533 (mvm command layer), #557 (ADD_STA v10),
+  #570 (calibration collector and stash hand-off), #627 (AP ABI),
+  #645 (AP relay ABI), #651/#679 (station addressing in EAPOL),
+  #692/#696/#1012/#1014/#1017/#1019/#1020 (mvm payloads, full captured
+  sequence, step ids, SMEM decode, final ceiling record).
+- wpad: #1 (daemon control), #2 (handshake coverage), #3 (BSS security
+  match), #4 (random nonce), #5 (D-Bus scan), #6 (EAPOL group fix + harness),
+  #7 (authenticator), #9/#10 (AP daemon and per-station sessions),
+  #11 (relay harness), #12 (MIC rejection), #13 (station address), #14
+  (session table), #15 (connection state).
+- netctl: #8 (AP start/stop).
+- astia: #1718 (Wi-Fi stack architecture), #1723 (AP mode design),
+  #1724/#1726 (hwsim data-path note and implemented AP pieces).
+
+## Remaining hypothesis and what would unblock it
+
+- Hypothesis: the runtime uCode stops draining the channel-7 command FIFO
+  (0x180 bytes, about 3-4 frames) after the first commands because it waits
+  for state the init image normally produces (calibration results and DRAM
+  hand-off), and the init-to-runtime warm restart cannot substitute for it
+  because the CPU never leaves reset after a warm reset.
+- Unblock: Intel SCD/CPU power documentation or a supported reset method; a
+  way to run the init and runtime images in one cold boot; or a different
+  instrumentation point that exposes the SCD's internal state.

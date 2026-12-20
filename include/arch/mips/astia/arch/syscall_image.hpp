@@ -22,7 +22,7 @@ namespace astia::arch {
     /// a4/a5 on the stack), and the result in v0 (v1 is the error indicator).
     class syscall_return {
         public:
-        static constexpr usz bytes = 25 * sizeof(u64);
+        static constexpr usz bytes = 36 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -37,9 +37,16 @@ namespace astia::arch {
         }
 
         void set_resume_point(u64 epc, u64 sp, u64 status) noexcept {
-            raw_.epc    = epc;
-            raw_.sp     = sp;
-            raw_.status = status;
+            raw_.epc = epc;
+            raw_.sp  = sp;
+            // MIPS keeps the trap's privilege level and interrupt mask.
+            // The saved status already names user mode, has EXL set (so the
+            // return sequence can reload Status without switching mode
+            // early) and carries the enabled IM lines; `status` is a
+            // PSTATE-style flag word that is zero on this port.  Replacing
+            // Status with it would return to the new image in kernel mode
+            // with interrupts off.
+            raw_.status |= status;
         }
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
@@ -53,9 +60,12 @@ namespace astia::arch {
             raw_.arg5 = 0;
             raw_.epc  = handler;
             raw_.sp   = stack;
-            // Return to user mode: keep the saved KSU and interrupt mask,
-            // clear EXL, and open interrupts.  eret only clears EXL.
-            raw_.status = (raw_.status & ~0x2u) | 0x1u;
+            // Return to user mode: keep the saved KSU and interrupt mask and
+            // open interrupts.  EXL must stay set in the frame: the return
+            // sequence reloads it with mtc0 and then keeps reading the kernel
+            // stack, so clearing it here would switch to user mode before
+            // eret and fault on the next kernel instruction.
+            raw_.status |= 0x3u;
 
             for (u64& value : raw_.callee) {
                 value = 0;
@@ -96,6 +106,20 @@ namespace astia::arch {
             u64 gp;
             u64 hi;
             u64 lo;
+            /// Caller-saved set the O32 ABI lets a C handler clobber.  They
+            /// are appended after the original fields so every pre-existing
+            /// offset (signal context, fork bootstrap) stays put.
+            u64 at;
+            u64 t0;
+            u64 t1;
+            u64 t2;
+            u64 t3;
+            u64 t4;
+            u64 t5;
+            u64 t6;
+            u64 t7;
+            u64 t8;
+            u64 t9;
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -108,10 +132,12 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                           u64 status, u64 sp, const u64* callee, u64 fp,
-                                          u64 ra, u64 hi, u64 lo);
+                                          u64 ra, u64 gp, u64 at, const u64* temporaries,
+                                          u64 hi, u64 lo);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& epc,
                                          u64& status, u64& sp, u64* callee, u64& fp,
-                                         u64& ra, u64& hi, u64& lo, i64 result);
+                                         u64& ra, u64& gp, u64& at, u64* temporaries,
+                                         u64& hi, u64& lo, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

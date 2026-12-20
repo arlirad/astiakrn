@@ -291,24 +291,9 @@ namespace astia::arch {
         // to load here.
     }
 
+    static_assert(sizeof(user_image) <= max_user_context_bytes);
+
     namespace {
-        /// The user image a forked child resumes from.  Mirrors the
-        /// syscall_return layout exactly so the two can be copied opaquely.
-        struct user_image {
-            u64 mode;
-            u64 o[6];
-            u64 pc;
-            u64 npc;
-            u64 psr;
-            u64 sp;
-            u64 o7;
-            u64 l[8];
-            u64 i[8];
-            u64 tp;
-        };
-
-        static_assert(sizeof(user_image) <= max_user_context_bytes);
-
         extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3,
                                               u64 a4, u64 a5, syscall_return* image)
             __attribute__((weak));

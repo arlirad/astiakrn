@@ -89,6 +89,24 @@ SECTIONS
         __init_steps_end = .;
     } :rodata
 
+    /* Handler registries self-register from their translation units.
+     * KEEP guards them against --gc-sections; dispatch walks the bounds. */
+    . = ALIGN(4096);
+    .aio_handlers : AT(ADDR(.aio_handlers) - LOAD_DELTA)
+    {
+        __start_astia_aio_handlers = .;
+        KEEP(*(astia_aio_handlers))
+        __stop_astia_aio_handlers = .;
+    } :rodata
+
+    . = ALIGN(8);
+    .syscall_handlers : AT(ADDR(.syscall_handlers) - LOAD_DELTA)
+    {
+        __start_astia_syscall_handlers = .;
+        KEEP(*(astia_syscall_handlers))
+        __stop_astia_syscall_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     .data : AT(ADDR(.data) - LOAD_DELTA) ALIGN(4096)

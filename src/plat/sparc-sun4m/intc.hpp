@@ -38,4 +38,17 @@ namespace astia::plat::sparc_sun4m::intc {
 
     /// Pending interrupt levels of one CPU (bit n = level n).
     u32 cpu_pending(u32 cpu_base);
+
+    using source_handler = void (*)(void* context);
+
+    /// Attach one handler to a master interrupt source.  Called from the
+    /// boot-CPU trap dispatcher with interrupts disabled, so the handler
+    /// stays shallow and must acknowledge its device before returning.
+    bool register_source(u32 source, source_handler handler, void* context);
+
+    void unregister_source(u32 source);
+
+    /// Run the handlers of every pending, enabled source whose Slavio
+    /// level is `level`.  True when at least one handler ran.
+    bool dispatch_level(u32 level);
 } // namespace astia::plat::sparc_sun4m::intc

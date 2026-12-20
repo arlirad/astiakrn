@@ -22,9 +22,9 @@ using logs = astia::log::context<"boot">::child<"mips">;
 
 namespace astia::arch {
     void syscall_entry_capture(syscall_return&, const u64*, u64, u64, u64, const u64*,
-                               u64, u64, u64, u64);
+                               u64, u64, u64, u64, const u64*, u64, u64);
     void syscall_entry_return(syscall_return&, u64*, u64&, u64&, u64&, u64*, u64&, u64&,
-                              u64&, u64&, i64);
+                              u64&, u64&, u64*, u64&, u64&, i64);
 }
 
 extern "C" astia::i64          astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
@@ -43,6 +43,7 @@ extern "C" volatile astia::u32 astia_mips_switch_target[3];
 #include "cpu.hpp"
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
+#include "malta_pic.hpp"
 #include "malta_uart.hpp"
 #include "timer.hpp"
 
@@ -346,6 +347,19 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
             timer::notify_tick_hook(false);
         }
 
+        // IP2 is the PIIX4 8259 output: acknowledge the vector, run the ISA
+        // line's listeners, then EOI.  Line 2 is the cascade itself and is
+        // owned here, so the generic loop below skips it.
+        if ((cause & (1u << (8 + 2))) != 0 && (frame->status & (1u << (8 + 2))) != 0) {
+            const astia::u32 vector = astia::plat::mips_malta::pic::acknowledge();
+
+            if (vector >= astia::plat::mips_malta::pic::irq_base) {
+                astia::arch::dispatch_irq(static_cast<astia::u8>(
+                    vector - astia::plat::mips_malta::pic::irq_base));
+                astia::plat::mips_malta::pic::eoi(vector);
+            }
+        }
+
         // Device lines 0-6: dispatch whatever is pending and enabled.  The
         // line's handler acks the source; dispatch_irq skips a masked line.
         // A masked pending line would otherwise re-enter forever, so its
@@ -354,7 +368,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         for (astia::u32 line = 0; line < 7; ++line) {
             const astia::u32 bit = 1u << (8 + line);
 
-            if ((cause & bit) == 0 || (frame->status & bit) == 0)
+            if (line == 2 || (cause & bit) == 0 || (frame->status & bit) == 0)
                 continue;
 
             if (astia::arch::irq_line_masked(static_cast<astia::u8>(line)))
@@ -454,9 +468,13 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         const u64 callee[8] = {frame->s0, frame->s1, frame->s2, frame->s3,
                                frame->s4, frame->s5, frame->s6, frame->s7};
 
-        astia::arch::syscall_entry_capture(image, args, frame->epc, frame->status,
-                                           frame->sp, callee, frame->fp, frame->ra,
-                                           frame->hi, frame->lo);
+        const u64 temporaries[10] = {frame->t0, frame->t1, frame->t2, frame->t3,
+                                     frame->t4, frame->t5, frame->t6, frame->t7,
+                                     frame->t8, frame->t9};
+
+        astia::arch::syscall_entry_capture(
+            image, args, frame->epc, frame->status, frame->sp, callee, frame->fp,
+            frame->ra, frame->gp, frame->at, temporaries, frame->hi, frame->lo);
 
         astia::plat::mips_malta::malta_console uart =
             astia::plat::mips_malta::malta_console::probe();
@@ -490,11 +508,14 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
 
         u64 out_callee[8]{};
         u64 out_args[6]{};
+        u64 out_temporaries[10]{};
         u64 epc = frame->epc, status = frame->status, sp = frame->sp, fp = frame->fp,
-            ra = frame->ra, hi = frame->hi, lo = frame->lo;
+            ra = frame->ra, gp = frame->gp, at = frame->at, hi = frame->hi,
+            lo = frame->lo;
 
         astia::arch::syscall_entry_return(image, out_args, epc, status, sp, out_callee,
-                                          fp, ra, hi, lo, result);
+                                          fp, ra, gp, at, out_temporaries, hi, lo,
+                                          result);
         uart.write("Y");
 
         frame->v0 = static_cast<u32>(out_args[0]);
@@ -511,6 +532,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         frame->sp     = static_cast<u32>(sp);
         frame->fp     = static_cast<u32>(fp);
         frame->ra     = static_cast<u32>(ra);
+        frame->gp     = static_cast<u32>(gp);
         frame->s0     = static_cast<u32>(out_callee[0]);
         frame->s1     = static_cast<u32>(out_callee[1]);
         frame->s2     = static_cast<u32>(out_callee[2]);
@@ -521,6 +543,23 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         frame->s7     = static_cast<u32>(out_callee[7]);
         frame->hi     = static_cast<u32>(hi);
         frame->lo     = static_cast<u32>(lo);
+        frame->at     = static_cast<u32>(at);
+        frame->t0     = static_cast<u32>(out_temporaries[0]);
+        frame->t1     = static_cast<u32>(out_temporaries[1]);
+        frame->t2     = static_cast<u32>(out_temporaries[2]);
+        frame->t3     = static_cast<u32>(out_temporaries[3]);
+        frame->t4     = static_cast<u32>(out_temporaries[4]);
+        frame->t5     = static_cast<u32>(out_temporaries[5]);
+        frame->t6     = static_cast<u32>(out_temporaries[6]);
+        frame->t7     = static_cast<u32>(out_temporaries[7]);
+        frame->t8     = static_cast<u32>(out_temporaries[8]);
+        frame->t9     = static_cast<u32>(out_temporaries[9]);
+
+        // The O32 PIC prologue of a signal handler derives the GOT from $t9,
+        // so the handler address must arrive there (Linux MIPS does the same
+        // in setup_frame), whatever the interrupted code had.
+        if (image.mode() == astia::arch::return_mode::signal)
+            frame->t9 = static_cast<u32>(epc);
 
         return;
     }
@@ -564,6 +603,12 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
 
             if (tlb_fault && astia::arch::mips::handle_tlb_refill(fault_va))
                 return;
+
+            // A fatal delivery only marks the thread for kill (the signal
+            // hook never unwinds), so the exit has to happen here before the
+            // faulting instruction is retried.  Without this the retry loop
+            // below panics the kernel on a defined user fault.
+            astia::proc::terminate_current_if_killed();
 
             if (fault_va == guard_va) {
                 guard_hits = guard_hits + 1;

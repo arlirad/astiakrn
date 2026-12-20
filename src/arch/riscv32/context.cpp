@@ -3,12 +3,14 @@
 #include <astia/arch/context.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/tls.hpp>
+#include <astia/mm/heap.hpp>
 
 #include "../../core/panic.hpp"
 
 extern "C" void astia_riscv32_context_bootstrap();
 extern "C" void astia_riscv32_context_returned();
 extern "C" void astia_riscv32_user_start();
+extern "C" void astia_riscv32_user_fork_bootstrap();
 
 namespace astia::arch {
     namespace {
@@ -37,6 +39,17 @@ namespace astia::arch {
     } // namespace
 
     context* context_create() {
+        // The static pool serves early boot, before the heap exists.  Runtime
+        // threads (services, forks) come from the heap: a fixed pool of eight
+        // runs out as soon as a few processes are alive and makes fork fail
+        // with EAGAIN (same shape as armv7's astiakrn#768).
+#if defined(ASTIA_RISCV32_GENERIC)
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+#endif
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (context_used[index])
                 continue;
@@ -61,6 +74,10 @@ namespace astia::arch {
                 return;
             }
         }
+
+#if defined(ASTIA_RISCV32_GENERIC)
+        delete value;
+#endif
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
@@ -106,11 +123,25 @@ namespace astia::arch {
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,
                               const user_context* image) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) image;
+        if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
+            return false;
 
-        return false;
+        const u64 image_bytes = sizeof(user_image);
+        const u64 image_base  = (kernel_stack_top - image_bytes) & ~u64{15};
+
+        if (image_base == 0 || image_base >= kernel_stack_top)
+            return false;
+
+        *reinterpret_cast<user_image*>(image_base) =
+            *reinterpret_cast<const user_image*>(image->data());
+
+        *value    = context{};
+        value->sp = static_cast<u32>(kernel_stack_top);
+        value->ra =
+            static_cast<u32>(reinterpret_cast<usz>(&astia_riscv32_user_fork_bootstrap));
+        value->s0 = static_cast<u32>(image_base);
+
+        return true;
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
@@ -142,25 +173,56 @@ namespace astia::arch {
     }
 
     usz user_context_bytes() {
-        return 0;
+        return sizeof(user_image);
     }
 
     u64 user_context::stack_pointer() const noexcept {
-        return 0;
+        return reinterpret_cast<const user_image*>(storage_)->sp;
     }
 
     user_context caller_image(const syscall_return& image, u64 rdi, u64 rsi, u64 rdx,
                               u64 r10, u64 r8, u64 r9, u64 fs_base) {
-        (void) image;
+        // The six argument registers already travel in the image; the caller's
+        // a0 is replaced by 0 in the child by the fork bootstrap.
         (void) rdi;
         (void) rsi;
         (void) rdx;
         (void) r10;
         (void) r8;
         (void) r9;
+        // The architectural TP is already in the captured image; the
+        // loader's TLS base is not needed here.
         (void) fs_base;
 
-        return {};
+        user_context result;
+        user_image   packed{};
+
+        packed.mode = image.raw_.mode;
+
+        for (usz index = 0; index < 6; ++index) {
+            packed.a[index] = image.raw_.a[index];
+        }
+
+        packed.sepc    = image.raw_.sepc;
+        packed.sstatus = image.raw_.sstatus;
+        packed.sp      = image.raw_.sp;
+
+        for (usz index = 0; index < 12; ++index) {
+            packed.callee[index] = image.raw_.callee[index];
+        }
+
+        packed.ra = image.raw_.ra;
+        // The captured architectural TP is the exact resumed value; the
+        // loader's TLS base is only an input to it.
+        packed.tp = image.raw_.tp;
+        packed.gp = image.raw_.gp;
+
+        for (usz index = 0; index < sizeof(user_image); ++index) {
+            static_cast<u8*>(result.data())[index] =
+                reinterpret_cast<const u8*>(&packed)[index];
+        }
+
+        return result;
     }
 
     /// Apply a syscall return image to the Sv32 trap frame: sepc at slot 32,
@@ -184,12 +246,13 @@ namespace astia::arch {
         }
 
         constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+        constexpr u32 temp_slots[7]    = {5, 6, 7, 28, 29, 30, 31};
 
         frame[1] = image.raw_.ra;
         frame[2] = image.raw_.sp;
         frame[4] = image.raw_.tp;
 
-        for (usz index = 0; index < 6; ++index) {
+        for (usz index = 0; index < 8; ++index) {
             frame[10 + index] = image.raw_.a[index];
         }
 
@@ -197,6 +260,11 @@ namespace astia::arch {
             frame[callee_slots[index]] = image.raw_.callee[index];
         }
 
+        for (usz index = 0; index < 7; ++index) {
+            frame[temp_slots[index]] = image.raw_.t[index];
+        }
+
+        frame[3]  = image.raw_.gp;
         frame[32] = image.raw_.sepc;
         frame[33] = image.raw_.sstatus;
     }
@@ -206,10 +274,11 @@ namespace astia::arch {
             return;
 
         constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+        constexpr u32 temp_slots[7]    = {5, 6, 7, 28, 29, 30, 31};
 
         image.raw_.mode = static_cast<u32>(return_mode::ordinary);
 
-        for (usz index = 0; index < 6; ++index) {
+        for (usz index = 0; index < 8; ++index) {
             image.raw_.a[index] = frame[10 + index];
         }
 
@@ -218,9 +287,14 @@ namespace astia::arch {
         image.raw_.sp      = frame[2];
         image.raw_.ra      = frame[1];
         image.raw_.tp      = frame[4];
+        image.raw_.gp      = frame[3];
 
         for (usz index = 0; index < 12; ++index) {
             image.raw_.callee[index] = frame[callee_slots[index]];
+        }
+
+        for (usz index = 0; index < 7; ++index) {
+            image.raw_.t[index] = frame[temp_slots[index]];
         }
     }
 } // namespace astia::arch

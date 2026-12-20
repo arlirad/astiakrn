@@ -223,8 +223,18 @@ endif ()
 if (ARCH STREQUAL "armv7")
     set(ASTIA_ARMV7_KERNEL_WINDOW_BASE "0x08000000" CACHE STRING
             "First address of the ARMv7 kernel identity window")
+    # Lowest identity-mapped device address, so the generic MMIO window can
+    # stop below it.  0 means no cap: the window runs to kernel_base.
+    set(ASTIA_ARMV7_DEVICE_WINDOW_BASE "0" CACHE STRING
+            "Lowest identity-mapped ARMv7 device address (0: no cap)")
+    # CPUs the port can run.  Normal memory becomes Shareable above one CPU;
+    # on a uniprocessor that attribute breaks LDREX/STREX on real silicon.
+    set(ASTIA_ARMV7_MAX_CPUS "1" CACHE STRING
+            "Maximum CPUs the ARMv7 port runs (shareability policy)")
     add_compile_definitions(
-            ASTIA_ARMV7_KERNEL_WINDOW_BASE=${ASTIA_ARMV7_KERNEL_WINDOW_BASE})
+            ASTIA_ARMV7_KERNEL_WINDOW_BASE=${ASTIA_ARMV7_KERNEL_WINDOW_BASE}
+            ASTIA_ARMV7_DEVICE_WINDOW_BASE=${ASTIA_ARMV7_DEVICE_WINDOW_BASE}
+            ASTIA_ARMV7_MAX_CPUS=${ASTIA_ARMV7_MAX_CPUS})
 endif ()
 
 # Generate compile_commands.json for tooling

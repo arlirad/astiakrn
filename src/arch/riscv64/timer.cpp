@@ -1,11 +1,15 @@
 #include "timer.hpp"
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 
 #include "csr.hpp"
 #include "sbi.hpp"
+#include "smp.hpp"
 
 namespace astia::arch::riscv64::timer {
+    static timer_detail::comparator_deadline pending_deadlines[smp::max_harts]{};
+
     namespace {
         u64 source_counter(void*) {
             return read_time();
@@ -30,7 +34,24 @@ namespace astia::arch::riscv64::timer {
     }
 
     void set_interval(u64 ticks) {
-        sbi::set_timer(read_time() + ticks);
+        const u32 frequency   = boot_timer.frequency_hz;
+        u64       interval_ns = 0;
+
+        if (frequency == 0 || !timer_ticks_to_ns(ticks, frequency, interval_ns)) {
+            const u32 index = ::astia::arch::cpu::current_index();
+
+            if (index < smp::max_harts)
+                pending_deadlines[index].fired();
+
+            sbi::set_timer(read_time() + ticks);
+
+            return;
+        }
+
+        const u64 now      = ::astia::arch::timer_ns();
+        const u64 deadline = now > ~u64{0} - interval_ns ? ~u64{0} : now + interval_ns;
+
+        ::astia::arch::arm_next_event(deadline);
     }
 
     void enable_interrupt() {
@@ -91,17 +112,39 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
+        // The pending comparator is shared between interrupt and process contexts;
+        // the guard is a no-op when already inside the timer interrupt.
+        arch::interrupt_guard gate;
+
         astia::arch::timers::timer_source& source =
             astia::arch::riscv64::timer::boot_timer;
 
         if (source.arm == nullptr || source.frequency_hz == 0)
             return;
 
-        const u64 now_ns      = timer_ns();
-        u64       relative_ns = 1;
+        const u64 now_ns = timer_ns();
 
-        if (deadline_ns > now_ns)
-            relative_ns = deadline_ns - now_ns;
+        // An expired pending deadline means its interrupt has not run yet
+        // (possibly because interrupts are masked). Reprogramming a later
+        // timer would clear the pending tick, so preserve it unless the new
+        // deadline is even earlier.
+        const u32 index = cpu::current_index();
+
+        if (index >= riscv64::smp::max_harts)
+            return;
+
+        const auto decision =
+            riscv64::timer::pending_deadlines[index].arm(now_ns, deadline_ns);
+
+        if (!decision.program)
+            return;
+
+        const u64 target = decision.deadline;
+
+        u64 relative_ns = 1;
+
+        if (target > now_ns)
+            relative_ns = target - now_ns;
 
         u64 ticks = 0;
 
@@ -137,6 +180,14 @@ namespace astia::arch {
         constexpr u64 sstatus_spp      = u64{1} << 8;
 
         const bool from_user = (riscv64::csr::read_sstatus() & sstatus_spp) == 0;
+
+        // The comparator fired, so nothing is pending. Reset before the hook:
+        // the hook may arm a core timer, and the tick re-arm will then select
+        // the earlier of the two deadlines.
+        const u32 index = cpu::current_index();
+
+        if (index < riscv64::smp::max_harts)
+            riscv64::timer::pending_deadlines[index].fired();
 
         if (periodic_hook != nullptr)
             periodic_hook(from_user);

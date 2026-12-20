@@ -51,12 +51,13 @@ namespace {
         using tty::tty_receive;
 
         std::string output;
-        std::size_t output_limit        = 0;
-        astia::u32  window_columns      = 0;
-        astia::u32  window_rows         = 0;
-        astia::u8   last_signal         = 0;
-        unsigned    ready_notifications = 0;
-        bool        output_capacity     = true;
+        std::size_t output_limit              = 0;
+        astia::u32  window_columns            = 0;
+        astia::u32  window_rows               = 0;
+        astia::u8   last_signal               = 0;
+        unsigned    ready_notifications       = 0;
+        unsigned    input_space_notifications = 0;
+        bool        output_capacity           = true;
 
         bool receive(astia::u8 byte) {
             const astia::dev::tty_input_result result = tty_receive(byte);
@@ -104,6 +105,10 @@ namespace {
 
         void tty_ready() override {
             ++ready_notifications;
+        }
+
+        void tty_input_space() override {
+            ++input_space_notifications;
         }
     };
 
@@ -303,6 +308,37 @@ ASTIA_TEST(tty_raw_repeated_byte_reads_notify_each_ready) {
     }
 
     ASTIA_CHECK(tty.ready_notifications == sizeof(input) - 1);
+}
+
+ASTIA_TEST(tty_read_from_a_full_ring_reopens_input) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, 0);
+
+    ASTIA_CHECK(tty.input_has_space());
+
+    // Fill the raw RX ring; the next byte is dropped.
+    astia::u32 accepted = 0;
+
+    while (tty.receive(static_cast<astia::u8>('a'))) {
+        ++accepted;
+    }
+
+    ASTIA_CHECK(accepted != 0);
+    ASTIA_CHECK(!tty.input_has_space());
+    ASTIA_CHECK(!tty.inject_input_for_test('b'));
+    ASTIA_CHECK(tty.input_space_notifications == 0);
+
+    // The read that makes room re-arms the receiver exactly once.
+    char byte = 0;
+
+    ASTIA_CHECK(tty.read(&byte, 1, 0) == 1 && byte == 'a');
+    ASTIA_CHECK(tty.input_has_space());
+    ASTIA_CHECK(tty.input_space_notifications == 1);
+
+    // The ring is no longer full: later reads have nothing to re-open.
+    ASTIA_CHECK(tty.read(&byte, 1, 0) == 1);
+    ASTIA_CHECK(tty.input_space_notifications == 1);
 }
 
 ASTIA_TEST(tty_host_injection_canonical_fd0_shtty_alias) {
@@ -708,6 +744,82 @@ ASTIA_TEST(tty_signals_discard_the_current_line) {
     tty.tty_receive('\n');
     ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 1);
     ASTIA_CHECK(result[0] == '\n');
+}
+
+ASTIA_TEST(tty_vintr_discards_the_abandoned_canonical_line) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ICANON | ISIG);
+
+    char result[8]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+
+    const char command[] = "exit\n";
+
+    for (char byte : command) {
+        if (byte != '\0')
+            tty.tty_receive(static_cast<astia::u8>(byte));
+    }
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 5);
+    ASTIA_CHECK(std::string(result, 5) == "exit\n");
+}
+
+ASTIA_TEST(tty_vintr_noflsh_keeps_the_abandoned_canonical_line) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ICANON | ISIG | NOFLSH);
+
+    char result[8]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+
+    const char command[] = "exit\n";
+
+    for (char byte : command) {
+        if (byte != '\0')
+            tty.tty_receive(static_cast<astia::u8>(byte));
+    }
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 6);
+    ASTIA_CHECK(std::string(result, 6) == "lexit\n");
+}
+
+ASTIA_TEST(tty_vintr_discards_raw_input) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ISIG);
+
+    char result[4]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+    tty.tty_receive('x');
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 1);
+    ASTIA_CHECK(result[0] == 'x');
+}
+
+ASTIA_TEST(tty_vintr_noflsh_keeps_raw_input) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, ISIG | NOFLSH);
+
+    char result[4]{};
+
+    tty.tty_receive('l');
+    tty.tty_receive(3); // VINTR
+    tty.tty_receive('x');
+
+    ASTIA_CHECK(tty.last_signal == 3);
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 2);
+    ASTIA_CHECK(result[0] == 'l' && result[1] == 'x');
 }
 
 ASTIA_TEST(tty_empty_eof_is_a_zero_length_read) {

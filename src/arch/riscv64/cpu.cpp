@@ -2,13 +2,13 @@
 #include <astia/atomic.hpp>
 
 #include "csr.hpp"
+#include "smp.hpp"
 
 // RISC-V CPU primitives.  In S-mode tp carries this hart's per-CPU index
 // (set at hart entry); the trap entry in exception.S preserves that
 // invariant across U-mode, where tp is the user thread pointer.
 namespace astia::arch {
     namespace {
-        constexpr u32 max_cpus    = 8;
         constexpr u64 sstatus_sie = u64{1} << 1;
 
         struct per_cpu_state {
@@ -18,7 +18,7 @@ namespace astia::arch {
             u64                kernel_stack_top = 0;
         };
 
-        per_cpu_state cpus[max_cpus]{};
+        per_cpu_state cpus[riscv64::smp::max_harts]{};
 
         // Hart 0 is online from boot; note_online() adds the rest.
         volatile u32 online_mask = 1;
@@ -28,7 +28,7 @@ namespace astia::arch {
 
             __asm__ volatile("mv %0, tp" : "=r"(value));
 
-            return value < max_cpus ? static_cast<u32>(value) : 0;
+            return value < riscv64::smp::max_harts ? static_cast<u32>(value) : 0;
         }
 
         per_cpu_state& local() {

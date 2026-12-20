@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load armv7-virt || {
+    echo "no QEMU recipe for armv7-virt" >&2
+    exit 2
+}
 
 PORT_NAME=armv7
 PORT_ARCH=armv7
@@ -12,13 +17,13 @@ PORT_BUILD_DIR="${ASTIA_ARMV7_KERNEL_BUILD:-${PORT_ROOT}/build/armv7-virt}"
 PORT_TARGET=astia_armv7_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_armv7_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_TIMEOUT="${ASTIA_ARMV7_VIRT_TIMEOUT:-20}"
-PORT_QEMU="${QEMU:-qemu-system-arm}"
+PORT_TIMEOUT="${ASTIA_ARMV7_VIRT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-arm-none-eabi-readelf}"
 PORT_QEMU_ARGS=(
-    -machine virt,highmem=off
+    $PORT_QEMU_MACHINE
     -cpu cortex-a15
-    -m 256M
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -serial stdio
@@ -100,7 +105,11 @@ for round in 1 2 3; do
 done
 port_require_marker 'sched: B done'
 port_require_marker 'sched: runs a=0x00000003 b=0x00000003'
+port_require_marker 'vfp: switch ok'
 port_require_marker 'ASTIA ARMV7 VIRT BOOT: SCHEDULER OK'
+port_require_marker 'vfp: signal ok'
+port_require_marker 'vfp: fork ok'
+port_require_marker 'vfp: exec ok'
 
 port_require_marker 'ASTIA ARMV7 VIRT BOOT: SVC PROBE'
 port_require_pattern '^svc: imm=0x00000042 lr=0x[0-9a-f]{8} spsr=0x[0-9a-f]{8}$'
@@ -121,7 +130,11 @@ port_require_ordered \
     'sched: A run=0x00000003' \
     'sched: B run=0x00000003' \
     'sched: B done' \
+    'vfp: switch ok' \
     'ASTIA ARMV7 VIRT BOOT: SCHEDULER OK' \
+    'vfp: signal ok' \
+    'vfp: fork ok' \
+    'vfp: exec ok' \
     'ASTIA ARMV7 VIRT BOOT: SVC PROBE' \
     'ASTIA ARMV7 VIRT BOOT: SVC RETURNED' \
     'ASTIA ARMV7 VIRT BOOT: USER MODE' \

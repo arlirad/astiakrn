@@ -230,10 +230,23 @@ namespace astia::boot::armv7::virt::smp {
         if (caches_enabled(context->sctlr))
             invalidate_caches();
 
+        // Install the vector base before the MMU comes on (SCTLR.M is part of
+        // the adopted value): with SCTLR.V cleared an exception in between
+        // would vector through whatever VBAR this core still holds.
+        arch::armv7::cpu::install_vector_base(__vector_table);
+
         write_sctlr(context->sctlr);
         __asm__ volatile("isb" ::: "memory");
 
-        arch::armv7::cpu::install_vector_base(__vector_table);
+        // The MMU enable must not have disturbed the vector base.
+        if (arch::armv7::cpu::read_vector_base() !=
+            reinterpret_cast<u32>(__vector_table)) {
+            arch::cpu::nointerrupts();
+
+            while (true) {
+                arch::cpu::halt();
+            }
+        }
 
         const u32 index = context->cpu_index;
 

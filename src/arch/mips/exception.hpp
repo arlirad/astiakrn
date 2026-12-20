@@ -34,7 +34,7 @@
 #define EXC_FRAME_CAUSE 0x7c
 #define EXC_FRAME_STATUS 0x80
 #define EXC_FRAME_BADVADDR 0x84
-#define EXC_FRAME_RESERVED0 0x88
+#define EXC_FRAME_GP 0x88
 #define EXC_FRAME_RESERVED1 0x8c
 #define EXC_FRAME_SIZE 0x90
 
@@ -78,7 +78,7 @@ namespace astia::arch::mips::exception {
         u32 cause;
         u32 status;
         u32 badvaddr;
-        u32 reserved0;
+        u32 gp;
         u32 reserved1;
     };
 
@@ -116,7 +116,7 @@ namespace astia::arch::mips::exception {
     inline constexpr u32 frame_offset_cause     = EXC_FRAME_CAUSE;
     inline constexpr u32 frame_offset_status    = EXC_FRAME_STATUS;
     inline constexpr u32 frame_offset_badvaddr  = EXC_FRAME_BADVADDR;
-    inline constexpr u32 frame_offset_reserved0 = EXC_FRAME_RESERVED0;
+    inline constexpr u32 frame_offset_gp        = EXC_FRAME_GP;
     inline constexpr u32 frame_offset_reserved1 = EXC_FRAME_RESERVED1;
 
     static_assert(sizeof(exception_frame) == EXC_FRAME_SIZE);
@@ -155,7 +155,7 @@ namespace astia::arch::mips::exception {
     static_assert(__builtin_offsetof(exception_frame, cause) == EXC_FRAME_CAUSE);
     static_assert(__builtin_offsetof(exception_frame, status) == EXC_FRAME_STATUS);
     static_assert(__builtin_offsetof(exception_frame, badvaddr) == EXC_FRAME_BADVADDR);
-    static_assert(__builtin_offsetof(exception_frame, reserved0) == EXC_FRAME_RESERVED0);
+    static_assert(__builtin_offsetof(exception_frame, gp) == EXC_FRAME_GP);
     static_assert(__builtin_offsetof(exception_frame, reserved1) == EXC_FRAME_RESERVED1);
 
     inline constexpr u32 cause_branch_delay_bit     = 31;
@@ -167,10 +167,11 @@ namespace astia::arch::mips::exception {
     inline constexpr u32 status_im7_bit             = 15;
     inline constexpr u32 status_bev_bit             = 22;
 
-    inline constexpr u32 exception_code_interrupt = 0;
-    inline constexpr u32 exception_code_tlb_load  = 2;
-    inline constexpr u32 exception_code_tlb_store = 3;
-    inline constexpr u32 exception_code_syscall   = 8;
+    inline constexpr u32 exception_code_interrupt  = 0;
+    inline constexpr u32 exception_code_tlb_modify = 1;
+    inline constexpr u32 exception_code_tlb_load   = 2;
+    inline constexpr u32 exception_code_tlb_store  = 3;
+    inline constexpr u32 exception_code_syscall    = 8;
 
     inline constexpr u32 general_exception_vector_offset = 0x180;
     inline constexpr u32 kernel_exception_base           = 0x80101000u;

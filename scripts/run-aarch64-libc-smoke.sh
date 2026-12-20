@@ -10,6 +10,11 @@ die() {
 }
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load aarch64-virt || {
+    echo "no QEMU recipe for aarch64-virt" >&2
+    exit 2
+}
 if [ -n "${ASTIA_LIBC_DIR:-}" ]; then
     libc=$ASTIA_LIBC_DIR
 elif [ -f "$root/../libc/sources.cmake" ]; then
@@ -19,12 +24,12 @@ else
 fi
 kernel_build="${ASTIA_AARCH64_GENERIC_BUILD:-${root}/build/aarch64-generic}"
 libc_build="${ASTIA_AARCH64_LIBC_BUILD:-${root}/build/aarch64-libc}"
-qemu="${QEMU:-qemu-system-aarch64}"
+qemu="${QEMU:-$PORT_QEMU}"
 cmake_bin="${CMAKE:-cmake}"
 cross_cc="${AARCH64_CC:-aarch64-linux-gnu-gcc}"
 cross_gcc="${AARCH64_GCC:-aarch64-linux-gnu-gcc}"
 dtc_bin="${DTC:-dtc}"
-timeout_seconds="${ASTIA_AARCH64_LIBC_TIMEOUT:-30}"
+timeout_seconds="${ASTIA_AARCH64_LIBC_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 initrd_address=0x48000000
 
 [[ -f "$libc/sources.cmake" ]] || die "sibling libc not found at $libc"
@@ -84,8 +89,8 @@ initrd_size="$(wc -c <"$work/initrd.cpio")"
 initrd_end="$(printf '0x%x' $((initrd_address + initrd_size)))"
 
 "$qemu" \
-    -machine "virt,secure=off,virtualization=off,gic-version=3,dumpdtb=$work/base.dtb" \
-    -cpu cortex-a57 -m 256M -smp 1 -display none -monitor none -nic none
+    $PORT_QEMU_MACHINE,dumpdtb=$work/base.dtb \
+    -cpu cortex-a57 -m "$PORT_QEMU_MEMORY" -smp 1 -display none -monitor none -nic none
 "$dtc_bin" -I dtb -O dts -o "$work/base.dts" "$work/base.dtb" 2>/dev/null
 
 python3 - "$work/base.dts" "$initrd_address" "$initrd_end" <<'PY'
@@ -107,8 +112,8 @@ PY
 "$dtc_bin" -I dts -O dtb -o "$work/initrd.dtb" "$work/base.dts" >/dev/null 2>&1
 
 timeout "$timeout_seconds" "$qemu" \
-    -machine virt,secure=off,virtualization=off,gic-version=3 \
-    -cpu cortex-a57 -m 256M -smp 1 \
+    $PORT_QEMU_MACHINE \
+    -cpu cortex-a57 -m "$PORT_QEMU_MEMORY" -smp 1 \
     -display none -monitor none -serial "file:$work/serial.log" \
     -no-reboot -nic none \
     -kernel "$kernel" \

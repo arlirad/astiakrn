@@ -42,6 +42,11 @@ namespace astia::boot::armv7::virt {
         address_range initrd{};
 
         address_range console{};
+        /// GIC INTID of the console's interrupt (0 when the tree carries no
+        /// routable specifier): the serial receive line.  Only a shared SPI
+        /// (type 0) whose effective interrupt-parent is the GIC resolves;
+        /// local PPIs and a foreign parent leave it 0.
+        u32           console_irq = 0;
         address_range gic_distributor{};
         address_range gic_cpu_interface{};
         /// PL031 real-time clock (0 when the machine has none).

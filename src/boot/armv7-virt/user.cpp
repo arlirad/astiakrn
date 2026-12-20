@@ -1,5 +1,7 @@
 #include "user.hpp"
 
+#include <astia/common.hpp>
+
 #include "board.hpp"
 #include "cpu.hpp"
 #include "pl011.hpp"
@@ -38,9 +40,37 @@ namespace astia::boot::armv7::virt::user {
 // Runs unprivileged (USR mode).  The SVC handler returns here after each
 // syscall; the final one stops the stage.
 extern "C" [[noreturn]] void armv7_user_entry() {
+    // CPACR must grant unprivileged access to CP10/CP11, and the kernel SVC
+    // path must leave the user VFP file alone: pin a value in d0/d8 across
+    // the syscalls and check it before exiting.
+    constexpr astia::u64 pinned = 0x4008000000000000ull; // 3.0
+
+    astia::u64 d0_readback = 0;
+    astia::u64 d8_readback = 0;
+
+    __asm__ volatile(".fpu vfpv4\n\t"
+                     "vldr d0, [%0]\n\t"
+                     "vldr d8, [%0]"
+                     :
+                     : "r"(&pinned)
+                     : "memory");
+
     __asm__ volatile("svc #1" ::: "memory");
     __asm__ volatile("svc #2" ::: "memory");
     __asm__ volatile("svc #3" ::: "memory");
+
+    __asm__ volatile(".fpu vfpv4\n\t"
+                     "vstr d0, [%0]\n\t"
+                     "vstr d8, [%1]"
+                     :
+                     : "r"(&d0_readback), "r"(&d8_readback)
+                     : "memory");
+
+    if (d0_readback != pinned || d8_readback != pinned) {
+        // Not the exit SVC: the smoke then misses "user: exit".
+        __asm__ volatile("svc #0x5a" ::: "memory");
+    }
+
     __asm__ volatile("svc #4" ::: "memory");
 
     while (true) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/timer_deadline.hpp>
 #include <astia/arch/timer_source.hpp>
 #include <astia/common.hpp>
 

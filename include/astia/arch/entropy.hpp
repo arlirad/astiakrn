@@ -10,6 +10,10 @@
 // particular must not assume the optional RNDR instruction.
 
 namespace astia::arch {
+    /// Install a trusted boot-time random seed for platforms whose firmware
+    /// supplies one. The architecture entropy hook may consume it once.
+    void set_boot_entropy_seed(const u64* words, u32 count);
+
     /// Fill up to `capacity` words from a hardware random source.
     /// Returns the number of words written; zero when the CPU has none.
     u32 hardware_random(u64* words, u32 capacity);

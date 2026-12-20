@@ -6,6 +6,7 @@
 
 #include "alive.hpp"
 #include "dma.hpp"
+#include "mvm.hpp"
 #include "platform.hpp"
 #include "rx.hpp"
 #include "transport.hpp"
@@ -91,6 +92,7 @@ namespace astia::intel8265 {
         astia::hw::pci_device*     _pci        = nullptr;
         bool                       _bus_master = false;
         pcie_platform              _platform;
+        shared_mem_cfg             _shared_mem;
         transport                  _link{_platform};
         astia::mm::dma_buffer      _keep_warm;
         astia::mm::dma_buffer      _rx_scratch;

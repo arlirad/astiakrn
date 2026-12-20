@@ -11,6 +11,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load aarch64-virt || {
+    echo "no QEMU recipe for aarch64-virt" >&2
+    exit 2
+}
 
 PORT_NAME=aarch64-generic
 PORT_ARCH=aarch64
@@ -21,8 +26,8 @@ PORT_BUILD_DIR="${PORT_ROOT}/build/aarch64-generic"
 PORT_TARGET=astiakrn
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
 PORT_READELF="${READELF:-readelf}"
-PORT_QEMU="${QEMU:-qemu-system-aarch64}"
-PORT_TIMEOUT="${ASTIA_AARCH64_TIMEOUT:-30}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
+PORT_TIMEOUT="${ASTIA_AARCH64_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_CMAKE="${CMAKE:-cmake}"
 PORT_CMAKE_GENERATOR=Ninja
 PORT_CMAKE_ARGS=(-DASTIA_AARCH64_GENERIC=ON)
@@ -100,8 +105,8 @@ initrd_end="$(printf '0x%x' $((initrd_address + initrd_size)))"
 # Start from QEMU's own DTB so the memory/GIC/console nodes match the machine
 # configuration, then declare the initrd the loader device places.
 "$PORT_QEMU" \
-    -machine "virt,secure=off,virtualization=off,gic-version=3,dumpdtb=$work/base.dtb" \
-    -cpu cortex-a57 -m 256M -smp 4 -display none -monitor none -nic none
+    $PORT_QEMU_MACHINE,dumpdtb=$work/base.dtb \
+    -cpu cortex-a57 -m "$PORT_QEMU_MEMORY" -smp 4 -display none -monitor none -nic none
 "$dtc_bin" -I dtb -O dts -o "$work/base.dts" "$work/base.dtb" 2>/dev/null
 
 python3 - "$work/base.dts" "$initrd_address" "$initrd_end" <<'PY'
@@ -125,8 +130,8 @@ PY
 PORT_LOG="$work/serial.log"
 PORT_QEMU_OUTPUT="$work/qemu.log"
 PORT_QEMU_ARGS=(
-    -machine virt,secure=off,virtualization=off,gic-version=3
-    -cpu cortex-a57 -m 256M -smp 4
+    $PORT_QEMU_MACHINE
+    -cpu cortex-a57 -m "$PORT_QEMU_MEMORY" -smp 4
     -display none -monitor none -serial "file:$work/serial.log"
     -no-reboot -nic none
     -dtb "$work/initrd.dtb"

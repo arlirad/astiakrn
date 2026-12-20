@@ -387,18 +387,18 @@ namespace astia::arch {
         if (entry == nullptr)
             return false;
 
-        if (entry->table.map_4k(virt, phys, to_pte_flags(flags)))
-            return true;
-
-        // Replacing an existing mapping is expected: the shared CoW repair
-        // maps the private copy before dropping the shared backing.  Drop the
-        // old PTE (and its stale TLB copy) and install the new one.
-        if (!entry->table.unmap(virt))
-            return false;
-
-        invalidate_page(virt, entry->asid);
+        // A remap replaces the leaf in place, so a stale TLB entry for the
+        // old frame or old protection must be dropped.
+        u64        previous_physical = 0;
+        u64        previous_flags    = 0;
+        const bool replacing =
+            entry->table.translate(virt, previous_physical, previous_flags);
 
         const bool mapped = entry->table.map_4k(virt, phys, to_pte_flags(flags));
+
+        if (mapped && replacing)
+            invalidate_page(virt, entry->asid);
+
         if (!mapped)
             astia::log::context<"arch">::child<"mips">::error(
                 "map_4k failed virt=%llx phys=%llx root=%llx",
@@ -553,8 +553,9 @@ namespace astia::arch {
 namespace astia::arch::mips {
     /// Install the TLB entry for a refill fault.  The vector stub sets
     /// Status.EXL and reuses the general frame, so the full interrupted
-    /// context is already saved when this runs.
-    bool handle_tlb_refill(u64 fault_address) {
+    /// context is already saved when this runs.  `write` is the faulting
+    /// access kind: a store must not be handed a clean (EntryLo.D=0) entry.
+    bool handle_tlb_refill(u64 fault_address, bool write) {
         using namespace astia::arch;
 
         const u64 entry_hi  = cp0::read_entry_hi();
@@ -592,6 +593,16 @@ namespace astia::arch::mips {
             const bool fault_odd = ((fault_address >> mips::page_shift) & 1u) != 0;
 
             if (fault_odd ? odd : even) {
+                const u64 fault_flags = fault_odd ? odd_flags : even_flags;
+
+                // A store needs EntryLo.D, or the retry raises TLB modify
+                // and re-enters this refill: a livelock.  A read-only PTE is
+                // either copy-on-write (the process layer can break it) or a
+                // genuine protection fault (the signal path must see it), so
+                // decline instead of installing a clean entry.
+                if (!pte_allows_access(fault_flags, write))
+                    return false;
+
                 const u64 lo0 = even ? to_entry_lo(even_physical, even_flags) : 0u;
                 const u64 lo1 = odd ? to_entry_lo(odd_physical, odd_flags) : 0u;
 

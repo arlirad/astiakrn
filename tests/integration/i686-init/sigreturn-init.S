@@ -194,7 +194,7 @@ handler_plain:
     jne plain_context_bad
 
     movl $0x44, (%eax)
-    movl $done, 28(%eax)
+    movl $phase4, 28(%eax)
     ret
 
 restorer:
@@ -206,6 +206,104 @@ restorer:
 
     /* sigreturn only returns on error. */
     movl $0x75, %ebx
+    jmp exit
+
+phase4:
+    /* Phase 4: the signal frame carries the x87 state.  st0 = 1.0 before
+       the signal, the handler turns it into 2.0, and sigreturn must bring
+       the interrupted 1.0 back. */
+    fld1
+    fnstsw fp_before
+    movl $handler_fp, action4
+    movl $0, action4 + 4
+    movl $0, action4 + 8
+    movl $restorer, action4 + 12
+
+    movl $21, %eax             /* SYS_SIGACTION */
+    movl $12, %ebx             /* SIGUSR2 */
+    movl $action4, %ecx
+    xorl %edx, %edx
+    int $0x80
+
+    testl %eax, %eax
+    js action4_failed
+
+    movl $10, %eax             /* SYS_GETPID */
+    int $0x80
+    movl %eax, %ebx
+    movl $20, %eax             /* SYS_KILL */
+    movl $12, %ecx
+    int $0x80
+    movl $0x82, %ebx           /* the handler resumes us instead */
+    jmp exit
+
+handler_fp:
+    fld1
+    fld1
+    faddp                      /* st0 = 2.0 and a rotated TOP, live only */
+    movl 12(%esp), %eax
+    testl %eax, %eax
+    jz fp_context_bad
+    /* The context is user-writable: a reserved MXCSR bit must be masked by
+       the kernel before FXRSTOR, not trusted. */
+    movl $0xFFFFFFFF, 60(%eax)
+    movl $after_fp_resume, 28(%eax)
+    ret
+
+after_fp_resume:
+    fnstsw fp_after
+    fstpt fp_result
+
+    cmpl $0x00000000, fp_result
+    jne fp_bad
+    cmpl $0x80000000, fp_result + 4
+    jne fp_bad
+    cmpw $0x3fff, fp_result + 8
+    jne fp_bad
+    movw fp_before, %ax
+    cmpw %ax, fp_after         /* TOP and condition codes restored */
+    jne fp_bad
+
+    /* Phase 5: a forked child inherits the FP state. */
+    fld1
+    movl $15, %eax             /* SYS_FORK */
+    int $0x80
+    testl %eax, %eax
+    jne fork_parent
+    fstpt fp_result            /* child */
+    cmpl $0x00000000, fp_result
+    jne child_bad
+    cmpl $0x80000000, fp_result + 4
+    jne child_bad
+    cmpw $0x3fff, fp_result + 8
+    jne child_bad
+    movl $0x48, %ebx
+    jmp exit
+fork_parent:
+    movl %eax, %ebx
+    movl $13, %eax             /* SYS_WAITPID */
+    movl $fp_status, %ecx
+    xorl %edx, %edx
+    int $0x80
+    cmpl $0x4800, fp_status
+    jne fork_bad
+    movl $0x44, %ebx
+    jmp exit
+
+fp_bad:
+    movl $0x47, %ebx
+    jmp exit
+child_bad:
+    movl $0x49, %ebx
+    jmp exit
+fork_bad:
+    movl $0x50, %ebx
+    jmp exit
+action4_failed:
+    movl $0x83, %ebx
+    jmp exit
+fp_context_bad:
+    movl $0x84, %ebx
     jmp exit
 
 done:
@@ -272,3 +370,13 @@ action2:
     .long 0, 0, 0, 0
 action3:
     .long 0, 0, 0, 0
+action4:
+    .long 0, 0, 0, 0
+fp_result:
+    .long 0, 0, 0
+fp_status:
+    .long 0
+fp_before:
+    .word 0
+fp_after:
+    .word 0

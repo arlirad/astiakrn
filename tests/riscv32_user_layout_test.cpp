@@ -108,11 +108,11 @@ namespace {
         ASTIA_CHECK(policy::image_base == 0x00400000);
         ASTIA_CHECK(policy::address_limit == 0x80000000);
         ASTIA_CHECK(policy::stack_top == 0x30000000);
-        ASTIA_CHECK(policy::process_tls_first == 0x42000000);
+        ASTIA_CHECK(policy::process_tls_first == 0x2f400000);
         ASTIA_CHECK(policy::process_tls_stride == mib);
-        ASTIA_CHECK(policy::mmap_top == 0x50000000);
-        ASTIA_CHECK(policy::tls_base == 0x58000000);
-        ASTIA_CHECK(policy::ring_base == 0x60000000);
+        ASTIA_CHECK(policy::mmap_top == 0x34000000);
+        ASTIA_CHECK(policy::tls_base == 0x38000000);
+        ASTIA_CHECK(policy::ring_base == 0x3c000000);
         ASTIA_CHECK(policy::ring_slot_span == 0x10000);
     }
 
@@ -120,10 +120,17 @@ namespace {
         // image < stack
         ASTIA_CHECK(policy::image_base < stack_base);
 
-        // stack < TLS arena < mmap_top: the arena allocates downwards, so its
-        // lowest slot must stay above the stack and its top below the mmap
-        // ceiling and the dynamic-image range.
-        ASTIA_CHECK(policy::stack_top <= tls_arena_base);
+        // TLS arena < stack < ECAM: the arena allocates downwards from
+        // process_tls_first, so its top stays clear of the stack, and the
+        // stack ends where the mapped ECAM window begins.  The mmap ceiling
+        // sits above ECAM.
+        // Bidirectional: the whole arena band (nominal slots and the
+        // worst-case walk) is below the stack bottom, and the stack ends at
+        // the mapped ECAM base.
+        ASTIA_CHECK(tls_arena_top <= stack_base);
+        ASTIA_CHECK(tls_walk_base < stack_base);
+        ASTIA_CHECK(policy::stack_top <= pcie_ecam_base);
+        ASTIA_CHECK(tls_walk_base > device_window_top);
         ASTIA_CHECK(tls_arena_top <= policy::mmap_top);
         ASTIA_CHECK(policy::mmap_top < policy::tls_base);
 
@@ -170,8 +177,15 @@ namespace {
         ASTIA_CHECK(pcie_ecam_base == policy::stack_top);
         ASTIA_CHECK(pcie_ecam_base + pcie_ecam_size == pcie_mmio32_base);
 
-        // The whole 32-bit PCIe MMIO window sits over the upper user windows.
-        ASTIA_CHECK(tls_arena_top >= pcie_mmio32_base);
+        // All user windows stay below the PCIe MMIO32 window, and the arena
+        // stays below ECAM; mmap may only use the region above bus 0's
+        // mapped ECAM window.
+        ASTIA_CHECK(tls_arena_top <= pcie_ecam_base);
+        ASTIA_CHECK(policy::mmap_top <= pcie_mmio32_base);
+        ASTIA_CHECK(policy::tls_base + tls_reserve <= pcie_mmio32_base);
+        ASTIA_CHECK(ring_window_top <= pcie_mmio32_base);
+        ASTIA_CHECK(policy::mmap_floor >=
+                    plat::riscv32_virt::ecam_base + plat::riscv32_virt::ecam_bus_bytes);
         ASTIA_CHECK(image_window_base < pcie_mmio32_base + pcie_mmio32_size);
         ASTIA_CHECK(ring_window_top <= pcie_mmio32_base + pcie_mmio32_size);
         ASTIA_CHECK(pcie_mmio32_base + pcie_mmio32_size == policy::address_limit);

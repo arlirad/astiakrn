@@ -385,8 +385,50 @@ namespace astia::arch {
 
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
         static_assert(sizeof(signal_context) == sizeof(astia_aarch64_signal_context_t));
+
+        // user_image is restored by context.S (USER_*): pin every offset the
+        // assembly names, so a field move fails here instead of drifting.
+        static_assert(__builtin_offsetof(user_image, mode) == 0x00);
+        static_assert(__builtin_offsetof(user_image, x[0]) == 0x08); // USER_X0
+        static_assert(__builtin_offsetof(user_image, x[5]) == 0x30);
+        static_assert(__builtin_offsetof(user_image, elr) == 0x38);       // USER_ELR
+        static_assert(__builtin_offsetof(user_image, spsr) == 0x40);      // USER_SPSR
+        static_assert(__builtin_offsetof(user_image, sp) == 0x48);        // USER_SP
+        static_assert(__builtin_offsetof(user_image, callee[0]) == 0x50); // USER_CALLEE
+        static_assert(__builtin_offsetof(user_image, callee[9]) == 0x98);
+        static_assert(__builtin_offsetof(user_image, x29) == 0xa0); // USER_X29
+        static_assert(__builtin_offsetof(user_image, x30) == 0xa8); // USER_X30
+        static_assert(__builtin_offsetof(user_image, tpidr) == 0xb0);
+        static_assert(sizeof(user_image) == 0xb8);
+
+        // ... and the public signal-context ABI against it, field by field:
+        // the userspace sigreturn trampoline reads this exact layout.
+        static_assert(__builtin_offsetof(signal_context, image.mode) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, mode));
+        static_assert(__builtin_offsetof(signal_context, image.x[0]) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, x0));
+        static_assert(__builtin_offsetof(signal_context, image.x[5]) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, x5));
+        static_assert(__builtin_offsetof(signal_context, image.elr) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, elr));
+        static_assert(__builtin_offsetof(signal_context, image.spsr) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, spsr));
+        static_assert(__builtin_offsetof(signal_context, image.sp) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, sp));
+        static_assert(__builtin_offsetof(signal_context, image.callee[0]) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, x19));
+        static_assert(__builtin_offsetof(signal_context, image.callee[9]) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, x28));
+        static_assert(__builtin_offsetof(signal_context, image.x29) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, x29));
+        static_assert(__builtin_offsetof(signal_context, image.x30) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, x30));
+        static_assert(__builtin_offsetof(signal_context, image.tpidr) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, tpidr));
         static_assert(__builtin_offsetof(signal_context, blocked) ==
                       __builtin_offsetof(astia_aarch64_signal_context_t, blocked));
+        static_assert(__builtin_offsetof(signal_context, flags) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, flags));
         static_assert(__builtin_offsetof(signal_context, fault_elr) ==
                       __builtin_offsetof(astia_aarch64_signal_context_t, fault_elr));
 

@@ -137,7 +137,12 @@ namespace astia::proc {
         /// A pending node that munmap is tearing down.  It keeps its range
         /// reserved while the page tables are removed in bounded batches.
         bool unloading = false;
-        bool stack     = false;
+        /// The unmap call that owns this teardown.  The page-table pass and
+        /// the final detach only touch their own nodes: a concurrent unmap
+        /// must not steal another call's reservation mid-teardown and leave
+        /// its pages mapped.
+        u32  unload_owner = 0;
+        bool stack        = false;
         /// A lazy region whose untouched pages fault in zeroed on first
         /// access; kept on the VMA so clones inherit the same behaviour.
         bool demand_zero = false;

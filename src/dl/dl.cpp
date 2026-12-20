@@ -23,8 +23,14 @@ namespace astia::dl {
         constexpr u32 max_images = 24;
 
         /// Every image is placed on this boundary, so any PT_LOAD `p_align`
-        /// up to it keeps its congruence.
-        constexpr u64 alignment = 2_mib;
+        /// up to it keeps its congruence.  Eight MiB leaves room for at least
+        /// four 2 MiB images; below that the per-image rounding would allow
+        /// too few (the A10's 3 MiB gap would fit exactly one).  Fall back to
+        /// the common 64 KiB PT_LOAD alignment on those ports; images asking
+        /// for a larger `p_align` are refused by map_span().
+        constexpr u64 dynamic_image_gap =
+            proc::user_dynamic_image_last - proc::user_dynamic_image_first;
+        constexpr u64 alignment = dynamic_image_gap >= 8_mib ? 2_mib : 64_kib;
 
         mm::shptr<image> g_images[max_images]{};
         u32              g_image_count = 0;
@@ -163,6 +169,9 @@ namespace astia::dl {
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
             auto& context = *static_cast<load_context*>(opaque);
 
+            // A PT_LOAD p_align above the port's image alignment cannot be
+            // honoured: on a small-gap port that alignment is 64 KiB, so the
+            // loader's images must keep p_align <= 64 KiB.
             if (context.region != nullptr || size == 0 || align == 0 ||
                 (align & (align - 1)) != 0 || fixed || align > alignment ||
                 hint > ~u64{0} - static_cast<u64>(size))

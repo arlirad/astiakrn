@@ -165,8 +165,11 @@ namespace astia::arch {
         }
 
         void purge_all() {
-            const u32 wired = mips::cpu::read_wired();
-            const u32 count = tlb_entry_count();
+            // TLBR/TLBWI manipulate EntryHi, which carries the ASID of the
+            // address space currently running: leave it as found.
+            const u32 saved_entry_hi = cp0::read_entry_hi();
+            const u32 wired          = mips::cpu::read_wired();
+            const u32 count          = tlb_entry_count();
 
             for (u32 index = wired; index < count; ++index) {
                 mips::cpu::write_index(index);
@@ -176,12 +179,18 @@ namespace astia::arch {
                 cp0::tlb_write_indexed();
             }
 
+            cp0::write_entry_hi(saved_entry_hi);
             mips::cpu::ehb();
         }
 
         void purge_asid(u32 asid) {
-            const u32 wired = mips::cpu::read_wired();
-            const u32 count = tlb_entry_count();
+            // TLBR loads EntryHi from the selected TLB entry.  EntryHi.ASID is
+            // the CPU's notion of the current address space, so a purge of
+            // another (dying) space must not leave a stale ASID behind: the
+            // next refill for the live space would resolve through it.
+            const u32 saved_entry_hi = cp0::read_entry_hi();
+            const u32 wired          = mips::cpu::read_wired();
+            const u32 count          = tlb_entry_count();
 
             for (u32 index = wired; index < count; ++index) {
                 mips::cpu::write_index(index);
@@ -195,10 +204,15 @@ namespace astia::arch {
                 cp0::tlb_write_indexed();
             }
 
+            cp0::write_entry_hi(saved_entry_hi);
             mips::cpu::ehb();
         }
 
         void invalidate_page(u64 address, u32 asid) {
+            // TLBP needs EntryHi set to the target, but EntryHi.ASID is the
+            // running address space: restore it before returning.
+            const u32 saved_entry_hi = cp0::read_entry_hi();
+
             cp0::write_entry_hi(static_cast<u32>(address & ~(mips::page_size - 1)) |
                                 (asid & cp0::entry_hi_asid_mask));
             cp0::tlb_probe();
@@ -206,12 +220,17 @@ namespace astia::arch {
 
             const u32 index = mips::cpu::read_index();
 
-            if ((index & cp0::index_probe_failure) != 0)
+            if ((index & cp0::index_probe_failure) != 0) {
+                cp0::write_entry_hi(saved_entry_hi);
+                mips::cpu::ehb();
+
                 return;
+            }
 
             cp0::write_entry_lo0(0u);
             cp0::write_entry_lo1(0u);
             cp0::tlb_write_indexed();
+            cp0::write_entry_hi(saved_entry_hi);
             mips::cpu::ehb();
         }
 
@@ -303,7 +322,18 @@ namespace astia::arch {
         if (entry == nullptr)
             return false;
 
+        // A remap replaces the leaf in place, so a stale TLB entry for the
+        // old frame or old protection must be dropped.
+        u64        previous_physical = 0;
+        u64        previous_flags    = 0;
+        const bool replacing =
+            entry->table.translate(virt, previous_physical, previous_flags);
+
         const bool mapped = entry->table.map_4k(virt, phys, to_pte_flags(flags));
+
+        if (mapped && replacing)
+            invalidate_page(virt, entry->asid);
+
         if (!mapped)
             astia::log::context<"arch">::child<"mips">::error(
                 "map_4k failed virt=%llx phys=%llx root=%llx",
@@ -344,19 +374,14 @@ namespace astia::arch {
         if (entry == nullptr)
             return false;
 
-        u64 physical = 0;
-        u64 old      = 0;
-
-        if (!entry->table.translate(virt, physical, old))
+        // Update the PTE in place: no unmap/remap window that could leave the
+        // page unmapped when an allocation fails.  page_table::protect also
+        // tolerates an unaligned virt, which map_4k rejects.
+        if (!entry->table.protect(virt, to_pte_flags(flags)))
             return false;
 
-        if (!entry->table.unmap(virt))
-            return false;
-
-        if (!entry->table.map_4k(virt, physical & ~(mips::page_size - 1),
-                                 to_pte_flags(flags)))
-            return false;
-
+        // The software table is the authority: drop the stale TLB entry so the
+        // next access refills with the new permissions.
         invalidate_page(virt, entry->asid);
 
         return true;

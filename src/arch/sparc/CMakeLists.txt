@@ -23,11 +23,13 @@ if (ASTIA_SPARC_GENERIC)
     target_sources(arch_sparc PRIVATE
             context.S
             port.cpp
+            timer_source.cpp
             page_map.cpp
             generic_support.cpp
             entropy.cpp
             io.cpp
             pci_config.cpp
             runtime.cpp
+            v9_compat.cpp
     )
 endif ()

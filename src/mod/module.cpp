@@ -34,6 +34,19 @@
 #include "../arch/armv7/module_layout.hpp"
 #endif
 
+#if defined(__powerpc__) && !defined(__powerpc64__)
+extern "C" char __text_start;
+extern "C" char __text_end;
+#endif
+
+#if defined(__mips__)
+namespace astia::arch {
+    /// Make the instruction cache observe code written through the kernel
+    /// alias (MIPS32 SYNCI over the range).
+    void sync_instruction_cache(void* base, astia::usz size);
+} // namespace astia::arch
+#endif
+
 namespace astia::proc {
     class thread;
     thread* current_thread();
@@ -629,15 +642,56 @@ namespace astia::mod {
             return address;
 #else
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
-            u64 phys   = mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous);
+
+            // R_PPC_REL24 branches (the ppc32 module ABI's direct calls into
+            // the kernel) reach only +-32 MiB.  The frame allocator is free
+            // to hand out any buddy block, and the ppce500 initrd at 64 MiB
+            // pushes late module allocations far outside that window, so
+            // keep the WHOLE image in the window that reaches both ends of
+            // kernel text.
+            u64 physical_limit = fa::no_physical_limit;
+
+#if defined(__powerpc__) && !defined(__powerpc64__)
+            constexpr u64 rel24_reach  = 0x02000000;
+            constexpr u64 rel24_margin = 0x00100000;
+            const u64     text_start   = reinterpret_cast<u64>(&__text_start);
+            const u64     text_end     = reinterpret_cast<u64>(&__text_end);
+            const u64     image_bytes  = frames * fa::frame_size;
+            const u64     lowest       = text_end + rel24_margin > rel24_reach
+                                             ? text_end - rel24_reach + rel24_margin
+                                             : 0;
+            const u64     highest      = text_start + rel24_reach - rel24_margin;
+
+            if (image_bytes > highest - lowest)
+                return nullptr;
+
+            physical_limit = highest - image_bytes;
+#endif
+
+            u64 phys = mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous,
+                                                 physical_limit);
+
+#if defined(__powerpc__) && !defined(__powerpc64__)
+            if (phys != fa::invalid_frame && phys < lowest) {
+                // A block below the reach of early kernel text: refuse it
+                // rather than load a module whose branches cannot resolve.
+                mm::kernel_frames().release(phys, frames);
+
+                return nullptr;
+            }
+#endif
 
             if (phys == fa::invalid_frame)
                 return nullptr;
 
+#if !defined(__mips__)
             // The early RAM mapping is non-executable; module text must be
             // executable (and data writable) for the entry call and code.
             constexpr u64 image_page = 4096;
 
+            // MIPS executes the image through the KSEG0 direct alias, which is
+            // already mapped and executable; the low identity window belongs
+            // to the early boot map and cannot be remapped here.
             for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
 #if defined(__mips__)
                 // MIPS reaches RAM through the KSEG0 direct window: an
@@ -656,6 +710,7 @@ namespace astia::mod {
                     return nullptr;
                 }
             }
+#endif
 
             // Module text executes from this identity mapping (made
             // executable just above), so the image address handed to the
@@ -691,6 +746,10 @@ namespace astia::mod {
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
             u64 phys   = mm::kernel_frames().to_phys(address);
 
+            // The direct-map alias keeps pointing at these frames after they
+            // are released.  Resident modules are never unloaded, but a port
+            // that unloads must quarantine the frames (never re-hand them out
+            // while the stale alias is executable).
             mm::kernel_frames().release(phys, frames);
 #endif
         }
@@ -762,6 +821,13 @@ namespace astia::mod {
 
                 return module_error::load_failed;
             }
+
+#if defined(__mips__)
+            // The image was written through the cacheable KSEG0 alias and
+            // executes from it: make the instruction cache observe the new
+            // text before the entrypoint can run.
+            astia::arch::sync_instruction_cache(loaded.base, loaded.size);
+#endif
 
 #if !defined(ASTIA_MODULE_HOST_TEST) && defined(__aarch64__)
             // The text group was loaded writable so the relocations could

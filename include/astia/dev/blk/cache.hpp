@@ -135,4 +135,10 @@ namespace astia::dev::blk {
         cached_block           _blocks[capacity];
         u64                    _clock = 0;
     };
+
+#ifdef ASTIA_BLK_CACHE_TEST
+    /// Host-test hook: make the next `count` cache copy attempts observe an
+    /// evicted entry, so the bounded-retry path is reachable deterministically.
+    void force_cache_evictions(u32 count);
+#endif
 } // namespace astia::dev::blk

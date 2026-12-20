@@ -1,11 +1,16 @@
 #pragma once
 
+#include <astia/boot/riscv64/virt.hpp>
 #include <astia/common.hpp>
 
 // Secondary-hart bring-up for the RISC-V virt port through the SBI HSM
 // extension.  The secondaries install the boot hart's address space, take
 // their own stack and park until the scheduler knows about them.
 namespace astia::arch::riscv64::smp {
+    inline constexpr u32 max_harts = 8;
+    static_assert(max_harts == astia::boot::riscv64::virt::max_harts,
+                  "RISC-V64 SMP limit must match the virt platform limit");
+
     /// Assign logical CPU indices from the device-tree hart ids: the hart
     /// this CPU booted on becomes index 0, the others follow in DTB order.
     /// `tp` holds the logical index while in S-mode.

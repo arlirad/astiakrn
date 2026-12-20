@@ -42,7 +42,7 @@ if (_astia_riscv_gcc_dirs)
     # Flags for the module custom commands, which invoke the compiler driver
     # directly instead of going through CMake's flag variables.
     set(ASTIA_PORT_MODULE_FLAGS
-            "${ASTIA_CPU_FLAGS} -stdlib=libstdc++ --gcc-install-dir=${_astia_riscv_gcc_dir} ${_astia_riscv_libc_flag}")
+            "--target=${ASTIA_TRIPLE} ${ASTIA_CPU_FLAGS} -stdlib=libstdc++ --gcc-install-dir=${_astia_riscv_gcc_dir} ${_astia_riscv_libc_flag}")
 
     # -stdlib only affects compilation; silence the driver warning on the link
     # line, where it follows every other flag (including -Werror).
@@ -56,7 +56,7 @@ else ()
             "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 
     set(ASTIA_PORT_MODULE_FLAGS
-            "${ASTIA_CPU_FLAGS} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+            "--target=${ASTIA_TRIPLE} ${ASTIA_CPU_FLAGS} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 
     # The bare-metal driver does not consume every link flag; -Werror turns
     # that warning into a failure.

@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/platform.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/boot.hpp>
 #include <astia/boot/riscv32/fdt.hpp>
@@ -35,6 +36,18 @@ namespace {
     }
 } // namespace
 extern "C" char __trap_vector[];
+
+namespace astia::arch::riscv32 {
+    /// Hands the FDT /chosen/rng-seed to the entropy pool (port.cpp).
+    void install_boot_random_seed(const astia::u8* bytes, astia::usz length);
+
+    /// Publishes the ECAM window the boot stage mapped (port.cpp).
+    void set_pci_ecam(astia::u64 base, astia::u64 size, astia::u8 bus_first,
+                      astia::u8 bus_last);
+
+    /// Publishes the PCIe MMIO window BARs are assigned in (port.cpp).
+    void set_pci_mmio_window(astia::u64 base, astia::u64 size);
+} // namespace astia::arch::riscv32
 
 extern "C" astia::i64 astia_syscall_dispatch(astia::u64 number, astia::u64 a0,
                                              astia::u64 a1, astia::u64 a2, astia::u64 a3,
@@ -161,6 +174,11 @@ namespace {
         if (!map_range(map, info.plic.base, info.plic.size, device_flags))
             return false;
 
+        // PCIe ECAM (bus 0).  Kernel-only, eagerly mapped before any child
+        // address space exists, so the cloned low half has it.
+        if (!map_range(map, ecam_base, ecam_bus_bytes, device_flags))
+            return false;
+
         console.write_line("page-map: activating");
         map->activate();
         console.write_line("page-map: activated");
@@ -263,6 +281,18 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
 
     console.write_line("fdt: parsed");
 
+    astia::arch::riscv32::install_boot_random_seed(info.rng_seed, info.rng_seed_length);
+
+    // The seed now belongs to the port: do not keep a second copy in the
+    // boot info.  The store goes through a volatile pointer so it cannot be
+    // dead-store eliminated.
+    for (astia::u32 index = 0;
+         index < info.rng_seed_length && index < sizeof(info.rng_seed); ++index) {
+        static_cast<volatile astia::u8*>(info.rng_seed)[index] = 0;
+    }
+
+    info.rng_seed_length = 0;
+
     astia::arch::riscv32::csr::write_stvec(
         static_cast<astia::u32>(reinterpret_cast<astia::usz>(&__trap_vector)));
 
@@ -276,7 +306,13 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
     console.write_hex(astia::arch::riscv32::csr::read_satp(), 8);
     console.write_line("");
 
+    astia::arch::riscv32::set_pci_ecam(ecam_base, ecam_bus_bytes, 0, 0);
+    astia::arch::riscv32::set_pci_mmio_window(pci_mmio_base, pci_mmio_size);
+
     astia::arch::riscv32::plic::initialize(info.plic.base, plic_context);
+
+    astia::arch::riscv32::plic::set_route(info.plic.base,
+                                          astia::arch::platform::online_cpu_count());
 
     const astia::u32 frequency =
         info.timebase_frequency != 0 ? info.timebase_frequency : 10000000;

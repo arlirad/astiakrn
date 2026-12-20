@@ -1,22 +1,24 @@
 // ppc32 contract implementations that are not part of the CPU/context core:
-// IRQ routing bookkeeping, signal/syscall image marshalling, entropy,
-// PCI config space and port I/O.
+// IRQ routing bookkeeping, signal/syscall image marshalling, entropy, and
+// port I/O.  PCI configuration space and INTx live in pci.cpp/mpic.cpp.
 //
-// M1 honesty: the PCI host, entropy source, wall clock and user-mode entry are
-// not wired on ppce500 yet.  Each stub below says so by refusing (all-ones
-// config reads, no entropy words, invalid routes) instead of pretending.
+// The entropy source, wall clock and user-mode entry are not wired on
+// ppce500 yet; each stub below says so by refusing instead of pretending.
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/exception_frame.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/io.hpp>
 #include <astia/arch/pci_config.hpp>
+#include <astia/arch/ppc/entropy.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 #include "cpu.hpp"
+#include "mpic.hpp"
 #include "signal_image.hpp"
 #include "timer.hpp"
 #include "user_image.hpp"
@@ -30,21 +32,36 @@ namespace astia::proc {
 
 namespace astia::arch {
     namespace {
-        constexpr usz max_irq_routes = 64;
+        // The full u8 line namespace: MPIC sources reach 195, so a 64-line
+        // table would silently refuse every source above it.
+        constexpr usz max_irq_routes = 256;
 
+        /// One interrupt line's claim plus its shared callback list.  The
+        /// fields are protected by irq_lock; the callback links are walked
+        /// without it, which unregister may only do once in_flight is zero.
         struct irq_route {
             irq_handler        handler   = nullptr;
             irq_callback*      callbacks = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
             void*              context   = nullptr;
-            bool               used      = false;
+            /// Nesting count of mask requests: the controller line is
+            /// disabled on 0 -> 1 and re-enabled on 1 -> 0.
+            u32  masks     = 0;
+            u32  in_flight = 0;
+            bool used      = false;
         };
 
         irq_route irq_routes[max_irq_routes]{};
 
+        /// Serialises the line table.  Interrupt-safe: dispatch runs from the
+        /// external-input handler, registration from process context.
+        core::spinlock irq_lock;
+
         irq_route* route_for(u8 irq) {
-            return irq < max_irq_routes ? &irq_routes[irq] : nullptr;
+            const usz index = irq;
+
+            return index < max_irq_routes ? &irq_routes[index] : nullptr;
         }
 
         // Saved signal context handed to a handler and back through
@@ -86,6 +103,37 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(signal_context, fault_srr0) ==
                       __builtin_offsetof(astia_ppc_signal_context_t, fault_srr0));
 
+        // The C ABI a signal handler owns, pinned word by word.
+        // restore_signal() copies exactly syscall_return::bytes out of it, so
+        // words 0..38 are the syscall image and `blocked` must stay at word
+        // 39.  Word 30 is tp (r13), word 31 r0: a66e880b fixed a restore that
+        // read the blocked mask as the thread pointer after tp was appended,
+        // and b2e38d7a grew the image 31 -> 39 words (r0, r2, r9..r12, XER,
+        // CTR).  Both the size and the positions are ABI.
+        static_assert(sizeof(astia_ppc_signal_context_t) == 168);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, mode) == 0);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, gpr) == 4);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, gpr[5]) == 24);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, srr0) == 28);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, srr1) == 32);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, sp) == 36);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, callee) == 40);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, callee[17]) == 108);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, lr) == 112);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, cr) == 116);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, tp) == 120);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r0) == 124);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r2) == 128);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r9) == 132);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r10) == 136);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r11) == 140);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, r12) == 144);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, xer) == 148);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, ctr) == 152);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, blocked) == 156);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, flags) == 160);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_t, fault_srr0) == 164);
+
         constexpr u32 signal_context_alt_stack = 1u << 0;
         constexpr u32 signal_context_fault     = 1u << 1;
     } // namespace
@@ -100,10 +148,22 @@ namespace astia::arch {
                               irq_callback_leave leave, void* context) {
         irq_route* route = route_for(irq);
 
-        if (route == nullptr || handler == nullptr || route->used)
+        if (route == nullptr || handler == nullptr)
             return false;
 
-        *route = {handler, nullptr, enter, leave, context, true};
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+        if (route->used)
+            return false;
+
+        // Claiming the line installs the handler; callbacks may already be
+        // linked to it (PCI INTx registers its callback before it routes),
+        // so only the owner fields change.
+        route->used    = true;
+        route->handler = handler;
+        route->enter   = enter;
+        route->leave   = leave;
+        route->context = context;
 
         return true;
     }
@@ -113,6 +173,8 @@ namespace astia::arch {
 
         if (route == nullptr || callback.handler == nullptr || callback.next != nullptr)
             return false;
+
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
 
         irq_callback*& head = route->callbacks;
         if (head == nullptr) {
@@ -140,6 +202,13 @@ namespace astia::arch {
         if (route == nullptr)
             return false;
 
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+        // The line must be masked and no dispatch may be walking the list:
+        // unlinking under a running callback would free it while it runs.
+        if (route->masks == 0 || route->in_flight != 0)
+            return false;
+
         irq_callback** link = &route->callbacks;
 
         while (*link != nullptr) {
@@ -158,28 +227,139 @@ namespace astia::arch {
 
     bool mask_irq_handler(u8 irq) {
         irq_route* route = route_for(irq);
-
-        return route != nullptr && route->used;
-    }
-
-    bool unmask_irq_handler(u8 irq) {
-        return mask_irq_handler(irq);
-    }
-
-    bool unregister_irq_handler(u8 irq) {
-        irq_route* route = route_for(irq);
-
-        if (route == nullptr || !route->used)
+        if (route == nullptr)
             return false;
 
-        *route = {};
+        bool disable = false;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (!route->used && route->callbacks == nullptr)
+                return false;
+
+            ++route->masks;
+
+            disable = route->masks == 1;
+        }
+
+        // Quiet the controller on the first mask only: a still-asserted
+        // level line must stop reaching the CPU while its listeners go away.
+        // A controller that cannot mask the source is a real failure: the
+        // caller must not believe the line is quiet.
+        if (disable)
+            return ppc::mpic::set_enabled(irq, false);
 
         return true;
     }
 
+    bool unmask_irq_handler(u8 irq) {
+        irq_route* route = route_for(irq);
+        if (route == nullptr)
+            return false;
+
+        bool enable = false;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (!route->used && route->callbacks == nullptr)
+                return false;
+
+            if (route->masks != 0)
+                --route->masks;
+
+            enable = route->masks == 0;
+        }
+
+        // The last unmask reopens the line; a level line that stayed
+        // asserted fires again once its listeners are reachable.  Report the
+        // controller's answer so attach can unwind instead of pretending the
+        // source is open.
+        if (enable)
+            return ppc::mpic::set_enabled(irq, true);
+
+        return true;
+    }
+
+    bool unregister_irq_handler(u8 irq) {
+        irq_route* route = route_for(irq);
+        if (route == nullptr)
+            return false;
+
+        astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+        // A callback still linked to the line is not ours to drop, and an
+        // in-flight dispatch still reads the route.
+        if (!route->used || route->in_flight != 0 || route->callbacks != nullptr)
+            return false;
+
+        route->handler = nullptr;
+        route->enter   = nullptr;
+        route->leave   = nullptr;
+        route->context = nullptr;
+        route->used    = false;
+
+        return true;
+    }
+
+    bool dispatch_irq_handler(u8 irq) {
+        irq_route* route = route_for(irq);
+        if (route == nullptr)
+            return false;
+
+        irq_handler        handler = nullptr;
+        irq_callback_enter enter   = nullptr;
+        irq_callback_leave leave   = nullptr;
+        void*              context = nullptr;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (route->masks != 0 || (!route->used && route->callbacks == nullptr))
+                return false;
+
+            // Account the dispatch under the lock unregister checks, so no
+            // unlink can start between this check and the walk below.
+            ++route->in_flight;
+
+            handler = route->handler;
+            enter   = route->enter;
+            leave   = route->leave;
+            context = route->context;
+        }
+
+        bool entered = true;
+
+        if (enter != nullptr)
+            entered = enter(context);
+
+        if (entered) {
+            if (handler != nullptr)
+                handler();
+
+            for (irq_callback* callback = route->callbacks; callback != nullptr;
+                 callback               = callback->next) {
+                if (callback->handler != nullptr)
+                    callback->handler(callback->context);
+            }
+
+            if (leave != nullptr)
+                leave(context);
+        }
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(irq_lock);
+
+            if (route->in_flight != 0)
+                --route->in_flight;
+        }
+
+        return entered;
+    }
+
     bool route_gsi(u8, u64, u8) {
-        // No IOAPIC on e500; the MPIC owns PCI INTx routing and is not part of
-        // this milestone.
+        // No IOAPIC on e500: legacy PCI INTx goes through the MPIC backend.
         return false;
     }
 
@@ -435,7 +615,14 @@ namespace astia::arch {
         u32 pad[3]; ///< Keeps the frame 16-byte aligned.
     };
 
+    // Mirror of the IVOR8 frame in vectors.S (its SYSCALL_* .set values): the
+    // vector pushes SYSCALL_FRAME_SIZE at r1 and every stw/lwz addresses these
+    // words by literal offset.  The glue maps args -> image.gpr, callee ->
+    // image.callee and ctr/r13/r0/r2/r9..r12/xer -> image.resume; the image
+    // order is not the frame order.
     static_assert(sizeof(ppc_syscall_frame) == 176);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, link[0]) == 0);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, link[1]) == 4);
     static_assert(__builtin_offsetof(ppc_syscall_frame, sp) == 8);
     static_assert(__builtin_offsetof(ppc_syscall_frame, nr) == 12);
     static_assert(__builtin_offsetof(ppc_syscall_frame, srr0) == 16);
@@ -443,14 +630,19 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(ppc_syscall_frame, cr) == 24);
     static_assert(__builtin_offsetof(ppc_syscall_frame, lr) == 28);
     static_assert(__builtin_offsetof(ppc_syscall_frame, args) == 32);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, args[5]) == 52);
     static_assert(__builtin_offsetof(ppc_syscall_frame, callee) == 56);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, callee[17]) == 124);
     static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 128);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 132);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr0) == 136);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr2) == 140);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr9) == 144);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr10) == 148);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr11) == 152);
     static_assert(__builtin_offsetof(ppc_syscall_frame, gpr12) == 156);
     static_assert(__builtin_offsetof(ppc_syscall_frame, xer) == 160);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, pad) == 164);
 
     extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
                                           u64 a5, syscall_return* image)
@@ -550,10 +742,55 @@ namespace astia::arch {
 
     // ---- Entropy ---------------------------------------------------------
 
-    u32 hardware_random(u64*, u32) {
-        // ppce500 exposes no hardware RNG; the CSPRNG stays unseeded rather
-        // than treating the timebase as entropy.
-        return 0;
+    namespace {
+        // The FDT /chosen/rng-seed, handed over once by the boot stage.
+        // Entropy gathering runs on first use, after the install; without a
+        // seed the CSPRNG stays unseeded and callers get EAGAIN rather than
+        // predictable bytes.
+        constexpr u32 boot_seed_words = 8;
+
+        u64 boot_seed[boot_seed_words]{};
+        u32 boot_seed_count = 0;
+
+        /// Wipe seed slots through a volatile pointer so the stores are not
+        /// dead-store eliminated.
+        void wipe_seed(u32 from) {
+            for (u32 index = from; index < boot_seed_words; ++index) {
+                volatile u64* slot = &boot_seed[index];
+
+                *slot = 0;
+            }
+        }
+    } // namespace
+
+    u32 hardware_random(u64* words, u32 capacity) {
+        if (words == nullptr || capacity == 0)
+            return 0;
+
+        const u32 count = boot_seed_count < capacity ? boot_seed_count : capacity;
+
+        for (u32 index = 0; index < count; ++index) {
+            words[index] = boot_seed[index];
+        }
+
+        // Keep the seed words the caller had no room for: they are still
+        // unguessable, so only the consumed ones leave the buffer.
+        const u32 remaining = boot_seed_count - count;
+
+        for (u32 index = 0; index < remaining; ++index) {
+            boot_seed[index] = boot_seed[index + count];
+        }
+
+        wipe_seed(remaining);
+
+        boot_seed_count = remaining;
+
+        // Without a loader seed the port has no unmodellable source: the
+        // timebase and timer ticks are already mixed as weak material by
+        // crypto::gather(), and the entropy contract forbids promoting
+        // jitter to strong.  Reporting nothing keeps the pool unseeded
+        // (EAGAIN) instead of minting predictable keys.
+        return count;
     }
 
     u64 cycle_counter() {
@@ -569,16 +806,9 @@ namespace astia::arch {
     }
 
     // ---- PCI config space ------------------------------------------------
-
-    u32 pci_config_read32(pci_bdf, u16) {
-        // No PCI host bridge is configured for the ppc generic build yet.
-        // An absent function reads all ones by the PCI specification.
-        return ~u32{0};
-    }
-
-    void pci_config_write32(pci_bdf, u16, u32) {}
-
-    void pci_config_write8(pci_bdf, u16, u8) {}
+    //
+    // The ppce500 host bridge implements the contract in pci.cpp: indirect
+    // CF8/CFC registers in CCSR, programmed from the device tree at boot.
 
     // ---- Port I/O --------------------------------------------------------
 
@@ -685,3 +915,38 @@ namespace astia::arch {
         registers.emit(sink, context);
     }
 } // namespace astia::arch
+
+namespace astia::arch::ppc {
+    void install_boot_random_seed(const u8* bytes, usz length) {
+        if (bytes == nullptr || length == 0)
+            return;
+
+        constexpr usz bytes_per_word = sizeof(u64);
+
+        // Every stored word is reported as a whole strong word later, so a
+        // seed that does not even fill one would be credited with entropy
+        // that zero padding does not add.
+        if (length < bytes_per_word)
+            return;
+
+        wipe_seed(0);
+
+        boot_seed_count = 0;
+
+        // A trailing partial word is kept too: it is zero-padded, not
+        // dropped.
+        for (usz offset = 0; offset < length && boot_seed_count < boot_seed_words;) {
+            const usz available = length - offset;
+            const usz take      = available < bytes_per_word ? available : bytes_per_word;
+
+            u64 word = 0;
+
+            for (usz byte = 0; byte < take; ++byte) {
+                word |= static_cast<u64>(bytes[offset + byte]) << (8 * byte);
+            }
+
+            boot_seed[boot_seed_count++] = word;
+            offset += take;
+        }
+    }
+} // namespace astia::arch::ppc
