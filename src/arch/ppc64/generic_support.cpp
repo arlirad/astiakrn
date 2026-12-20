@@ -13,6 +13,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
@@ -386,13 +387,21 @@ namespace astia::arch {
     /// means the instruction can be re-executed; the full register frame and
     /// signal delivery are a later milestone.
     extern "C" bool astia_ppc64_data_fault(u64 address, u64 dsisr) {
-        const bool write = (dsisr & 0x02000000) != 0; /* DSISR[6] */
+        const bool write            = (dsisr & 0x02000000) != 0; /* DSISR[6] */
+        const u32  interrupted_root = astia::arch::ppc64::active_root_index();
 
         // Run the repair in the kernel address space: the interrupted SLB
         // may hold user entries with different keys for the same ESIDs.
         astia::arch::kernel_page_map()->activate();
 
-        return fault_handler != nullptr && fault_handler(address, write);
+        const bool repaired = fault_handler != nullptr && fault_handler(address, write);
+
+        // The repair can map pages into the faulting address space, whose SLB
+        // installs are deferred while another root is active.  Put the
+        // interrupted space back before the vector rfid's to it.
+        astia::arch::ppc64::reactivate_root(interrupted_root);
+
+        return repaired;
     }
 
     u32 hardware_random(u64* words, u32 capacity) {
