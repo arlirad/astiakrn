@@ -262,7 +262,10 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        return 0;
+        // Resume point of a syscall-resumed user image (exec): the rfid must
+        // land in problem state with the full ppc64 user MSR, exactly like a
+        // first entry.  Zero here would rfid into supervisor state.
+        return ppc64::user_msr_image;
     }
 
     usz user_context_bytes() {

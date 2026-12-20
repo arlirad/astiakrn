@@ -523,6 +523,19 @@ namespace astia::arch {
 
         // Clear the live file too: every VSR (which covers the FPRs and the
         // AltiVec registers), then FPSCR and VSCR from the now-zero f0/v0.
+        // The syscall path does not guarantee MSR[FP|VEC|VSX] (a hypercall
+        // can leave VSX clear), so enable them with EE masked for the
+        // register accesses and restore the caller's MSR afterwards.
+        u64 saved_msr = 0;
+        asm volatile("mfmsr %0" : "=r"(saved_msr));
+        // FP (bit 50), VSX (bit 40) and Altivec (bit 38) all live in the low
+        // word, exactly as context.S spells them (ori 0x2000, oris 0x0280);
+        // EE (bit 48) is cleared while we touch the register file.
+        constexpr u64 fp_vec_vsx = 0x02802000;
+        const u64     vsx_msr    = (saved_msr | fp_vec_vsx) & ~(u64{1} << 15);
+        // mtmsrd, not mtmsr: VSX lives in the high half of the 64-bit MSR and
+        // the 32-bit form leaves that half untouched.
+        asm volatile("mtmsrd %0; isync" : : "r"(vsx_msr));
         asm volatile("xxlxor 0, 0, 0\n\t"
                      "xxlxor 1, 1, 1\n\t"
                      "xxlxor 2, 2, 2\n\t"
@@ -592,6 +605,7 @@ namespace astia::arch {
                      :
                      :
                      : "memory");
+        asm volatile("mtmsrd %0; isync" : : "r"(saved_msr));
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
