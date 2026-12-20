@@ -671,16 +671,16 @@ namespace astia::intel8265 {
             {hcmd_bt_config, 0x1, "BT_CONFIG"},
             {hcmd_dqa_enable, group_dqa, "DQA_ENABLE"},
             {hcmd_scd_queue_cfg, 0x1, "SCD_QUEUE_CFG"},
-            {hcmd_add_sta, 0x1, "ADD_STA"},
+            {hcmd_add_sta, 0x1, "ADD_STA", mvm_step_id::add_sta},
             {hcmd_temp, group_phy_ops, "TEMP_REPORTING_THRESHOLDS"},
             {hcmd_ctdp, group_phy_ops, "CTDP_CONFIG"},
             {hcmd_ltr, 0x1, "LTR_CONFIG"},
             {hcmd_power_table, 0x1, "POWER_TABLE"},
-            {hcmd_mcc_update, 0x1, "MCC_UPDATE"},
-            {hcmd_mcc_update, 0x1, "MCC_UPDATE"},
+            {hcmd_mcc_update, 0x1, "MCC_UPDATE", mvm_step_id::mcc_zz},
+            {hcmd_mcc_update, 0x1, "MCC_UPDATE", mvm_step_id::mcc_world},
             {hcmd_scan_cfg, 0x1, "SCAN_CFG"},
-            {hcmd_leds, 0x1, "LEDS"},
-            {hcmd_leds, 0x1, "LEDS"},
+            {hcmd_leds, 0x1, "LEDS", mvm_step_id::leds_off},
+            {hcmd_leds, 0x1, "LEDS", mvm_step_id::leds_on},
             {hcmd_mac_context, 0x1, "MAC_CONTEXT"},
             {hcmd_beacon_filter, 0x1, "BEACON_FILTERING"},
             {hcmd_mac_context, 0x1, "MAC_CONTEXT"},
@@ -733,6 +733,24 @@ namespace astia::intel8265 {
         }
     } // namespace
 
+    namespace {
+        constexpr u8 mcc_zz_payload[28]    = {0x5a, 0x5a, 0x10, 0x00};
+        constexpr u8 mcc_world_payload[28] = {0x30, 0x30, 0x07, 0x00};
+
+        bool copy_payload(span<const u8> payload, u8* out, usz capacity, usz& length) {
+            if (payload.size() > capacity)
+                return false;
+
+            for (usz index = 0; index < payload.size(); ++index) {
+                out[index] = payload[index];
+            }
+
+            length = payload.size();
+
+            return true;
+        }
+    } // namespace
+
     bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
                           usz& length, const mvm_calibration* calibration,
                           usz* phy_db_index) {
@@ -750,6 +768,36 @@ namespace astia::intel8265 {
 
         if (step.cmd == hcmd_shared_mem && step.group == group_shared_mem)
             return true;
+
+        static constexpr u8 leds_off[4] = {0x00, 0x00, 0x00, 0x00};
+        static constexpr u8 leds_on[4]  = {0x01, 0x00, 0x00, 0x00};
+        static constexpr u8 add_sta[48] = {
+            0x00, 0x00, 0xff, 0xff, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04,
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        };
+
+        switch (step.id) {
+        case mvm_step_id::leds_off:
+            return copy_payload(span<const u8>(leds_off, sizeof leds_off), out, capacity,
+                                length);
+        case mvm_step_id::leds_on:
+            return copy_payload(span<const u8>(leds_on, sizeof leds_on), out, capacity,
+                                length);
+        case mvm_step_id::mcc_zz:
+            return copy_payload(span<const u8>(mcc_zz_payload, sizeof mcc_zz_payload),
+                                out, capacity, length);
+        case mvm_step_id::mcc_world:
+            return copy_payload(
+                span<const u8>(mcc_world_payload, sizeof mcc_world_payload), out,
+                capacity, length);
+        case mvm_step_id::add_sta:
+            return copy_payload(span<const u8>(add_sta, sizeof add_sta), out, capacity,
+                                length);
+        case mvm_step_id::none:
+            break;
+        }
 
         if (step.cmd == hcmd_echo && step.group == 0x1)
             return true;
