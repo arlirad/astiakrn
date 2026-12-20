@@ -16,6 +16,7 @@ if (ARCH STREQUAL "ppc64")
         target_sources(arch_ppc64 PRIVATE
                 context.S
                 page_map.cpp
+                pci.cpp
                 generic_support.cpp
                 port.cpp
         )

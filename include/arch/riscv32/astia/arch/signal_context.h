@@ -11,10 +11,16 @@
 
 /* Saved user context for the RISC-V 32-bit signal path.  The arch
  * signal/syscall implementation owns the exact layout; the generic code only
- * round-trips it through the arch functions.  One XLEN per register. */
+ * round-trips it through the arch functions.  One XLEN per register.
+ *
+ * Every register a C handler may clobber is saved: ra, a0-a7 and t0-t6
+ * (caller-saved), plus the callee-saved s0-s11, sp, tp and gp.  The
+ * alternate-stack address is not stored here: generic delivery selects the
+ * stack from the process's signal stack and the flags word only records
+ * that it was used, for the restore state. */
 typedef struct astia_riscv32_signal_context {
     uint32_t mode;
-    uint32_t a0, a1, a2, a3, a4, a5;
+    uint32_t a0, a1, a2, a3, a4, a5, a6, a7;
     uint32_t sepc, sstatus, sp;
     uint32_t s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
     uint32_t ra;
@@ -32,15 +38,15 @@ typedef struct astia_riscv32_signal_context {
 #define ASTIA_RISCV32_SIGNAL_ASSERT(condition, message) _Static_assert(condition, message)
 #endif
 
-ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, t0) == 100,
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, t0) == 108,
                             "signal t0-t6 ABI offset");
-ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, blocked) == 128,
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, blocked) == 136,
                             "signal blocked ABI offset");
-ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, flags) == 132,
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, flags) == 140,
                             "signal flags ABI offset");
-ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, fault_sepc) == 136,
+ASTIA_RISCV32_SIGNAL_ASSERT(offsetof(astia_riscv32_signal_context_t, fault_sepc) == 144,
                             "signal fault_sepc ABI offset");
-ASTIA_RISCV32_SIGNAL_ASSERT(sizeof(astia_riscv32_signal_context_t) == 140,
+ASTIA_RISCV32_SIGNAL_ASSERT(sizeof(astia_riscv32_signal_context_t) == 148,
                             "signal context ABI size");
 
 #undef ASTIA_RISCV32_SIGNAL_ASSERT

@@ -202,6 +202,14 @@ namespace astia::hw {
         return true;
     }
 
+    bool pci_dma_map(u64 physical, u64 size, u64& bus_address) {
+        bus_address = physical;
+
+        return size != 0;
+    }
+
+    void pci_dma_unmap(u64, u64) {}
+
     bool pci_map_bar(pci_device& device, u8 index) {
         if (!map_bar_result || device.bars[index].mapped_valid)
             return false;

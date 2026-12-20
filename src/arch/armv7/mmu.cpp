@@ -1,5 +1,7 @@
 #include "mmu.hpp"
 
+#include "memory_policy.hpp"
+
 namespace astia::arch::armv7::mmu {
     namespace {
         constexpr u32 section_size    = 0x100000;
@@ -16,12 +18,11 @@ namespace astia::arch::armv7::mmu {
         constexpr u32 descriptor_tex_shift = 12;
 
         // TEX=001, C=1, B=1: outer and inner write-back write-allocate.
-        // Non-shareable: the A10 is a uniprocessor with no external
-        // coherency monitor, and exclusive accesses (LDREX/STREX) to
-        // shareable memory can fail forever there.
-        constexpr u32 normal_attributes = descriptor_b | descriptor_c |
-                                          (1u << descriptor_tex_shift) |
-                                          descriptor_ap_full;
+        // Shareable only on a multiprocessor port (see memory_policy.hpp).
+        constexpr u32 normal_attributes =
+            descriptor_b | descriptor_c | (1u << descriptor_tex_shift) |
+            descriptor_ap_full | (shareable_normal_memory ? descriptor_s : 0);
+
         // TEX=000, C=0, B=1: shareable device.
         constexpr u32 device_attributes =
             descriptor_b | descriptor_ap_full | descriptor_s | descriptor_xn;

@@ -459,6 +459,7 @@ namespace astia::proc {
         u64                     _tls_mapping_base              = 0;
         usz                     _tls_mapping_pages             = 0;
         arch::context*          _context                       = nullptr;
+        arch::context_token     _context_token                 = 0;
         kernel_entry            _entry_function                = nullptr;
         void*                   _entry_argument                = nullptr;
         void*                   _kernel_stack                  = nullptr;

@@ -51,4 +51,15 @@ namespace astia::arch::armv7::cpu {
                          : "memory");
         instruction_sync_barrier();
     }
+
+    /// Read back the installed exception vector base (VBAR, CP15 c12).  A
+    /// boot path that clears SCTLR.V must have VBAR live before the MMU is
+    /// enabled; the readback is the marker that proves it.
+    inline u32 read_vector_base() {
+        u32 value = 0;
+
+        __asm__ volatile("mrc p15, 0, %0, c12, c0, 0" : "=r"(value));
+
+        return value;
+    }
 } // namespace astia::arch::armv7::cpu
