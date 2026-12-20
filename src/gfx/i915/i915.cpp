@@ -112,6 +112,9 @@ namespace astia::gfx {
                 _visible_size  = static_cast<usz>(info.pitch) * info.height;
                 _pitch         = info.pitch;
                 _scanout_base  = _aperture;
+                _width         = info.width;
+                _height        = info.height;
+                _format        = info.pixel_format;
 
                 if (_visible_size == 0)
                     return false;
@@ -131,6 +134,10 @@ namespace astia::gfx {
 
             const char* name() const override {
                 return "i915-display";
+            }
+
+            mode_info display_mode() const override {
+                return mode_info{_width, _height, _pitch, _format};
             }
 
             optional<surface> alloc_surface(const surface_desc& desc) override {
@@ -578,12 +585,16 @@ namespace astia::gfx {
                 return result;
             }
 
-            u64 _gttmmio       = 0;
-            u64 _aperture_base = 0;
-            u64 _aperture      = 0;
-            u64 _scanout_base  = 0;
-            usz _visible_size  = 0;
-            u32 _pitch         = 0;
+            u64                            _gttmmio       = 0;
+            u64                            _aperture_base = 0;
+            u64                            _aperture      = 0;
+            u64                            _scanout_base  = 0;
+            usz                            _visible_size  = 0;
+            u32                            _pitch         = 0;
+            u32                            _width         = 0;
+            u32                            _height        = 0;
+            boot::framebuffer_pixel_format _format =
+                boot::framebuffer_pixel_format::bgrx8888;
 
             volatile u32*    _surf_register   = nullptr;
             volatile u32*    _offset_register = nullptr;
@@ -642,6 +653,10 @@ namespace astia::gfx {
 
             const char* name() const override {
                 return "boot-framebuffer";
+            }
+
+            mode_info display_mode() const override {
+                return mode_info{_width, _height, _pitch, _format};
             }
 
             optional<surface> alloc_surface(const surface_desc&) override {

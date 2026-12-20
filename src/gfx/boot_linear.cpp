@@ -30,6 +30,14 @@ namespace astia::gfx::detail {
                 return "boot-framebuffer";
             }
 
+            mode_info display_mode() const override {
+                if (!_boot.valid())
+                    return {};
+
+                return mode_info{_boot.width, _boot.height, _boot.pitch,
+                                 _boot.pixel_format};
+            }
+
             optional<surface> alloc_surface(const surface_desc& desc) override {
                 if (desc.width == 0 || desc.height == 0)
                     return error_t::einval;
