@@ -61,11 +61,9 @@ namespace astia::arch::riscv32::timer {
 
 namespace astia::arch {
     namespace {
-        timer_hook periodic_hook = nullptr;
-
-        // The comparator holds one deadline; a later arm overwrites an
-        // earlier pending one.  Track it to catch exactly that.
-        u64 pending_deadline = 0;
+        timer_hook                        periodic_hook   = nullptr;
+        constexpr u32                     max_timer_harts = 8;
+        timer_detail::comparator_deadline pending_deadlines[max_timer_harts]{};
     } // namespace
 
     u64 timer_ticks() {
@@ -123,14 +121,15 @@ namespace astia::arch {
         // not run yet (it may be masked): reprogramming a later value would
         // clear it and postpone the tick, so leave the comparator alone
         // unless the new deadline is even earlier.
-        if (pending_deadline != 0 && pending_deadline <= now_ns &&
-            deadline_ns > pending_deadline)
+        const u32 index = cpu::current_index();
+        if (index >= max_timer_harts)
             return;
 
-        const u64 target = riscv32::timer::next_comparator_deadline(pending_deadline,
-                                                                    now_ns, deadline_ns);
+        const auto decision = pending_deadlines[index].arm(now_ns, deadline_ns);
+        if (!decision.program)
+            return;
 
-        pending_deadline = target;
+        const u64 target = decision.deadline;
 
         u64 relative_ns = 1;
 
@@ -175,7 +174,9 @@ namespace astia::arch {
         // The comparator fired: nothing is pending any more.  Reset before
         // the hook, which may arm an earlier deadline of its own - the tick
         // re-arm then takes the minimum instead of overwriting it.
-        pending_deadline = 0;
+        const u32 index = cpu::current_index();
+        if (index < max_timer_harts)
+            pending_deadlines[index].fired();
 
         if (periodic_hook != nullptr)
             periodic_hook(from_user);
