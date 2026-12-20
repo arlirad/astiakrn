@@ -13,6 +13,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
@@ -21,11 +22,16 @@
 #include <astia/dbg/panic_report.hpp>
 
 #include "context.hpp"
+#include "msr.hpp"
 
 namespace astia::arch {
     namespace {
         constexpr usz max_mmio_reservations = 64;
         constexpr usz max_irq_routes        = 256;
+
+        // Layout tags shared with the other ports' saved signal contexts.
+        constexpr u64 signal_context_alt_stack = 1u << 0;
+        constexpr u64 signal_context_fault     = 1u << 1;
 
         struct mmio_reservation {
             u64  base            = 0;
@@ -338,9 +344,32 @@ namespace astia::arch {
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
-        (void) storage;
+        signal_restore_state state{};
 
-        return signal_restore_state{};
+        if (storage == nullptr)
+            return state;
+
+        const auto& saved = *static_cast<const astia_ppc64_signal_context_t*>(storage);
+
+        // The mode word describes the image the handler was entered from.
+        // restore_signal() overwrites it with sigreturn before the return
+        // path reads it, so this only rejects values no capture produces.
+        if (saved.mode > static_cast<u64>(return_mode::sigreturn))
+            return state;
+
+        // srr1 is the MSR the rfid loads wholesale and srr0/sp are the resumed
+        // NIP and stack: judge them against the fixed user-image policy, not
+        // the live kernel MSR.  PR=0 or a kernel address here would resume in
+        // supervisor state behind the kernel's back.
+        if (!ppc64::valid_signal_image(saved.srr0, saved.srr1, saved.sp))
+            return state;
+
+        state.valid     = true;
+        state.faults    = (saved.flags & signal_context_fault) != 0;
+        state.blocked   = static_cast<u32>(saved.blocked);
+        state.alt_stack = (saved.flags & signal_context_alt_stack) != 0;
+
+        return state;
     }
 
     void handle_lower_fault(interrupt_frame* frame) {
@@ -358,13 +387,21 @@ namespace astia::arch {
     /// means the instruction can be re-executed; the full register frame and
     /// signal delivery are a later milestone.
     extern "C" bool astia_ppc64_data_fault(u64 address, u64 dsisr) {
-        const bool write = (dsisr & 0x02000000) != 0; /* DSISR[6] */
+        const bool write            = (dsisr & 0x02000000) != 0; /* DSISR[6] */
+        const u32  interrupted_root = astia::arch::ppc64::active_root_index();
 
         // Run the repair in the kernel address space: the interrupted SLB
         // may hold user entries with different keys for the same ESIDs.
         astia::arch::kernel_page_map()->activate();
 
-        return fault_handler != nullptr && fault_handler(address, write);
+        const bool repaired = fault_handler != nullptr && fault_handler(address, write);
+
+        // The repair can map pages into the faulting address space, whose SLB
+        // installs are deferred while another root is active.  Put the
+        // interrupted space back before the vector rfid's to it.
+        astia::arch::ppc64::reactivate_root(interrupted_root);
+
+        return repaired;
     }
 
     u32 hardware_random(u64* words, u32 capacity) {
@@ -391,20 +428,5 @@ namespace astia::arch {
         (void) stamp;
 
         return false;
-    }
-
-    // PCI config space needs the pseries PHB ECAM window from the device tree;
-    // until that driver lands, report an absent device.
-    u32 pci_config_read32(pci_bdf device, u16 offset) {
-        (void) device;
-        (void) offset;
-
-        return 0xffffffffu;
-    }
-
-    void pci_config_write32(pci_bdf device, u16 offset, u32 value) {
-        (void) device;
-        (void) offset;
-        (void) value;
     }
 } // namespace astia::arch

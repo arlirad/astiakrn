@@ -671,11 +671,130 @@ namespace astia::intel8265 {
             {hcmd_bt_config, 0x1, "BT_CONFIG"},
             {hcmd_dqa_enable, group_dqa, "DQA_ENABLE"},
             {hcmd_scd_queue_cfg, 0x1, "SCD_QUEUE_CFG"},
-            {hcmd_add_sta, 0x1, "ADD_STA"},
+            {hcmd_add_sta, 0x1, "ADD_STA", mvm_step_id::add_sta},
+            {hcmd_temp, group_phy_ops, "TEMP_REPORTING_THRESHOLDS"},
+            {hcmd_ctdp, group_phy_ops, "CTDP_CONFIG"},
+            {hcmd_ltr, 0x1, "LTR_CONFIG"},
+            {hcmd_power_table, 0x1, "POWER_TABLE"},
+            {hcmd_mcc_update, 0x1, "MCC_UPDATE", mvm_step_id::mcc_zz},
+            {hcmd_mcc_update, 0x1, "MCC_UPDATE", mvm_step_id::mcc_world},
+            {hcmd_scan_cfg, 0x1, "SCAN_CFG"},
+            {hcmd_leds, 0x1, "LEDS", mvm_step_id::leds_off},
+            {hcmd_leds, 0x1, "LEDS", mvm_step_id::leds_on},
+            {hcmd_mac_context, 0x1, "MAC_CONTEXT"},
+            {hcmd_beacon_filter, 0x1, "BEACON_FILTERING"},
+            {hcmd_mac_context, 0x1, "MAC_CONTEXT"},
+            {hcmd_mac_context, 0x1, "MAC_CONTEXT"},
+            {hcmd_echo, 0x1, "ECHO"},
         };
 
         return span<const mvm_command_desc>(sequence,
                                             sizeof sequence / sizeof sequence[0]);
+    }
+
+    namespace {
+        span<const u8> captured_payload(u8 cmd, u8 group) {
+            static constexpr u8 temp[20]     = {};
+            static constexpr u8 ctdp[12]     = {0x01, 0x00, 0x00, 0x00, 0xae, 0x15,
+                                                0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+            static constexpr u8 ltr[32]      = {0x01, 0x00, 0x00, 0x00};
+            static constexpr u8 power[4]     = {0x01, 0x00, 0x00, 0x00};
+            static constexpr u8 scan_cfg[88] = {
+                0x09, 0xef, 0x02, 0xcc, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
+                0x00, 0xff, 0x0f, 0xff, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x0a, 0x6e, 0x2c, 0x5a, 0xf8, 0x34, 0x41, 0x26, 0x4a,
+                0x58, 0x01, 0x0f, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x24, 0x28, 0x2c, 0x30, 0x34,
+                0x38, 0x3c, 0x40, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60,
+                0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c,
+                0x90, 0x95, 0x99, 0x9d, 0xa1, 0xa5, 0xa9, 0xad, 0xb1, 0xb5, 0x00,
+            };
+            static constexpr u8 beacon[44] = {};
+
+            if (cmd == hcmd_temp && group == group_phy_ops)
+                return span<const u8>(temp, sizeof temp);
+
+            if (cmd == hcmd_ctdp && group == group_phy_ops)
+                return span<const u8>(ctdp, sizeof ctdp);
+
+            if (cmd == hcmd_ltr && group == 0x1)
+                return span<const u8>(ltr, sizeof ltr);
+
+            if (cmd == hcmd_power_table && group == 0x1)
+                return span<const u8>(power, sizeof power);
+
+            if (cmd == hcmd_scan_cfg && group == 0x1)
+                return span<const u8>(scan_cfg, sizeof scan_cfg);
+
+            if (cmd == hcmd_beacon_filter && group == 0x1)
+                return span<const u8>(beacon, sizeof beacon);
+
+            return {};
+        }
+    } // namespace
+
+    namespace {
+        constexpr u8 mcc_zz_payload[28]    = {0x5a, 0x5a, 0x10, 0x00};
+        constexpr u8 mcc_world_payload[28] = {0x30, 0x30, 0x07, 0x00};
+
+        bool copy_payload(span<const u8> payload, u8* out, usz capacity, usz& length) {
+            if (payload.size() > capacity)
+                return false;
+
+            for (usz index = 0; index < payload.size(); ++index) {
+                out[index] = payload[index];
+            }
+
+            length = payload.size();
+
+            return true;
+        }
+    } // namespace
+
+    bool parse_shared_mem_cfg(span<const u8> payload, shared_mem_cfg& out) {
+        out = {};
+
+        if (payload.size() < shared_mem_cfg_bytes)
+            return false;
+
+        usz position = 0;
+
+        out.shared_mem_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.shared_mem_size = get_le32(payload.data() + position);
+        position += 4;
+        out.sample_buff_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.sample_buff_size = get_le32(payload.data() + position);
+        position += 4;
+        out.txfifo_addr = get_le32(payload.data() + position);
+        position += 4;
+
+        for (usz index = 0; index < shared_mem_txfifo_count; ++index) {
+            out.txfifo_size[index] = get_le32(payload.data() + position);
+            position += 4;
+        }
+
+        for (usz index = 0; index < shared_mem_rxfifo_count; ++index) {
+            out.rxfifo_size[index] = get_le32(payload.data() + position);
+            position += 4;
+        }
+
+        out.page_buff_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.page_buff_size = get_le32(payload.data() + position);
+        position += 4;
+        out.rxfifo_addr = get_le32(payload.data() + position);
+        position += 4;
+        out.internal_txfifo_addr = get_le32(payload.data() + position);
+        position += 4;
+
+        for (usz index = 0; index < shared_mem_internal_txfifo_count; ++index) {
+            out.internal_txfifo_size[index] = get_le32(payload.data() + position);
+            position += 4;
+        }
+
+        return true;
     }
 
     bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
@@ -694,6 +813,39 @@ namespace astia::intel8265 {
         }
 
         if (step.cmd == hcmd_shared_mem && step.group == group_shared_mem)
+            return true;
+
+        static constexpr u8 leds_off[4] = {0x00, 0x00, 0x00, 0x00};
+        static constexpr u8 leds_on[4]  = {0x01, 0x00, 0x00, 0x00};
+        static constexpr u8 add_sta[48] = {
+            0x00, 0x00, 0xff, 0xff, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04,
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        };
+
+        switch (step.id) {
+        case mvm_step_id::leds_off:
+            return copy_payload(span<const u8>(leds_off, sizeof leds_off), out, capacity,
+                                length);
+        case mvm_step_id::leds_on:
+            return copy_payload(span<const u8>(leds_on, sizeof leds_on), out, capacity,
+                                length);
+        case mvm_step_id::mcc_zz:
+            return copy_payload(span<const u8>(mcc_zz_payload, sizeof mcc_zz_payload),
+                                out, capacity, length);
+        case mvm_step_id::mcc_world:
+            return copy_payload(
+                span<const u8>(mcc_world_payload, sizeof mcc_world_payload), out,
+                capacity, length);
+        case mvm_step_id::add_sta:
+            return copy_payload(span<const u8>(add_sta, sizeof add_sta), out, capacity,
+                                length);
+        case mvm_step_id::none:
+            break;
+        }
+
+        if (step.cmd == hcmd_echo && step.group == 0x1)
             return true;
 
         if (step.cmd == hcmd_tx_ant && step.group == 0x1) {
@@ -764,6 +916,23 @@ namespace astia::intel8265 {
             length = dqa_enable_cmd_bytes;
 
             return true;
+        }
+
+        {
+            const span<const u8> payload = captured_payload(step.cmd, step.group);
+
+            if (payload.size() != 0) {
+                if (capacity < payload.size())
+                    return false;
+
+                for (usz index = 0; index < payload.size(); ++index) {
+                    out[index] = payload[index];
+                }
+
+                length = payload.size();
+
+                return true;
+            }
         }
 
         if (step.cmd == hcmd_scd_queue_cfg && step.group == 0x1) {

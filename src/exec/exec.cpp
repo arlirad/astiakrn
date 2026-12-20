@@ -963,7 +963,9 @@ namespace astia::proc {
         if (!loaded) {
             cleanup_pending(stream.map, map);
 
-            co_return false;
+            // The image itself was rejected (format, segments, bounds):
+            // report it as such rather than as a plain false.
+            co_return error_t::enoexec;
         }
 
         elf::loader::image image = loaded.value;
@@ -982,7 +984,7 @@ namespace astia::proc {
         if (!validate_image_segments(image)) {
             cleanup_pending(stream.map, _address_space);
 
-            co_return false;
+            co_return error_t::enoexec;
         }
 
         for (u32 i = 0; i < stream.map.count; ++i) {
@@ -1000,7 +1002,7 @@ namespace astia::proc {
                 cleanup_pending(stream.map, _address_space);
                 discard_image();
 
-                co_return false;
+                co_return error_t::enoexec;
             }
 
             seg.mapped = false;
@@ -1088,7 +1090,7 @@ namespace astia::proc {
 
             auto interp = co_await exec::load_interpreter(*this, resolved);
             if (!interp)
-                co_return false;
+                co_return error_t::enoexec;
 
             _exec_image.interp = interp.value.base;
             entry              = interp.value.entry;

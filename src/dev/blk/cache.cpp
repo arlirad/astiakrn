@@ -10,6 +10,22 @@
 
 namespace astia::dev::blk {
     namespace {
+        /// Bounded retries when a cache entry keeps being evicted under a
+        /// transfer: never spin forever on a livelock.  Generous enough for
+        /// ordinary contention between threads sharing a block.
+        constexpr u32 max_acquire_attempts = 64;
+    } // namespace
+
+#ifdef ASTIA_BLK_CACHE_TEST
+    namespace {
+        u32 forced_evictions = 0;
+    }
+
+    void force_cache_evictions(u32 count) {
+        forced_evictions = count;
+    }
+#endif
+    namespace {
         void copy_bytes(u8* destination, const u8* source, u32 length) {
             for (u32 i = 0; i < length; ++i) {
                 destination[i] = source[i];
@@ -182,6 +198,10 @@ namespace astia::dev::blk {
 
         u32 done = 0;
 
+        // Accumulated across the whole transfer: a retry must not reset it,
+        // or a cache entry evicted under us every iteration spins forever.
+        u32 attempts = 0;
+
         while (done < length) {
             const u64 position = offset + done;
             const u64 index    = position / block_size;
@@ -194,12 +214,16 @@ namespace astia::dev::blk {
             // copies and send the whole block straight to the device.
             if (write && in_block == 0 && chunk == block_size) {
                 const long flushed = flush_overlapping(device, position, chunk);
+
+                // A positive return means "satisfied, done": never report a
+                // partial transfer as a short success - the caller cannot
+                // tell it from backpressure and the data may not be durable.
                 if (flushed < 0)
-                    return done == 0 ? flushed : static_cast<long>(done);
+                    return flushed;
 
                 const long written = device.write_blocks(bytes + done, chunk, position);
                 if (written < 0)
-                    return done == 0 ? written : static_cast<long>(done);
+                    return written;
 
                 done += chunk;
 
@@ -210,7 +234,7 @@ namespace astia::dev::blk {
 
             const long loaded = acquire(device, index, entry);
             if (loaded < 0)
-                return done == 0 ? loaded : static_cast<long>(done);
+                return loaded;
 
             bool copied = false;
 
@@ -219,8 +243,18 @@ namespace astia::dev::blk {
 
                 // The entry may have been evicted between acquire and here;
                 // retry rather than copy the wrong block.
-                if (entry->device == &device && entry->block == index && entry->valid &&
-                    !entry->busy) {
+                bool evicted = entry->device != &device || entry->block != index ||
+                               !entry->valid || entry->busy;
+
+#ifdef ASTIA_BLK_CACHE_TEST
+                if (forced_evictions != 0) {
+                    --forced_evictions;
+
+                    evicted = true;
+                }
+#endif
+
+                if (!evicted) {
                     if (write) {
                         copy_bytes(entry->data + in_block, bytes + done, chunk);
 
@@ -234,8 +268,16 @@ namespace astia::dev::blk {
                 }
             }
 
-            if (!copied)
+            if (!copied) {
+                // The entry kept being evicted or loaded by another thread:
+                // retry a bounded number of times, never spin forever.
+                if (++attempts >= max_acquire_attempts)
+                    return -EAGAIN;
+
+                arch::cpu::relax();
+
                 continue;
+            }
 
             // Keep partial-block writes write-through: the merged block goes
             // back immediately, so no stale copy outlives the operation that
@@ -243,7 +285,7 @@ namespace astia::dev::blk {
             if (write) {
                 const long flushed = flush_overlapping(device, position, chunk);
                 if (flushed < 0)
-                    return done == 0 ? flushed : static_cast<long>(done);
+                    return flushed;
             }
 
             done += chunk;
@@ -619,9 +661,12 @@ namespace astia::dev::blk {
 
         u32 done = 0;
 
+        // Accumulated across the whole transfer (see transfer()).
+        u32 attempts = 0;
+
         while (done < length) {
             if (token.canceled())
-                co_return done == 0 ? -ECANCELED : static_cast<long>(done);
+                co_return -ECANCELED;
 
             const u64 position = offset + done;
             const u64 index    = position / block_size;
@@ -634,17 +679,15 @@ namespace astia::dev::blk {
                 auto flushed = co_await flush_overlapping_async(device, position, chunk,
                                                                 io, base, token);
                 if (!flushed)
-                    co_return done == 0 ? static_cast<long>(error_errno(flushed.error))
-                                        : static_cast<long>(done);
+                    co_return static_cast<long>(error_errno(flushed.error));
 
                 if (flushed.value < 0)
-                    co_return done == 0 ? flushed.value : static_cast<long>(done);
+                    co_return flushed.value;
 
                 auto written = co_await submit_block_write(io, base, bytes + done, chunk,
                                                            position, token);
                 if (!written)
-                    co_return done == 0 ? static_cast<long>(error_errno(written.error))
-                                        : static_cast<long>(done);
+                    co_return static_cast<long>(error_errno(written.error));
 
                 done += chunk;
 
@@ -659,15 +702,25 @@ namespace astia::dev::blk {
                 co_return static_cast<long>(error_errno(loaded.error));
 
             if (loaded.value < 0)
-                co_return done == 0 ? loaded.value : static_cast<long>(done);
+                co_return loaded.value;
 
             bool copied = false;
 
             {
                 arch::interrupt_spinlock_guard guard(_lock);
 
-                if (entry->device == &device && entry->block == index && entry->valid &&
-                    !entry->busy) {
+                bool evicted = entry->device != &device || entry->block != index ||
+                               !entry->valid || entry->busy;
+
+#ifdef ASTIA_BLK_CACHE_TEST
+                if (forced_evictions != 0) {
+                    --forced_evictions;
+
+                    evicted = true;
+                }
+#endif
+
+                if (!evicted) {
                     if (write) {
                         copy_bytes(entry->data + in_block, bytes + done, chunk);
 
@@ -681,18 +734,25 @@ namespace astia::dev::blk {
                 }
             }
 
-            if (!copied)
+            if (!copied) {
+                // The entry kept being evicted or loaded by another thread:
+                // retry a bounded number of times, never spin forever.
+                if (++attempts >= max_acquire_attempts)
+                    co_return -EAGAIN;
+
+                arch::cpu::relax();
+
                 continue;
+            }
 
             if (write) {
                 auto flushed = co_await flush_overlapping_async(device, position, chunk,
                                                                 io, base, token);
                 if (!flushed)
-                    co_return done == 0 ? static_cast<long>(error_errno(flushed.error))
-                                        : static_cast<long>(done);
+                    co_return static_cast<long>(error_errno(flushed.error));
 
                 if (flushed.value < 0)
-                    co_return done == 0 ? flushed.value : static_cast<long>(done);
+                    co_return flushed.value;
             }
 
             done += chunk;

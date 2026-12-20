@@ -40,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils ccache clang-18 clang-tidy-18 cmake g++-aarch64-linux-gnu \
+            binutils ccache clang-18 clang-tidy-18 cmake g++ g++-aarch64-linux-gnu \
             gcc-aarch64-linux-gnu lld-18 llvm-18 ninja-build python3 xxd
 
       - name: Expose the pinned LLVM tools
@@ -84,6 +84,24 @@ jobs:
 
       - name: Run the host test suite
         run: ctest --test-dir build --output-on-failure
+
+      - name: Expose the host C++ headers for the i686 compile database
+        run: |
+          # clang-tidy also analyses the i686 TUs (build-i686), and the i686
+          # toolchain discovers the host libstdc++ headers.  Export the same
+          # include paths the cross-build matrix uses so the tidy job sees
+          # them; the host glibc headers go last because libstdc++'s own
+          # headers include <features.h>.
+          version=$(g++ -dumpversion)
+          paths=
+          for dir in "/usr/include/c++/$version" \
+                     "/usr/include/$(g++ -dumpmachine)/c++/$version"; do
+            if [ -d "$dir" ]; then
+              paths="${paths:+$paths:}$dir"
+            fi
+          done
+          echo "CPLUS_INCLUDE_PATH=$paths" >> "$GITHUB_ENV"
+          echo "C_INCLUDE_PATH=/usr/include:/usr/include/$(g++ -dumpmachine)" >> "$GITHUB_ENV"
 
       - name: Run clang-tidy on changed sources
         env:
@@ -224,3 +242,15 @@ jobs:
 
       - name: Check the image
         run: file build/src/astia_${{ matrix.arch }}_bringup
+
+      - name: Build the rtl8139 module
+        if: matrix.arch == 'riscv32'
+        run: cmake --build build --parallel 4 --target rtl8139_module
+
+      - name: Check the rtl8139 MMIO stores are wide
+        if: matrix.arch == 'riscv32'
+        run: |
+          image=$(find build -name rtl8139.km -print -quit)
+          test -n "$image"
+          scripts/check-rtl8139-mmio-width.sh "$image"
+

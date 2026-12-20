@@ -20,15 +20,22 @@ namespace astia::arch {
         u32 tls; ///< r13, the ppc32 thread pointer.
     };
 
+    // Pinned against src/arch/ppc/context.S: its CONTEXT_* constants and the
+    // stw/lwz pairs spell the layout out in hex (0x00 r14 .. 0x44 r31,
+    // 0x48 SP, 0x4c r2, 0x50 LR, 0x54 CR, 0x58 MSR, 0x5c SRR0, 0x60 SRR1,
+    // 0x64 r13).  A field inserted here without updating that file would make
+    // context_switch save/restore the wrong register.
     static_assert(sizeof(context) == 104);
-    static_assert(__builtin_offsetof(context, sp) == 72);
-    static_assert(__builtin_offsetof(context, toc) == 76);
-    static_assert(__builtin_offsetof(context, lr) == 80);
-    static_assert(__builtin_offsetof(context, cr) == 84);
-    static_assert(__builtin_offsetof(context, msr) == 88);
-    static_assert(__builtin_offsetof(context, srr0) == 92);
-    static_assert(__builtin_offsetof(context, srr1) == 96);
-    static_assert(__builtin_offsetof(context, tls) == 100);
+    static_assert(__builtin_offsetof(context, gpr[0]) == 0);   // stw %r14, 0x00
+    static_assert(__builtin_offsetof(context, gpr[17]) == 68); // stw %r31, 0x44
+    static_assert(__builtin_offsetof(context, sp) == 72);      // CONTEXT_SP 0x48
+    static_assert(__builtin_offsetof(context, toc) == 76);     // CONTEXT_TOC 0x4c
+    static_assert(__builtin_offsetof(context, lr) == 80);      // CONTEXT_LR 0x50
+    static_assert(__builtin_offsetof(context, cr) == 84);      // CONTEXT_CR 0x54
+    static_assert(__builtin_offsetof(context, msr) == 88);     // CONTEXT_MSR 0x58
+    static_assert(__builtin_offsetof(context, srr0) == 92);    // 0x5c
+    static_assert(__builtin_offsetof(context, srr1) == 96);    // 0x60
+    static_assert(__builtin_offsetof(context, tls) == 100);    // CONTEXT_TLS 0x64
 
     extern "C" void context_switch(context* old_context, const context* next_context);
 

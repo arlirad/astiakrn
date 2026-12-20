@@ -20,6 +20,8 @@
 #elif defined(ASTIA_ELF_TEST_SPARC32)
 #define ASTIA_ELF_SPARC 1
 #define ASTIA_ELF_SPARC_XLEN 32
+#elif defined(ASTIA_ELF_TEST_PPC32)
+#define ASTIA_ELF_PPC 1
 #elif defined(__riscv)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN __riscv_xlen
@@ -33,6 +35,8 @@
 #elif defined(__sparc__) && !defined(__sparc_v9__) && !defined(__arch64__)
 #define ASTIA_ELF_SPARC 1
 #define ASTIA_ELF_SPARC_XLEN 32
+#elif defined(__powerpc64__) || defined(__powerpc__)
+#define ASTIA_ELF_PPC 1
 #endif
 
 namespace astia::elf::loader::detail {
@@ -99,6 +103,11 @@ namespace astia::elf::loader::detail {
         ASTIA_ELF_SPARC_XLEN == 32 ? elfclass32 : elfclass64;
     inline constexpr u32 r_native_none     = 0;  // R_SPARC_NONE
     inline constexpr u32 r_native_relative = 22; // R_SPARC_RELATIVE
+#elif defined(ASTIA_ELF_TEST_PPC32)
+    inline constexpr u16 em_native         = em_ppc;
+    inline constexpr u8  elfclass_native   = elfclass32;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC_RELATIVE
 #elif defined(__powerpc64__)
     inline constexpr u16 em_native         = em_ppc64;
     inline constexpr u8  elfclass_native   = elfclass64;

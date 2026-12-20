@@ -2,22 +2,24 @@
 
 namespace astia::plat::armv7_virt {
     namespace {
-        constexpr u32 data_register            = 0x00;
-        constexpr u32 integer_baud_register    = 0x24;
-        constexpr u32 fractional_baud_register = 0x28;
-        constexpr u32 line_control_register    = 0x2c;
-        constexpr u32 control_register         = 0x30;
-        constexpr u32 interrupt_mask_register  = 0x38;
-        constexpr u32 interrupt_clear_register = 0x44;
-        constexpr u32 flags_register           = 0x18;
-        constexpr u32 transmit_full            = 1u << 5;
-        constexpr u32 max_hex_digits           = 16;
-        constexpr u32 control_enable           = 1u << 0;
-        constexpr u32 control_transmit_enable  = 1u << 8;
-        constexpr u32 control_receive_enable   = 1u << 9;
-        constexpr u32 line_eight_bits_fifo     = (3u << 5) | (1u << 4);
-        constexpr u32 interrupt_mask_all       = 0x7ffu;
-        constexpr u32 transmit_spin_limit      = 1u << 20;
+        constexpr u32 data_register             = 0x00;
+        constexpr u32 integer_baud_register     = 0x24;
+        constexpr u32 fractional_baud_register  = 0x28;
+        constexpr u32 line_control_register     = 0x2c;
+        constexpr u32 control_register          = 0x30;
+        constexpr u32 interrupt_mask_register   = 0x38;
+        constexpr u32 interrupt_status_register = 0x3c;
+        constexpr u32 interrupt_clear_register  = 0x44;
+        constexpr u32 flags_register            = 0x18;
+        constexpr u32 transmit_full             = 1u << 5;
+        constexpr u32 receive_fifo_empty        = 1u << 4;
+        constexpr u32 max_hex_digits            = 16;
+        constexpr u32 control_enable            = 1u << 0;
+        constexpr u32 control_transmit_enable   = 1u << 8;
+        constexpr u32 control_receive_enable    = 1u << 9;
+        constexpr u32 line_eight_bits_fifo      = (3u << 5) | (1u << 4);
+        constexpr u32 interrupt_mask_all        = 0x7ffu;
+        constexpr u32 transmit_spin_limit       = 1u << 20;
 
         constexpr char hex_digit(u32 value) {
             return static_cast<char>(value < 10 ? '0' + value : 'a' + (value - 10));
@@ -100,5 +102,40 @@ namespace astia::plat::armv7_virt {
         const auto* flags = reinterpret_cast<volatile const u32*>(base_ + flags_register);
 
         return *flags;
+    }
+
+    void pl011_uart::enable_receive_interrupt() const {
+        auto* mask = reinterpret_cast<volatile u32*>(base_ + interrupt_mask_register);
+
+        *mask |= receive_interrupt_bits;
+    }
+
+    void pl011_uart::disable_receive_interrupt() const {
+        auto* mask = reinterpret_cast<volatile u32*>(base_ + interrupt_mask_register);
+
+        *mask &= ~receive_interrupt_bits;
+    }
+
+    u32 pl011_uart::interrupt_status() const {
+        const auto* status =
+            reinterpret_cast<volatile const u32*>(base_ + interrupt_status_register);
+
+        return *status;
+    }
+
+    void pl011_uart::clear_interrupts(u32 mask) const {
+        auto* clear = reinterpret_cast<volatile u32*>(base_ + interrupt_clear_register);
+
+        *clear = mask;
+    }
+
+    bool pl011_uart::receive_empty() const {
+        return (read_flags() & receive_fifo_empty) != 0;
+    }
+
+    u8 pl011_uart::read_byte() const {
+        const auto* data = reinterpret_cast<volatile const u32*>(base_ + data_register);
+
+        return static_cast<u8>(*data);
     }
 } // namespace astia::plat::armv7_virt

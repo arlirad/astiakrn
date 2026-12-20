@@ -5,8 +5,10 @@
 // inserted with H_ENTER, looked up with H_READ, and made reachable by loading
 // the segment SLB entries.  The early identity map (arch/ppc64/mmu.cpp) seeds
 // the ESID-0 segment so both paths share the same VSID.
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/platform.hpp>
 #include <astia/arch/ppc64/hypercall.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
@@ -45,6 +47,9 @@ namespace astia::arch {
         constexpr u64 hpte_r_rpn_mask  = 0x0ffffffffffff000;
         constexpr u64 hpte_r_n         = 0x0000000000000004;
         constexpr u64 hpte_r_pp        = 0x0000000000000003;
+        constexpr u64 hpte_r_g         = 0x0000000000000008;
+        constexpr u64 hpte_r_i         = 0x0000000000000020;
+        constexpr u64 hpte_r_w         = 0x0000000000000040;
         constexpr u64 hpte_r_wimg      = 0x0000000000000078;
 
         constexpr u64 hpte_r_m = 0x0000000000000010;
@@ -72,12 +77,22 @@ namespace astia::arch {
             u32     next_user_slb = user_slb_top;
         };
 
-        root_table     roots[max_roots]{};
+        root_table roots[max_roots]{};
+        // The root whose segments are loaded on each CPU.  The SLB is a
+        // per-processor resource, so a mapping into any other address space
+        // must not touch it: that would evict the running space's entries.
+        root_table* active_roots[platform::max_cpu_count]{};
+
+        root_table*& active_root() {
+            return active_roots[cpu::current_index()];
+        }
+
         page_map       kernel_map_storage;
-        u32            htab_bits        = 0;
-        u64            hash_mask        = 0;
-        u64            next_vsid        = 0x2000;
-        u64            last_hash_status = 0;
+        u32            htab_bits          = 0;
+        u64            hash_mask          = 0;
+        u64            next_vsid          = 0x2000;
+        u64            last_hash_status   = 0;
+        u64            last_invalidate_ea = 0;
         core::spinlock global_lock{};
 
         root_table* root_of(const page_map& map) {
@@ -178,6 +193,23 @@ namespace astia::arch {
             if (index >= 64)
                 return false;
 
+            // Only the running address space owns the SLB.  Installing a
+            // mapping for any other root would overwrite the active space's
+            // entries at the same high indices, leaving the running thread
+            // with the wrong segments.  Keep the software record and let
+            // activate() install it.
+            if (!root.kernel && active_root() != nullptr && &root != active_root()) {
+                if (fresh) {
+                    value.slb_index = index;
+
+                    --root.next_user_slb;
+                }
+
+                value.slb_installed = false;
+
+                return true;
+            }
+
             if (!(value.slb_installed &&
                   slb_entry_matches(index, value.esid, value.vsid))) {
                 // Kernel segments are supervisor-only (Kp is the key the
@@ -252,10 +284,28 @@ namespace astia::arch {
         /// matrix: supervisor (Ks) entries are PP=0 writable / PP=3
         /// read+exec, problem (Kp) entries PP=2 writable / PP=1 read+exec.
         u64 hpte_r_for(u64 phys, page_flags flags) {
-            u64 value = (phys & hpte_r_rpn_mask) | hpte_r_m | hpte_r_r;
+            u64 value = (phys & hpte_r_rpn_mask) | hpte_r_r;
 
             if (has_flag(flags, page_flags::writable))
                 value |= hpte_r_c;
+
+            // WIMG.  Normal memory is cacheable and memory-coherent (M).
+            // Device MMIO must be cache inhibited (I); guarded (G) keeps
+            // speculative accesses from touching a device register.  The
+            // generic MMIO flag pair (cache_disable + write_through) is the
+            // other spelling of the same device intent.
+            if (has_flag(flags, page_flags::device)) {
+                value |= hpte_r_i | hpte_r_g;
+            }
+            else {
+                value |= hpte_r_m;
+
+                if (has_flag(flags, page_flags::cache_disable))
+                    value |= hpte_r_i;
+
+                if (has_flag(flags, page_flags::write_through))
+                    value |= hpte_r_w;
+            }
 
             u64 pp = 0;
 
@@ -384,6 +434,10 @@ namespace astia::arch {
 
     u64 ppc64::last_hash_error() {
         return last_hash_status;
+    }
+
+    u64 ppc64::last_tlb_invalidate_ea() {
+        return last_invalidate_ea;
     }
 
     bool ppc64::initialize_kernel_page_map() {
@@ -718,70 +772,115 @@ namespace astia::arch {
         return (hpte_r & hpte_r_n) == 0;
     }
 
+    namespace {
+        /// Activate one root table.  The caller holds global_lock.
+        void activate_root_locked(root_table& root) {
+            active_root() = &root;
+
+            if (!root.kernel)
+                clear_user_slb_entries();
+
+            root_table* kernel_root = nullptr;
+
+            if (!root.kernel && kernel_map_storage.valid())
+                kernel_root = root_of(kernel_map_storage);
+
+            if (kernel_root != nullptr && kernel_root != &root) {
+                // The kernel root owns the kernel half.  Install its segments at
+                // the kernel's low SLB indices: a segment added after this root
+                // was created must still be reachable, and no ESID may have two
+                // SLB entries.
+                for (u32 index = 0; index < kernel_root->count; ++index) {
+                    segment& kernel_value = kernel_root->segments[index];
+
+                    if (!kernel_value.used)
+                        continue;
+
+                    // The kernel slot belongs to the kernel root: install its
+                    // segment even when this root carries a local copy of the
+                    // ESID, so the kernel half is never shadowed by a child.
+                    install_kernel_slb_at(kernel_value, slb_index_base + index);
+                }
+            }
+
+            for (u32 index = 0; index < root.count; ++index) {
+                segment& value = root.segments[index];
+
+                if (!value.used)
+                    continue;
+
+                if (kernel_root != nullptr && kernel_root != &root &&
+                    find_segment(*kernel_root, value.esid) != nullptr)
+                    continue;
+
+                if (!install_slb_entry(root, value)) {
+                    // The segment stays unreachable in this address space; record
+                    // it while the failure is still attributable.
+                    last_hash_status = 0xffff0005;
+                }
+            }
+
+            asm volatile("isync" : : : "memory");
+        }
+    } // namespace
+
     void page_map::activate() const {
         if (_root == 0)
             return;
 
         interrupt_spinlock_guard guard(global_lock);
 
-        root_table& root = *root_of(*this);
-
-        if (!root.kernel)
-            clear_user_slb_entries();
-
-        root_table* kernel_root = nullptr;
-
-        if (!root.kernel && kernel_map_storage.valid())
-            kernel_root = root_of(kernel_map_storage);
-
-        if (kernel_root != nullptr && kernel_root != &root) {
-            // The kernel root owns the kernel half.  Install its segments at
-            // the kernel's low SLB indices: a segment added after this root
-            // was created must still be reachable, and no ESID may have two
-            // SLB entries.
-            for (u32 index = 0; index < kernel_root->count; ++index) {
-                segment& kernel_value = kernel_root->segments[index];
-
-                if (!kernel_value.used)
-                    continue;
-
-                // The kernel slot belongs to the kernel root: install its
-                // segment even when this root carries a local copy of the
-                // ESID, so the kernel half is never shadowed by a child.
-                install_kernel_slb_at(kernel_value, slb_index_base + index);
-            }
-        }
-
-        for (u32 index = 0; index < root.count; ++index) {
-            segment& value = root.segments[index];
-
-            if (!value.used)
-                continue;
-
-            if (kernel_root != nullptr && kernel_root != &root &&
-                find_segment(*kernel_root, value.esid) != nullptr)
-                continue;
-
-            if (!install_slb_entry(root, value)) {
-                // The segment stays unreachable in this address space; record
-                // it while the failure is still attributable.
-                last_hash_status = 0xffff0005;
-            }
-        }
-
-        asm volatile("isync" : : : "memory");
+        activate_root_locked(*root_of(*this));
     }
 
     void page_map::invalidate(vaddr_t virt) {
-        const u64 address = virt & segment_mask;
+        // tlbiel matches the entry for this exact effective address (the
+        // page, with RIC selecting the size), so the page offset must be
+        // kept: masking to the segment base would only evict the page at the
+        // segment base and leave the unmapped page cached.
+        const u64 address = virt & ~static_cast<u64>(astia::mm::page_mask);
 
-        asm volatile("tlbie %0" : : "r"(address) : "memory");
+        last_invalidate_ea = address;
+
+        // The pseries hypervisor runs the guest hash MMU with LPCR[GTSE]=0
+        // (PAPR: "Hash options ... GTSE == no"), which makes a global tlbie
+        // hypervisor-privileged: it raises a program interrupt at the tlbie.
+        // tlbiel is the local form the guest is allowed to use, and this
+        // port runs the OS on one CPU; a future SMP shootdown has to IPI the
+        // other CPUs for their local invalidations.
+        asm volatile("tlbiel %0" : : "r"(address) : "memory");
         asm volatile("eieio" : : : "memory");
-        asm volatile("tlbsync" : : : "memory");
+        // No tlbsync: it is the hypervisor-level completion for a global
+        // tlbie, and this guest is not allowed to execute it either.
         asm volatile("sync" : : : "memory");
     }
 
     page_map* kernel_page_map() {
         return &kernel_map_storage;
     }
+
+    namespace ppc64 {
+        u32 active_root_index() {
+            root_table* root = active_root();
+
+            if (root == nullptr)
+                return invalid_root_index;
+
+            return static_cast<u32>(root - roots);
+        }
+
+        void reactivate_root(u32 index) {
+            if (index == invalid_root_index || index >= max_roots)
+                return;
+
+            interrupt_spinlock_guard guard(global_lock);
+
+            root_table& root = roots[index];
+
+            if (!root.used)
+                return;
+
+            activate_root_locked(root);
+        }
+    } // namespace ppc64
 } // namespace astia::arch

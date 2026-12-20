@@ -48,6 +48,7 @@ add_executable(astia_armv7_bringup
         irq.cpp
         scheduler.cpp
         user.cpp
+        vfp.cpp
 )
 
 target_include_directories(astia_armv7_bringup PRIVATE

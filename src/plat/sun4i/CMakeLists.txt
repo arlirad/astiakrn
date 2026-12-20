@@ -3,6 +3,7 @@ add_library(plat_sun4i STATIC
         display.cpp
         intc.cpp
         platform.cpp
+        rtc.cpp
         timer.cpp
         uart.cpp
 )

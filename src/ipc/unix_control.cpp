@@ -1,17 +1,61 @@
 #include "unix_control.hpp"
 
 #include <astia/api/errno.h>
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+#include <astia/atomic.hpp>
+#include <astia/log.hpp>
+#endif
 
 #include "../proc/process.hpp"
 
 namespace astia::fs {
     namespace {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+        /// This module's log source.
+        using logs = astia::log::context<"fs">::child<"unix_control">;
+
+        /// Warn once per boot: a mis-built sender would otherwise spam the
+        /// log with one line per rejected message.
+        void warn_legacy_ilp32_cmsg() {
+            static astia::atomic<bool> warned{false};
+
+            if (warned.exchange(true))
+                return;
+
+            logs::warning("SCM_RIGHTS control uses the legacy 32-bit "
+                          "cmsghdr layout; the kernel ABI is 64-bit "
+                          "(see <astia/api/aio.h>), rebuild the sender "
+                          "with a 64-bit cmsg_len");
+        }
+#endif
+
+        /// CMSG_ALIGN is 8 on every target, ILP32 included: the wire header
+        /// carries a 64-bit cmsg_len (see <astia/api/aio.h>).
         constexpr u32 cmsg_alignment = sizeof(u64);
 
         constexpr u32 align_cmsg(u32 value) {
             return (value + cmsg_alignment - 1) & ~(cmsg_alignment - 1);
         }
     } // namespace
+
+    bool is_legacy_ilp32_cmsg(span<const u8> control, u32 offset) {
+        if (offset > control.length() || control.length() - offset < 3 * sizeof(i32))
+            return false;
+
+        const u8* data = control.data() + offset;
+
+        u32 length = 0;
+        i32 level  = 0;
+        i32 type   = 0;
+
+        __builtin_memcpy(&length, data, sizeof length);
+        __builtin_memcpy(&level, data + sizeof length, sizeof level);
+        __builtin_memcpy(&type, data + sizeof length + sizeof level, sizeof type);
+
+        return length >= 3 * sizeof(i32) && length <= control.length() - offset &&
+               length % sizeof(i32) == 0 && level == SOL_SOCKET &&
+               type == ASTIA_SCM_RIGHTS;
+    }
 
     long parse_unix_control(proc::process& sender, span<const u8> control,
                             mm::shptr<unix_control>& out) {
@@ -31,16 +75,32 @@ namespace astia::fs {
         u32 offset = 0;
 
         while (offset < control.length()) {
-            if (control.length() - offset < sizeof(astia_cmsghdr))
+            if (control.length() - offset < sizeof(astia_cmsghdr)) {
+                // A pre-fix ILP32 sender writes a 12-byte header; report it
+                // instead of a bare EINVAL before rejecting the message.
+                if (is_legacy_ilp32_cmsg(control, offset)) {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+                    warn_legacy_ilp32_cmsg();
+#endif
+                }
+
                 return -EINVAL;
+            }
 
             astia_cmsghdr header{};
 
             __builtin_memcpy(&header, control.data() + offset, sizeof header);
 
             if (header.cmsg_len < sizeof(astia_cmsghdr) ||
-                header.cmsg_len > control.length() - offset)
+                header.cmsg_len > control.length() - offset) {
+                if (is_legacy_ilp32_cmsg(control, offset)) {
+#if !defined(ASTIA_UNIX_CONTROL_NO_LOG)
+                    warn_legacy_ilp32_cmsg();
+#endif
+                }
+
                 return -EINVAL;
+            }
 
             if (header.cmsg_level != SOL_SOCKET || header.cmsg_type != ASTIA_SCM_RIGHTS)
                 return -EINVAL;
@@ -101,6 +161,9 @@ namespace astia::fs {
         const u32 cmsg_len = align_cmsg(sizeof(astia_cmsghdr)) + payload;
         const u32 total    = align_cmsg(cmsg_len);
 
+        // The receive direction never sees the legacy layout: this builds the
+        // one 64-bit wire header, and a destination too small for it is
+        // reported with ASTIA_MSG_CTRUNC instead.
         if (destination.length() < total) {
             msg_flags |= ASTIA_MSG_CTRUNC;
 

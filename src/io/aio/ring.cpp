@@ -17,6 +17,10 @@ namespace astia::io::aio::ring {
     static_assert(mapping_bytes <= sizeof(ring_slot::map));
     static_assert(slot_count <= 64, "ring ids index 64-bit bitmaps");
 
+    /// Lock order: a ring-slot lock (ring_lock) may be held while taking the
+    /// pool lock, never the other way round.  slot_at()/slot_of() return a
+    /// counted mm::shptr keepalive, so this lock only guards registry lookup
+    /// and validation - it is always released before a slot lock is taken.
     ring_lock g_ring_pool_lock;
 
     namespace {
@@ -659,6 +663,10 @@ namespace astia::io::aio::ring {
         if (!slot || !ring_layout_ok(*slot, ring))
             return -EINVAL;
 
+        // The slot keepalive above is what keeps *slot valid; drop the pool
+        // lock before taking the slot lock (ring_lock -> pool only).
+        pool_guard.release_lock();
+
         ring_guard ring_lock_guard(slot->lock);
 
         parked_cleanup& cleanup = slot->cleanup;
@@ -688,7 +696,6 @@ namespace astia::io::aio::ring {
             }
         }
 
-        pool_guard.release_lock();
         unmap_ring_user(*slot, proc::current_process());
         clear_slot(*slot, cleanup);
         ring_lock_guard.unlock();

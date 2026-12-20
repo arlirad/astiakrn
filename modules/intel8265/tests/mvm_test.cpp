@@ -116,12 +116,13 @@ int main() {
 
     const span<const mvm_command_desc> iface = mvm_interface_sequence();
 
-    check(iface.size() == 28, "interface sequence through ADD_STA");
+    check(iface.size() == 42, "interface sequence matches the capture");
     check(iface[3].cmd == hcmd_shared_mem && iface[3].group == group_shared_mem,
           "shared mem config uses the system group");
     check(iface[25].cmd == hcmd_dqa_enable && iface[25].group == group_dqa,
           "DQA enable uses its own group");
-    check(iface[27].cmd == hcmd_add_sta, "interface sequence ends at ADD_STA");
+    check(iface[27].cmd == hcmd_add_sta, "ADD_STA follows SCD_QUEUE_CFG");
+    check(iface[41].cmd == hcmd_echo, "interface sequence ends at ECHO");
 
     mvm_init_engine engine(mvm_boot_sequence());
 
@@ -418,7 +419,7 @@ int main() {
         const mvm_command_desc step = mvm_interface_sequence()[index];
 
         if (step.cmd == hcmd_phy_db || step.cmd == hcmd_mac_context ||
-            step.cmd == hcmd_add_sta || step.cmd == hcmd_paging_block)
+            step.cmd == hcmd_paging_block)
             continue;
 
         check(mvm_step_payload(step, step_payload, sizeof step_payload, step_length),
@@ -603,6 +604,25 @@ int main() {
     idle_engine.start();
     idle_engine.skip();
     check(idle_engine.index() == 0, "skip without an outstanding command is a no-op");
+
+    u8 smem_payload[shared_mem_cfg_bytes]{};
+
+    for (usz index = 0; index < shared_mem_cfg_bytes; ++index) {
+        smem_payload[index] = static_cast<u8>(index);
+    }
+
+    shared_mem_cfg smem;
+
+    check(parse_shared_mem_cfg(span<const u8>(smem_payload, sizeof smem_payload), smem),
+          "the shared memory reply parses");
+    check(smem.shared_mem_addr == 0x03020100 && smem.shared_mem_size == 0x07060504,
+          "shared memory address fields");
+    check(smem.txfifo_size[0] == 0x17161514 && smem.rxfifo_size[0] == 0x37363534,
+          "fifo size fields");
+    check(smem.page_buff_addr == 0x3f3e3d3c && smem.internal_txfifo_addr == 0x4b4a4948,
+          "page buffer and internal fifo fields");
+    check(!parse_shared_mem_cfg(span<const u8>(smem_payload, 96), smem),
+          "a short shared memory reply is rejected");
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);

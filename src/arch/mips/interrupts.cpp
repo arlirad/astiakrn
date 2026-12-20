@@ -134,9 +134,13 @@ namespace astia::arch {
         if (frame == nullptr)
             return false;
 
-        // The O32 frame has no page-fault write bit yet; M2a adds the TLB
-        // context that distinguishes read from write faults.
-        constexpr bool write = false;
+        // ExcCode carries the access type: TLB Modify and TLB Store are
+        // writes, TLB Load is a read.  COW resolution needs that bit: a
+        // read-only private page faulting on a write must be copied, while
+        // a genuine read fault on it is a violation.
+        const u32  code  = mips::exception::exception_code(frame->cause);
+        const bool write = code == mips::exception::exception_code_tlb_modify ||
+                           code == mips::exception::exception_code_tlb_store;
 
         if (user_fault_hook != nullptr && user_fault_hook(frame->badvaddr, write))
             return true;
@@ -179,7 +183,18 @@ namespace astia::arch {
         if (handler == nullptr || irq_routes[irq].used)
             return false;
 
-        irq_routes[irq] = {handler, nullptr, enter, leave, context, true, false, false};
+        // The platform may install its line handler after a device has
+        // already linked its callback (pci_irq registers the callback and
+        // then routes the line), so only fill the handler fields: replacing
+        // the whole entry would silently drop those callbacks and the
+        // device interrupt would never be serviced.
+        irq_route& route = irq_routes[irq];
+
+        route.handler = handler;
+        route.enter   = enter;
+        route.leave   = leave;
+        route.context = context;
+        route.used    = true;
 
         return true;
     }

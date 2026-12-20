@@ -171,3 +171,62 @@ ASTIA_TEST(riscv32_page_map_child_cannot_unmap_a_shared_kernel_block) {
     ASTIA_CHECK(root_entries(parent)[kernel_slot] == 0);
     ASTIA_CHECK(root_entries(child)[kernel_slot] == 0);
 }
+
+// The PCIe MMIO32 window starts at 0x40000000 (slot 256), below the Sv32
+// supervisor split.  The user layout keeps every user window below it, so a
+// BAR mapped at driver-probe time must reach address spaces created earlier -
+// the #815 case.
+ASTIA_TEST(riscv32_page_map_publishes_pci_window) {
+    auto parent = make_map();
+
+    ASTIA_CHECK(parent.valid());
+
+    auto child = page_map::create(&parent);
+
+    ASTIA_CHECK(child.valid());
+
+    constexpr astia::usz pci_slot = 256;
+    const astia::vaddr_t virt     = 0x40000000ull + 0x1000;
+    const astia::paddr_t phys     = astia_test::arena_base + 0x600000;
+
+    ASTIA_CHECK(root_entries(child)[pci_slot] == 0);
+
+    // A driver maps its BAR after the child already exists.
+    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(root_entries(parent)[pci_slot] != 0);
+    ASTIA_CHECK(root_entries(child)[pci_slot] == root_entries(parent)[pci_slot]);
+    ASTIA_CHECK(child.translate(virt) == phys);
+
+    // Unmap is published the same way.
+    ASTIA_CHECK(parent.unmap(virt));
+    ASTIA_CHECK(child.translate(virt) == page_map::invalid);
+}
+
+// The slot just below the PCI window stays a private snapshot: a kernel
+// mapping there after the child exists must not replace the child's table.
+ASTIA_TEST(riscv32_page_map_keeps_slot_below_pci_window_private) {
+    auto parent = make_map();
+
+    ASTIA_CHECK(parent.valid());
+
+    auto child = page_map::create(&parent);
+
+    ASTIA_CHECK(child.valid());
+
+    constexpr astia::usz slot        = 255;
+    const astia::vaddr_t child_virt  = 0x3fc00000ull + 0x1000;
+    const astia::vaddr_t parent_virt = 0x3fc00000ull;
+    const astia::paddr_t child_phys  = astia_test::arena_base + 0x700000;
+    const astia::paddr_t parent_phys = astia_test::arena_base + 0x701000;
+
+    ASTIA_CHECK(child.map_4k(child_virt, child_phys, rw | page_flags::user));
+
+    const astia::u32 child_entry = root_entries(child)[slot];
+
+    ASTIA_CHECK(child_entry != 0);
+
+    ASTIA_CHECK(parent.map_4k(parent_virt, parent_phys, rw));
+
+    ASTIA_CHECK(root_entries(child)[slot] == child_entry);
+    ASTIA_CHECK(child.translate(child_virt) == child_phys);
+}

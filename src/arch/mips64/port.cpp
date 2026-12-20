@@ -4,6 +4,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/tls.hpp>
+#include <astia/common.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 // Miscellaneous MIPS64 port hooks: platform identity, entropy sources and the
@@ -141,6 +142,31 @@ namespace astia::arch {
         emit_hex(sink, context, "a1", registers.a1);
         emit_hex(sink, context, "a2", registers.a2);
         emit_hex(sink, context, "a3", registers.a3);
+    }
+
+    void sync_instruction_cache(void* base, usz size) {
+        if (base == nullptr || size == 0)
+            return;
+
+        // Canonical instruction-modification sequence: write back and
+        // invalidate every data line covering the range, sync, invalidate
+        // every instruction line, then ehb.  The range is a KSEG0 alias, so
+        // the virtual addresses the caches index are the ones code executes
+        // from.  `cache` is MIPS III, available on every MIPS64 CPU (synci
+        // would need MIPS64r2).
+        auto* bytes = static_cast<u8*>(base);
+
+        for (usz offset = 0; offset < size; offset += astia::cache_line_bytes) {
+            __asm__ volatile("cache 0x15, 0(%0)" : : "r"(bytes + offset) : "memory");
+        }
+
+        __asm__ volatile("sync" ::: "memory");
+
+        for (usz offset = 0; offset < size; offset += astia::cache_line_bytes) {
+            __asm__ volatile("cache 0x10, 0(%0)" : : "r"(bytes + offset) : "memory");
+        }
+
+        __asm__ volatile("ehb" ::: "memory");
     }
 
     bool write_combining_supported() {

@@ -17,9 +17,14 @@ namespace astia::proc::syscalls {
             if (current_process() == nullptr)
                 return -ESRCH;
 
-            // The pool never blocks today, so the Linux GRND_* flags have no
-            // meaning yet; reject them instead of pretending to honour them.
-            if (flags != 0 || length > ASTIA_GETRANDOM_MAX)
+            // Linux getrandom flags: GRND_NONBLOCK may return EAGAIN,
+            // GRND_RANDOM selects the blocking pool (both pools block until
+            // seeded here), everything else is reserved.
+            constexpr u32 grnd_nonblock = 0x0001;
+            constexpr u32 grnd_random   = 0x0002;
+
+            if ((flags & ~(grnd_nonblock | grnd_random)) != 0 ||
+                length > ASTIA_GETRANDOM_MAX)
                 return -EINVAL;
 
             if (length == 0)
@@ -38,8 +43,15 @@ namespace astia::proc::syscalls {
             while (done < length) {
                 const usz count = length - done < chunk_size ? length - done : chunk_size;
 
-                if (!crypto::random_bytes(chunk, count))
-                    return done == 0 ? -EAGAIN : static_cast<i64>(done);
+                while (!crypto::random_bytes(chunk, count)) {
+                    // flags == 0 must block until the CSPRNG is seeded, as on
+                    // Linux.  Only GRND_NONBLOCK may surface EAGAIN; the
+                    // spin lets interrupts (and later entropy) make progress.
+                    if ((flags & grnd_nonblock) != 0)
+                        return done == 0 ? -EAGAIN : static_cast<i64>(done);
+
+                    astia::arch::cpu::relax();
+                }
 
                 const u64 address = reinterpret_cast<u64>(destination.value.get()) + done;
 

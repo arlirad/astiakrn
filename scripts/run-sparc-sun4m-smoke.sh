@@ -2,6 +2,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load sparc-sun4m || {
+    echo "no QEMU recipe for sparc-sun4m" >&2
+    exit 2
+}
 
 # The SPARC port links with GNU binutils for sparc-elf; point
 # ASTIA_SPARC_BINUTILS at its prefix to make the tools discoverable.
@@ -19,11 +24,11 @@ PORT_BUILD_DIR="${ASTIA_SPARC_KERNEL_BUILD:-${PORT_ROOT}/build/sparc-sun4m}"
 PORT_TARGET=astia_sparc_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_sparc_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_TIMEOUT="${ASTIA_SPARC_VIRT_TIMEOUT:-30}"
-PORT_QEMU="${QEMU:-qemu-system-sparc}"
+PORT_TIMEOUT="${ASTIA_SPARC_VIRT_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-sparc-elf-readelf}"
 PORT_QEMU_ARGS=(
-    -M SS-5
+    $PORT_QEMU_MACHINE
     -nographic
     -monitor none
     -no-reboot

@@ -215,7 +215,7 @@ namespace astia::proc {
 
                 next = pick(eligible, policy_for);
                 if (next == nullptr)
-                    return {};
+                    return {.next = previous, .queued = false};
 
                 (void) insert(previous, bounds);
 
@@ -254,7 +254,7 @@ namespace astia::proc {
 
             next = pick(eligible, policy_for);
             if (next == nullptr)
-                return {};
+                return {.next = previous, .queued = false};
 
             (void) insert(previous, bounds);
 

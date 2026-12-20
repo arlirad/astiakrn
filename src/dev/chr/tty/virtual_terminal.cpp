@@ -207,6 +207,12 @@ namespace astia::dev {
         return tty != nullptr && tty->inject_input(byte);
     }
 
+    bool virtual_terminal_input_has_space() {
+        virtual_tty* tty = active_tty();
+
+        return tty != nullptr && tty->input_has_space();
+    }
+
     bool virtual_terminal_usb_input(const void* buffer, u32 length) {
         if (buffer == nullptr && length != 0)
             return false;
@@ -303,7 +309,7 @@ namespace astia::dev {
         if (!framebuffer_console_enabled())
             return true;
 
-        if (!select_console_backend(&console_router))
+        if (!console_handover(&console_router))
             return false;
 
         return select_console_path(manager.slots[0].path);
@@ -312,6 +318,12 @@ namespace astia::dev {
     bool virtual_terminal_bind_serial(console_backend* backend) {
         if (backend == nullptr)
             return false;
+
+        // A framebuffer VT already owns the tty: its console backend mirrors
+        // to the serial line, so rebinding the tty to serial would send
+        // userspace console output away from the visible screen.
+        if (manager.slots[0].backend != nullptr)
+            return true;
 
         if (!virtual_terminal_init(nullptr))
             return false;

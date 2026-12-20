@@ -1,5 +1,6 @@
 #include "generic_boot.hpp"
 
+#include <astia/arch/armv7/entropy.hpp>
 #include <astia/arch/user_layout.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
@@ -13,6 +14,7 @@
 #include "sun4i_ccu.hpp"
 #include "sun4i_display.hpp"
 #include "sun4i_intc.hpp"
+#include "sun4i_rtc.hpp"
 #include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
 #include "timer.hpp"
@@ -237,8 +239,32 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     astia::boot::armv7::sun4i::publish_handoff(info, dtb_hint);
 
+    // The FDT seed is preferable; without one the RTC is the A10's only
+    // boot-varying strong material.
+    if (!astia::arch::armv7::boot_random_seed_available()) {
+        astia::u64 stamp = 0;
+
+        if (astia::plat::sun4i::rtc::read_epoch(stamp)) {
+            astia::u8 seed[8]{};
+
+            for (astia::u32 index = 0; index < sizeof seed; ++index) {
+                seed[index] = static_cast<astia::u8>(stamp >> (index * 8));
+            }
+
+            astia::arch::armv7::install_boot_random_seed(seed, sizeof seed);
+            console.write_line("rng: RTC seed installed");
+        }
+        else {
+            console.write_line("rng: no FDT seed, RTC unreadable");
+        }
+    }
+
     // Identity-map the A10 device window below RAM and the DRAM window above
     // it.  The user address range below the device window stays unmapped.
+    // Install the vectors before the MMU (and with it the cleared SCTLR.V):
+    // an exception in between would vector to address 0.
+    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+
     if (!astia::arch::armv7::mmu::map_device_range(
             static_cast<astia::u32>(astia::plat::sun4i::device_window_base),
             static_cast<astia::u32>(astia::plat::sun4i::ram_base)) ||
@@ -288,8 +314,6 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
         }
     }
 #endif
-
-    astia::arch::armv7::cpu::install_vector_base(__vector_table);
 
     console.write("exception: vbar=0x");
     console.write_hex(reinterpret_cast<astia::u32>(__vector_table), 8);

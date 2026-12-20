@@ -17,4 +17,22 @@ namespace astia::arch::ppc64 {
 
     /// H_ENTER status of the last failed page-map insertion (debug aid).
     u64 last_hash_error();
+
+    /// Effective address of the last page_map::invalidate() call, page
+    /// aligned.  Diagnostic for the boot smoke: the tlbiel operand must be
+    /// the requested page, not a masked segment base.
+    u64 last_tlb_invalidate_ea();
+
+    /// Index of the root whose SLB entries are loaded on this CPU, or
+    /// invalid_root_index before any address space has been activated.
+    /// Mapping code uses it to keep a non-running address space out of the
+    /// hardware SLB.
+    u32 active_root_index();
+
+    /// Sentinel for "no root activated yet on this CPU".
+    inline constexpr u32 invalid_root_index = 0xffffffffu;
+
+    /// Reload the SLB for root `index`.  Used to put the interrupted address
+    /// space back after a fault repair ran under the kernel map.
+    void reactivate_root(u32 index);
 } // namespace astia::arch::ppc64

@@ -1,0 +1,224 @@
+#pragma once
+
+#include <astia/api/gfx.h>
+#include <astia/core/spinlock.hpp>
+#include <astia/core/wait_queue.hpp>
+#include <astia/fs.hpp>
+#include <astia/gfx/device.hpp>
+#include <astia/mm/shptr.hpp>
+
+// /dev/gfx: the userspace display ABI.  The display is one hardware resource,
+// so ownership (master, scanout, vblank sequence) lives in `display`, while
+// per-open bookkeeping (buffer handles, events) lives in `gfx_file`.
+// Everything below the ABI stays kernel-side: userspace only ever sees
+// handles, descriptors and sequence numbers, never physical addresses.
+
+namespace astia::gfx {
+    inline constexpr u32 gfx_max_buffers      = 64;
+    inline constexpr u32 gfx_event_capacity   = 64;
+    inline constexpr u64 gfx_max_buffer_bytes = 64ull * 1024 * 1024;
+
+    class gfx_file;
+
+    /// Driver memory plus the metadata userspace is allowed to see.  Shared
+    /// with mm::shptr: a buffer stays alive while a handle, a scanout or a
+    /// pending flip references it.
+    class gfx_buffer final {
+        public:
+        gfx_buffer(device& owner, surface&& memory, u32 usage)
+            : _owner(owner), _memory(static_cast<surface&&>(memory)), _usage(usage) {}
+
+        device& owner() {
+            return _owner;
+        }
+
+        surface& memory() {
+            return _memory;
+        }
+
+        const surface_info& info() const {
+            return _memory.info();
+        }
+
+        u32 usage() const {
+            return _usage;
+        }
+
+        private:
+        device& _owner;
+        surface _memory;
+        u32     _usage;
+    };
+
+    /// The text console's side of the display handoff.  suspend_graphics()
+    /// stops console rendering (the tty keeps buffering output) and
+    /// resume_graphics() redraws it.  A console that refuses the suspend
+    /// keeps the display.
+    class console_owner {
+        public:
+        virtual ~console_owner()        = default;
+        virtual bool suspend_graphics() = 0;
+        virtual void resume_graphics()  = 0;
+    };
+
+    /// One display shared by every open of the device node.
+    class display final {
+        public:
+        explicit display(device& hardware) : _hardware(hardware) {}
+
+        display(const display&)            = delete;
+        display& operator=(const display&) = delete;
+
+        device& hardware() {
+            return _hardware;
+        }
+
+        void attach_console(console_owner* console) {
+            _console = console;
+        }
+
+        long take_master(gfx_file& file);
+        long drop_master(gfx_file& file);
+
+        /// Detach a dying master without touching it.  Used when
+        /// drop_master() cannot run because a latch is in flight: the
+        /// scanout teardown and console resume happen when the latch
+        /// completes, so _master never outlives the gfx_file.  When the
+        /// latch already finished, the release happens here instead.
+        void abandon_master(gfx_file& file);
+        bool master_is(const gfx_file& file) const;
+
+        u64 vblank_sequence() const;
+
+        long create_scanout(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
+                            const gfx_scanout_desc& desc);
+        long destroy_scanout(gfx_file& file);
+        long flip(gfx_file& file, const mm::shweak<gfx_file>& owner,
+                  const mm::shptr<gfx_buffer>& buffer, const gfx_flip& request,
+                  u64& sequence);
+        long wait_vblank(u64& sequence);
+
+        /// Complete one vertical blank: advance the counter and finish a
+        /// pending flip.  A vblank source (today the WAIT_VBLANK path, later
+        /// the display interrupt) calls this.
+        void vblank();
+
+        private:
+        struct pending_flip {
+            bool                  active = false;
+            mm::shptr<gfx_buffer> buffer{};
+            mm::shweak<gfx_file>  owner{};
+            u64                   user_data = 0;
+            u64                   ticket    = 0;
+            u64                   sequence  = 0;
+            bool                  event     = false;
+        };
+
+        bool master_locked() const {
+            return _master != nullptr;
+        }
+
+        device& _hardware;
+
+        console_owner* _console = nullptr;
+        gfx_file*      _master  = nullptr;
+
+        scanout               _scanout{};
+        bool                  _scanout_active = false;
+        u32                   _scanout_height = 0;
+        mm::shptr<gfx_buffer> _current{};
+
+        mm::shptr<gfx_buffer> _latch_buffer{};
+        bool                  _latching         = false;
+        bool                  _release_deferred = false;
+
+        u64 _vblank_sequence    = 0;
+        u64 _next_ticket        = 0;
+        u64 _completed_ticket   = 0;
+        u64 _completed_sequence = 0;
+
+        pending_flip _pending{};
+
+        mutable core::spinlock _lock;
+    };
+
+    /// Per-open context of /dev/gfx.
+    class gfx_file final : public fs::file,
+                           public fs::readable,
+                           public fs::pollable,
+                           public fs::ioctlable {
+        public:
+        explicit gfx_file(display& owner) : _display(owner) {}
+
+        ~gfx_file() override;
+
+        gfx_file(const gfx_file&)            = delete;
+        gfx_file& operator=(const gfx_file&) = delete;
+
+        optional<fs::readable&> as_readable() override {
+            return *this;
+        }
+
+        optional<fs::pollable&> as_pollable() override {
+            return *this;
+        }
+
+        optional<fs::ioctlable&> as_ioctlable() override {
+            return *this;
+        }
+
+        core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
+                              core::cltoken token, bool nonblock) override;
+        u32             poll(u32 events, u32 flags) override;
+        core::task<i64> ioctl(u64 request, void* argp, usz size,
+                              core::cltoken token) override;
+
+        fs::file_mode mode() const override;
+
+        /// Queue one event for read().  Called by the display when a flip
+        /// completes or master ownership ends.
+        void push_event(u32 type, u64 sequence, u64 user_data);
+
+        /// Master ownership ended while this file is still open.
+        void master_lost();
+
+        display& owner() {
+            return _display;
+        }
+
+        private:
+        struct buffer_entry {
+            u32                   handle = 0;
+            mm::shptr<gfx_buffer> buffer{};
+        };
+
+        long ioctl_info(void* argp, usz size);
+        long ioctl_alloc(void* argp, usz size);
+        long ioctl_free(void* argp, usz size);
+        long ioctl_create_scanout(void* argp, usz size);
+        long ioctl_destroy_scanout();
+        long ioctl_page_flip(void* argp, usz size);
+        long ioctl_wait_vblank(void* argp, usz size);
+        long ioctl_take_master();
+        long ioctl_drop_master();
+
+        mm::shptr<gfx_buffer> buffer_for(u32 handle);
+        u32                   allocate_handle_locked();
+        void                  release_buffers();
+
+        display& _display;
+
+        mutable core::spinlock _lock;
+        buffer_entry           _buffers[gfx_max_buffers]{};
+        u32                    _next_handle = 1;
+
+        gfx_event _events[gfx_event_capacity]{};
+        u32       _event_head    = 0;
+        u32       _event_count   = 0;
+        u32       _event_dropped = 0;
+
+        bool _master_lost = false;
+
+        core::wait_queue _event_waiters;
+    };
+} // namespace astia::gfx

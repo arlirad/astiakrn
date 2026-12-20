@@ -14,6 +14,8 @@
 #include <astia/dbg/panic_report.hpp>
 
 #include "csr.hpp"
+#include "pci_ecam.hpp"
+#include "plic.hpp"
 #include "sbi.hpp"
 
 // Architecture port glue for the generic RISC-V 32-bit kernel.  The QEMU
@@ -52,9 +54,32 @@ namespace astia::arch {
         };
 
         irq_slot         irq_lines[max_irq_lines]{};
+        core::spinlock   irq_lines_lock;
         vector_slot      vectors[max_vectors]{};
         mmio_reservation reservations[max_mmio_reservations]{};
         u32              next_vector_owner = 1;
+
+        // The FDT /chosen/rng-seed, handed over once by the boot stage.
+        // Entropy gathering runs on first use, after the install; without a
+        // seed the CSPRNG stays unseeded and callers get EAGAIN rather than
+        // predictable bytes.
+        constexpr u32 boot_seed_words = 8;
+
+        // Boot-time handover only: install runs on one hart before entropy
+        // gathering starts, so the seed needs no lock - but it is wiped once
+        // consumed so it does not linger in memory.
+        u64 boot_seed[boot_seed_words]{};
+        u32 boot_seed_count = 0;
+
+        /// Wipe seed slots through a volatile pointer so the stores are not
+        /// dead-store eliminated.
+        void wipe_seed(u32 from) {
+            for (u32 index = from; index < boot_seed_words; ++index) {
+                volatile u64* slot = &boot_seed[index];
+
+                *slot = 0;
+            }
+        }
 
         void emit_text(dbg::sink_fn sink, void* context, const char* text) {
             u32 length = 0;
@@ -121,13 +146,56 @@ namespace astia::arch {
 
     void pio::write32(u16, u32) {}
 
-    u32 pci_config_read32(pci_bdf, u16) {
-        return 0xffffffffu;
+    namespace {
+        // BAR windows mapped into the identity-mapped kernel space.
+        u64 pci_mmio_base = 0;
+        u64 pci_mmio_size = 0;
+
+        [[nodiscard]] bool pci_extents_overlap(u64 first, u64 first_size, u64 second,
+                                               u64 second_size) {
+            if (first_size == 0 || second_size == 0)
+                return false;
+
+            if (first > ~u64{0} - first_size || second > ~u64{0} - second_size)
+                return true;
+
+            return first < second ? second - first < first_size
+                                  : first - second < second_size;
+        }
+    } // namespace
+
+    namespace riscv32 {
+        // The ECAM window published by the boot stage.
+        ecam_window pci_ecam{};
+    } // namespace riscv32
+
+    u32 pci_config_read32(pci_bdf address, u16 offset) {
+        const u64 position = riscv32::ecam_offset(riscv32::pci_ecam, address, offset, 4);
+
+        if (position == riscv32::invalid_offset)
+            return ~u32{0};
+
+        return *reinterpret_cast<volatile const u32*>(riscv32::pci_ecam.base + position);
     }
 
-    void pci_config_write32(pci_bdf, u16, u32) {}
+    void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
+        const u64 position = riscv32::ecam_offset(riscv32::pci_ecam, address, offset, 4);
 
-    void pci_config_write8(pci_bdf, u16, u8) {}
+        if (position == riscv32::invalid_offset)
+            return;
+
+        *reinterpret_cast<volatile u32*>(riscv32::pci_ecam.base + position) = value;
+    }
+
+    void pci_config_write8(pci_bdf address, u16 offset, u8 value) {
+        const u64 position = riscv32::ecam_offset(riscv32::pci_ecam, address, offset, 1);
+
+        if (position == riscv32::invalid_offset)
+            return;
+
+        reinterpret_cast<volatile u8*>(riscv32::pci_ecam.base + position)[offset & 3u] =
+            value;
+    }
 
     namespace platform {
         void debug_exit(u32 status) {
@@ -148,13 +216,31 @@ namespace astia::arch {
         }
     } // namespace hpet
 
+    // No hardware RNG on this port: the loader seed is the one strong
+    // source, and the cycle counter stays weak mixing material only.
     u32 hardware_random(u64* words, u32 capacity) {
-        (void) words;
-        (void) capacity;
+        if (words == nullptr || capacity == 0)
+            return 0;
 
-        // The cycle counter is weak mixing material only; report no strong
-        // hardware source rather than overstating entropy quality.
-        return 0;
+        const u32 count = boot_seed_count < capacity ? boot_seed_count : capacity;
+
+        for (u32 index = 0; index < count; ++index) {
+            words[index] = boot_seed[index];
+        }
+
+        // Keep the seed words the caller had no room for: they are still
+        // unguessable, so only the consumed ones leave the buffer.
+        const u32 remaining = boot_seed_count - count;
+
+        for (u32 index = 0; index < remaining; ++index) {
+            boot_seed[index] = boot_seed[index + count];
+        }
+
+        wipe_seed(remaining);
+
+        boot_seed_count = remaining;
+
+        return count;
     }
 
     bool wall_clock(u64& stamp) {
@@ -235,14 +321,25 @@ namespace astia::arch {
         if (irq >= max_irq_lines || handler == nullptr)
             return false;
 
+        core::spinlock_guard guard(irq_lines_lock);
+
         irq_slot& slot = irq_lines[irq];
 
         if (slot.claimed)
             return false;
 
+        // Claim before enabling the source, and roll the claim back if the
+        // PLIC cannot be programmed: a handler that is never delivered must
+        // not stay recorded.
         slot         = irq_slot{};
         slot.handler = handler;
         slot.claimed = true;
+
+        if (!riscv32::plic::route_irq(irq)) {
+            slot = irq_slot{};
+
+            return false;
+        }
 
         return true;
     }
@@ -251,6 +348,8 @@ namespace astia::arch {
                               irq_callback_leave leave, void* context) {
         if (irq >= max_irq_lines || handler == nullptr)
             return false;
+
+        core::spinlock_guard guard(irq_lines_lock);
 
         irq_slot& slot = irq_lines[irq];
 
@@ -264,7 +363,22 @@ namespace astia::arch {
         slot.context = context;
         slot.claimed = true;
 
+        if (!riscv32::plic::route_irq(irq)) {
+            slot = irq_slot{};
+
+            return false;
+        }
+
         return true;
+    }
+
+    void reassert_irq_routes() {
+        core::spinlock_guard guard(irq_lines_lock);
+
+        for (u32 irq = 1; irq < max_irq_lines; ++irq) {
+            if (irq_lines[irq].claimed)
+                (void) riscv32::plic::route_irq(irq);
+        }
     }
 
     bool register_irq_callback(u8 irq, irq_callback& callback) {
@@ -370,8 +484,33 @@ namespace astia::arch {
         return false;
     }
 
+    namespace riscv32 {
+        /// Publish the ECAM window the boot stage mapped.  `size` is the
+        /// mapped window (bus 0 only), not the whole architectural ECAM.
+        void set_pci_ecam(u64 base, u64 size, u8 bus_first, u8 bus_last) {
+            pci_ecam = ecam_window{base, size, bus_first, bus_last};
+        }
+
+        void set_pci_mmio_window(u64 base, u64 size) {
+            pci_mmio_base = base;
+            pci_mmio_size = size;
+        }
+
+        /// A BAR may only live inside the MMIO window and must not alias the
+        /// ECAM: both are identity-mapped device memory.
+        bool pci_bar_window_valid(u64 base, u64 size) {
+            if (size == 0 || pci_mmio_base == 0 || pci_mmio_size == 0 ||
+                base < pci_mmio_base || base - pci_mmio_base > pci_mmio_size ||
+                size > pci_mmio_size - (base - pci_mmio_base))
+                return false;
+
+            return !pci_extents_overlap(base, size, pci_ecam.base, pci_ecam.size);
+        }
+    } // namespace riscv32
+
     mmio_window_bounds mmio_window() {
-        return {0, 0};
+        // PCIe 32-bit MMIO window on QEMU virt (the DTB's ranges entry).
+        return {0x40000000ull, 0x80000000ull};
     }
 
     mmio_window_bounds pci_high_window() {
@@ -448,18 +587,47 @@ namespace astia::arch {
 
     bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
                       pci_mmio_mapping& mapping) {
-        (void) physical;
-        (void) size;
         (void) prefetchable;
 
-        mapping = pci_mmio_mapping{};
+        page_map* map = kernel_page_map();
 
-        return false;
+        if (map == nullptr || size == 0 || !riscv32::pci_bar_window_valid(physical, size))
+            return false;
+
+        constexpr u64 page_bytes = 0x1000;
+
+        constexpr page_flags device_flags = page_flags::present | page_flags::writable |
+                                            page_flags::device | page_flags::no_execute;
+
+        const u64 first = physical & ~(page_bytes - 1);
+        const u64 last  = (physical + size + page_bytes - 1) & ~(page_bytes - 1);
+
+        if (last < first || physical + size < physical)
+            return false;
+
+        // Identity mapped: the BAR is reachable at its physical address.
+        for (u64 address = first; address < last; address += page_bytes) {
+            if (map->translate(address) != page_map::invalid)
+                continue;
+
+            if (!map->map_4k(address, address, device_flags))
+                return false;
+        }
+
+        mapping.physical        = physical;
+        mapping.virtual_address = physical;
+        mapping.mapped_base     = first;
+        mapping.size            = last - first;
+
+        return true;
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
         (void) virtual_address;
         (void) size;
+
+        // Kernel device mappings are permanent shared windows: they are
+        // cloned into every address space and must not be torn down here.
     }
 
     // RISC-V uses TLS variant I: tp points at the thread control block and
@@ -469,6 +637,38 @@ namespace astia::arch {
     u64 tls_thread_pointer_offset() {
         return 16;
     }
+
+    namespace riscv32 {
+        void install_boot_random_seed(const u8* bytes, usz length) {
+            if (bytes == nullptr || length == 0)
+                return;
+
+            constexpr usz bytes_per_word = sizeof(u64);
+
+            wipe_seed(0);
+
+            boot_seed_count = 0;
+
+            // A trailing partial word is kept too: it is zero-padded, not
+            // dropped.
+            for (usz offset = 0; offset < length && boot_seed_count < boot_seed_words;) {
+                const usz available = length - offset;
+                const usz take = available < bytes_per_word ? available : bytes_per_word;
+
+                u64 word = 0;
+
+                for (usz byte = 0; byte < take; ++byte) {
+                    word |= static_cast<u64>(bytes[offset + byte]) << (8 * byte);
+                }
+
+                boot_seed[boot_seed_count] = word;
+
+                ++boot_seed_count;
+
+                offset += take;
+            }
+        }
+    } // namespace riscv32
 
     // AT_ASTIA_TLS_TP publishes the architectural register value.  The
     // process still stores the TCB base for cloning and context conversion.

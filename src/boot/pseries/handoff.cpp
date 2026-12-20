@@ -24,6 +24,41 @@ namespace astia::boot::pseries {
             field.store(destination);
         }
 
+        /// One IEEE 1275 client-interface call.  `service` names the OF
+        /// method; `arguments`/`results` are the big-endian argument and
+        /// return cells of the call.
+        bool prom_call(u64 entry, const char* service, u32 nargs, u32 nret,
+                       const u32* arguments, u32* results) {
+            if (entry == 0 || service == nullptr || nargs > prom_args_words ||
+                nret > prom_args_words)
+                return false;
+
+            prom_args args{};
+
+            store_be32(args.bytes + 0, static_cast<u32>(reinterpret_cast<usz>(service)));
+            store_be32(args.bytes + 4, nargs);
+            store_be32(args.bytes + 8, nret);
+
+            for (u32 index = 0; index < nargs; ++index) {
+                store_be32(args.bytes + 12 + index * 4, arguments[index]);
+            }
+
+            using entry_function = void (*)(void*);
+            const auto call = reinterpret_cast<entry_function>(static_cast<usz>(entry));
+
+            call(&args);
+
+            for (u32 index = 0; index < nret; ++index) {
+                const u32 value =
+                    astia::core::be<u32>::load(args.bytes + 12 + (nargs + index) * 4);
+
+                if (results != nullptr)
+                    results[index] = value;
+            }
+
+            return true;
+        }
+
         bool fdt_header_valid(const u8* blob, u32 window) {
             if (blob == nullptr || window < fdt_min_size)
                 return false;
@@ -44,24 +79,12 @@ namespace astia::boot::pseries {
             if (entry == 0 || buffer == nullptr || capacity == 0)
                 return false;
 
-            prom_args args{};
+            const u32 arguments[2] = {static_cast<u32>(reinterpret_cast<usz>(buffer)),
+                                      capacity};
+            u32       results[1]{0};
 
-            const u32 service_address =
-                static_cast<u32>(reinterpret_cast<usz>("fdt-fetch"));
-
-            store_be32(args.bytes + 0, service_address); // service
-            store_be32(args.bytes + 4, 2);               // nargs
-            store_be32(args.bytes + 8, 1);               // nret
-            store_be32(args.bytes + 12, static_cast<u32>(reinterpret_cast<usz>(buffer)));
-            store_be32(args.bytes + 16, capacity);
-
-            using entry_function = void (*)(void*);
-            const auto call = reinterpret_cast<entry_function>(static_cast<usz>(entry));
-
-            call(&args);
-
-            const u32 status = astia::core::be<u32>::load(args.bytes + 12 + 2 * 4);
-            if (status != 0)
+            if (!prom_call(entry, "fdt-fetch", 2, 1, arguments, results) ||
+                results[0] != 0)
                 return false;
 
             if (!fdt_header_valid(buffer, capacity))
@@ -101,6 +124,41 @@ namespace astia::boot::pseries {
         tree.blob   = buffer;
         tree.size   = size;
         tree.source = dtb_source::client_interface;
+
+        return true;
+    }
+
+    bool instantiate_rtas(const handoff& registers, u8* buffer, u32 capacity,
+                          u32 rtas_size, u64& base, u64& entry) {
+        base  = 0;
+        entry = 0;
+
+        const u64 address = reinterpret_cast<usz>(buffer);
+
+        if (registers.of_entry == 0 || buffer == nullptr || rtas_size == 0 ||
+            rtas_size > capacity || address > 0xffffffffull)
+            return false;
+
+        const u32 path = static_cast<u32>(reinterpret_cast<usz>("/rtas"));
+        u32       results[2]{};
+
+        const u32 open_args[1] = {path};
+
+        if (!prom_call(registers.of_entry, "open", 1, 1, open_args, results) ||
+            results[0] == 0 || results[0] == 0xffffffffu)
+            return false;
+
+        const u32 instantiate_args[3] = {
+            static_cast<u32>(reinterpret_cast<usz>("instantiate-rtas")), results[0],
+            static_cast<u32>(address)};
+
+        if (!prom_call(registers.of_entry, "call-method", 3, 2, instantiate_args,
+                       results) ||
+            results[0] != 0 || results[1] == 0)
+            return false;
+
+        base  = address;
+        entry = results[1];
 
         return true;
     }

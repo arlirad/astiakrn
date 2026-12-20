@@ -1,6 +1,9 @@
 #include "loopback.hpp"
 
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/core/timer.hpp>
 #include <astia/net/netdev.hpp>
 #include <astia/net/protocol.hpp>
 #include <astia/net/registry.hpp>
@@ -12,7 +15,9 @@ namespace astia::ip {
         /// request/response pair does not grow the stack.
         class loopback_link final : public net::link {
             public:
-            static constexpr u32 queue_depth = 4;
+            // Deep enough for a burst of nested sends made from one drain:
+            // a delivered segment can wake a task that writes several more.
+            static constexpr u32 queue_depth = 32;
 
             loopback_link() {
                 u8 zero[6]{};
@@ -47,10 +52,21 @@ namespace astia::ip {
                 if (payload.size() > net::datagram_capacity)
                     co_return error_t::e2big;
 
+                // The guard below masks interrupts, so sample the caller's
+                // gate first: it tells whether delivering inline could
+                // re-enter a protocol that still holds its lock.  This
+                // assumes every lock that makes reinjection unsafe also
+                // masks interrupts (TCP's state lock does); a caller holding
+                // a plain spinlock with interrupts on could still re-enter.
+                const bool can_drain = arch::cpu::check_interrupts();
+
                 bool drain = false;
 
                 {
-                    core::spinlock_guard guard(_lock);
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    if (_stopping)
+                        co_return error_t::enodev;
 
                     if (_count == queue_depth)
                         co_return error_t::eagain;
@@ -67,18 +83,92 @@ namespace astia::ip {
 
                     if (!_draining) {
                         _draining = true;
-                        drain     = true;
+
+                        // Delivering inline re-enters the protocols in the
+                        // caller's stack.  That is only safe when the caller
+                        // holds no interrupt-masking lock (TCP holds its
+                        // state lock across send), so otherwise the drain
+                        // runs from the timer tick instead.  Arming under
+                        // the lock keeps remove_loopback() from racing it.
+                        if (can_drain) {
+                            drain = true;
+                        }
+                        else if (!_armed) {
+                            if (core::detail::arm_timer_callback(
+                                    this, &loopback_link::drain_entry,
+                                    core::ticks_to_nanoseconds(1)))
+                                _armed = true;
+                            else
+                                _draining = false;
+                        }
                     }
                 }
 
-                if (!drain)
-                    co_return error_t::enone;
+                if (drain)
+                    deliver();
 
+                co_return error_t::enone;
+            }
+
+            void rx(net::packet_view) override {}
+
+            /// Reopens a link whose drain was stopped by remove_loopback().
+            void start() {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                _head     = 0;
+                _count    = 0;
+                _draining = false;
+                _armed    = false;
+                _stopping = false;
+            }
+
+            /// Detaches the deferred drain for module teardown: no timer
+            /// callback stays queued or running once this returns.
+            void stop() {
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    _stopping = true;
+                }
+
+                (void) core::detail::quiesce_timer(this);
+
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                _head     = 0;
+                _count    = 0;
+                _draining = false;
+                _armed    = false;
+            }
+
+            private:
+            static void drain_entry(void* context) {
+                auto* self = static_cast<loopback_link*>(context);
+                if (self == nullptr)
+                    return;
+
+                {
+                    arch::interrupt_spinlock_guard guard(self->_lock);
+
+                    self->_armed = false;
+                }
+
+                // Runs from the timer tick, so deliver() re-enters the
+                // protocols in interrupt context; by then the sender that
+                // armed it has unwound and released its lock, and protocols
+                // must already accept rx from interrupt context.
+                self->deliver();
+            }
+
+            /// Hands queued datagrams to the protocol registry.  Nested sends
+            /// only enqueue, so one drain never recurses into itself.
+            void deliver() {
                 while (true) {
                     u32 length = 0;
 
                     {
-                        core::spinlock_guard guard(_lock);
+                        arch::interrupt_spinlock_guard guard(_lock);
 
                         if (_count == 0) {
                             _draining = false;
@@ -104,13 +194,8 @@ namespace astia::ip {
 
                     net::rx(net::protocol_id::ipv4, *this, _local, view);
                 }
-
-                co_return error_t::enone;
             }
 
-            void rx(net::packet_view) override {}
-
-            private:
             net::address   _local{};
             core::spinlock _lock;
             u8             _buffers[queue_depth][net::datagram_capacity]{};
@@ -119,6 +204,8 @@ namespace astia::ip {
             u32            _head     = 0;
             u32            _count    = 0;
             bool           _draining = false;
+            bool           _armed    = false;
+            bool           _stopping = false;
         };
 
         net::netdev   loopback_device{"lo"};
@@ -139,6 +226,17 @@ namespace astia::ip {
         u8 zero[6]{};
 
         loopback_device.set_mac(zero);
+
+        // A previous remove_loopback() withdrew the attach generation; the
+        // link must be published again before anyone can resolve it.
+        if (loopback_impl.identity() == net::no_link_identity &&
+            !loopback_impl.reidentify()) {
+            loopback_ready = false;
+
+            return false;
+        }
+
+        loopback_impl.start();
 
         const auto value = mm::shptr<net::link>::borrowed(&loopback_impl);
 
@@ -170,6 +268,8 @@ namespace astia::ip {
 
         (void) net::devices().unregister_device(loopback_device);
 
+        loopback_impl.stop();
+
         loopback_device.detach();
 
         const u8 local[4] = {127, 0, 0, 1};
@@ -185,4 +285,10 @@ namespace astia::ip {
     net::link* loopback_link() {
         return loopback_device.attached();
     }
+
+#ifdef ASTIA_HOST_TEST
+    u32 loopback_queue_capacity() {
+        return loopback_link::queue_depth;
+    }
+#endif
 } // namespace astia::ip

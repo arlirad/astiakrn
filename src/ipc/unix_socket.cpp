@@ -70,6 +70,18 @@ namespace astia::fs {
 
         class unix_file;
 
+        /// fstat identity for socket endpoints.  Tagged so a socket inode can
+        /// never be mistaken for a filesystem node, and taken from one counter
+        /// so two ends of a socketpair (or two processes' sockets) never
+        /// collide.
+        constexpr u64      socket_inode_tag = 0x534f434b00000000ull;
+        astia::atomic<u32> socket_inode_counter{0};
+
+        u64 next_socket_inode() {
+            return socket_inode_tag | static_cast<u64>(socket_inode_counter.fetch_add(
+                                          1u, astia::memory_order::relaxed));
+        }
+
         bool path(const astia_sockaddr& a, char* out) {
             if (a.family != AF_UNIX || a.len < 3 || a.len > sizeof(a.data) + 2)
                 return false;
@@ -108,6 +120,8 @@ namespace astia::fs {
                          const char*           canonical = nullptr) override;
             long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override;
             long setsockopt(u32 level, u32 name, span<const u8> value) override;
+            long local_address(astia_sockaddr& out) const override;
+            long peer_address(astia_sockaddr& out) const override;
 
             core::task<i64> sendto(span<const u8> data, const astia_sockaddr& destination,
                                    core::cltoken token    = {},
@@ -151,6 +165,8 @@ namespace astia::fs {
             long                 shutdown(u32 how) override;
             long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override;
             long setsockopt(u32 level, u32 name, span<const u8> value) override;
+            long local_address(astia_sockaddr& out) const override;
+            long peer_address(astia_sockaddr& out) const override;
 
             core::task<i64>     sendmsg(span<const u8>                 data,
                                         const mm::shptr<unix_control>& control,
@@ -206,6 +222,13 @@ namespace astia::fs {
 
             file_mode mode() const override {
                 return file_mode(file_type::socket, file_permissions(0777));
+            }
+
+            /// Stable identity of this endpoint: fstat reports it as st_ino,
+            /// so two descriptors are the same socket exactly when their
+            /// inodes match.
+            u64 inode() const override {
+                return _ino;
             }
 
             long size() const override {
@@ -790,6 +813,30 @@ namespace astia::fs {
                 core::spinlock_guard guard(_lock);
 
                 return _bound_addr;
+            }
+
+            /// Whether this endpoint is connected to a peer; getpeername(2)
+            /// reports ENOTCONN otherwise (listener, fresh datagram socket).
+            bool has_peer() const {
+                core::spinlock_guard guard(_lock);
+
+                return _peer_owner.get() != nullptr;
+            }
+
+            /// getsockname(2): the bound pathname, or AF_UNIX with the
+            /// family-only length for an unnamed endpoint.
+            astia_sockaddr local_address() const {
+                const astia_sockaddr bound = bound_address();
+
+                if (bound.family == AF_UNIX)
+                    return bound;
+
+                astia_sockaddr out{};
+
+                out.family = AF_UNIX;
+                out.len    = sizeof(u16);
+
+                return out;
             }
 
             /// The address this connection's peer bound, trimmed to the
@@ -1564,6 +1611,7 @@ namespace astia::fs {
             /// close (the loop then observes _closed).
             core::wait_queue      _accept_waiters;
             u32                   _opens{1};
+            u64                   _ino{next_socket_inode()};
             mm::shweak<unix_file> _self;
 
             unix_dgram_view  _dgram_view{*this};
@@ -1588,6 +1636,50 @@ namespace astia::fs {
 
         optional<writable&> unix_stream_view::as_writable() {
             return _owner.as_writable();
+        }
+
+        namespace {
+            /// getsockname/getpeername share one shape across both socket
+            /// kinds: the endpoint's own identity, never the peer's.
+            void fill_address(astia_sockaddr& out, astia_sockaddr value) {
+                if (value.family != AF_UNIX) {
+                    value        = {};
+                    value.family = AF_UNIX;
+                    value.len    = sizeof(u16);
+                }
+
+                out = value;
+            }
+        } // namespace
+
+        long unix_dgram_view::local_address(astia_sockaddr& out) const {
+            fill_address(out, _owner.local_address());
+
+            return 0;
+        }
+
+        long unix_dgram_view::peer_address(astia_sockaddr& out) const {
+            if (!_owner.has_peer())
+                return -ENOTCONN;
+
+            fill_address(out, _owner.peer_address());
+
+            return 0;
+        }
+
+        long unix_stream_view::local_address(astia_sockaddr& out) const {
+            fill_address(out, _owner.local_address());
+
+            return 0;
+        }
+
+        long unix_stream_view::peer_address(astia_sockaddr& out) const {
+            if (!_owner.has_peer())
+                return -ENOTCONN;
+
+            fill_address(out, _owner.peer_address());
+
+            return 0;
         }
 
         optional<pollable&> unix_stream_view::as_pollable() {

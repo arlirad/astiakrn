@@ -5,6 +5,10 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 
+#if defined(ASTIA_TTY_DEBUG)
+#include <astia/log.hpp>
+#endif
+
 #include "../../proc/proc.hpp"
 
 // Host-side tty unit tests link this device in isolation.  The real kernel
@@ -80,8 +84,10 @@ namespace astia::dev {
 
         const u32 head =
             astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
-        const u32 tail  = _rx_tail;
-        u32       count = (head - tail) & (rx_capacity_bytes - 1);
+        const u32  tail     = _rx_tail;
+        const u32  queued   = (head - tail) & (rx_capacity_bytes - 1);
+        const bool was_full = queued == rx_capacity_bytes - 1;
+        u32        count    = queued;
         if (count > len)
             count = len;
 
@@ -114,7 +120,29 @@ namespace astia::dev {
         astia::atomic_ref<u32>(_rx_tail).store((tail + count) & (rx_capacity_bytes - 1),
                                                astia::memory_order::release);
 
+        guard.unlock();
+
+        // Only the full-to-not-full edge matters: that is when a receiver
+        // masked on a full ring may be re-armed.
+        if (was_full && count != 0)
+            tty_input_space();
+
+#if defined(ASTIA_TTY_DEBUG)
+        // Build with -DASTIA_TTY_DEBUG to trace the line discipline's
+        // bytes returned versus bytes queued.
+        astia::log::debug("tty read: queued=%u returned=%u", queued, count);
+#endif
+
         return static_cast<long>(count);
+    }
+
+    bool tty::input_has_space() {
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
+        const u32 head =
+            astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
+
+        return ((head + 1) & (rx_capacity_bytes - 1)) != _rx_tail;
     }
 
     long tty::read(void* buf, u32 len, u64 off) {
@@ -351,15 +379,18 @@ namespace astia::dev {
         if ((_termios.c_lflag & ISIG) != 0 &&
             (byte == _termios.c_cc[VINTR] || byte == _termios.c_cc[VQUIT] ||
              byte == _termios.c_cc[VSUSP])) {
-            // VINTR/VQUIT/VSUSP discard the current input line.  In
-            // particular, Ctrl-C must not leave the half typed command to
-            // be consumed after the foreground job handles the signal.
-            const u32 head = _rx_head;
+            // VINTR/VQUIT/VSUSP discard the pending input unless NOFLSH
+            // asks to keep it.  In particular, Ctrl-C must not leave the
+            // half typed command to be consumed after the foreground job
+            // handles the signal.
+            if ((_termios.c_lflag & NOFLSH) == 0) {
+                const u32 head = _rx_head;
 
-            _rx_tail       = head;
-            _line_length   = 0;
-            _line_overflow = false;
-            _eof_pending   = false;
+                _rx_tail       = head;
+                _line_length   = 0;
+                _line_overflow = false;
+                _eof_pending   = false;
+            }
 
             guard.unlock();
             tty_signal(byte);
@@ -521,16 +552,27 @@ namespace astia::dev {
     }
 
     long tty::tty_discard_input() {
-        arch::interrupt_spinlock_guard guard(_state_lock);
+        u32 discarded = 0;
 
-        const u32 head =
-            astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
+        {
+            arch::interrupt_spinlock_guard guard(_state_lock);
 
-        astia::atomic_ref<u32>(_rx_tail).store(head, astia::memory_order::release);
+            const u32 head =
+                astia::atomic_ref<u32>(_rx_head).load(astia::memory_order::acquire);
 
-        _line_length   = 0;
-        _line_overflow = false;
-        _eof_pending   = false;
+            const u32 tail = _rx_tail;
+
+            astia::atomic_ref<u32>(_rx_tail).store(head, astia::memory_order::release);
+
+            discarded = (head - tail) & (rx_capacity_bytes - 1);
+
+            _line_length   = 0;
+            _line_overflow = false;
+            _eof_pending   = false;
+        }
+
+        if (discarded != 0)
+            tty_input_space();
 
         return 0;
     }

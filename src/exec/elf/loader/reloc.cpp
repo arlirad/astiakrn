@@ -337,35 +337,66 @@ namespace astia::elf::loader {
             sec_base_storage[i] = nullptr;
         }
 
-#if defined(__powerpc64__)
-        // Each external REL24 call needs a cross-TOC stub in executable
-        // memory: the callee's ELFv2 global entry derives r2 from r12, and a
-        // direct branch leaves r12 stale.
+#if defined(ASTIA_ELF_PPC)
+        // An external call needs a cross-TOC (ppc64) or out-of-range branch
+        // (ppc32) stub in executable memory: the callee's entry sequence is
+        // absolute, and a direct REL24 leaves no room for a distant kernel
+        // symbol.  The stub is `lis r12, hi; ori r12, r12, lo; mtctr r12;
+        // bctr`, which preserves LR so the callee returns to the call site.
+        //
+        // The count must cover every relocation the apply pass below will
+        // bounce through a stub: both RELA and REL section forms (ppc32
+        // modules may use either) and the same `.TOC.` exclusion.  Counting
+        // more than needed only wastes stub space; counting less would let
+        // the apply pass run past the reservation.
         u64 external_rel24_count = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
-            if (sh_type(v, i) != sht_rela || sh_info(v, i) >= v.shnum ||
-                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0 ||
-                sh_size(v, i) % rela_entsize(v) != 0 ||
+            const u32 section_type = sh_type(v, i);
+
+            const bool is_rela = section_type == sht_rela;
+
+            if (!is_rela && section_type != sht_rel)
+                continue;
+
+            if (sh_info(v, i) >= v.shnum ||
+                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0)
+                continue;
+
+            const usz entry_size = is_rela ? rela_entsize(v) : rel_entsize(v);
+
+            if (sh_size(v, i) % entry_size != 0 ||
                 !in_bounds(sh_offset(v, i), sh_size(v, i), len))
                 continue;
 
-            const elf64_rela* rela =
-                reinterpret_cast<const elf64_rela*>(v.base + sh_offset(v, i));
+            const u8* entries = v.base + sh_offset(v, i);
 
-            const usz count = sh_size(v, i) / rela_entsize(v);
+            const usz count = sh_size(v, i) / entry_size;
 
             for (usz k = 0; k < count; ++k) {
-                if (r_type(rela[k].r_info) != r_ppc64_rel24)
-                    continue;
+                const u8* entry = entries + k * entry_size;
 
-                const u32 symbol_index = r_sym(rela[k].r_info);
+                const u32 type = is_rela ? rela_type(v, entry) : rel_type(v, entry);
+
+#if defined(__powerpc64__)
+                if (type != r_ppc64_rel24)
+                    continue;
+#else
+                if (type != r_ppc_rel24 && type != r_ppc_pltrel24)
+                    continue;
+#endif
+
+                const u32 symbol_index =
+                    is_rela ? rela_symbol(v, entry) : rel_symbol(v, entry);
 
                 if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
                     continue;
 
                 const char* name = nullptr;
 
+                // `.TOC.` resolves to the module's own TOC base and never
+                // takes a stub on either arch (both apply passes skip it),
+                // so it is not counted here either.
                 if (symbol_name(v, symbol_index, name) && str_eq(name, ".TOC."))
                     continue;
 
@@ -419,7 +450,7 @@ namespace astia::elf::loader {
                 if (!checked_align_up(offset, 16, offset))
                     return false;
 
-#if defined(__powerpc64__)
+#if defined(ASTIA_ELF_PPC)
                 stub_offset = offset;
 
                 if (!checked_add(offset, external_rel24_count * 16, offset))
@@ -936,7 +967,53 @@ namespace astia::elf::loader {
                     }
                     case r_ppc_rel24:
                     case r_ppc_pltrel24: {
-                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                        u64 branch_target = s;
+                        i64 branch_addend = a;
+
+                        // An external call may be farther than the 24-bit
+                        // branch field reaches: bounce through the reserved
+                        // stub, which branches absolutely and keeps LR.
+                        // `.TOC.` is resolved to the TOC base above and never
+                        // takes a stub - the counting pass reserves against
+                        // the same rule.
+                        if (symbol_shndx == shn_undef &&
+                            !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."))) {
+                            if (s > 0xffffffffull)
+                                return false;
+
+                            // The stub branches absolutely, so it must carry
+                            // the full target s + a: the delta below is taken
+                            // against the stub, and a nonzero addend (bl
+                            // ext+4, PLTREL24 offsets) would land mid-stub.
+                            const i64 target = static_cast<i64>(s) + a;
+
+                            if (target < 0 || target > 0xffffffffLL)
+                                return false;
+
+                            if (next_stub >= external_rel24_count)
+                                return false;
+
+                            u8* stub =
+                                static_cast<u8*>(block) + stub_offset + next_stub * 16;
+
+                            ++next_stub;
+
+                            write_u32(stub + 0,
+                                      0x3d800000u |
+                                          (static_cast<u32>(target >> 16) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 4,
+                                      0x618c0000u | (static_cast<u32>(target) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 8, 0x7d8903a6u, v.big);  // mtctr r12
+                            write_u32(stub + 12, 0x4e800420u, v.big); // bctr
+
+                            branch_target = reinterpret_cast<u64>(stub);
+                            branch_addend = 0; // already in the stub
+                        }
+
+                        const i64 delta = static_cast<i64>(branch_target) +
+                                          branch_addend - static_cast<i64>(p);
 
                         if (delta < -0x02000000LL || delta > 0x01fffffcLL ||
                             (delta & 3) != 0)
@@ -999,9 +1076,16 @@ namespace astia::elf::loader {
                             !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."));
 
                         u64 branch_target = s;
+                        u64 branch_addend = static_cast<u64>(a);
 
                         if (cross_toc) {
-                            if (s > 0xffffffffull)
+                            // The stub carries the full target (symbol plus
+                            // addend); the branch to it gets no addend.
+                            const u64 stub_value = s + static_cast<u64>(a);
+                            if (stub_value > 0xffffffffull)
+                                return false;
+
+                            if (next_stub >= external_rel24_count)
                                 return false;
 
                             u8* stub =
@@ -1010,41 +1094,50 @@ namespace astia::elf::loader {
                             ++next_stub;
 
                             write_u32(stub + 0,
-                                      0x3d800000u | (static_cast<u32>(s >> 16) & 0xffffu),
+                                      0x3d800000u |
+                                          (static_cast<u32>(stub_value >> 16) & 0xffffu),
                                       v.big);
                             write_u32(stub + 4,
-                                      0x618c0000u | (static_cast<u32>(s) & 0xffffu),
+                                      0x618c0000u |
+                                          (static_cast<u32>(stub_value) & 0xffffu),
                                       v.big);
                             write_u32(stub + 8, 0x7d8903a6u, v.big);  // mtctr r12
                             write_u32(stub + 12, 0x4e800420u, v.big); // bctr
 
                             branch_target = reinterpret_cast<u64>(stub);
+                            branch_addend = 0;
                         }
 
                         const i64 delta =
-                            static_cast<i64>(branch_target) + a - static_cast<i64>(p);
+                            static_cast<i64>(branch_target + branch_addend) -
+                            static_cast<i64>(p);
 
-                        if ((delta & 3) != 0)
-                            return false;
-
-                        const i64 words = delta >> 2;
-
-                        if (words < -(1LL << 25) || words >= (1LL << 25))
+                        // The LI field holds a 24-bit signed BYTE displacement
+                        // (bits 2..25): +-2^25 bytes, like ppc32.
+                        if (delta < -0x02000000LL || delta > 0x01fffffcLL ||
+                            (delta & 3) != 0)
                             return false;
 
                         u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
 
                         instr &= 0xfc000003u;
-                        instr |= static_cast<u32>(words) & 0x03fffffcu;
+                        instr |= static_cast<u32>(delta) & 0x03fffffcu;
 
                         write_u32(reinterpret_cast<u8*>(p), instr, v.big);
                         break;
                     }
                     case r_ppc64_rel16_ha:
                     case r_ppc64_rel16_lo: {
+                        // r_offset names the halfword field: P is that field
+                        // address (ELFv2 ABI 3.5, and the assembler's +2/+6
+                        // addends cancel it).  The instruction word carrying
+                        // the field starts at the aligned address.
+                        const u64 place = p & ~u64{3};
+
                         const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
 
-                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+                        u32 instr =
+                            read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
 
                         if (type == r_ppc64_rel16_ha) {
                             const u32 high = static_cast<u32>(
@@ -1057,7 +1150,7 @@ namespace astia::elf::loader {
                                 (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
                         }
 
-                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        write_u32(reinterpret_cast<u8*>(place), instr, v.big);
                         break;
                     }
                     case r_ppc64_toc16_ha:
@@ -1068,7 +1161,10 @@ namespace astia::elf::loader {
                         const i64 delta =
                             static_cast<i64>(s) + a - static_cast<i64>(toc_base);
 
-                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+                        const u64 place = p & ~u64{3};
+
+                        u32 instr =
+                            read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
 
                         if (type == r_ppc64_toc16_ha) {
                             const u32 high = static_cast<u32>(
@@ -1081,7 +1177,7 @@ namespace astia::elf::loader {
                                 (instr & ~0xffffu) | (static_cast<u32>(delta) & 0xffff);
                         }
 
-                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        write_u32(reinterpret_cast<u8*>(place), instr, v.big);
                         break;
                     }
                     case r_ppc64_toc16_lo_ds: {
@@ -1091,7 +1187,10 @@ namespace astia::elf::loader {
                         const i64 delta =
                             static_cast<i64>(s) + a - static_cast<i64>(toc_base);
 
-                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+                        const u64 place = p & ~u64{3};
+
+                        u32 instr =
+                            read_u32_bytes(reinterpret_cast<const u8*>(place), v.big);
 
                         if ((delta & 3) != (instr & 3))
                             return false;
@@ -1099,7 +1198,7 @@ namespace astia::elf::loader {
                         instr =
                             (instr & 0xffff0003u) | (static_cast<u32>(delta) & 0xfffcu);
 
-                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        write_u32(reinterpret_cast<u8*>(place), instr, v.big);
                         break;
                     }
                     default:

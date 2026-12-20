@@ -33,6 +33,11 @@
 set -Eeuo pipefail
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load ppc-e500 || {
+    echo "no QEMU recipe for ppc-e500" >&2
+    exit 2
+}
 
 PORT_NAME=ppc-generic
 PORT_ARCH=ppc
@@ -43,14 +48,14 @@ PORT_BUILD_DIR="${ASTIA_PPC_KERNEL_BUILD:-${PORT_ROOT}/build/ppc-generic}"
 PORT_TARGET=astiakrn
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astiakrn"
 PORT_READELF="${READELF:-readelf}"
-PORT_QEMU="${QEMU:-qemu-system-ppc}"
-PORT_TIMEOUT="${ASTIA_PPC_TIMEOUT:-30}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
+PORT_TIMEOUT="${ASTIA_PPC_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_CMAKE="${CMAKE:-cmake}"
 PORT_CMAKE_GENERATOR=Ninja
 PORT_CMAKE_ARGS=(-DASTIA_PPC_GENERIC=ON)
 PORT_QEMU_ARGS=(
-    -M ppce500
-    -m 128M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -no-reboot
@@ -70,6 +75,11 @@ done
 
 port_configure
 port_build
+
+# The PCI case loads the RTL8139 driver as an ET_REL module; building it here
+# also proves the ppc32 module toolchain (no -mgeneral-regs-only, 64-bit
+# atomics lowered by the arch runtime) works for drivers, not just the image.
+"${PORT_CMAKE:-cmake}" --build "$PORT_BUILD_DIR" --target rtl8139_module --parallel
 
 port_require_elf_class ELF32
 port_require_elf_machine PowerPC
@@ -103,6 +113,7 @@ cat >"$work/init.c" <<'EOF'
 #include <astia/api/errno.h>
 #include <astia/api/signal.h>
 #include <astia/api/syscalls.h>
+#include <astia/api/termios.h>
 
 #define STDOUT_FD 1
 
@@ -1054,6 +1065,47 @@ static void mmap_check(void) {
         astia_exit(0x3c);
 }
 
+/* CR across a guarded TLB refill.  A first-touch load on a fresh page takes
+ * the data TLB exception (IVOR13); its vector runs a compare in the nesting
+ * guard before it saves CR.  A prologue that clobbers CR0 mispredicts the
+ * branch after the load even though the load itself is correct - the ppc32
+ * init failure where a zero f->kind read as AF_MEM.  Set CR0=GT, fault on the
+ * page, then require GT after the refill. */
+static void cr_refill_check(astia_rings* ring) {
+    static const char line[] = "ppc32: CR preserved across TLB refill\n";
+
+    const unsigned long page = 4096;
+    const long mapped = astia_mmap(0, page, PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapped <= 0)
+        astia_exit(0xc0);
+
+    volatile unsigned* probe = (volatile unsigned*) mapped;
+    int preserved = 0;
+
+    __asm__ volatile(
+        "li    9, 1\n\t"      /* CR0 = GT, distinct from the guard's EQ */
+        "cmpwi 9, 0\n\t"
+        "lwz   10, 0(%1)\n\t" /* first touch: guarded DTLB miss */
+        "li    %0, 0\n\t"
+        "bgt   1f\n\t"
+        "b     2f\n\t"
+        "1: li %0, 1\n\t"
+        "2:\n\t"
+        : "=r"(preserved)
+        : "r"(probe)
+        : "9", "10", "cr0", "memory");
+
+    if (!preserved)
+        astia_exit(0xc1);
+
+    if (emit(ring, line, sizeof line - 1, 0x1b1) < 0)
+        astia_exit(0xc2);
+
+    if (astia_munmap((void*) mapped, page) < 0)
+        astia_exit(0xc3);
+}
+
 /* The ppc32 ABI passes one 32-bit register per kernel long, and the kernel
  * must sign-extend it into the 64-bit dispatch: mmap's length is i64, so
  * -4096 has to be rejected by the len <= 0 check as EINVAL.  A zero-extended
@@ -1071,6 +1123,51 @@ static void sign_extension_check(astia_rings* ring) {
 
     if (emit(ring, line, sizeof line - 1, 0x5e7) < 0)
         astia_exit(0x91);
+}
+
+/* getrandom: the ppc32 kernel must seed its CSPRNG from the loader seed QEMU
+ * injects through /chosen/rng-seed.  libc's arc4random aborts when getrandom
+ * fails, which is exactly what sshd/login would hit, so a full-length,
+ * nonzero result is the SSH-MVP contract; two consecutive draws must also
+ * differ, or the buffer is not coming from a running generator.  Returns 0 on
+ * success, else the fixture status to exit with. */
+static int random_check(astia_rings* ring) {
+    unsigned char first[32];
+    unsigned char second[32];
+
+    for (unsigned long i = 0; i < sizeof first; ++i) {
+        first[i]  = 0;
+        second[i] = 0;
+    }
+
+    if (astia_getrandom(first, sizeof first, 0) != (long) sizeof first)
+        return 0x20;
+
+    unsigned long seen = 0;
+
+    for (unsigned long i = 0; i < sizeof first; ++i)
+        seen |= first[i];
+
+    if (seen == 0)
+        return 0x27;
+
+    if (astia_getrandom(second, sizeof second, 0) != (long) sizeof second)
+        return 0x29;
+
+    unsigned long different = 0;
+
+    for (unsigned long i = 0; i < sizeof first; ++i)
+        different |= (unsigned long) (first[i] ^ second[i]);
+
+    if (different == 0)
+        return 0x2a;
+
+    static const char line[] = "ppc32: getrandom ok\n";
+
+    if (emit(ring, line, sizeof line - 1, 0x5eb) < 0)
+        return 0x28;
+
+    return 0;
 }
 
 /* Fork: the child must resume inside the syscall with its own pid, the
@@ -1393,6 +1490,408 @@ static void sigreturn_attack_check(void) {
 }
 #endif
 
+/* ---- pty master/slave ------------------------------------------------
+ * The SSH lane runs every command through a pseudo-terminal, so the pty
+ * data path is exercised here without sshd: open /dev/ptmx, unlock it,
+ * open the /dev/pts/N slave it publishes, then move bytes in both
+ * directions and compare them.  The slave is switched to raw mode first so
+ * the line discipline neither buffers bytes waiting for a newline nor
+ * echoes them back into the master queue. */
+static int same_bytes(const char* a, const char* b, unsigned long length) {
+    for (unsigned long i = 0; i < length; ++i) {
+        if (a[i] != b[i])
+            return 0;
+    }
+
+    return 1;
+}
+
+/* A serviced request normally completes within a few yields.  Bound the wait
+ * on both the monotonic clock and a yield count so a pty that never wakes its
+ * waiter becomes a staged exit instead of a QEMU timeout. */
+#define SQE_WAIT_NANOS  5000000000ull
+#define SQE_WAIT_YIELDS 1000000ul
+#define SQE_TIMED_OUT   (-1000L)
+
+/* Tag of the cancel submitted when a wait times out.  Distinct from every
+ * request tag the pty helpers use (0x900-0x904). */
+#define SQE_CANCEL_TAG 0x9ff
+
+/* A cancel settles promptly; bound its drain separately so the timeout path
+ * cannot stall the staged exit for another full SQE wait. */
+#define SQE_CANCEL_NANOS  500000000ull
+#define SQE_CANCEL_YIELDS 100000ul
+
+static unsigned long long monotonic_nanos(void) {
+    astia_timespec now;
+
+    now.tv_sec  = 0;
+    now.tv_nsec = 0;
+
+    if (astia_clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return 0;
+
+    return (unsigned long long) now.tv_sec * 1000000000ull +
+           (unsigned long long) now.tv_nsec;
+}
+
+/* Submit a cancel for `target` and reap both its acknowledgement and the
+ * target's own completion, so the timed-out request cannot complete later
+ * against a reused SQ slot. */
+static void cancel_sqe(astia_rings* ring, const astia_sqe* target) {
+    const uint64_t target_tag = target->user_data;
+    astia_sqe*     cancel     = astia_sqe_slot(ring);
+
+    if (cancel == 0)
+        return;
+
+    cancel->op        = OP_CANCEL;
+    cancel->flags     = 0;
+    cancel->fd        = 0;
+    cancel->op_flags  = 0;
+    cancel->offset    = target_tag;
+    cancel->address   = 0;
+    cancel->length    = 0;
+    cancel->aux       = 0;
+    cancel->user_data = SQE_CANCEL_TAG;
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0)
+        return;
+
+    const unsigned long long deadline = monotonic_nanos() + SQE_CANCEL_NANOS;
+
+    int           target_done = 0;
+    int           cancel_done = 0;
+    unsigned long yields      = 0;
+
+    while (!target_done || !cancel_done) {
+        astia_cqe* cqe = astia_cq_peek(ring);
+
+        if (cqe == 0) {
+            if (yields++ >= SQE_CANCEL_YIELDS || monotonic_nanos() > deadline)
+                return;
+
+            astia_yield();
+            continue;
+        }
+
+        if (cqe->user_data == target_tag)
+            target_done = 1;
+        else if (cqe->user_data == SQE_CANCEL_TAG)
+            cancel_done = 1;
+        else
+            return; /* not ours: leave it queued */
+
+        astia_cq_consume(ring, 1);
+    }
+}
+
+/* Fill one SQE, publish it, kick the ring and wait for its completion. */
+static long run_sqe(astia_rings* ring, astia_sqe* sqe) {
+    if (sqe == 0)
+        return -1;
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0)
+        return -1;
+
+    const unsigned long long deadline = monotonic_nanos() + SQE_WAIT_NANOS;
+
+    astia_cqe* cqe = 0;
+
+    unsigned long yields = 0;
+
+    while ((cqe = astia_cq_peek(ring)) == 0) {
+        if (yields++ >= SQE_WAIT_YIELDS || monotonic_nanos() > deadline) {
+            cancel_sqe(ring, sqe);
+            return SQE_TIMED_OUT;
+        }
+
+        astia_yield();
+    }
+
+    const long result = cqe->result;
+
+    astia_cq_consume(ring, 1);
+
+    return result;
+}
+
+static long pty_open(astia_rings* ring, const char* path, uint32_t flags) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_OPENAT;
+    sqe->flags     = 0;
+    sqe->fd        = AT_FDCWD;
+    sqe->op_flags  = flags;
+    sqe->offset    = 0;
+    sqe->address   = (uint64_t) (uintptr_t) path;
+    sqe->length    = 0;
+    sqe->aux       = 0;
+    sqe->user_data = 0x900;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_ioctl(astia_rings* ring, int fd, uint64_t request, void* argument,
+                      uint32_t size) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_IOCTL;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = request;
+    sqe->address   = (uint64_t) (uintptr_t) argument;
+    sqe->length    = size;
+    sqe->aux       = 0;
+    sqe->user_data = 0x901;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_read(astia_rings* ring, int fd, void* buffer, uint32_t length) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_READ;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = 0;
+    sqe->address   = (uint64_t) (uintptr_t) buffer;
+    sqe->length    = length;
+    sqe->aux       = 0;
+    sqe->user_data = 0x902;
+
+    return run_sqe(ring, sqe);
+}
+
+/* Raw mode returns whatever is queued, so one read need not complete the
+ * request: accumulate until the expected length arrives, a read fails, or the
+ * bounded wait in run_sqe trips. */
+static long pty_read_exact(astia_rings* ring, int fd, char* buffer, uint32_t length) {
+    uint32_t done = 0;
+
+    while (done < length) {
+        const long got = pty_read(ring, fd, buffer + done, length - done);
+
+        if (got <= 0)
+            return got;
+
+        done += (uint32_t) got;
+    }
+
+    return (long) done;
+}
+
+static long pty_write(astia_rings* ring, int fd, const void* buffer, uint32_t length) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_WRITE;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = 0;
+    sqe->address   = (uint64_t) (uintptr_t) buffer;
+    sqe->length    = length;
+    sqe->aux       = 0;
+    sqe->user_data = 0x903;
+
+    return run_sqe(ring, sqe);
+}
+
+static long pty_close(astia_rings* ring, int fd) {
+    astia_sqe* sqe = astia_sqe_slot(ring);
+
+    if (sqe == 0)
+        return -1;
+
+    sqe->op        = OP_CLOSE;
+    sqe->flags     = 0;
+    sqe->fd        = fd;
+    sqe->op_flags  = 0;
+    sqe->offset    = 0;
+    sqe->address   = 0;
+    sqe->length    = 0;
+    sqe->aux       = 0;
+    sqe->user_data = 0x904;
+
+    return run_sqe(ring, sqe);
+}
+
+/* "/dev/pts/<index>" into a buffer of at least 32 bytes. */
+static void pty_slave_path(char* buffer, int index) {
+    static const char prefix[] = "/dev/pts/";
+
+    unsigned long length = 0;
+
+    for (; length < sizeof prefix - 1; ++length)
+        buffer[length] = prefix[length];
+
+    char digits[10];
+    int  count = 0;
+
+    do {
+        digits[count++] = (char) ('0' + index % 10);
+        index /= 10;
+    } while (index != 0);
+
+    while (count != 0)
+        buffer[length++] = digits[--count];
+
+    buffer[length] = '\0';
+}
+
+/* Returns 0 when the pty carried its data both ways and its lifecycle checks
+ * passed, else the 1-based stage that failed (reported as exit 0x70 + stage). */
+static int pty_check(astia_rings* ring) {
+    static const char master_path[] = "/dev/ptmx";
+    static const char down[]        = "master-to-slave";
+    static const char up[]          = "slave-to-master";
+
+    const long master = pty_open(ring, master_path, O_RDWR);
+
+    if (master < 0)
+        return 1;
+
+    int unlock = 0;
+
+    if (pty_ioctl(ring, (int) master, TIOCSPTLCK, &unlock, sizeof unlock) < 0)
+        return 2;
+
+    int index = -1;
+
+    if (pty_ioctl(ring, (int) master, TIOCGPTN, &index, sizeof index) < 0 || index < 0)
+        return 3;
+
+    char slave_path[32];
+
+    pty_slave_path(slave_path, index);
+
+    const long slave = pty_open(ring, slave_path, O_RDWR);
+
+    if (slave < 0)
+        return 4;
+
+    /* No libc here: clear the whole struct through a volatile pointer - the
+     * padding included - without letting the compiler emit a memset call. */
+    struct termios raw;
+
+    volatile unsigned char* raw_bytes = (volatile unsigned char*) &raw;
+
+    for (unsigned long i = 0; i < sizeof raw; ++i)
+        raw_bytes[i] = 0;
+
+    raw.c_cflag    = CS8 | CREAD | CLOCAL;
+    raw.c_cc[VMIN] = 1;
+
+    if (pty_ioctl(ring, (int) slave, TCSETS, &raw, sizeof raw) < 0)
+        return 5;
+
+    char buffer[32];
+
+    if (pty_write(ring, (int) master, down, sizeof down - 1) !=
+        (long) (sizeof down - 1))
+        return 6;
+
+    if (pty_read_exact(ring, (int) slave, buffer, sizeof down - 1) !=
+            (long) (sizeof down - 1) ||
+        !same_bytes(buffer, down, sizeof down - 1))
+        return 7;
+
+    if (pty_write(ring, (int) slave, up, sizeof up - 1) != (long) (sizeof up - 1))
+        return 8;
+
+    if (pty_read_exact(ring, (int) master, buffer, sizeof up - 1) !=
+            (long) (sizeof up - 1) ||
+        !same_bytes(buffer, up, sizeof up - 1))
+        return 9;
+
+    /* The window size set on the slave must read back unchanged. */
+    struct winsize size;
+
+    size.ws_row    = 24;
+    size.ws_col    = 80;
+    size.ws_xpixel = 0;
+    size.ws_ypixel = 0;
+
+    if (pty_ioctl(ring, (int) slave, TIOCSWINSZ, &size, sizeof size) < 0)
+        return 10;
+
+    struct winsize readback;
+
+    readback.ws_row    = 0;
+    readback.ws_col    = 0;
+    readback.ws_xpixel = 0;
+    readback.ws_ypixel = 0;
+
+    if (pty_ioctl(ring, (int) slave, TIOCGWINSZ, &readback, sizeof readback) < 0 ||
+        readback.ws_row != size.ws_row || readback.ws_col != size.ws_col ||
+        readback.ws_xpixel != size.ws_xpixel || readback.ws_ypixel != size.ws_ypixel)
+        return 11;
+
+    if (pty_close(ring, (int) slave) < 0)
+        return 12;
+
+    if (pty_close(ring, (int) master) < 0)
+        return 13;
+
+    /* Hangup: with the last master closed, a slave read must report EOF/EIO
+     * instead of parking (a park trips the bounded wait in run_sqe). */
+    const long second_master = pty_open(ring, master_path, O_RDWR);
+
+    if (second_master < 0)
+        return 14;
+
+    unlock = 0;
+
+    if (pty_ioctl(ring, (int) second_master, TIOCSPTLCK, &unlock, sizeof unlock) < 0)
+        return 15;
+
+    index = -1;
+
+    if (pty_ioctl(ring, (int) second_master, TIOCGPTN, &index, sizeof index) < 0 ||
+        index < 0)
+        return 16;
+
+    pty_slave_path(slave_path, index);
+
+    const long second_slave = pty_open(ring, slave_path, O_RDWR);
+
+    if (second_slave < 0)
+        return 17;
+
+    if (pty_close(ring, (int) second_master) < 0)
+        return 18;
+
+    const long hangup = pty_read(ring, (int) second_slave, buffer, 1);
+
+    /* EOF is 0 and a hung-up slave may also report EIO; anything else (the
+     * bounded wait timing out, or another errno) is a failure. */
+    if (hangup != 0 && hangup != -EIO)
+        return 19;
+
+    if (pty_close(ring, (int) second_slave) < 0)
+        return 20;
+
+    return 0;
+}
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
@@ -1453,7 +1952,25 @@ void init_main(unsigned long* initial_stack) {
     thread_mmap_stack_check();
     fork_check();
     mmap_check();
+    cr_refill_check(ring);
     sign_extension_check(ring);
+
+    const int random_status = random_check(ring);
+
+    if (random_status != 0)
+        astia_exit(random_status);
+
+    /* 0x70 + stage: the pty data, window-size or hangup check at that stage
+     * failed. */
+    const int pty_status = pty_check(ring);
+
+    if (pty_status != 0)
+        astia_exit(0x70 + pty_status);
+
+    static const char pty_line[] = "ppc32: pty master/slave data ok\n";
+
+    if (emit(ring, pty_line, sizeof pty_line - 1, 0x720) < 0)
+        astia_exit(0x7e);
 
 #if WITH_THREAD_STRESS
     thread_stress_check();
@@ -1527,9 +2044,11 @@ run_case() {
     shift 4
     local case_dir="$work/case-$name"
     local handler=0 recursive=0 attack=0 nodefer=0 nested_signal=0 forged=0 stress=0
+    local pci=0
 
     case "$mode" in
         handler) handler=1 ;;
+        pci) handler=1; pci=1 ;;
         recursive) handler=1; recursive=1 ;;
         nodefer) handler=1; recursive=1; nodefer=1 ;;
         nested) handler=1; recursive=1; nodefer=1; nested_signal=1 ;;
@@ -1541,6 +2060,11 @@ run_case() {
     esac
 
     mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
+
+    if [[ "$pci" -eq 1 ]]; then
+        mkdir -p "$case_dir/root/mod"
+        cp "$PORT_BUILD_DIR/modules/rtl8139/rtl8139.km" "$case_dir/root/mod/rtl8139.km"
+    fi
 
     clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \
         -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_NODEFER="$nodefer" \
@@ -1565,10 +2089,14 @@ run_case() {
     PORT_LOG="$case_dir/serial.log"
     PORT_QEMU_OUTPUT="$case_dir/qemu.log"
     PORT_QEMU_ARGS=(
-        -M ppce500 -m 128M -display none -monitor none -no-reboot -nic none
+        $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -display none -monitor none -no-reboot -nic none
         -serial "file:$case_dir/serial.log"
         -initrd "$case_dir/initrd.cpio"
     )
+
+    if [[ "$pci" -eq 1 ]]; then
+        PORT_QEMU_ARGS+=(-device rtl8139,netdev=net0 -netdev user,id=net0)
+    fi
 
     port_run_qemu
 
@@ -1593,10 +2121,43 @@ run_case() {
     # address space; the parent reaped it and read its unchanged marker.
     port_require_pattern 'fork: ppc32 child running'
     port_require_pattern 'init: ppc32 fork child and thread ok'
+    # A guarded TLB refill (IVOR13) returned with the interrupted CR0 intact:
+    # the vector's nesting guard compares before it saves CR, so a clobbered
+    # CR0 mispredicts the first branch after the faulting load.
+    port_require_pattern 'ppc32: CR preserved across TLB refill'
     # A negative 32-bit syscall argument reached a 64-bit signed handler
     # parameter sign-extended (mmap length -4096 was EINVAL, not ENOMEM).
     port_require_pattern 'ppc32: negative syscall argument sign-extended'
+    # The CSPRNG seeded from QEMU's /chosen/rng-seed: getrandom returned a
+    # full-length, nonzero buffer instead of EAGAIN.
+    port_require_pattern 'ppc32: getrandom ok'
+    # /dev/ptmx opened, the slave /dev/pts/N was unlocked and opened, and
+    # bytes crossed the pty both ways (master -> slave, slave -> master)
+    # intact: the SSH PTY path's kernel half needs no sshd.
+    port_require_pattern 'ppc32: pty master/slave data ok'
     port_require_pattern "$expected"
+
+    if [[ "$pci" -eq 1 ]]; then
+        # The e500 host bridge and the RTL8139 are the two functions the
+        # kernel must find through the indirect CF8/CFC pair in CCSR.
+        port_require_pattern 'hw::pci: enumerated 2 function\(s\)'
+        # 00:01.0 INTA# (slot 1 on the root bus) resolves through the FDT
+        # interrupt-map to MPIC source 2 and is routed as a real INTx line
+        # (not the polled fallback).
+        port_require_pattern 'pci::intx: source=2 line=2'
+        # The boot-time MPIC probe raised a software IPI, took IVOR4, read the
+        # vector from IACK, dispatched the line and cleared it with EOI; the
+        # post-EOI IACK read is the spurious vector.  The source register
+        # readback (enabled/masked IVPR) is on the same line.
+        port_require_pattern 'mpic: probe=1 ack=0x0032 spurious=0xffff'
+        # QEMU keeps the polarity bit but consumes the sense bit on write,
+        # so the readback carries priority+vector only.
+        port_require_pattern 'enabled=0x00080032 masked=0x80080032'
+        # The driver matched vendor 0x10ec/device 0x8139, mapped its BAR and
+        # claimed the interrupt.
+        port_require_pattern 'rtl8139: probe ok'
+        port_require_pattern 'mod: mod/rtl8139.km rc=0'
+    fi
 
     local extra
     for extra in "$@"; do
@@ -1675,5 +2236,15 @@ run_case attack attack 'init exited pid=1 status=41984' 0 \
 # instead of wedging the smoke.  Exit 0x58 is the stress-only status.
 run_case stress stress 'init exited pid=1 status=22528' 0 \
     'ppc32: thread stress ok'
+
+# Case 9: PCI host bridge with a real NIC.  QEMU ppce500 with an RTL8139 on the
+# bus: the kernel must reach config space through the e500 indirect CF8/CFC
+# pair in CCSR, enumerate the function, route its INTx through the MPIC and
+# bind the loadable RTL8139 driver.  The signal fixture is case 1's, so a
+# regression in either subsystem still names its own assertion.
+run_case pci pci 'init exited pid=1 status=16896' 0 \
+    'ppc32: SIGSEGV handler ran' \
+    'ppc32: syscall-exit signal handler syscall ok' \
+    'ppc32: syscall-exit signal returned'
 
 port_pass

@@ -2,6 +2,9 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
+#include "cache.hpp"
+#include "memory_policy.hpp"
+
 // ARMv7-A short-descriptor implementation of the shared page_map API.
 //
 // Translation uses two levels: a 16 KiB level-1 table (4096 descriptors)
@@ -217,7 +220,7 @@ namespace astia::arch {
         constexpr u32 section_attributes(page_flags flags) {
             const memory_attributes memory = memory_type(flags);
 
-            u32 descriptor = l1_section | s_bit;
+            u32 descriptor = l1_section | (armv7::shareable_normal_memory ? s_bit : 0);
 
             descriptor |= memory.b ? b_bit : 0;
             descriptor |= memory.c ? c_bit : 0;
@@ -235,7 +238,13 @@ namespace astia::arch {
         constexpr u32 page_attributes(page_flags flags) {
             const memory_attributes memory = memory_type(flags);
 
-            u32 descriptor = l2_small | page_s_bit;
+            // Normal pages are Shareable only on a multiprocessor port (see
+            // memory_policy.hpp); device pages match the device sections,
+            // which stay Shareable.
+            const bool shareable =
+                armv7::shareable_normal_memory || has_flag(flags, page_flags::device);
+
+            u32 descriptor = l2_small | (shareable ? page_s_bit : 0);
 
             descriptor |= memory.b ? b_bit : 0;
             descriptor |= memory.c ? c_bit : 0;
@@ -651,10 +660,25 @@ namespace astia::arch {
         if (!valid())
             return;
 
-        __asm__ volatile("mcr p15, 0, %0, c2, c0, 0"
-                         :
-                         : "r"(static_cast<u32>(_root))
-                         : "memory");
+        // The translation walker reads the tables from memory, while the CPU
+        // wrote them through the data cache: clean the root table and every
+        // second-level table it points at to the point of coherency first.
+        // Without this the walker can read stale entries and abort as soon as
+        // the new map is installed (QEMU has no cache and never shows it).
+        const u32 table = static_cast<u32>(_root);
+
+        astia::arch::armv7::cache::clean_data(table, 4096 * sizeof(u32));
+
+        const auto* root = reinterpret_cast<const u32*>(table);
+
+        for (u32 slot = 0; slot < 4096; ++slot) {
+            if ((root[slot] & 0x3u) == 0x1u)
+                astia::arch::armv7::cache::clean_data(root[slot] & ~0x3ffu,
+                                                      256 * sizeof(u32));
+        }
+
+        __asm__ volatile("dsb" : : : "memory");
+        __asm__ volatile("mcr p15, 0, %0, c2, c0, 0" : : "r"(table) : "memory");
         __asm__ volatile("mcr p15, 0, %0, c8, c7, 0" : : "r"(0) : "memory");
 
         dsb_isb();

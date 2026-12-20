@@ -417,3 +417,54 @@ ASTIA_TEST(pipe_poll_tracks_readiness_and_hangup) {
 
     ASTIA_CHECK((endpoints.value.read->poll(POLLIN) & POLLHUP) != 0);
 }
+
+ASTIA_TEST(pipe_poll_is_per_endpoint_not_positional) {
+    auto first  = make_pipe();
+    auto second = make_pipe();
+
+    ASTIA_CHECK(first && second);
+
+    if (!first || !second)
+        return;
+
+    // Both empty: neither reader is ready.
+    ASTIA_CHECK(first.value.read->poll(POLLIN) == 0);
+    ASTIA_CHECK(second.value.read->poll(POLLIN) == 0);
+
+    // Write only the second pipe: readiness follows the endpoint, not a
+    // position in a scan.
+    astia::u8 byte = 0x5a;
+
+    ASTIA_CHECK(fill(*second.value.write, &byte, 1) == 1);
+    ASTIA_CHECK(first.value.read->poll(POLLIN) == 0);
+    ASTIA_CHECK(second.value.read->poll(POLLIN) == POLLIN);
+
+    astia::u8 drained = 0;
+
+    ASTIA_CHECK(drain(*second.value.read, &drained, 1) == 1);
+    ASTIA_CHECK(drained == byte);
+    ASTIA_CHECK(second.value.read->poll(POLLIN) == 0);
+}
+
+ASTIA_TEST(pipe_inherited_writer_defers_hangup) {
+    auto endpoints = make_pipe();
+
+    ASTIA_CHECK(endpoints);
+
+    if (!endpoints)
+        return;
+
+    // What fork does to every descriptor: copy-construct the open_file.
+    auto inherited = astia::mm::share<open_file>(*endpoints.value.write);
+
+    ASTIA_CHECK(inherited);
+
+    // The parent closes its writer; the inherited copy still holds one.
+    endpoints.value.write = {};
+
+    ASTIA_CHECK((endpoints.value.read->poll(POLLIN) & POLLHUP) == 0);
+
+    inherited = {};
+
+    ASTIA_CHECK((endpoints.value.read->poll(POLLIN) & POLLHUP) != 0);
+}

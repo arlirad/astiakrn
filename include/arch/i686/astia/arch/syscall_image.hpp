@@ -120,6 +120,8 @@ namespace astia::arch {
             raw_.esp    = saved.esp;
             raw_.eflags = saved.eflags;
 
+            astia_i686_restore_signal_fp(storage);
+
             return static_cast<i64>(static_cast<i32>(saved.eax));
         }
 

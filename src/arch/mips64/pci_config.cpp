@@ -22,9 +22,10 @@ namespace astia::arch {
                    ((value & 0x00ff0000u) >> 8) | ((value & 0xff000000u) >> 24);
         }
 
-        /// The data register is little-endian too: on this big-endian bus the
-        /// value must be byte-swapped - except for the host bridge itself,
-        /// which QEMU (like the hardware) leaves unswapped.
+        /// The GT64120 data register is little-endian too, so the dword is
+        /// byte-swapped on this big-endian bus - except for the host bridge
+        /// itself (bus 0, device 0), which QEMU leaves unswapped like the
+        /// hardware.
         u32 data_value(pci_bdf address, u32 value) {
             if (address.bus == 0 && address.device == 0)
                 return value;

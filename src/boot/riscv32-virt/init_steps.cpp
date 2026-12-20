@@ -1,8 +1,17 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/user_layout.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "board.hpp"
 #include "boot_state.hpp"
+
+namespace astia::arch::riscv32 {
+    /// True when a BAR may be mapped: inside the MMIO window and never
+    /// aliasing ECAM (port.cpp).
+    bool pci_bar_window_valid(astia::u64 base, astia::u64 size);
+} // namespace astia::arch::riscv32
 
 // Generic init steps the RISC-V 32-bit port must register: the boot
 // information handoff, the heap virtual window on top of the kernel page map,
@@ -51,6 +60,47 @@ namespace astia::boot::riscv32::virt::early {
         co_return astia::error_t::enone;
     }
 
+    /// Publish the PCIe host bridge memory window so the generic PCI core
+    /// can assign BARs: on a -kernel boot no firmware programmed them.
+    core::task<void> step_pci_window(init::context&) {
+        // The board and the user layout describe the same kernel windows
+        // from two layers: keep them numerically tied.
+        static_assert(astia::plat::riscv32_virt::pci_mmio_base ==
+                          astia::arch::riscv32::user_layout_policy::pci_mmio_base,
+                      "PCI MMIO base must match the user layout's kernel window");
+        static_assert(astia::plat::riscv32_virt::pci_mmio_size ==
+                          astia::arch::riscv32::user_layout_policy::pci_mmio_bytes,
+                      "PCI MMIO size must match the user layout's kernel window");
+        static_assert(astia::plat::riscv32_virt::ecam_base ==
+                          astia::arch::riscv32::user_layout_policy::pci_ecam_base,
+                      "ECAM base must match the user layout's kernel window");
+        static_assert(astia::plat::riscv32_virt::ecam_bus_bytes ==
+                          astia::arch::riscv32::user_layout_policy::pci_ecam_bytes,
+                      "ECAM window must match the user layout's kernel window");
+
+        const bool added = astia::hw::pci_add_bar_window(
+            astia::hw::pci_bar_window{astia::plat::riscv32_virt::pci_mmio_base,
+                                      astia::plat::riscv32_virt::pci_mmio_base +
+                                          astia::plat::riscv32_virt::pci_mmio_size,
+                                      false});
+
+        co_return added ? astia::error_t::enone : astia::error_t::eio;
+    }
+
+    /// Publish the PCI BAR mapper before the late PCI enumeration binds
+    /// drivers: a driver's BAR acquire goes through this hook.
+    core::task<void> step_pci_mmio(init::context&) {
+        const bool registered = astia::hw::pci_set_mmio_mapper(
+            astia::arch::pci_mmio_map, astia::arch::pci_mmio_unmap);
+
+        // Reject a BAR that leaves the MMIO window or aliases ECAM before the
+        // driver ever touches it.
+        const bool validated =
+            astia::hw::pci_set_bar_validator(astia::arch::riscv32::pci_bar_window_valid);
+
+        co_return registered&& validated ? astia::error_t::enone : astia::error_t::eio;
+    }
+
     core::task<void> step_interrupts(init::context&) {
         // stvec, the PLIC and the SBI timer are already armed by the early
         // entry before kmain_entry.
@@ -60,6 +110,10 @@ namespace astia::boot::riscv32::virt::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::riscv32::virt::early::step_boot_info)
 ASTIA_INIT_STEP(memory, paging, astia::boot::riscv32::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(devices, pci_window, astia::boot::riscv32::virt::early::step_pci_window,
+                "boot_info")
+ASTIA_INIT_STEP(devices, pci_mmio, astia::boot::riscv32::virt::early::step_pci_mmio,
+                "pci_window")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::riscv32::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::riscv32::virt::early::step_smp, "boot_info",

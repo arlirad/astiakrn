@@ -265,8 +265,21 @@ typedef struct astia_sockaddr {
  * AF_INET carries the payload without sockaddr framing: data[0..1] is
  * sin_port and data[2..5] is sin_addr, both in network byte order (len = 8). */
 
+/* The ancillary wire header.  cmsg_len is 64-bit on every target, including
+ * ILP32 ones: userspace struct cmsghdr must use a 64-bit length and 8-byte
+ * CMSG_ALIGN too.  A libc that keeps cmsg_len as size_t makes the kernel read
+ * the level/type words as the upper half of the length and reject the message
+ * with EINVAL (the ARMv7 SCM_RIGHTS PTY failure); the kernel warns about that
+ * legacy layout when it sees it.
+ *
+ * An ILP32 kernel shim that also accepted the 32-bit layout is not the fix:
+ * the same bytes are ambiguous (the upper half of a 64-bit length reads as
+ * level/type), so the kernel would have to guess the sender's ABI, and two
+ * processes sharing a socket could disagree about the layout.  One 64-bit
+ * wire header keeps the interpretation unambiguous, so the sender is rebuilt
+ * instead. */
 typedef struct astia_cmsghdr {
-    uint64_t cmsg_len;
+    uint64_t cmsg_len; /* 64-bit on every target, ILP32 included */
     int32_t  cmsg_level;
     int32_t  cmsg_type;
 } astia_cmsghdr;
@@ -310,6 +323,19 @@ ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, head) == 0, "sq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, tail) == 64, "sq tail line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, head) == 0, "cq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, tail) == 64, "cq tail line");
+
+// Derived from the ABI rather than pinned per port: the iovec is a pointer
+// followed by a u64, so its size is the pointer padded to the u64 alignment
+// plus the u64.  i386's 4-byte u64 alignment gives 12; every 8-byte-aligned
+// 32-bit ABI (riscv32, armv7, ppc32, sparc, mips-o32) gives 16, as does
+// 64-bit.  This covers the 32-bit API ports the block below skips.
+ASTIA_STATIC_ASSERT(offsetof(astia_iovec, base) == 0, "iovec base ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == offsetof(astia_iovec, len) + sizeof(uint64_t),
+                    "iovec ABI");
+
+#if defined(ASTIA_API_32BIT) && defined(__riscv)
+ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 32, "spawn ABI");
+#endif
 
 #if !defined(ASTIA_API_32BIT)
 ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");

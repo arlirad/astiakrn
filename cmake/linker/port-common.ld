@@ -20,6 +20,10 @@
  */
 
 KERNEL_BASE  = DEFINED(KERNEL_BASE)  ? KERNEL_BASE  : 0x40400000;
+/* Ports that load at a different address than they run (sparc sun4m) set
+   both; the handler registries below keep that LMA offset. */
+KERNEL_VMA   = DEFINED(KERNEL_VMA)   ? KERNEL_VMA   : KERNEL_BASE;
+KERNEL_LMA   = DEFINED(KERNEL_LMA)   ? KERNEL_LMA   : KERNEL_VMA;
 STACK_SIZE   = DEFINED(STACK_SIZE)   ? STACK_SIZE   : 0x20000;
 VECTOR_ALIGN = DEFINED(VECTOR_ALIGN) ? VECTOR_ALIGN : 2048;
 
@@ -71,6 +75,27 @@ SECTIONS
         __init_steps_start = .;
         KEEP(*(.initcall))
         __init_steps_end = .;
+    } :rodata
+
+    /* Handler registries self-register from their translation units.
+     * KEEP guards them against --gc-sections; dispatch walks the bounds.
+     * Ports with VMA != LMA (sparc sun4m) keep their LMA offset. */
+    . = ALIGN(4096);
+    .aio_handlers :
+        AT(ADDR(.aio_handlers) - KERNEL_VMA + KERNEL_LMA)
+    {
+        __start_astia_aio_handlers = .;
+        KEEP(*(astia_aio_handlers))
+        __stop_astia_aio_handlers = .;
+    } :rodata
+
+    . = ALIGN(8);
+    .syscall_handlers :
+        AT(ADDR(.syscall_handlers) - KERNEL_VMA + KERNEL_LMA)
+    {
+        __start_astia_syscall_handlers = .;
+        KEEP(*(astia_syscall_handlers))
+        __stop_astia_syscall_handlers = .;
     } :rodata
 
     __rodata_end = .;

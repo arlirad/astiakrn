@@ -1,4 +1,4 @@
-#include <astia/arch/user_layout.hpp>
+#include <astia/arch/armv7/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/boot/fdt.hpp>
 #include <astia/core/endian.hpp>
@@ -198,17 +198,24 @@ namespace astia::boot::armv7::fdt {
             u32       bus_range_length  = 0;
             // The cells a node declares for its children, needed to decode
             // `ranges`: the PCI bus address space is not the parent's.
-            u32       child_address_cells     = 2;
-            u32       child_size_cells        = 1;
-            bool      has_child_address_cells = false;
-            bool      has_child_size_cells    = false;
-            u32       interrupt_cells         = 0;
-            u32       phandle                 = 0;
-            bool      has_phandle             = false;
-            const u8* intx_map                = nullptr;
-            u32       intx_map_length         = 0;
-            const u8* intx_mask               = nullptr;
-            u32       intx_mask_length        = 0;
+            u32  child_address_cells     = 2;
+            u32  child_size_cells        = 1;
+            bool has_child_address_cells = false;
+            bool has_child_size_cells    = false;
+            u32  interrupt_cells         = 0;
+            u32  interrupt_type          = 0;
+            u32  interrupt_number        = 0;
+            bool has_interrupt           = false;
+            // Effective interrupt parent: the node's own property or the
+            // one inherited from its enclosing node.
+            u32       interrupt_parent     = 0;
+            bool      has_interrupt_parent = false;
+            u32       phandle              = 0;
+            bool      has_phandle          = false;
+            const u8* intx_map             = nullptr;
+            u32       intx_map_length      = 0;
+            const u8* intx_mask            = nullptr;
+            u32       intx_mask_length     = 0;
 
             bool has_initrd_start = false;
             bool has_initrd_end   = false;
@@ -230,7 +237,18 @@ namespace astia::boot::armv7::fdt {
 
                 states_[value.depth]           = node_state{};
                 states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
-                states_[value.depth].is_cpu    = value.depth != 0 &&
+
+                // interrupt-parent applies to the node and everything below
+                // it: the console often inherits it from /soc instead of
+                // carrying its own property.
+                if (value.depth != 0) {
+                    states_[value.depth].interrupt_parent =
+                        states_[value.depth - 1].interrupt_parent;
+                    states_[value.depth].has_interrupt_parent =
+                        states_[value.depth - 1].has_interrupt_parent;
+                }
+
+                states_[value.depth].is_cpu = value.depth != 0 &&
                                               path_is_cpu_child(value.path) &&
                                               base_name_is(value.name, "cpu");
                 states_[value.depth].is_psci = equal_text(value.path, "/psci");
@@ -288,6 +306,32 @@ namespace astia::boot::armv7::fdt {
                     }
 
                     state.interrupt_cells = core::be<u32>::load(value.value);
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "interrupt-parent")) {
+                    if (value.length != 4) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    state.interrupt_parent     = core::be<u32>::load(value.value);
+                    state.has_interrupt_parent = true;
+
+                    return true;
+                }
+
+                // Interrupt specifiers are resolved after the walk: the
+                // parent's #interrupt-cells may appear on a later node.  Keep
+                // the first specifier (the console is the only consumer).
+                if (equal_text(value.name, "interrupts")) {
+                    if (value.length >= 8) {
+                        state.interrupt_type   = core::be<u32>::load(value.value);
+                        state.interrupt_number = core::be<u32>::load(value.value + 4);
+                        state.has_interrupt    = true;
+                    }
 
                     return true;
                 }
@@ -576,6 +620,21 @@ namespace astia::boot::armv7::fdt {
                     return false;
                 }
 
+                // The console's interrupt specifier is a GIC one only when
+                // its effective interrupt-parent is the GIC's phandle and
+                // the tree declared the standard three cells.  A missing or
+                // foreign parent, or an unroutable specifier, leaves the
+                // console write-only.
+                if (console_has_interrupt_ && gic_interrupt_cells_ == 3 &&
+                    gic_phandle_ != 0 && console_interrupt_parent_ == gic_phandle_) {
+                    // Only shared SPIs (type 0) are routable here.  A PPI
+                    // (type 1) lives in the local 16..31 range, where the
+                    // timer already owns PPI 30: accepting it would hand the
+                    // console a line that belongs to the timer.
+                    if (console_interrupt_type_ == 0 && console_interrupt_number_ <= 987)
+                        info_.console_irq = 32 + console_interrupt_number_;
+                }
+
                 const error intx = resolve_pci_intx();
 
                 if (intx != error::none) {
@@ -725,6 +784,14 @@ namespace astia::boot::armv7::fdt {
                 info_.console  = {ranges[0].base, ranges[0].size};
                 found_console_ = true;
 
+                if (state.has_interrupt) {
+                    console_interrupt_type_   = state.interrupt_type;
+                    console_interrupt_number_ = state.interrupt_number;
+                    console_interrupt_parent_ =
+                        state.has_interrupt_parent ? state.interrupt_parent : 0;
+                    console_has_interrupt_ = true;
+                }
+
                 return true;
             }
 
@@ -741,7 +808,7 @@ namespace astia::boot::armv7::fdt {
                 u32 count = 0;
 
                 constexpr u64 window_base =
-                    astia::arch::user_layout_policy::kernel_window_base;
+                    astia::arch::armv7::user_layout_policy::kernel_window_base;
 
                 if (!decode(state, value, ranges, max_register_pairs, count) ||
                     count < 1 || ranges[0].size < sizeof(u32) ||
@@ -1058,7 +1125,7 @@ namespace astia::boot::armv7::fdt {
                 constexpr u32 ecam_bus_shift = 20;
 
                 const u64 window_base =
-                    astia::arch::user_layout_policy::kernel_window_base;
+                    astia::arch::armv7::user_layout_policy::kernel_window_base;
                 const u64 window_end = astia::plat::armv7_virt::ram_base;
 
                 const auto inside_window = [&](const virt::address_range& region) {
@@ -1133,6 +1200,14 @@ namespace astia::boot::armv7::fdt {
             u32 gic_phandle_              = 0;
             u32 gic_parent_address_cells_ = 0;
             u32 gic_interrupt_cells_      = 0;
+
+            // Console interrupt specifier and the interrupt parent in
+            // effect at its node, resolved once the GIC's phandle and cell
+            // count are known (node order is arbitrary).
+            u32  console_interrupt_type_   = 0;
+            u32  console_interrupt_number_ = 0;
+            u32  console_interrupt_parent_ = 0;
+            bool console_has_interrupt_    = false;
 
             error status_ = error::none;
         };

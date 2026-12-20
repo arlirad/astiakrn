@@ -7,6 +7,11 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${root}/scripts/port-qemu.sh"
+port_qemu_load ppc64-pseries || {
+    echo "no QEMU recipe for ppc64-pseries" >&2
+    exit 2
+}
 
 PORT_ROOT="$root"
 PORT_NAME="ppc64"
@@ -18,15 +23,15 @@ PORT_BUILD_DIR="${ASTIA_PPC64_KERNEL_BUILD:-${root}/build/ppc64-pseries}"
 PORT_TARGET="astia_ppc64_bringup"
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_ppc64_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_QEMU="${QEMU:-qemu-system-ppc64}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_QEMU_ARGS=(
-    -M pseries,kernel-addr=0
-    -m 512M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -nographic
     -monitor none
 )
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-60}"
+PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 # shellcheck source=port-smoke-common.sh
 source "${root}/scripts/port-smoke-common.sh"
@@ -110,7 +115,9 @@ port_require_pattern \
     '^mmu: ail-vector-ea=0xc000000000004000 real=0x0{16} image-pages=0x[0-9a-f]{8} slb-index=0x00000002 status=0x0{16}$'
 
 for vector in '0x0000000000000300 data-storage' \
+    '0x0000000000000380 data-segment' \
     '0x0000000000000400 instruction-storage' \
+    '0x0000000000000480 instruction-segment' \
     '0x0000000000000500 external' \
     '0x0000000000000700 program' \
     '0x0000000000000900 decrementer'; do
@@ -130,7 +137,7 @@ awk '
             bad = 1
         seen++
     }
-    END { exit !(seen == 5 && !bad) }
+    END { exit !(seen == 7 && !bad) }
 ' "$PORT_LOG" || port_die "exception vector readback does not match the installed branch"
 port_require_marker 'ASTIA PPC64 PSERIES BOOT: EXCEPTION VECTORS READY'
 port_require_pattern \

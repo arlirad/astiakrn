@@ -14,10 +14,15 @@ set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 build="${ASTIA_I686_GENERIC_BUILD:-${root}/build/i686-generic}"
-qemu="${QEMU:-qemu-system-i386}"
+. "$root/scripts/port-qemu.sh"
+port_qemu_load i686-pc || {
+    echo "no QEMU recipe for i686-pc" >&2
+    exit 2
+}
+qemu="${QEMU:-$PORT_QEMU}"
 cmake_bin="${CMAKE:-cmake}"
 toolchain="${root}/cmake/toolchain-i686-pc.cmake"
-timeout_seconds="${ASTIA_I686_TIMEOUT:-120}"
+timeout_seconds="${ASTIA_I686_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 die() { printf 'i686 init sigreturn smoke: error: %s\n' "$*" >&2; exit 1; }
 
@@ -38,7 +43,7 @@ log="$build/qemu-init-sigreturn-smoke.log"
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -M pc -m 256M -display none -monitor none -serial stdio -no-reboot \
+    $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -display none -monitor none -serial stdio -no-reboot \
     -kernel "$image" -initrd "$initrd" >"$log" 2>&1
 status=$?
 set -e
@@ -50,6 +55,15 @@ grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
 # The handlers restored eax = 0x44; a normal exit status is encoded << 8.
 grep -Eq 'init exited pid=1 status=17408' "$log" ||
     die "handler/sigreturn did not resume the rewritten context with the marker"
+# One deliberate fault starts the chain; the fork phase adds one CoW
+# write fault in the child.  Anything else (a fault on the FP area, a
+# retried fault) would push the count higher.
 faults="$(grep -c 'page fault' "$log" || true)"
-[[ "$faults" -eq 1 ]] || die "expected exactly one page fault, saw $faults"
+[[ "$faults" -le 2 ]] || die "expected at most two page faults, saw $faults"
+grep -q 'page fault: cr2=0xdeadbe00' "$log" ||
+    die "the deliberate fault is missing"
+# The child inherited st0 = 1.0 and exited 0x48; the parent folded that
+# into its marker.
+grep -Eq 'user thread exit pid=[0-9]+ tid=[0-9]+ status=72' "$log" ||
+    die "the forked child did not inherit the FP state"
 printf 'i686 init sigreturn smoke: PASS\n'

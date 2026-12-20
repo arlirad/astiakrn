@@ -52,7 +52,13 @@ namespace astia::proc {
     }
 
     thread::thread(process* owner, tid_t id)
-        : _owner(owner), _tid(id), _context(arch::context_create()) {}
+        : _owner(owner), _tid(id), _context(arch::context_create()) {
+        // Ports with recyclable contexts return a token for this claim; it is
+        // the only thing that distinguishes this owner from a stale pointer to
+        // the same slot after it has been handed out again.
+        if (arch::astia_context_claim_token != nullptr)
+            _context_token = arch::astia_context_claim_token(_context);
+    }
 
     thread::~thread() {
         // Destruction can happen on an interruptible join path, not only in
@@ -62,9 +68,13 @@ namespace astia::proc {
 
         // Context first: it carries the saved trap depth, and the stack may
         // only be released once no trap frame can still point into it.
-        arch::context_destroy(_context);
+        if (arch::astia_context_destroy_owned != nullptr)
+            (void) arch::astia_context_destroy_owned(_context, _context_token);
+        else
+            arch::context_destroy(_context);
 
-        _context = nullptr;
+        _context       = nullptr;
+        _context_token = 0;
 
         release_kernel_stack();
     }
@@ -395,10 +405,37 @@ namespace astia::proc {
         return true;
     }
 
-    void thread::arm_wait(std::coroutine_handle<> continuation) {
-        arch::interrupt_spinlock_guard guard(_wait_lock);
+    bool thread::arm_wait(std::coroutine_handle<> continuation,
+                          bool                    honour_cancellation) {
+        arch::interrupt_spinlock_guard wait_guard(_wait_lock);
+
+        // A wake that landed before the arm has nobody to hand its
+        // continuation to: wake_wait() recorded it in _wait_wake_pending.
+        // Refuse this park and consume the record, or the caller would
+        // suspend with the wake already spent and never resume.
+        if (_wait_wake_pending) {
+            _wait_wake_pending = false;
+
+            return false;
+        }
+
+        if (honour_cancellation && cancellation_pending())
+            return false;
 
         _async_wait_handle = continuation;
+
+        arch::interrupt_spinlock_guard park_guard(_resume_lock);
+
+        // Re-check under the park lock: a cancellation that lands after the
+        // first check is either seen here (withdraw the continuation) or
+        // arrives after the park is committed and wakes the thread.
+        if (honour_cancellation && cancellation_pending()) {
+            _async_wait_handle = {};
+
+            return false;
+        }
+
+        return true;
     }
 
     bool thread::arm_park_unless_cancelled(std::coroutine_handle<> continuation) {

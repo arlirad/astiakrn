@@ -171,21 +171,37 @@ namespace astia::proc {
         /// lock and has interrupts masked; arming the continuation under
         /// that lock closes the register-vs-wake race, then both are
         /// released before the coroutine suspends.
+        ///
+        /// arm_wait() can refuse the park when a wake (a process-wide exit
+        /// or kill, which does not take the bucket lock) or a cancellation
+        /// landed first.  In that case the wait must not suspend: the wake is
+        /// already spent, so the caller resumes in the finish block, re-takes
+        /// the bucket and completes its registration.
         struct futex_park {
             thread&                self;
             core::spinlock_guard&  bucket_lock;
             arch::interrupt_guard& gate;
+            bool                   cancellation_point;
 
             bool await_ready() const {
                 return false;
             }
 
             bool await_suspend(std::coroutine_handle<> continuation) {
-                self.arm_wait(continuation);
+#if defined(ASTIA_FUTEX_HOST_TEST)
+                if (detail::futex_test_pre_arm_hook != nullptr)
+                    detail::futex_test_pre_arm_hook(self);
+#endif
+
+                const bool parked = self.arm_wait(continuation, cancellation_point);
+
+                if (!parked && self.state() == thread_state::blocked)
+                    self.state(thread_state::running);
+
                 bucket_lock.unlock();
                 gate.unlock();
 
-                return true;
+                return parked;
             }
 
             void await_resume() {}
@@ -433,7 +449,7 @@ namespace astia::proc {
             if (shared_mapping != nullptr)
                 shared_mapping->release();
 
-            co_await futex_park{*self, lock, gate};
+            co_await futex_park{*self, lock, gate, cancellation_point};
 
             i64 completed = 0;
 
@@ -445,6 +461,13 @@ namespace astia::proc {
 
                 completed = result;
             }
+
+            // A cancellation that arrived while this wait was being set up
+            // (so the arm refused to park) has no waker to carry -EINTR into
+            // `result`.  Report it here; the request stays pending for the
+            // normal cancellation-point bookkeeping.
+            if (completed == 0 && cancellation_point && self->cancellation_pending())
+                completed = -EINTR;
 
             co_return completed;
         }
@@ -677,6 +700,12 @@ namespace astia::proc {
 
 #if defined(ASTIA_FUTEX_HOST_TEST)
 namespace astia::proc::detail {
+    futex_test_pre_arm futex_test_pre_arm_hook = nullptr;
+
+    void futex_test_set_pre_arm(futex_test_pre_arm hook) {
+        futex_test_pre_arm_hook = hook;
+    }
+
     core::task<i64> futex_test_wait(thread* self, u32* word, u32 expected, u64 address,
                                     u64 deadline, bool cancellation_point) {
         auto waited = co_await futex_wait_locked(
@@ -781,6 +810,8 @@ namespace astia::proc::detail {
     }
 
     void futex_test_reset() {
+        futex_test_pre_arm_hook = nullptr;
+
         arch::interrupt_guard gate;
 
         for (auto& bucket : buckets) {

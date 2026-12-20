@@ -1,5 +1,6 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/error.hpp>
+#include <astia/log.hpp>
 #include <astia/net/bus.hpp>
 #include <astia/net/driver.hpp>
 #include <astia/net/events.hpp>
@@ -9,6 +10,8 @@
 
 namespace astia::net {
     namespace {
+        using logs = log::context<"net">;
+
         constexpr u32 max_drivers  = 8;
         constexpr u32 max_bindings = 32;
 
@@ -334,6 +337,8 @@ namespace astia::net {
 
             events::link_bound::emit(*created.get());
 
+            logs::info("%s attached flags=0x%x", device.name(), device.link_flags());
+
             lease.release();
 
             co_return true;
@@ -416,8 +421,11 @@ namespace astia::net {
 
         for (u32 i = 0; i < devices_registry.count(); ++i) {
             netdev* device = devices_registry.at(i);
-            if (device != nullptr)
-                (void) co_await bind(*device);
+            if (device == nullptr)
+                continue;
+
+            if (!co_await bind(*device))
+                logs::error("%s: no driver bound", device->name());
         }
 
         co_return error_t::enone;

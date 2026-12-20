@@ -277,7 +277,9 @@ carries no functional change.  The remaining findings are the five blockers
 (kernel spill area, in-trap exit depth, fault-delivered handler window,
 timer source, fill-side checks) plus the signal-ABI supplement (fault-window
 install, stale callee snapshot, sigreturn TA re-execution, context lower
-bound, restored PIL, FPU enable, `%y`/nPC/restorer).
+bound, restored PIL, FPU enable, `%y`/nPC/restorer).  All five blockers are
+now closed by the later rounds (the timer source by branch
+sparc-timer-source); the signal-ABI supplement is still open.
 
 ### Third review round (branch sparc-review-fixes-3)
 
@@ -348,17 +350,39 @@ restore; the boot scratch can carry a spill baseline between fresh contexts.
 
 Deferred:
 
-- Timer source (blocker 4).  The source keeps the previous proof behaviour:
-  after the first 10 ms interrupt the proof path disables the INTC timer bit
-  (`wanted` is 0 because the generic kernel never calls `irq::start_timer`),
-  `timer_ns()` is ticks times the programmed interval, and `arm_next_event`
-  can still write 0 to the limit.  Starting the periodic source in the
-  generic path was implemented and exercised, but with the tick running
-  continuously the boot intermittently hangs or errors in nested timer
-  dispatches (4/20 to 12/20 depending on limit handling, against 20/20 with
-  the source effectively stopped).  The nested-trap path needs more work
-  before the source can run; the per-thread trap state above is its
-  foundation.
+- Timer source (blocker 4).  DONE on branch sparc-timer-source.  The Slavio
+  system timer is registered as the shared `timers::timer_source` from
+  `init_interrupts()` and the periodic tick is armed through the same
+  source (2 MHz normalized period counter, 22-bit one-shot bound, 500 ns
+  resolution).  The counter stays monotonic across Slavio limit writes:
+  the arch layer keeps an epoch of completed periods, folds the elapsed
+  part of the old period in before every write, and uses the limit's
+  "reached" bit in the wrap-to-interrupt window so the clock never steps
+  backwards.  `timer_ns()` is the counter in 500 ns periods (not ticks x
+  interval), while `timer_ticks()`/`timer_hz()` stay the 100 Hz scheduler
+  tick; one-shot deadlines are converted ns -> periods with the source
+  frequency.  `arm_next_event(0)` only drops the event: the periodic
+  deadline is absolute and is always reinstated, so no arm can stop the
+  tick.  The comparator is reprogrammed only from the timer trap, never
+  from arbitrary process context: an early one-shot taken inside a kernel
+  critical section still overruns the register-window budget (window
+  overflow/underflow storm), so an event is folded in at the next tick and
+  serviced through the ordinary tick hook.  The epoch and tick-total reads
+  run under an interrupt guard (an ILP32 reader can tear the 64-bit
+  values), a tick interval that does not fit the 22-bit limit or does not
+  divide 1000 (exact `timer_hz()`) is rejected at start, and both start and
+  `rearm()` program through the source's `counter`/`arm` and
+  `max_interval_ticks`, not the platform constants.  Fixed on the way:
+  context restore re-enabled traps for every trampoline; a timer interrupt
+  at the ET-clearing `WRPSR` of an assembly trampoline resumed with ET set,
+  making its `RETT` illegal.  The restore now whitelists only the C entry
+  by target address (PSR.PS is the previous mode, not a kernel/user flag)
+  and rewrites PSR with ET clear on every assembly path, restoring ICC.
+  The SPARC atomic fallback also proves the PIL-15 mask stuck before
+  taking its lock instead of trusting a `WRPSR` that a trap can skip.  Remaining #881
+  follow-up: arm the comparator for sub-tick deadlines once nested timer
+  traps have an explicit window budget (the ring protocol's remaining
+  work).
 
 What was learned while attempting them:
 

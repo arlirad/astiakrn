@@ -17,200 +17,14 @@
 #include "../../proc/scheduler.hpp"
 #include "../../proc/thread.hpp"
 #include "../../sys/user_mem.hpp"
+#include "../epoll_watch_table.hpp"
+#include "../readiness_waiter.hpp"
 
 #include <syscall.hpp>
 
 namespace astia::fs {
     namespace {
-        constexpr u32 epoll_max_watches  = 64;
-        constexpr u32 epoll_waiter_slots = 32;
-
-        struct epoll_watch {
-            fd_t                 fd = fd_t{-1};
-            mm::shptr<open_file> handle;
-            u32                  events     = 0;
-            u32                  last_ready = 0;
-            u64                  data       = 0;
-            bool                 disabled   = false;
-            bool                 used       = false;
-        };
-
-        struct waiter_registration {
-            u32 slot   = epoll_waiter_slots;
-            u64 ticket = 0;
-
-            bool valid() const {
-                return ticket != 0 && slot < epoll_waiter_slots;
-            }
-        };
-
-        struct waiter_wake {
-            waiter_registration     registration;
-            mm::shptr<proc::thread> value;
-        };
-
-        struct waiter_entry {
-            mm::shptr<proc::thread> value;
-            u64                     ticket       = 0;
-            u64                     deadline     = 0;
-            bool                    timed        = false;
-            bool                    expired      = false;
-            bool                    wake_pending = false;
-        };
-
-        class waiter_registry {
-            public:
-            bool add(const mm::shptr<proc::thread>& value, bool timed, u64 deadline) {
-                if (!value)
-                    return false;
-
-                for (u32 index = 0; index < epoll_waiter_slots; ++index) {
-                    if (_entries[index].value &&
-                        _entries[index].value.get() == value.get())
-                        return true;
-                }
-
-                for (u32 index = 0; index < epoll_waiter_slots; ++index) {
-                    waiter_entry& entry = _entries[index];
-
-                    if (entry.value)
-                        continue;
-
-                    entry.value        = value;
-                    entry.ticket       = ++_next_ticket;
-                    entry.deadline     = deadline;
-                    entry.timed        = timed;
-                    entry.expired      = false;
-                    entry.wake_pending = false;
-
-                    return true;
-                }
-
-                return false;
-            }
-
-            u32 remove(proc::thread* value, mm::shptr<proc::thread>* output,
-                       u32 capacity) {
-                if (value == nullptr || output == nullptr)
-                    return 0;
-
-                u32 count = 0;
-
-                for (u32 index = 0; index < epoll_waiter_slots; ++index) {
-                    waiter_entry& entry = _entries[index];
-
-                    if (!entry.value || entry.value.get() != value)
-                        continue;
-
-                    if (count == capacity)
-                        break;
-
-                    output[count++] = static_cast<mm::shptr<proc::thread>&&>(entry.value);
-                    entry           = {};
-                }
-
-                return count;
-            }
-
-            bool consume_wake(proc::thread* value) {
-                for (u32 index = 0; index < epoll_waiter_slots; ++index) {
-                    waiter_entry& entry = _entries[index];
-
-                    if (!entry.value || entry.value.get() != value)
-                        continue;
-
-                    const bool pending = entry.wake_pending;
-
-                    entry.wake_pending = false;
-
-                    return pending;
-                }
-
-                return false;
-            }
-
-            bool timed_out(proc::thread* value) const {
-                for (u32 index = 0; index < epoll_waiter_slots; ++index) {
-                    const waiter_entry& entry = _entries[index];
-
-                    if (entry.value && entry.value.get() == value)
-                        return entry.expired;
-                }
-
-                return false;
-            }
-
-            u32 wake(waiter_wake* output, u32 capacity) {
-                if (output == nullptr)
-                    return 0;
-
-                u32 count = 0;
-
-                for (u32 index = 0; index < epoll_waiter_slots && count < capacity;
-                     ++index) {
-                    waiter_entry& entry = _entries[index];
-
-                    if (!entry.value)
-                        continue;
-
-                    entry.wake_pending         = true;
-                    output[count].registration = {index, entry.ticket};
-                    output[count].value        = entry.value;
-
-                    ++count;
-                }
-
-                return count;
-            }
-
-            u32 expire(u64 now_ticks, waiter_wake* output, u32 capacity) {
-                if (output == nullptr)
-                    return 0;
-
-                u32 count = 0;
-
-                for (u32 index = 0; index < epoll_waiter_slots && count < capacity;
-                     ++index) {
-                    waiter_entry& entry = _entries[index];
-
-                    if (!entry.value || !entry.timed || entry.expired ||
-                        entry.deadline > now_ticks)
-                        continue;
-
-                    entry.expired              = true;
-                    entry.wake_pending         = true;
-                    output[count].registration = {index, entry.ticket};
-                    output[count].value        = entry.value;
-
-                    ++count;
-                }
-
-                return count;
-            }
-
-            bool registration_current(const waiter_registration& registration,
-                                      const proc::thread*        value) const {
-                if (!registration.valid() || value == nullptr)
-                    return false;
-
-                const waiter_entry& entry = _entries[registration.slot];
-
-                return entry.value && entry.value.get() == value &&
-                       entry.ticket == registration.ticket;
-            }
-
-            private:
-            waiter_entry _entries[epoll_waiter_slots]{};
-            u64          _next_ticket = 0;
-        };
-
-        core::spinlock g_waiter_lock;
-
-        waiter_registry& epoll_waiters() {
-            static waiter_registry value;
-
-            return value;
-        }
+        constexpr u32 epoll_waiter_slots = readiness_waiter_slots;
 
         astia::atomic<u32> g_active_waits{0};
 
@@ -230,7 +44,7 @@ namespace astia::fs {
 
     class epoll_file final : public file, public pollable {
         public:
-        static constexpr u32 max_watches = epoll_max_watches;
+        static constexpr u32 max_watches = epoll_watch_table::max_watches;
 
         optional<pollable&> as_pollable() override {
             return *this;
@@ -247,19 +61,7 @@ namespace astia::fs {
         u32 poll(u32 events, u32 flags) override {
             (void) flags;
 
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                const epoll_watch& watch = _watches[index];
-
-                if (!watch.used || watch.disabled || !watch.handle)
-                    continue;
-
-                if (watch.handle->poll(watch.events) != 0)
-                    return POLLIN & events;
-            }
-
-            return 0;
+            return _watches.poll(events);
         }
 
         long ctl(i32 operation, i32 fd, const astia_epoll_event& event,
@@ -271,118 +73,24 @@ namespace astia::fs {
             if (!handle)
                 return -EBADF;
 
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            epoll_watch* entry = find(fd);
-
             switch (operation) {
             case ASTIA_EPOLL_CTL_ADD:
-                if (entry != nullptr)
-                    return -EEXIST;
-
-                entry = find_free();
-                if (entry == nullptr)
-                    return -ENOSPC;
-
-                entry->fd         = fd_t{fd};
-                entry->handle     = handle;
-                entry->events     = event.events;
-                entry->data       = event.data;
-                entry->last_ready = 0;
-                entry->disabled   = false;
-                entry->used       = true;
-
-                return 0;
+                return _watches.add(fd, handle, event.events, event.data);
             case ASTIA_EPOLL_CTL_MOD:
-                if (entry == nullptr)
-                    return -ENOENT;
-
-                entry->handle     = handle;
-                entry->events     = event.events;
-                entry->data       = event.data;
-                entry->last_ready = 0;
-                entry->disabled   = false;
-
-                return 0;
+                return _watches.mod(fd, handle, event.events, event.data);
             case ASTIA_EPOLL_CTL_DEL:
-                if (entry == nullptr)
-                    return -ENOENT;
-
-                *entry = {};
-
-                return 0;
+                return _watches.remove(fd);
             default:
                 return -EINVAL;
             }
         }
 
-        /// Level-triggered scan; edge watches only report new readiness bits
-        /// and re-arm once the descriptor goes quiet.  Undelivered watches
-        /// keep their edge state so a short event array does not lose them.
         u32 scan(astia_epoll_event* output, u32 capacity) {
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            u32 delivered = 0;
-
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                epoll_watch& watch = _watches[index];
-
-                if (!watch.used || watch.disabled || !watch.handle)
-                    continue;
-
-                const u32 revents =
-                    watch.handle->poll(watch.events | ASTIA_EPOLLERR | ASTIA_EPOLLHUP);
-                if (revents == 0) {
-                    watch.last_ready = 0;
-
-                    continue;
-                }
-
-                if ((watch.events & ASTIA_EPOLLET) != 0 &&
-                    (revents & ~watch.last_ready) == 0)
-                    continue;
-
-                if (delivered >= capacity)
-                    continue;
-
-                watch.last_ready = revents;
-
-                output[delivered].events =
-                    revents & (watch.events | ASTIA_EPOLLERR | ASTIA_EPOLLHUP);
-                output[delivered].data = watch.data;
-
-                ++delivered;
-
-                if ((watch.events & ASTIA_EPOLLONESHOT) != 0) {
-                    watch.disabled   = true;
-                    watch.last_ready = 0;
-                }
-            }
-
-            return delivered;
+            return _watches.scan(output, capacity);
         }
 
         private:
-        epoll_watch* find(i32 fd) {
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                if (_watches[index].used && _watches[index].fd.value == fd)
-                    return &_watches[index];
-            }
-
-            return nullptr;
-        }
-
-        epoll_watch* find_free() {
-            for (u32 index = 0; index < epoll_max_watches; ++index) {
-                if (!_watches[index].used)
-                    return &_watches[index];
-            }
-
-            return nullptr;
-        }
-
-        core::spinlock _lock;
-        epoll_watch    _watches[epoll_max_watches]{};
+        epoll_watch_table _watches;
     };
 
     namespace {
@@ -390,10 +98,10 @@ namespace astia::fs {
             bool current;
 
             {
-                arch::interrupt_spinlock_guard guard(g_waiter_lock);
+                arch::interrupt_spinlock_guard guard(readiness_waiter_lock());
 
-                current = epoll_waiters().registration_current(entry.registration,
-                                                               entry.value.get());
+                current = readiness_waiters().registration_current(entry.registration,
+                                                                   entry.value.get());
             }
 
             if (!current)
@@ -414,9 +122,9 @@ namespace astia::fs {
             u32 count;
 
             {
-                arch::interrupt_spinlock_guard guard(g_waiter_lock);
+                arch::interrupt_spinlock_guard guard(readiness_waiter_lock());
 
-                count = epoll_waiters().wake(entries, epoll_waiter_slots);
+                count = readiness_waiters().wake(entries, epoll_waiter_slots);
             }
 
             for (u32 index = 0; index < count; ++index) {
@@ -430,25 +138,25 @@ namespace astia::fs {
             if (!retained)
                 return false;
 
-            arch::interrupt_spinlock_guard guard(g_waiter_lock);
+            arch::interrupt_spinlock_guard guard(readiness_waiter_lock());
 
-            return epoll_waiters().add(retained, timed, deadline);
+            return readiness_waiters().add(retained, timed, deadline);
         }
 
         void remove_waiter(proc::thread& self) {
             mm::shptr<proc::thread> removed[epoll_waiter_slots];
 
             {
-                arch::interrupt_spinlock_guard guard(g_waiter_lock);
+                arch::interrupt_spinlock_guard guard(readiness_waiter_lock());
 
-                (void) epoll_waiters().remove(&self, removed, epoll_waiter_slots);
+                (void) readiness_waiters().remove(&self, removed, epoll_waiter_slots);
             }
         }
 
         bool waiter_expired(proc::thread& self) {
-            arch::interrupt_spinlock_guard guard(g_waiter_lock);
+            arch::interrupt_spinlock_guard guard(readiness_waiter_lock());
 
-            return epoll_waiters().timed_out(&self);
+            return readiness_waiters().timed_out(&self);
         }
 
         class epoll_park {
@@ -464,9 +172,9 @@ namespace astia::fs {
                 bool parked;
 
                 {
-                    arch::interrupt_spinlock_guard guard(g_waiter_lock);
+                    arch::interrupt_spinlock_guard guard(readiness_waiter_lock());
 
-                    parked = !epoll_waiters().consume_wake(&_self);
+                    parked = !readiness_waiters().consume_wake(&_self);
 
                     if (parked)
                         parked = _self.arm_park_unless_cancelled(continuation);
@@ -501,10 +209,10 @@ extern "C" void astia_epoll_expire_waiters(astia::u64 now_ticks) {
     astia::u32             count;
 
     {
-        astia::arch::interrupt_spinlock_guard guard(astia::fs::g_waiter_lock);
+        astia::arch::interrupt_spinlock_guard guard(astia::fs::readiness_waiter_lock());
 
-        count = astia::fs::epoll_waiters().expire(now_ticks, entries,
-                                                  astia::fs::epoll_waiter_slots);
+        count = astia::fs::readiness_waiters().expire(now_ticks, entries,
+                                                      astia::fs::epoll_waiter_slots);
     }
 
     for (astia::u32 index = 0; index < count; ++index) {

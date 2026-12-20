@@ -184,6 +184,10 @@ namespace astia::init {
                     ok = result == error_t::enone;
                 }
 
+                // Step bodies log without an explicit flush; drain them before
+                // moving on so a later step cannot leave them pending.
+                astia::log::flush();
+
                 p.status[index] = ok ? state::ok : state::failed;
 
                 if (!ok) {

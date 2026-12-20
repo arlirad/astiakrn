@@ -1,9 +1,13 @@
 // Init steps for the generic MIPS32 Malta kernel graph.
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/entropy.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mips/cp0.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_intx.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
@@ -13,6 +17,8 @@
 #include "cpu.hpp"
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
+#include "malta_intx.hpp"
+#include "malta_pic.hpp"
 
 using logs = astia::log::context<"boot">::child<"mips">;
 
@@ -57,6 +63,9 @@ namespace astia::boot::mips::malta {
     }
 
     astia::core::task<void> step_interrupts(astia::init::context&) {
+        astia::plat::mips_malta::pic::remap();
+        astia::plat::mips_malta::install_pci_intx();
+
         co_return astia::arch::init_interrupts() ? astia::error_t::enone
                                                  : astia::error_t::eio;
     }
@@ -72,6 +81,19 @@ namespace astia::boot::mips::malta {
     /// dependency; SMP bring-up is a separate milestone.
     astia::core::task<void> step_smp(astia::init::context&) {
         co_return astia::error_t::enone;
+    }
+
+    /// Publish Malta's PCI memory window and BAR mapper before the late PCI
+    /// enumeration binds drivers: with a -kernel boot no firmware assigns
+    /// BARs, and the generic assignment path is a no-op without a window.
+    astia::core::task<void> step_pci_resources(astia::init::context&) {
+        // GT64120 PCI0 memory window as programmed by QEMU's bootloader.
+        const bool window =
+            astia::hw::pci_add_bar_window({0x10000000ull, 0x18000000ull, false});
+        const bool mapper = astia::hw::pci_set_mmio_mapper(astia::arch::pci_mmio_map,
+                                                           astia::arch::pci_mmio_unmap);
+
+        co_return window&& mapper ? astia::error_t::enone : astia::error_t::eio;
     }
 
     /// Exercise the device-line dispatch path with a software interrupt:
@@ -197,6 +219,138 @@ namespace astia::boot::mips::malta {
 
         co_return ok ? astia::error_t::enone : astia::error_t::eio;
     }
+
+    /// Exercise the ISA path end to end: PIIX4 8259 output on IP2 ->
+    /// dispatch -> line 4 handler.  COM1 is the ISA UART at 0x3f8, not the
+    /// CBUS console UART, so no other driver owns it.
+    namespace {
+        constexpr astia::u8  com1_irq    = 4;
+        constexpr astia::u64 isa_io_base = 0xb8000000ull; // KSEG1 of 0x18000000.
+        constexpr astia::u16 com1_base   = 0x3f8;
+
+        astia::u8 in8(astia::u16 port) {
+            return *reinterpret_cast<volatile astia::u8*>(isa_io_base + port);
+        }
+
+        void out8(astia::u16 port, astia::u8 value) {
+            *reinterpret_cast<volatile astia::u8*>(isa_io_base + port) = value;
+        }
+
+        volatile bool com1_served = false;
+
+        void com1_handler() {
+            // THRE stays asserted while the transmitter is empty and enabled:
+            // disable the UART interrupt to ack it.
+            const astia::u8 iir = in8(com1_base + 2);
+
+            if ((iir & 1u) != 0)
+                return; // No interrupt pending.
+
+            switch ((iir >> 1) & 7u) {
+            case 1: // Transmitter holding register empty.
+                out8(com1_base + 1, 0);
+
+                com1_served = true;
+
+                break;
+            default:
+                (void) in8(com1_base + 5); // LSR: clear the line-status cause.
+                break;
+            }
+        }
+    } // namespace
+
+    astia::core::task<void> step_isa_irq(astia::init::context&) {
+        // 115200 8n1, FIFO on, modem control asserted.
+        out8(com1_base + 1, 0);
+        out8(com1_base + 3, 0x80);
+        out8(com1_base + 0, 1);
+        out8(com1_base + 1, 0);
+        out8(com1_base + 3, 0x03);
+        out8(com1_base + 2, 0x01);
+        out8(com1_base + 4, 0x03);
+
+        if (!astia::arch::register_irq_handler(com1_irq, com1_handler))
+            co_return astia::error_t::eio;
+
+        astia::plat::mips_malta::pic::unmask(com1_irq);
+
+        const astia::u32 status = astia::arch::mips::cp0::read_status();
+
+        astia::arch::mips::cp0::write_status(status |
+                                             astia::arch::mips::cp0::status_im(2));
+
+        out8(com1_base + 1, 0x02); // IER: transmitter empty.
+
+        for (astia::u32 spin = 0; spin < 100000 && !com1_served; ++spin) {
+        }
+
+        const bool served = com1_served;
+
+        out8(com1_base + 1, 0);
+        astia::plat::mips_malta::pic::mask(com1_irq);
+        astia::arch::mips::cp0::write_status(status);
+        (void) astia::arch::unregister_irq_handler(com1_irq);
+
+        logs::info("isa irq selftest served=%d", served);
+
+        co_return served ? astia::error_t::enone : astia::error_t::eio;
+    }
+
+    /// Resolve, route and release one real PCI INTx: the PIIX4 USB function
+    /// (0:a.2) always exists on Malta.  QEMU's Malta swizzle sends slot 10 to
+    /// PIRQ D, and the PIIX4 route registers read back as A/B=11, C/D=10, so
+    /// the line is ISA IRQ 10.
+    astia::core::task<void> step_intx_route(astia::init::context&) {
+        astia::u8  line    = 0;
+        astia::u32 intid   = 0;
+        astia::u32 trigger = 0;
+
+        bool resolved = false;
+
+        for (astia::u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
+            const astia::hw::pci_device* device = astia::hw::pci_devices().at(index);
+
+            if (device->interrupt_pin == 0 || device->device != 10 ||
+                device->function != 2)
+                continue;
+
+            resolved = astia::arch::resolve_pci_intx(
+                device->bus, device->device, device->function, device->interrupt_pin,
+                line, intid, trigger);
+
+            break;
+        }
+
+        const bool routed = resolved && astia::arch::route_pci_intx(line, intid, trigger);
+        const bool claimed = routed && astia::arch::mask_irq_handler(line);
+
+        astia::u32 remaining = 0;
+
+        const bool released =
+            routed && astia::arch::release_pci_intx(line, intid, remaining);
+
+        logs::info("pci intx selftest resolved=%d line=%u routed=%d claimed=%d "
+                   "released=%d remaining=%u",
+                   resolved, static_cast<unsigned>(line), routed, claimed, released,
+                   static_cast<unsigned>(remaining));
+
+        co_return resolved&& routed&& claimed&& released ? astia::error_t::enone
+                                                         : astia::error_t::eio;
+    }
+
+    /// The CSPRNG needs a strong source before sshd/login can run
+    /// (arc4random aborts unseeded): the PIIX4 RTC is the only one on Malta.
+    astia::core::task<void> step_wall_clock(astia::init::context&) {
+        astia::u64 stamp = 0;
+
+        const bool readable = astia::arch::wall_clock(stamp);
+
+        logs::info("wall clock selftest readable=%d stamp=%llu", readable,
+                   static_cast<unsigned long long>(stamp));
+
+        co_return readable ? astia::error_t::enone : astia::error_t::eio;
+    }
 } // namespace astia::boot::mips::malta
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::mips::malta::step_boot)
@@ -206,5 +360,10 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::mips::malta::step_console, "f
                 "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::mips::malta::step_smp, "boot_info",
                 "interrupts")
+ASTIA_INIT_STEP(devices, pci_resources, astia::boot::mips::malta::step_pci_resources,
+                "boot_info")
 ASTIA_INIT_STEP(late, irq_dispatch, astia::boot::mips::malta::step_irq_dispatch, "smp")
 ASTIA_INIT_STEP(late, atomic64, astia::boot::mips::malta::step_atomic64, "smp")
+ASTIA_INIT_STEP(late, isa_irq, astia::boot::mips::malta::step_isa_irq, "smp")
+ASTIA_INIT_STEP(late, intx_route, astia::boot::mips::malta::step_intx_route, "pci")
+ASTIA_INIT_STEP(late, wall_clock, astia::boot::mips::malta::step_wall_clock, "smp")

@@ -2048,6 +2048,12 @@ namespace astia::proc {
             return false;
 
         replace_image(staging);
+
+        // The new image must not see the old one's FP registers: clear the
+        // live file and the running thread's saved image.
+        if (arch::context_reset_fp != nullptr && proc::current_thread() != nullptr)
+            arch::context_reset_fp(proc::current_thread()->context());
+
         _signals.reset_caught_for_exec();
         reset_signal_stacks_for_exec();
         mark_execed();
@@ -2165,6 +2171,12 @@ namespace astia::proc {
         set_name_from_path(image_path);
 
         replace_image(staging);
+
+        // The new image must not see the old one's FP registers: clear the
+        // live file and the running thread's saved image.
+        if (arch::context_reset_fp != nullptr && proc::current_thread() != nullptr)
+            arch::context_reset_fp(proc::current_thread()->context());
+
         _signals.reset_caught_for_exec();
         reset_signal_stacks_for_exec();
         mark_execed();

@@ -16,20 +16,24 @@
 #include <astia/arch/timer.hpp>
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
+#include <astia/core/timer.hpp>
 #include <astia/dev/uart_platform.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../core/panic.hpp"
+#include "../../sys/aio.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "intc.hpp"
 #include "mmu.hpp"
 #include "power.hpp"
+#include "timer_source.hpp"
 
 extern "C" char         trap_stack[];
 extern "C" char         trap_stack_top[];
 extern "C" unsigned int astia_sparc_trap_stack_top;
+extern "C" unsigned int trap_nest_depth;
 
 namespace {
     /// The static boot trap stack can be claimed once: the context running on
@@ -51,11 +55,14 @@ namespace astia::arch {
         return "sparc";
     }
 
-    // The SPARC thread pointer lives in %g7 (see the roadmap).  The 32-bit
-    // TLS variant/offset is still an open coordination item with the 32-bit
-    // group, so the port reports variant II (TCB after the image).
+    // The SPARC thread pointer lives in %g7 and the SPARC ABI places it just
+    // past the static TLS image: the TCB follows the image and every TLS
+    // access is a negative offset from %g7 (the compiler emits
+    // `%g7 + offset - tls_size`).  The shared TLS hook models that as a zero
+    // lead, so the weak default delta puts the thread pointer at the image
+    // end (variant II shape) instead of at the image start.
     u64 tls_thread_pointer_offset() {
-        return 16;
+        return 0;
     }
 
     // Identity-mapped 32-bit address space: the direct map starts at zero and
@@ -167,14 +174,6 @@ namespace astia::arch {
         astia::atomic<u32> online_cpu_total{1};
         timer_hook         tick_hook = nullptr;
 
-        /// Software tick counter advanced by the timer interrupt path.
-        volatile u64 tick_count = 0;
-
-        /// Interval between two counted ticks.  tick_count advances once per
-        /// Slavio system-timer interrupt, not once per 500 ns counter period,
-        /// so the nanosecond conversion must use the programmed interval.
-        u32 tick_interval_ms = astia::plat::sparc_sun4m::timer::interrupt_interval_ms;
-
         per_cpu& local() {
             return cpus[0];
         }
@@ -223,6 +222,12 @@ namespace astia::arch {
 
     extern "C" void astia_sparc_context_entry();
     extern "C" void astia_sparc_user_entry();
+    extern "C" void astia_sparc_user_fork_entry();
+    extern "C" void astia_sparc_capture_ring(context* value);
+
+    /// The spill LIFO of the running ring (window.S).  context.S keeps it in
+    /// step with the live ring; the fork capture copies it.
+    extern "C" spill_slot* active_spill_state;
 
     context* context_create() {
         // The static pool serves early boot, before the heap exists.
@@ -391,8 +396,123 @@ namespace astia::arch {
         return true;
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        return false;
+    // Trap frame offsets (trap.S): the fork child re-enters the ring-3 return
+    // tail through a synthesized frame, so it resumes exactly like the parent
+    // returning from the fork syscall, with the parent's trap-entry ring.
+    namespace {
+        constexpr u32 frame_psr   = 0x1c;
+        constexpr u32 frame_pc    = 0x24;
+        constexpr u32 frame_npc   = 0x28;
+        constexpr u32 frame_o     = 0x38; // %o0-%o5, then %i6/%i7 at 0x88/0x8c
+        constexpr u32 frame_words = trap_frame_bytes / sizeof(u32);
+        constexpr u32 frame_so0   = frame_o / sizeof(u32);
+        constexpr u32 frame_psr_s = frame_psr / sizeof(u32);
+        constexpr u32 frame_pc_s  = frame_pc / sizeof(u32);
+        constexpr u32 frame_npc_s = frame_npc / sizeof(u32);
+    } // namespace
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || image == nullptr || kernel_stack_top == 0 ||
+            (kernel_stack_top & 7u) != 0)
+            return false;
+
+        const u32 trap_stack_owned = value->trap_stack_owned;
+        const u32 trap_stack_base  = value->trap_stack_base;
+
+        // A live heap context stays registered across the reset below.
+        const astia::arch::sparc::context_registry_link registry = value->registry;
+
+        clear_context(value);
+
+        value->trap_stack_owned = trap_stack_owned;
+        value->trap_stack_base  = trap_stack_base;
+        value->trap_stack_top   = trap_stack_top_for(trap_stack_base, 0);
+        value->registry         = registry;
+
+        const auto& in = *static_cast<const user_image*>(image->data());
+
+        // The TA that produced this image is the innermost active trap; its
+        // frame keeps the entry state, and trap.S recorded the full ring
+        // snapshot right above it.
+        if (trap_nest_depth == 0)
+            return false;
+
+        auto* parent_frame = reinterpret_cast<u32*>(static_cast<usz>(
+            trap_frame_for(astia_sparc_trap_stack_top, trap_nest_depth - 1)));
+
+        if (parent_frame[frame_pc_s] != static_cast<u32>(in.pc) ||
+            parent_frame[frame_npc_s] != static_cast<u32>(in.npc))
+            return false;
+
+        const u32* snapshot = parent_frame + frame_words;
+
+        // Snapshot the live register ring and spill LIFO.  Only the LIFO is
+        // kept from it: the ring itself comes from the entry snapshot, which
+        // is exactly the state the return path unwinds.
+        astia_sparc_capture_ring(value);
+
+        // Rebuild the ring and rewind the LIFO to the entry depths.  The
+        // dispatch only pushes above them, so every image below is intact
+        // and the child can replay the parent's return path verbatim.
+        for (u32 window = 0; window < 8; ++window) {
+            const u32 depth = snapshot[trap_snapshot_depth + window];
+
+            if (value->spill[window].depth < depth)
+                return false;
+
+            for (u32 word = 0; word < 16; ++word) {
+                value->ring[window][word] = snapshot[window * 16 + word];
+            }
+
+            value->spill[window].depth = depth;
+        }
+
+        value->wim        = snapshot[trap_snapshot_wim];
+        value->ring_saved = 1;
+        value->tp         = static_cast<u32>(in.tp);
+        value->sp         = static_cast<u32>(kernel_stack_top);
+        value->o7         = reinterpret_cast<u32>(&astia_sparc_user_fork_entry) - 8;
+
+        // Resume in the trap window the image was taken in, with device
+        // interrupts masked until the tail RETTs into user mode.
+        value->psr = (value->psr & ~0x1fu & ~0xf00u) |
+                     (parent_frame[frame_psr_s] & 0x1fu) | 0xf00u;
+
+        // The child's frame is the TA frame: it carries the interrupted
+        // window image, %y, %g7 and the entry PSR.  Only the fork result and
+        // the resume point differ.  It sits at the top of the child's level-0
+        // slice.
+        auto* frame = reinterpret_cast<u32*>(
+            static_cast<usz>(trap_frame_for(trap_stack_top_for(trap_stack_base, 0), 0)));
+
+        for (u32 word = 0; word < frame_words; ++word) {
+            frame[word] = parent_frame[word];
+        }
+
+        // The image is the caller at syscall time; the child returns from the
+        // TA, so advance exactly like the ordinary return path does (a TA in
+        // a branch delay slot resumes at the branch target).  The return tail
+        // installs a ring-3 TA frame verbatim, without advancing it again.
+        u32 resume_pc  = static_cast<u32>(in.pc);
+        u32 resume_npc = static_cast<u32>(in.npc);
+
+        if (resume_npc == resume_pc + 4) {
+            resume_pc += 4;
+            resume_npc += 4;
+        }
+        else {
+            resume_pc = resume_npc;
+            resume_npc += 4;
+        }
+
+        frame[frame_pc_s]  = resume_pc;
+        frame[frame_npc_s] = resume_npc;
+        // The child's fork() returns 0; the other argument registers are the
+        // parent's.
+        frame[frame_so0] = 0;
+
+        return true;
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
@@ -469,11 +589,27 @@ namespace astia::arch {
     void cpu::interrupts() {
         per_cpu& self = local();
 
+        // A trap dispatch runs with external interrupts masked at PIL 15
+        // (trap.S raises the level before calling into C).  That mask is not
+        // part of the lock bookkeeping below: a guard acquired inside the
+        // trap can record PIL 0 - after a context switch resumed the trap with
+        // the incoming PSR - and its release would then unmask the pending
+        // device interrupt on top of the active dispatch.  Keep the trap's
+        // mask instead; RETT restores the interrupted PSR when the dispatch
+        // returns.
+        const bool in_trap = trap_nest_depth != 0;
+
         if (self.mask_depth > 0) {
             self.mask_depth = self.mask_depth - 1;
 
             if (self.mask_depth == 0)
-                write_pil(self.saved_pil);
+                write_pil(in_trap ? 0xf : self.saved_pil);
+
+            return;
+        }
+
+        if (in_trap) {
+            write_pil(0xf);
 
             return;
         }
@@ -575,9 +711,17 @@ namespace astia::arch {
     }
 
     bool init_interrupts() {
-        // The C++ trap router and Slavio source table are a later milestone;
-        // the stage dispatcher still handles traps.
-        return false;
+        namespace sparc_timer = astia::arch::sparc::timer;
+
+        if (!sparc_timer::available() &&
+            !sparc_timer::install_source(sparc_timer::slavio_source()))
+            return false;
+
+        // The generic IRQ router is still the stage dispatcher; what the
+        // generic timer contract needs from this hook is the running Slavio
+        // tick and its source descriptor.
+        return sparc_timer::start_periodic(
+            astia::plat::sparc_sun4m::timer::interrupt_interval_ms);
     }
 
     u64 breakpoint_hits() {
@@ -585,39 +729,26 @@ namespace astia::arch {
     }
 
     u64 timer_ticks() {
-        return tick_count;
+        return astia::arch::sparc::timer::ticks();
     }
 
     u32 timer_hz() {
-        return 1000u / tick_interval_ms;
+        return astia::arch::sparc::timer::tick_hz();
     }
 
     u64 timer_ns() {
-        return tick_count * static_cast<u64>(tick_interval_ms) * 1000000u;
+        return astia::arch::sparc::timer::now_ns();
     }
 
     u32 timer_resolution_ns() {
-        return tick_interval_ms * 1000000u;
+        return astia::arch::sparc::timer::resolution_ns();
     }
 
     void arm_next_event(u64 deadline_ns) {
-        if (deadline_ns == 0) {
-            astia::plat::sparc_sun4m::timer::set_limit(
-                astia::plat::sparc_sun4m::system_timer_base, 0);
-
-            return;
-        }
-
-        const u64 now     = timer_ns();
-        const u64 delta   = deadline_ns > now ? deadline_ns - now : 0;
-        const u64 periods = delta / 500;
-        const u64 limit   = periods << 9;
-
-        astia::plat::sparc_sun4m::timer::set_limit(
-            astia::plat::sparc_sun4m::system_timer_base,
-            limit > astia::plat::sparc_sun4m::timer::limit_mask
-                ? astia::plat::sparc_sun4m::timer::limit_mask
-                : static_cast<u32>(limit));
+        // Shortens the comparator for an earlier deadline (or drops the
+        // deadline for 0); the periodic tick keeps its absolute deadline and
+        // is always reinstated by the interrupt handler.
+        astia::arch::sparc::timer::arm_next_event_ns(deadline_ns);
     }
 
     timer_source current_timer_source() {
@@ -635,8 +766,6 @@ namespace astia::arch {
 
     namespace sparc {
         void notify_timer_tick(bool from_user) {
-            tick_count = tick_count + 1;
-
             if (tick_hook != nullptr)
                 tick_hook(from_user);
         }
@@ -647,34 +776,46 @@ namespace astia::arch {
         }
 
         void start_periodic_timer(u32 interval_ms) {
-            tick_interval_ms = interval_ms;
-
-            astia::plat::sparc_sun4m::intc::disable(
-                astia::plat::sparc_sun4m::interrupt_master_base, 0x7fffffffu);
-            astia::plat::sparc_sun4m::intc::set_target_cpu(
-                astia::plat::sparc_sun4m::interrupt_master_base, 0);
-            astia::plat::sparc_sun4m::timer::set_limit(
-                astia::plat::sparc_sun4m::system_timer_base,
-                astia::plat::sparc_sun4m::timer::limit_for_milliseconds(interval_ms));
-            astia::plat::sparc_sun4m::intc::enable(
-                astia::plat::sparc_sun4m::interrupt_master_base,
-                1u << astia::plat::sparc_sun4m::timer_irq_bit);
+            (void) timer::start_periodic(interval_ms);
         }
 
         void stop_periodic_timer() {
-            astia::plat::sparc_sun4m::intc::disable(
-                astia::plat::sparc_sun4m::interrupt_master_base,
-                1u << astia::plat::sparc_sun4m::timer_irq_bit);
-            astia::plat::sparc_sun4m::timer::set_limit(
-                astia::plat::sparc_sun4m::system_timer_base, 0);
+            timer::stop_periodic();
         }
     } // namespace sparc
 } // namespace astia::arch
 
-// Weakly referenced from the stage trap dispatcher: account Slavio timer
-// interrupts in the generic tick counter.
-extern "C" void astia_sparc_timer_tick() {
-    astia::arch::sparc::notify_timer_tick(false);
+// Weakly referenced from the stage IRQ dispatcher: the generic image owns the
+// Slavio timer through the shared source.  The dispatcher already
+// acknowledged the limit; this accounts the period, runs whatever expired,
+// and reinstates the earliest deadline (the periodic tick never stops here).
+extern "C" void astia_sparc_timer_interrupt() {
+    namespace sparc_timer = astia::arch::sparc::timer;
+
+    const sparc_timer::event what = sparc_timer::interrupt();
+
+    if (what == sparc_timer::event::tick) {
+        // A scheduler hook normally services the tick (it runs the timer
+        // queues and the AIO poll).  Before the scheduler registers, or in a
+        // bare bring-up, a deadline coinciding with the tick must still be
+        // serviced here.
+        if (astia::arch::tick_hook != nullptr) {
+            astia::arch::sparc::notify_timer_tick(false);
+        }
+        else {
+            astia::core::run_timers(sparc_timer::now_ns());
+            astia::sys::io_poll_tick();
+        }
+    }
+    else if (what == sparc_timer::event::deadline) {
+        // A parked deadline fired between two ticks: service it without
+        // charging a scheduler tick.  io_poll_tick folds the AIO deadlines
+        // back in through arm_next_event.
+        astia::core::run_timers(sparc_timer::now_ns());
+        astia::sys::io_poll_tick();
+    }
+
+    sparc_timer::rearm();
 }
 
 namespace astia::dev {

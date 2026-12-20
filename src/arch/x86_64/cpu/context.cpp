@@ -68,6 +68,31 @@ namespace astia::arch {
         return new context{};
     }
 
+    void context_reset_fp(context* value) {
+        // The architectural default: all exceptions masked (FCW 0x037F),
+        // every x87 register empty (abridged tag 0xFF), MXCSR 0x1F80.
+        alignas(16) u8 empty[512]{};
+
+        const u16 fcw   = 0x037F;
+        const u8  ftw   = 0xFF;
+        const u32 mxcsr = 0x1F80;
+
+        __builtin_memcpy(empty + 0, &fcw, 2);
+        __builtin_memcpy(empty + 4, &ftw, 1);
+        __builtin_memcpy(empty + 24, &mxcsr, 4);
+
+        // The saved image gets the same default, so a later switch-in
+        // restores a self-consistent context rather than a zeroed one
+        // (zero FCW would leave every exception unmasked).
+        if (value != nullptr) {
+            for (usz i = 0; i < sizeof value->fx; ++i) {
+                value->fx[i] = empty[i];
+            }
+        }
+
+        asm volatile("fxrstor64 %0" : : "m"(empty) : "memory");
+    }
+
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->fs_base = fs_base;
@@ -215,6 +240,13 @@ namespace astia::arch {
 
     namespace {
         static_assert(sizeof(astia_x86_64_signal_context_t) <= max_signal_context_bytes);
+        static_assert(sizeof(astia_x86_64_fx_t) == 512);
+        static_assert(sizeof(astia_x86_64_signal_context_t) == 160 + 512);
+        static_assert(alignof(astia_x86_64_signal_context_t) == 16);
+        static_assert(__builtin_offsetof(astia_x86_64_signal_context_t, fx) == 160);
+        static_assert(__builtin_offsetof(astia_x86_64_fx_t, mxcsr) == 24);
+        static_assert(__builtin_offsetof(astia_x86_64_fx_t, st) == 32);
+        static_assert(__builtin_offsetof(astia_x86_64_fx_t, xmm) == 160);
 
         constexpr u64 user_interrupt_flag = 1u << 9;
 
@@ -224,6 +256,28 @@ namespace astia::arch {
 
         astia_x86_64_signal_context_t& saved_context(void* storage) {
             return *static_cast<astia_x86_64_signal_context_t*>(storage);
+        }
+
+        /// Reload an FXSAVE image.  The handler can edit the saved image, so
+        /// MXCSR is untrusted: FXRSTOR raises #GP on a reserved bit, which in
+        /// ring 0 would be a kernel fault.  Clamp it to the bits the CPU
+        /// reports in MXCSR_MASK, and keep every exception masked when the
+        /// image asks for none (the convention Linux follows, and cheap
+        /// insurance against any later kernel FP use).
+        void restore_fx(const astia_x86_64_fx_t& image) {
+            alignas(16) astia_x86_64_fx_t sanitized = image;
+            alignas(16) astia_x86_64_fx_t probe;
+
+            asm volatile("fxsave64 %0" : "=m"(probe));
+
+            const u32 supported = probe.mxcsr_mask != 0 ? probe.mxcsr_mask : 0xFFFFu;
+
+            sanitized.mxcsr &= supported;
+
+            if ((sanitized.mxcsr & 0x1F80u) == 0)
+                sanitized.mxcsr |= 0x1F80u;
+
+            asm volatile("fxrstor64 %0" : : "m"(sanitized) : "memory");
         }
     } // namespace
 
@@ -250,6 +304,10 @@ namespace astia::arch {
         raw_.r13    = saved.r13;
         raw_.r14    = saved.r14;
         raw_.r15    = saved.r15;
+
+        // Last, after all bookkeeping: the handler may have edited the FX
+        // image, and reloading it replaces the live x87/XMM/MXCSR state.
+        restore_fx(saved.fx);
 
         return static_cast<i64>(saved.rax);
     }
@@ -280,6 +338,10 @@ namespace astia::arch {
         out.blocked   = blocked;
         out.reserved  = alt_stack ? 1u : 0u;
         out.fault_rip = 0;
+
+        // x87, XMM0-15 and MXCSR: the syscall path runs the kernel with
+        // -mgeneral-regs-only, so the live FX state is still the caller's.
+        asm volatile("fxsave64 %0" : "=m"(out.fx));
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -307,6 +369,10 @@ namespace astia::arch {
         out.blocked   = blocked;
         out.reserved  = (alt_stack ? 1u : 0u) | 2u;
         out.fault_rip = frame.rip;
+
+        // The ISR path preserves only GPRs and the kernel never uses the FP
+        // unit, so this is the faulting ring-3 program's FX state.
+        asm volatile("fxsave64 %0" : "=m"(out.fx));
     }
 
     signal_restore_state validate_signal_context(const void* storage) {

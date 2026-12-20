@@ -30,9 +30,12 @@ extern "C" void armv7_irq_dispatch(astia::u32* frame) {
         // The timer tick splits CPU accounting on the interrupted context.
         astia::arch::armv7::smp::note_irq_context(from_user);
 
-        // A PCI INTx SPI has its own line namespace; everything else is
-        // dispatched by the INTID the line table is keyed by.
-        if (!astia::arch::armv7::dispatch_pci_intx(interrupt))
+        // One line namespace: the low eight bits of the INTID, shared by
+        // the PCI INTx bridge and every other line user.  The bridge keeps
+        // its own route bookkeeping and dispatches when it owns the INTID;
+        // otherwise dispatch the line directly, but only when the u8 table
+        // can actually name it (a wider INTID must not alias a low line).
+        if (!astia::arch::armv7::dispatch_pci_intx(interrupt) && interrupt <= 0xff)
             (void) astia::arch::dispatch_irq_handler(static_cast<astia::u8>(interrupt));
 
         astia::arch::armv7::gicv2::end(iar);

@@ -97,6 +97,8 @@ namespace astia::hw {
         pci_mmio_map_fn     mmio_map     = nullptr;
         pci_bar_validate_fn bar_validate = nullptr;
         pci_mmio_unmap_fn   mmio_unmap   = nullptr;
+        pci_dma_map_fn      dma_map      = nullptr;
+        pci_dma_unmap_fn    dma_unmap    = nullptr;
 
         struct resource {
             u64     base = 0;
@@ -1505,6 +1507,52 @@ namespace astia::hw {
         mmio_unmap = unmap;
 
         return true;
+    }
+
+    bool pci_set_dma_mapper(pci_dma_map_fn map, pci_dma_unmap_fn unmap) {
+        if (map == nullptr || unmap == nullptr)
+            return false;
+
+        astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+        dma_map   = map;
+        dma_unmap = unmap;
+
+        return true;
+    }
+
+    bool pci_dma_map(u64 physical, u64 size, u64& bus_address) {
+        bus_address = physical;
+
+        if (size == 0)
+            return false;
+
+        pci_dma_map_fn map = nullptr;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+            map = dma_map;
+        }
+
+        // No IOMMU: the device addresses memory directly.
+        if (map == nullptr)
+            return true;
+
+        return map(physical, size, bus_address);
+    }
+
+    void pci_dma_unmap(u64 bus_address, u64 size) {
+        pci_dma_unmap_fn unmap = nullptr;
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
+
+            unmap = dma_unmap;
+        }
+
+        if (unmap != nullptr)
+            unmap(bus_address, size);
     }
 
     bool pci_map_bar(pci_device& device, u8 index) {
