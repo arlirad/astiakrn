@@ -126,6 +126,7 @@ namespace astia::arch {
             return;
 
         const auto decision = pending_deadlines[index].arm(now_ns, deadline_ns);
+
         if (!decision.program)
             return;
 
