@@ -215,6 +215,19 @@ namespace astia::boot::pseries::early {
             platform.rtas_entry, platform.rtas_read_pci_config_token,
             platform.rtas_write_pci_config_token, buid, first_bus, last_bus);
 
+        astia::arch::ppc64::pci_window windows[boot_info::max_pci_ranges]{};
+
+        u32 window_count = 0;
+
+        for (u32 index = 0; index < node.range_count; ++index) {
+            windows[window_count++] = {
+                node.ranges[index].flags, node.ranges[index].pci_address,
+                node.ranges[index].cpu_address, node.ranges[index].size};
+        }
+
+        const bool windows_configured =
+            astia::arch::ppc64::set_pci_windows(windows, window_count);
+
         output.write("ppc64-init: pci-rtas entry=0x");
         output.write_hex(platform.rtas_entry, 16);
         output.write(" buid=0x");
@@ -223,7 +236,10 @@ namespace astia::boot::pseries::early {
         output.write_hex(first_bus, 4);
         output.write("..");
         output.write_hex(last_bus, 4);
-        output.write_line(configured ? " status=ok" : " status=FAILED");
+        output.write(" ranges=");
+        output.write_hex(window_count, 4);
+        output.write_line(configured && windows_configured ? " status=ok"
+                                                           : " status=FAILED");
 
         // PCI is a device subsystem: an unusable host bridge must not stop
         // the kernel, but the boot log records it.
