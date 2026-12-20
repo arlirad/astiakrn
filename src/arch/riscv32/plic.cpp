@@ -1,5 +1,7 @@
 #include "plic.hpp"
 
+#include <astia/core/spinlock.hpp>
+
 namespace astia::arch::riscv32::plic {
     namespace {
         constexpr u32 priority_base    = 0x000000;
@@ -20,11 +22,19 @@ namespace astia::arch::riscv32::plic {
     namespace {
         u32 route_base  = 0;
         u32 route_harts = 0;
+
+        // Serialises the enable-word read-modify-write: two harts routing
+        // different lines into the same word would otherwise lose one.
+        astia::core::spinlock route_lock;
     } // namespace
 
     void set_route(u32 base, u32 hart_count) {
         route_base  = base;
         route_harts = hart_count;
+    }
+
+    void set_route_harts(u32 hart_count) {
+        route_harts = hart_count < max_harts ? hart_count : max_harts;
     }
 
     bool route_irq(u32 irq) {
@@ -47,6 +57,8 @@ namespace astia::arch::riscv32::plic {
     }
 
     void enable(u32 base, u32 context, u32 irq) {
+        astia::core::spinlock_guard guard(route_lock);
+
         volatile u32* enable_word =
             word(base, enable_base + context * enable_stride + (irq / 32) * 4);
 
