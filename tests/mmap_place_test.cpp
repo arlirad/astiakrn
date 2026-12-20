@@ -299,3 +299,30 @@ ASTIA_TEST(mmap_place_abandons_a_hole_after_the_bounded_walk) {
 
     ASTIA_CHECK(placed == 0);
 }
+
+ASTIA_TEST(mmap_place_slot_query_accepts_when_the_budget_stops_at_a_slot_edge) {
+    // The budget is spent exactly on the first (present) slot; every later
+    // slot is absent, so the span is accepted - the rejection is not
+    // over-broad.
+    u64 mapped_calls = 0;
+
+    const bool absent = pages_absent(
+        0x40000000, 8 * 0x100000, page,
+        [&](u64) {
+            ++mapped_calls;
+
+            return false;
+        },
+        1024,
+        [&](u64 at) {
+            if (at < 0x40400000)
+                return u64{0};
+
+            const u64 slot_end = ((at >> 22) + 1) << 22;
+
+            return slot_end - at;
+        });
+
+    ASTIA_CHECK(absent);
+    ASTIA_CHECK(mapped_calls == 1024);
+}

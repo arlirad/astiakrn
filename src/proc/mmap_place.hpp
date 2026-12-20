@@ -165,6 +165,13 @@ namespace astia::proc {
     /// untranslated (0 otherwise).  Deciding an absent slot costs one call
     /// and does not spend the page budget, so a large span is bounded by the
     /// present pages it actually has to inspect rather than by its length.
+    ///
+    /// Conservative on purpose: when the page budget runs out inside a
+    /// present slot, the rest of the span is walked slot by slot and the
+    /// request is REFUSED if any remaining slot is present - a present slot
+    /// may hold a translation the probe could not afford to inspect (device
+    /// or heap windows are not described by VMAs), so a free span may be
+    /// rejected rather than a mapped one accepted.
     template <typename Mapped, typename SlotAbsent>
     bool pages_absent(u64 at, u64 want, u64 page_bytes, Mapped&& mapped, u64 probe_limit,
                       SlotAbsent&& slot_absent) {
