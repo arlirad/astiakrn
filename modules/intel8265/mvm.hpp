@@ -30,6 +30,15 @@ namespace astia::intel8265 {
     inline constexpr u8 hcmd_mac_context   = 0x28;
     inline constexpr u8 hcmd_sf_cfg        = 0xd1;
     inline constexpr u8 hcmd_add_sta       = 0x18;
+    inline constexpr u8 hcmd_temp          = 0x04;
+    inline constexpr u8 hcmd_ctdp          = 0x03;
+    inline constexpr u8 hcmd_ltr           = 0xee;
+    inline constexpr u8 hcmd_power_table   = 0x77;
+    inline constexpr u8 hcmd_scan_cfg      = 0x0c;
+    inline constexpr u8 hcmd_leds          = 0x48;
+    inline constexpr u8 hcmd_beacon_filter = 0xd2;
+    inline constexpr u8 hcmd_echo          = 0x03;
+    inline constexpr u8 group_phy_ops      = 0x04;
 
     inline constexpr usz phy_db_header_bytes = 4;
 
