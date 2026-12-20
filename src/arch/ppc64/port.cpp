@@ -9,21 +9,49 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/pci.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/timer_source.hpp>
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
+#include <astia/dbg/panic_report.hpp>
+#include <astia/log.hpp>
 
 #include "context.hpp"
+#include "context_pool.hpp"
+#include "msr.hpp"
 
-// Published for the assembly 0xC00 syscall entry, which cannot walk per_cpu.
-extern "C" astia::u64 __ppc64_syscall_stack_top;
+// Per-CPU syscall stack tops, indexed by the hardware processor id (PIR) in
+// the assembly 0xC00 entry.  One word per CPU: a shared word let concurrent
+// syscalls on different CPUs build their frames on the same stack.
+extern "C" astia::u64 __ppc64_syscall_stack_top[256];
+
+// Scheduler entry that consumes a pending reschedule; weak so a bring-up
+// image without the scheduler still links.
+extern "C" void astia_reschedule_if_needed() __attribute__((weak));
 
 namespace astia::arch {
     namespace {
         constexpr u32 max_cpus = platform::max_cpu_count;
+
+        static_assert((max_cpus & (max_cpus - 1)) == 0,
+                      "the PIR index mask needs a power-of-two CPU limit");
+        static_assert(max_cpus == 256,
+                      "exception.S indexes the syscall stacks with an 8-bit PIR mask");
+
+        /// Hardware processor id (PIR, SPR 1023).  This is the only identity
+        /// that is correct on an AP as well: a global boot-CPU index made
+        /// local() read CPU0's state (and current_thread() return CPU0's
+        /// thread) on every other CPU.
+        u32 processor_id() {
+            u32 value = 0;
+
+            asm volatile("mfspr %0, 1023" : "=r"(value));
+
+            return value & (max_cpus - 1);
+        }
 
         struct per_cpu {
             volatile u32       interrupt_depth = 0;
@@ -32,18 +60,36 @@ namespace astia::arch {
             u64                kernel_stack_top = 0;
         };
 
-        per_cpu cpus[8]{};
-        u32     online_mask[8]{};
+        per_cpu cpus[max_cpus]{};
+        u32     online_mask[max_cpus / 32]{};
 
         timer_hook tick_hook = nullptr;
 
-        u32 current_cpu_index = 0;
-
         per_cpu& local() {
-            return cpus[current_cpu_index < 8 ? current_cpu_index : 0];
+            return cpus[processor_id()];
         }
 
-        context context_pool[8]{};
+        // 64 slots covers every thread that can be live at once on a 256-CPU
+        // machine many times over; slots are recycled, so this bounds
+        // concurrency, not the number of threads ever created.
+        ppc64::context_pool<context, 64> context_slots;
+
+        /// A slot the pool currently owns.  Prepare may only rewrite the
+        /// payload of such a slot: the magic/generation pair is what makes
+        /// the pool's destroy ownership check meaningful.
+        bool context_live(const context* value) {
+            return value != nullptr && value->used && value->magic == context::live_magic;
+        }
+
+        void context_reset_payload(context* value) {
+            const u64 generation = value->generation;
+
+            *value = context{};
+
+            value->used       = true;
+            value->magic      = context::live_magic;
+            value->generation = generation;
+        }
 
         u64 decrementer_counter(void*) {
             return astia::arch::ppc64::timebase_read();
@@ -88,8 +134,6 @@ namespace astia::arch {
     }
 
     bool init_scheduler() {
-        current_cpu_index = 0;
-
         per_cpu& self = local();
 
         self.interrupt_depth  = 0;
@@ -98,7 +142,7 @@ namespace astia::arch {
 
         self.reschedule_pending.store(0, memory_order::release);
 
-        online_mask[0] = 1;
+        cpu::note_online(processor_id());
 
         return true;
     }
@@ -113,18 +157,13 @@ namespace astia::arch {
     }
 
     mmio_window_bounds pci_high_window() {
-        return {0, 0};
+        return {ppc64::mmio_window_base,
+                ppc64::mmio_window_base + ppc64::mmio_window_size};
     }
 
     bool write_combining_supported() {
         return false;
     }
-
-    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
-        return false;
-    }
-
-    void pci_mmio_unmap(u64, u64) {}
 
     void cpu::halt() {
         while (true) {
@@ -181,9 +220,9 @@ namespace astia::arch {
     void cpu::set_kernel_stack(u64 stack_top) {
         local().kernel_stack_top = stack_top;
 
-        // The 0xC00 syscall entry is assembly and cannot walk per_cpu: publish
-        // the running thread's kernel stack top where it loads it from.
-        __ppc64_syscall_stack_top = stack_top;
+        // The 0xC00 syscall entry is assembly and cannot walk per_cpu: it
+        // indexes this array with the running CPU's PIR.
+        __ppc64_syscall_stack_top[processor_id()] = stack_top;
     }
 
     void cpu::interrupt_enter() {
@@ -244,7 +283,7 @@ namespace astia::arch {
     }
 
     u32 cpu::current_index() {
-        return current_cpu_index;
+        return processor_id();
     }
 
     namespace platform {
@@ -409,21 +448,63 @@ namespace astia::arch {
             tick_hook(false);
     }
 
+    /// rfid invariant shared by every user/kernel return: problem state
+    /// exactly when the resume NIP is in the user window.  A violation means
+    /// a corrupted context (crossed r14/LR, a stale pool slot, a forged
+    /// signal image), so fail loudly before jumping anywhere.
+    extern "C" void astia_ppc64_check_return(u64 srr0, u64 srr1) {
+        if (ppc64::valid_return_image(srr0, srr1))
+            return;
+
+        astia::log::print(
+            astia::log::level::panic,
+            "ppc64: rfid invariant broken srr0=%llx srr1=%llx pr=%u user-range=%u", srr0,
+            srr1, static_cast<u32>((srr1 & ppc64::msr_pr) != 0),
+            static_cast<u32>(ppc64::in_user_range(srr0)));
+
+        astia::dbg::report_current_panic();
+        platform::debug_exit(0x741);
+    }
+
+    /// Decrementer hook: account the tick and, when the frame sits on the
+    /// interrupted thread's own stack, let the scheduler act on the
+    /// reschedule it requested.  Frames built on the per-CPU exception stack
+    /// (user context, or kernel context in real mode) must not be left
+    /// holding a switched-out context: their reschedule stays pending for
+    /// the syscall exit to consume.
+    extern "C" void astia_ppc64_decrementer_tick(u64 srr0, u64 srr1, u64 can_preempt) {
+        astia_ppc64_check_return(srr0, srr1);
+
+        const bool from_user = (srr1 & ppc64::msr_pr) != 0;
+
+        cpu::interrupt_enter();
+
+        if (tick_hook != nullptr)
+            tick_hook(from_user);
+
+        cpu::interrupt_exit();
+
+        if (can_preempt != 0 && astia_reschedule_if_needed != nullptr)
+            astia_reschedule_if_needed();
+    }
+
     context* context_create() {
-        for (context& value : context_pool) {
-            if (!value.used) {
-                value      = context{};
-                value.used = true;
+        return context_slots.create().value;
+    }
 
-                return &value;
-            }
-        }
+    /// Optional ownership hooks the generic thread code uses when present:
+    /// it captures the token at claim time and presents it at destruction, so
+    /// a recycled slot cannot be freed by its previous owner.
+    extern "C" u64 astia_context_claim_token(const context* value) {
+        return context_live(value) ? value->generation : 0;
+    }
 
-        return nullptr;
+    extern "C" bool astia_context_destroy_owned(context* value, u64 token) {
+        return context_slots.destroy(value, token);
     }
 
     void context_reset_fp(context* value) {
-        if (value != nullptr) {
+        if (context_live(value)) {
             for (usz slot = 0; slot < context::vsx_slots; ++slot) {
                 for (usz byte = 0; byte < sizeof value->vsx[slot]; ++byte) {
                     value->vsx[slot][byte] = 0;
@@ -509,11 +590,10 @@ namespace astia::arch {
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
-        if (value == nullptr || entry == 0)
+        if (!context_live(value) || entry == 0)
             return false;
 
-        *value      = context{};
-        value->used = true;
+        context_reset_payload(value);
 
         value->registers[0] = stack_top & ~static_cast<u64>(15);
 
@@ -529,7 +609,7 @@ namespace astia::arch {
 
     namespace {
         // User resume image built on the kernel stack for the bootstrap in
-        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1.
+        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1, guard.
         struct user_image {
             u64 gpr[32];
             u64 cr;
@@ -538,13 +618,14 @@ namespace astia::arch {
             u64 xer;
             u64 srr0;
             u64 srr1;
+            u32 guard;
+            u32 reserved;
         };
 
-        // MSR for ELFv2 user mode: SF, EE, PR, ME, IR, DR, FP, VEC and VSX.
-        // OpenSSL/OpenSSH code for POWER8 uses floating point and VSX, so the
-        // register files are enabled for user threads; the context switch
-        // saves and restores the whole VSR file.
-        constexpr u64 user_msr = 0x800000000280f030ULL;
+        /// Checked by astia_ppc64_user_bootstrap before it trusts the image:
+        /// a context whose r14 is not a prepared user image (the crossed
+        /// r14/LR case) fails here instead of rfid'ing into a heap address.
+        constexpr u32 user_image_guard = 0x41505036; // "APP6"
     } // namespace
 
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
@@ -556,7 +637,7 @@ namespace astia::arch {
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
-        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+        if (!context_live(value) || kernel_stack_top == 0 || user_stack_top == 0 ||
             entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
             return false;
 
@@ -574,10 +655,10 @@ namespace astia::arch {
         image->gpr[12] = entry;
         image->gpr[13] = fs_base;
         image->srr0    = entry;
-        image->srr1    = user_msr;
+        image->srr1    = ppc64::user_msr_image;
+        image->guard   = user_image_guard;
 
-        *value      = context{};
-        value->used = true;
+        context_reset_payload(value);
 
         value->registers[0] = kernel_stack_top;
 
@@ -590,12 +671,17 @@ namespace astia::arch {
     }
 
     void context_destroy(context* value) {
-        if (value != nullptr)
-            value->used = false;
+        // Fallback for callers without a saved token.  The release itself is
+        // atomic, so a concurrent double destroy is still refused; a stale
+        // pointer to a recycled slot is indistinguishable here, which is why
+        // the token-aware hook above is the ownership path.
+        const u64 token = value != nullptr ? value->generation : 0;
+
+        (void) context_slots.destroy(value, token);
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
-        if (value != nullptr) {
+        if (context_live(value)) {
             // ppc64 has no FS/GS base; the ELFv2 thread pointer is r13.
             value->registers[2] = fs_base;
         }

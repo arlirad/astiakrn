@@ -252,7 +252,7 @@ namespace astia::arch {
         frame[2] = image.raw_.sp;
         frame[4] = image.raw_.tp;
 
-        for (usz index = 0; index < 6; ++index) {
+        for (usz index = 0; index < 8; ++index) {
             frame[10 + index] = image.raw_.a[index];
         }
 
@@ -278,7 +278,7 @@ namespace astia::arch {
 
         image.raw_.mode = static_cast<u32>(return_mode::ordinary);
 
-        for (usz index = 0; index < 6; ++index) {
+        for (usz index = 0; index < 8; ++index) {
             image.raw_.a[index] = frame[10 + index];
         }
 

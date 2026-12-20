@@ -3,6 +3,7 @@
 #include <astia/mm/frame/allocator.hpp>
 
 #include "cache.hpp"
+#include "memory_policy.hpp"
 
 // ARMv7-A short-descriptor implementation of the shared page_map API.
 //
@@ -219,7 +220,7 @@ namespace astia::arch {
         constexpr u32 section_attributes(page_flags flags) {
             const memory_attributes memory = memory_type(flags);
 
-            u32 descriptor = l1_section | s_bit;
+            u32 descriptor = l1_section | (armv7::shareable_normal_memory ? s_bit : 0);
 
             descriptor |= memory.b ? b_bit : 0;
             descriptor |= memory.c ? c_bit : 0;
@@ -237,7 +238,13 @@ namespace astia::arch {
         constexpr u32 page_attributes(page_flags flags) {
             const memory_attributes memory = memory_type(flags);
 
-            u32 descriptor = l2_small | page_s_bit;
+            // Normal pages are Shareable only on a multiprocessor port (see
+            // memory_policy.hpp); device pages match the device sections,
+            // which stay Shareable.
+            const bool shareable =
+                armv7::shareable_normal_memory || has_flag(flags, page_flags::device);
+
+            u32 descriptor = l2_small | (shareable ? page_s_bit : 0);
 
             descriptor |= memory.b ? b_bit : 0;
             descriptor |= memory.c ? c_bit : 0;

@@ -28,6 +28,7 @@ namespace {
     constexpr u64 max_identity_bytes = identity_bytes;
 
     alignas(4096) astia::u8 dtb_buffer[dtb_buffer_size];
+    alignas(4096) astia::u8 rtas_buffer[16 * 1024];
 
     [[noreturn]] void halt() {
         while (true) {
@@ -85,6 +86,12 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_line("");
     output.write_line("ASTIA PPC64 PSERIES GENERIC: EARLY STAGE");
 
+    // The firmware hands off in 32-bit mode and start.S switches to 64-bit.
+    // If MSR[SF] stayed clear, every kernel address above 4 GiB (the PCI
+    // MMIO window) silently aliases to its low 32 bits, so refuse to run.
+    if ((astia::arch::ppc64::read_msr() & (u64{1} << 63)) == 0)
+        fail(output, "entry did not enter 64-bit mode (MSR[SF])");
+
     const handoff registers{handoff_r3, handoff_r4, handoff_r5, handoff_r6, handoff_r7};
     device_tree   tree{};
 
@@ -120,6 +127,57 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     resolved.write_hex(reinterpret_cast<u64>(tree.blob), 16);
     resolved.write(" size=0x");
     resolved.write_hex(tree.size, 8);
+    resolved.write_line("");
+
+    for (u32 index = 0; index < info.pci_node_count; ++index) {
+        const astia::boot::pseries::boot_info::pci_node& node = info.pci_nodes[index];
+
+        resolved.write("pci: ");
+        resolved.write(node.path);
+        resolved.write(" reglen=0x");
+        resolved.write_hex(node.reg_length, 8);
+        resolved.write(" cells=0x");
+        resolved.write_hex(node.cells[0], 8);
+        resolved.write(":0x");
+        resolved.write_hex(node.cells[1], 8);
+        resolved.write(":0x");
+        resolved.write_hex(node.cells[2], 8);
+        resolved.write(":0x");
+        resolved.write_hex(node.cells[3], 8);
+        resolved.write(" bus=");
+        resolved.write_hex(node.bus_first, 4);
+        resolved.write("..");
+        resolved.write_hex(node.bus_last, 4);
+        resolved.write_line("");
+
+        for (u32 range = 0; range < node.range_count; ++range) {
+            resolved.write("pci: range flags=0x");
+            resolved.write_hex(node.ranges[range].flags, 8);
+            resolved.write(" pci=0x");
+            resolved.write_hex(node.ranges[range].pci_address, 16);
+            resolved.write(" cpu=0x");
+            resolved.write_hex(node.ranges[range].cpu_address, 16);
+            resolved.write(" size=0x");
+            resolved.write_hex(node.ranges[range].size, 16);
+            resolved.write_line("");
+        }
+    }
+
+    if (!astia::boot::pseries::instantiate_rtas(registers, rtas_buffer,
+                                                sizeof rtas_buffer, info.rtas_size,
+                                                info.rtas_base, info.rtas_entry))
+        resolved.write_line("rtas: instantiate failed");
+
+    resolved.write("rtas: base=0x");
+    resolved.write_hex(info.rtas_base, 16);
+    resolved.write(" entry=0x");
+    resolved.write_hex(info.rtas_entry, 16);
+    resolved.write(" size=0x");
+    resolved.write_hex(info.rtas_size, 8);
+    resolved.write(" read-token=0x");
+    resolved.write_hex(info.rtas_read_pci_config_token, 8);
+    resolved.write(" write-token=0x");
+    resolved.write_hex(info.rtas_write_pci_config_token, 8);
     resolved.write_line("");
 
     if (info.htab_shift < astia::arch::ppc64::min_htab_shift ||

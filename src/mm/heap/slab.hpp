@@ -75,12 +75,12 @@ namespace astia::mm::heap::detail {
     /// Per-size-class slab state.  Slabs are never returned to the large
     /// allocator; peak memory, not churn, bounds the footprint.
     struct class_state {
-        u16            object_size;
-        u16            object_count;
-        u32            object_offset;
-        slab*          current;
-        slab*          partial;
-        slab*          all;
+        u16            object_size   = 0;
+        u16            object_count  = 0;
+        u32            object_offset = 0;
+        slab*          current       = nullptr;
+        slab*          partial       = nullptr;
+        slab*          all           = nullptr;
         core::spinlock lock;
     };
 } // namespace astia::mm::heap::detail

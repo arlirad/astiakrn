@@ -35,4 +35,11 @@ namespace astia::boot::pseries {
     /// `buffer`.  Returns false (with `tree` untouched) on failure.
     bool fetch_device_tree(const handoff& registers, u8* buffer, u32 capacity,
                            device_tree& tree);
+
+    /// Copy the RTAS firmware image into `buffer` through the OF
+    /// "instantiate-rtas" method and report its entry point.  `rtas_size` is
+    /// the firmware image size from the device tree ("rtas-size").  `buffer`
+    /// must stay resident: RTAS runs from it.
+    bool instantiate_rtas(const handoff& registers, u8* buffer, u32 capacity,
+                          u32 rtas_size, u64& base, u64& entry);
 } // namespace astia::boot::pseries

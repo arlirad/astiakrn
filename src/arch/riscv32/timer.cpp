@@ -1,6 +1,8 @@
 #include "timer.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/log.hpp>
 
 #include "csr.hpp"
 #include "sbi.hpp"
@@ -60,6 +62,10 @@ namespace astia::arch::riscv32::timer {
 namespace astia::arch {
     namespace {
         timer_hook periodic_hook = nullptr;
+
+        // The comparator holds one deadline; a later arm overwrites an
+        // earlier pending one.  Track it to catch exactly that.
+        u64 pending_deadline = 0;
     } // namespace
 
     u64 timer_ticks() {
@@ -99,17 +105,37 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
+        // pending_deadline is shared between interrupt and process contexts;
+        // the guard is a no-op when already inside the timer interrupt.
+        arch::interrupt_guard gate;
+
         astia::arch::timers::timer_source& source =
             astia::arch::riscv32::timer::boot_timer;
 
         if (source.arm == nullptr || source.frequency_hz == 0)
             return;
 
-        const u64 now_ns      = timer_ns();
-        u64       relative_ns = 1;
+        const u64 now_ns = timer_ns();
 
-        if (deadline_ns > now_ns)
-            relative_ns = deadline_ns - now_ns;
+        // One comparator register: a later arm must not postpone an earlier
+        // pending deadline, or a long TCP timer starves the periodic tick.
+        // An already-expired pending deadline means the timer interrupt has
+        // not run yet (it may be masked): reprogramming a later value would
+        // clear it and postpone the tick, so leave the comparator alone
+        // unless the new deadline is even earlier.
+        if (pending_deadline != 0 && pending_deadline <= now_ns &&
+            deadline_ns > pending_deadline)
+            return;
+
+        const u64 target = riscv32::timer::next_comparator_deadline(pending_deadline,
+                                                                    now_ns, deadline_ns);
+
+        pending_deadline = target;
+
+        u64 relative_ns = 1;
+
+        if (target > now_ns)
+            relative_ns = target - now_ns;
 
         u64 ticks = 0;
 
@@ -145,6 +171,11 @@ namespace astia::arch {
         constexpr u32 sstatus_spp      = u32{1} << 8;
 
         const bool from_user = (riscv32::csr::read_sstatus() & sstatus_spp) == 0;
+
+        // The comparator fired: nothing is pending any more.  Reset before
+        // the hook, which may arm an earlier deadline of its own - the tick
+        // re-arm then takes the minimum instead of overwriting it.
+        pending_deadline = 0;
 
         if (periodic_hook != nullptr)
             periodic_hook(from_user);

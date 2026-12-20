@@ -394,6 +394,12 @@ target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
         ASTIA_RISCV32_GENERIC=1)
 astia_add_test_label(astia_riscv32_page_map_publish_test
         "riscv32;page_map;host;deterministic")
+astia_add_host_test(astia_heap_slab_race_test
+        heap_slab_race_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap/slab_allocator.cpp)
+astia_add_test_label(astia_heap_slab_race_test "mm;heap;host;deterministic")
+astia_add_host_test(astia_riscv32_timer_test riscv32_timer_test.cpp)
+astia_add_test_label(astia_riscv32_timer_test "arch;timer;riscv32;host;deterministic")
 astia_add_arena_test(astia_riscv64_page_map_publish_test
         riscv64_page_map_publish_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/page_map.cpp
@@ -679,6 +685,51 @@ else ()
     add_test(NAME astia_ppc_signal_image_test COMMAND astia_ppc_signal_image_test)
 endif ()
 astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
+
+# ppc64 context pool: concurrent claim/release of the shipping header.  A host
+# build is required (the tests are the system toolchain's), and TSAN is only
+# added when the suite itself carries no other sanitizer: ASAN and TSAN
+# cannot share one binary.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS "-fsanitize=thread")
+set(CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=thread")
+check_cxx_source_compiles("int main() { return 0; }" ASTIA_HOST_TSAN_AVAILABLE)
+unset(CMAKE_REQUIRED_FLAGS)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+if (NOT CMAKE_CROSSCOMPILING AND ASTIA_HOST_TSAN_AVAILABLE AND
+        NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-fsanitize")
+    # Deliberately not astia_add_host_test(): that links
+    # support/freestanding_new.cpp, whose global operator new/delete collide
+    # with the ones the TSAN runtime provides.  The host runtime already
+    # supplies them for this test.
+    add_executable(astia_ppc64_context_pool_test ppc64_context_pool_test.cpp)
+    set_target_properties(astia_ppc64_context_pool_test PROPERTIES LINK_OPTIONS "")
+    target_link_libraries(astia_ppc64_context_pool_test PRIVATE c astia_test_support
+            Threads::Threads)
+    target_include_directories(astia_ppc64_context_pool_test PRIVATE
+            ${_astia_test_includes}
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64)
+    target_compile_options(astia_ppc64_context_pool_test PRIVATE
+            -fno-threadsafe-statics -fsanitize=thread)
+    target_link_options(astia_ppc64_context_pool_test PRIVATE -fsanitize=thread)
+    if (ASTIA_HOST_TEST_LAUNCHER)
+        add_test(NAME astia_ppc64_context_pool_test
+                COMMAND ${ASTIA_HOST_TEST_LAUNCHER}
+                        $<TARGET_FILE:astia_ppc64_context_pool_test>)
+    else ()
+        add_test(NAME astia_ppc64_context_pool_test
+                COMMAND astia_ppc64_context_pool_test)
+    endif ()
+    astia_add_test_label(astia_ppc64_context_pool_test "ppc64;proc;thread;host;deterministic")
+endif ()
+
+# ppc64 rfid/sigreturn image policy: PR must agree with the address window,
+# and a restored MSR is judged against the fixed user allowlist.
+astia_add_host_test(astia_ppc64_return_image_test ppc64_return_image_test.cpp)
+target_include_directories(astia_ppc64_return_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64)
+astia_add_test_label(astia_ppc64_return_image_test "ppc64;arch;signal;host;deterministic")
+
 astia_add_host_test(astia_user_layout_policy_test user_layout_policy_test.cpp)
 astia_add_test_label(astia_user_layout_policy_test "arch;host;deterministic")
 astia_add_host_test(astia_i686_irq_dispatch_test i686_irq_dispatch_test.cpp

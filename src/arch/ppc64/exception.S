@@ -23,16 +23,16 @@
     mtsprg 2, 2
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
-    /* An exception taken from problem state must not use the user stack in
-       real mode: the stack VA is not a physical address.  SRR1[PR] says the
-       interrupted context was user mode. */
-    mfsrr1 12
-    andi. 12, 12, 0x4000
-    beq 1f
+    /* Report on the dedicated exception stack: a kernel fault can arrive
+       with r1 pointing at a translated heap address, which a real-mode store
+       in the C prologue would turn into a machine check. */
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
-1:
     li 3, \vector
+    /* ELFv2 global entry computes the TOC from r12, so a plain branch has
+       to leave the function address there. */
+    lis 12, fatal_exception@h
+    ori 12, 12, fatal_exception@l
     b fatal_exception
     .size \name, . - \name
 .endm
@@ -49,7 +49,8 @@
  * parameter save area (32..95) that the C callee owns.
  *
  * Frame (u64 slots): 96 r0, 104..176 r3..r12, 184 LR, 192 CTR,
- * 200 interrupted r1, 208 XER, 216 CR, 224 repair result, 232 interrupted r2.
+ * 200 interrupted r1, 208 XER, 216 CR, 224 repair result, 232 interrupted r2,
+ * 240 SRR0, 248 SRR1.
  */
     .globl __ppc64_vector_data_storage
     .type __ppc64_vector_data_storage, @function
@@ -82,6 +83,12 @@ __ppc64_vector_data_storage:
     std 0, 216(12)
 
     mr 1, 12
+    /* A nested fault during the repair call would overwrite SRR; keep this
+       level's pair in the frame. */
+    mfsrr0 0
+    std 0, 240(1)
+    mfsrr1 0
+    std 0, 248(1)
     /* Only problem-state faults are repairable; a kernel fault keeps its own
        fatal diagnostic. */
     mfsrr1 0
@@ -120,15 +127,23 @@ __ppc64_vector_data_storage:
     ld 12, 176(1)
     ld 0, 224(1)
     cmpdi 0, 0
-    ld 0, 96(1)
     beq 3f
+    /* Install SRR while r0 is still scratch, then restore the GPRs.  r1 is
+       the frame base, so it is the very last load. */
+    ld 0, 240(1)
+    mtsrr0 0
+    ld 0, 248(1)
+    mtsrr1 0
     ld 2, 232(1)
+    ld 0, 96(1)
     ld 1, 200(1)
     rfid
 3:
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     li 3, 0x300
+    lis 12, fatal_exception@h
+    ori 12, 12, fatal_exception@l
     b fatal_exception
     .size __ppc64_vector_data_storage, . - __ppc64_vector_data_storage
 #else
@@ -143,63 +158,95 @@ fatal_stub __ppc64_vector_program, 0x700
 
 /*
  * Decrementer: re-arm a bounded number of ticks, then leave MSR[EE] clear in
- * the saved SRR1 so the return drops to the masked context.  The interrupted
- * stack pointer is used to save the registers the handler clobbers; SPRG0 is
- * deliberately not touched because the firmware's hypercall path owns it.
+ * the saved SRR1 so the return drops to the masked context.  The registers
+ * the handler clobbers are saved on the interrupted stack when it is
+ * addressable, otherwise on this CPU's exception stack; SPRG0 is deliberately
+ * not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
- *   8 r1, 16 r0, 24..88 r3-r11, 96 r12, 104 LR, 112 CTR, 120 XER, 128 CR.
+ *   96 r1, 104 r0, 112..176 r3-r11, 184 r12, 192 LR, 200 CTR, 208 XER,
+ *   216 CR, 224 r2, 232 can-preempt, 240 SRR0, 248 SRR1.  0..95 stay free for the C tick's
+ *   ELFv2 linkage and parameter save areas.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
  */
     .globl __ppc64_decrementer_handler
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
-    /* Do not build the frame on the user stack in real mode.  SPRG1 keeps
-       the interrupted r12 until it is saved; the interrupted r1 is stashed
-       in r12 until it is saved in the frame.  The full volatile set is
-       saved: the handler body is free to use any of these registers, and a
-       returning interrupt must not corrupt the interrupted kernel code. */
+    /* The full volatile set is saved: the handler body is free to use any of
+       these registers, and a returning interrupt must not corrupt the
+       interrupted kernel code.  SPRG1/2/3 park r12, CR and r0 until the frame
+       exists; SPRG0 is deliberately not touched because the firmware's
+       hypercall path owns it. */
     mtsprg 1, 12
-    /* The PR test needs CR0, but the interrupted CR must survive: park it
-       in SPRG2 until the frame is ready (a few instructions). */
     mfcr 12
     mtsprg 2, 12
+    mtsprg 3, 0
+    mr 0, 1              /* interrupted r1; the original r0 is in SPRG3 */
     mfsrr1 12
     andi. 12, 12, 0x4000
-    beq 1f
-    mr 12, 1
-    lis 1, __ppc64_exception_stack_end@h
-    ori 1, 1, __ppc64_exception_stack_end@l
-    b 2f
-1:
-    mr 12, 1
-2:
-    /* 512 bytes of the interrupted stack are the ELFv2 protected zone: the
-       frame starts below it, at SP-688 (512 + 176), and the saved state sits
-       at 8..135 of the frame, i.e. SP-680..SP-553. */
+    bne 3f               /* from user: never build the frame on the user stack */
+    /* The decision is about the INTERRUPTED MSR, not the handler's: entry
+       cleared IR/DR, so the live MSR always looks like real mode. */
+    mfsrr1 12
+    andi. 12, 12, 0x10
+    beq 3f               /* interrupted kernel was in real mode */
+    /* Kernel with translation: the interrupted stack is addressable, but
+       translation is off right now.  Put it back before touching it. */
+    mfmsr 12
+    ori 12, 12, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 12
+    isync
+    li 12, 1             /* preemption is safe on this stack */
+    b 4f
+3:
+    /* Build the frame on this CPU's exception stack.  A switched-out frame
+       must not live here (another thread on the CPU would reuse it), so the
+       tick is told not to let the scheduler act on it. */
+    mfspr 12, 1023
+    rlwinm 12, 12, 0, 24, 31
+    sldi 12, 12, 13
+    addis 12, 12, __ppc64_decrementer_stacks@h
+    addi 12, 12, __ppc64_decrementer_stacks@l
+    addi 12, 12, 8192
+    mr 1, 12
+    li 12, 0
+4:
+    /* Saved state starts at 96, above the ELFv2 linkage (0..31) and
+       parameter save (32..95) areas the C tick owns.  The frame reaches
+       below the 288-byte protected zone of the interrupted stack. */
     stdu 1, -688(1)
-    std 12, 8(1)          /* interrupted r1 */
-    std 0, 16(1)
-    std 3, 24(1)
-    std 4, 32(1)
-    std 5, 40(1)
-    std 6, 48(1)
-    std 7, 56(1)
-    std 8, 64(1)
-    std 9, 72(1)
-    std 10, 80(1)
-    std 11, 88(1)
+    std 0, 96(1)          /* interrupted r1 */
+    std 12, 232(1)        /* may the scheduler act on this tick? */
+    mfsprg 0, 3
+    std 0, 104(1)         /* interrupted r0 */
+    std 3, 112(1)
+    std 4, 120(1)
+    std 5, 128(1)
+    std 6, 136(1)
+    std 7, 144(1)
+    std 8, 152(1)
+    std 9, 160(1)
+    std 10, 168(1)
+    std 11, 176(1)
     mfsprg 0, 1
-    std 0, 96(1)          /* interrupted r12 */
+    std 0, 184(1)         /* interrupted r12 */
     mflr 0
-    std 0, 104(1)
+    std 0, 192(1)
     mfctr 0
-    std 0, 112(1)
+    std 0, 200(1)
     mfxer 0
-    std 0, 120(1)
+    std 0, 208(1)
     mfsprg 0, 2
-    std 0, 128(1)         /* interrupted CR */
+    std 0, 216(1)         /* interrupted CR */
+    std 2, 224(1)         /* interrupted TOC: the tick call uses the kernel's */
+    /* SRR0/SRR1 are shared SPRs: a nested exception during the C tick would
+       overwrite them and this handler's rfid would return to the nested
+       fault.  Capture them now, restore them just before rfid. */
+    mfsrr0 0
+    std 0, 240(1)
+    mfsrr1 0
+    std 0, 248(1)
 
 #if defined(ASTIA_HEAP_DEBUG)
     /* Canary: dirty every saved volatile register.  A correct restore of
@@ -236,32 +283,56 @@ __ppc64_decrementer_handler:
     lis 3, 0x7fff
     ori 3, 3, 0xffff
     mtdec 3
-    mfsrr1 3
+    ld 3, 248(1)
     li 0, 1
     sldi 0, 0, 15
     andc 3, 3, 0
-    mtsrr1 3
+    std 3, 248(1)
 2:
-    ld 0, 128(1)
+#ifdef ASTIA_PPC64_GENERIC
+    /* The tick touches heap objects, which only exist in the translated
+       kernel half.  The interrupted-stack path restored translation before
+       the frame; the per-CPU stack path still needs it here.  rfid restores
+       the interrupted MSR from SRR1, so this does not need undoing. */
+    mfmsr 0
+    ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 0
+    isync
+    /* Scheduler tick.  r2 is set to the kernel TOC for the C call and the
+       interrupted value is restored from the frame afterwards. */
+    mfsrr0 3
+    mfsrr1 4
+    ld 5, 232(1)
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    bl astia_ppc64_decrementer_tick
+#endif
+    ld 2, 224(1)
+    ld 0, 216(1)
     mtcrf 0xff, 0
-    ld 0, 120(1)
+    ld 0, 208(1)
     mtxer 0
-    ld 0, 112(1)
+    ld 0, 200(1)
     mtctr 0
-    ld 0, 104(1)
+    ld 0, 192(1)
     mtlr 0
-    ld 12, 96(1)
-    ld 11, 88(1)
-    ld 10, 80(1)
-    ld 9, 72(1)
-    ld 8, 64(1)
-    ld 7, 56(1)
-    ld 6, 48(1)
-    ld 5, 40(1)
-    ld 4, 32(1)
-    ld 3, 24(1)
-    ld 0, 16(1)
-    ld 1, 8(1)
+    ld 12, 184(1)
+    ld 11, 176(1)
+    ld 10, 168(1)
+    ld 9, 160(1)
+    ld 8, 152(1)
+    ld 7, 144(1)
+    ld 6, 136(1)
+    ld 5, 128(1)
+    ld 4, 120(1)
+    ld 3, 112(1)
+    ld 0, 240(1)
+    mtsrr0 0
+    ld 0, 248(1)
+    mtsrr1 0
+    /* Same ordering rule: the frame base in r1 goes last. */
+    ld 0, 104(1)
+    ld 1, 96(1)
     rfid
     .size __ppc64_decrementer_handler, . - __ppc64_decrementer_handler
 
@@ -293,8 +364,14 @@ __ppc64_syscall_entry:
     ori 11, 11, 0x30 /* MSR[IR] | MSR[DR] in the low half of the 64-bit MSR. */
     mtmsrd 11
     isync
+    /* One stack per CPU, indexed by PIR.  r10 is ABI-volatile and not one of
+       the six syscall arguments, so it is safe scratch here. */
+    mfspr 10, 1023
+    rlwinm 10, 10, 0, 24, 31
+    sldi 10, 10, 3
     lis 11, __ppc64_syscall_stack_top@h
     ori 11, 11, __ppc64_syscall_stack_top@l
+    add 11, 11, 10
     ld 11, 0(11)
     mr 1, 11
     stdu 1, -1024(1)
@@ -344,6 +421,12 @@ __ppc64_syscall_entry:
     bl astia_syscall_dispatch
 
     std 3, 536(1)         /* user return value */
+    /* Last chance to catch a crossed context before rfid: srr0/srr1 must
+       agree on user vs kernel, then give the scheduler its pending tick. */
+    ld 3, 648(1)
+    ld 4, 656(1)
+    bl astia_ppc64_check_return
+    bl astia_reschedule_if_needed
     ld 0, 616(1)
     mtcrf 0xff, 0
     cmpdi 3, 0
@@ -384,7 +467,8 @@ __ppc64_syscall_entry:
     .align 3
     .globl __ppc64_syscall_stack_top
 __ppc64_syscall_stack_top:
-    .space 8
+    /* One u64 per CPU, indexed by (PIR & 0xff) in the entry above. */
+    .space 8 * 256
 #endif
 
     /* Kernel stack for exceptions taken from problem state, where the
@@ -394,3 +478,10 @@ __ppc64_syscall_stack_top:
 __ppc64_exception_stack:
     .space 16384
 __ppc64_exception_stack_end:
+
+    /* 8 KiB per CPU for decrementer frames that cannot live on the
+       interrupted stack (user context, or kernel context in real mode).
+       Indexed by (PIR & 0xff), matching the syscall stacks. */
+    .align 4
+__ppc64_decrementer_stacks:
+    .space 8192 * 256

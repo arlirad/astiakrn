@@ -152,6 +152,25 @@ ASTIA_TEST(wake_running_thread_is_accepted_without_a_second_queue_entry) {
     ASTIA_CHECK(cpu.queue.size() == 0);
 }
 
+ASTIA_TEST(voluntary_requeue_of_only_thread_keeps_it_queued) {
+    fixture     cpu;
+    fake_thread value;
+
+    value.state(thread_state::runnable);
+    ASTIA_CHECK(cpu.queue.enqueue(&value, policy_of(&value)));
+    ASTIA_CHECK(cpu.queue.pick(eligible, policy_of) == &value);
+
+    value.state(thread_state::runnable);
+
+    const auto result =
+        cpu.queue.requeue(&value, policy_of(&value), true, eligible, policy_of);
+
+    ASTIA_CHECK(!result.queued);
+    ASTIA_CHECK(result.next == &value);
+    ASTIA_CHECK(!value.queued());
+    ASTIA_CHECK(cpu.queue.size() == 0);
+}
+
 ASTIA_TEST(wake_dead_thread_is_rejected_and_stays_dead) {
     fixture     cpu;
     fake_thread value;
