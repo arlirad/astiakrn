@@ -1,5 +1,6 @@
 #include "generic_boot.hpp"
 
+#include <astia/arch/armv7/entropy.hpp>
 #include <astia/arch/user_layout.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
@@ -13,6 +14,7 @@
 #include "sun4i_ccu.hpp"
 #include "sun4i_display.hpp"
 #include "sun4i_intc.hpp"
+#include "sun4i_rtc.hpp"
 #include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
 #include "timer.hpp"
@@ -236,6 +238,26 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
     console.write_line("");
 
     astia::boot::armv7::sun4i::publish_handoff(info, dtb_hint);
+
+    // The FDT seed is preferable; without one the RTC is the A10's only
+    // boot-varying strong material.
+    if (!astia::arch::armv7::boot_random_seed_available()) {
+        astia::u64 stamp = 0;
+
+        if (astia::plat::sun4i::rtc::read_epoch(stamp)) {
+            astia::u8 seed[8]{};
+
+            for (astia::u32 index = 0; index < sizeof seed; ++index) {
+                seed[index] = static_cast<astia::u8>(stamp >> (index * 8));
+            }
+
+            astia::arch::armv7::install_boot_random_seed(seed, sizeof seed);
+            console.write_line("rng: RTC seed installed");
+        }
+        else {
+            console.write_line("rng: no FDT seed, RTC unreadable");
+        }
+    }
 
     // Identity-map the A10 device window below RAM and the DRAM window above
     // it.  The user address range below the device window stays unmapped.
