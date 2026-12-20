@@ -469,6 +469,12 @@ ASTIA_TEST(gfx_vblank_sequence_is_monotonic) {
     ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, second) == 0);
     ASTIA_CHECK(first.sequence == 1);
     ASTIA_CHECK(second.sequence == 2);
+
+    gfx_vblank ahead{};
+
+    ahead.sequence = 5;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, ahead) == -EINVAL);
 }
 
 ASTIA_TEST(gfx_master_loss_cancels_a_pending_flip) {
@@ -498,6 +504,10 @@ ASTIA_TEST(gfx_master_loss_cancels_a_pending_flip) {
 
     // The context is at end of events after master loss.
     ASTIA_CHECK(read_events(f, events, 4) == 0);
+
+    // Taking master again revives the event stream instead of staying at EOF.
+    take_master(f);
+    ASTIA_CHECK(read_events(f, events, 4) == -EAGAIN);
 }
 
 ASTIA_TEST(gfx_blocking_flip_fails_when_master_drops) {
@@ -585,6 +595,13 @@ ASTIA_TEST(gfx_alloc_rejects_unsupported_requests) {
     request.desc.reserved = 1;
 
     ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    // A width whose byte size overflows 32 bits is still rejected.
+    request.desc.width    = 0x40000000;
+    request.desc.pitch    = 0x10;
+    request.desc.reserved = 0;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
 }
 
 ASTIA_TEST(gfx_flip_rejects_a_mismatched_buffer) {
@@ -625,6 +642,11 @@ ASTIA_TEST(gfx_scanout_rejects_wrong_geometry) {
     request.visible_height = 3;
     request.pitch          = info.pitch;
     request.format         = info.format;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request) == -EINVAL);
+
+    request.visible_height = 2;
+    request.reserved       = 1;
 
     ASTIA_CHECK(ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request) == -EINVAL);
 }

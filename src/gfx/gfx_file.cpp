@@ -9,9 +9,6 @@ namespace astia::gfx {
         constexpr u32 poll_in  = 0x001;
         constexpr u32 poll_err = 0x008;
 
-        constexpr u32 vblank_event = 1u << 0;
-        constexpr u32 flip_event   = 1u << 1;
-
         /// The ABI names formats by value order; the boot framebuffer names
         /// them by memory order.  XRGB8888 is B,G,R,X in little-endian
         /// memory and X,R,G,B in big-endian memory.
@@ -54,7 +51,7 @@ namespace astia::gfx {
         console_owner* console = nullptr;
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master != nullptr)
                 return -EBUSY;
@@ -64,7 +61,7 @@ namespace astia::gfx {
         }
 
         if (console != nullptr && !console->suspend_graphics()) {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master == &file)
                 _master = nullptr;
@@ -83,7 +80,7 @@ namespace astia::gfx {
         mm::shptr<gfx_buffer> latch{};
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master != &file)
                 return -EPERM;
@@ -106,8 +103,6 @@ namespace astia::gfx {
             latch   = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
 
             console = _console;
-
-            _vblank_waiters.wake(flip_event);
         }
 
         file.master_lost();
@@ -119,13 +114,13 @@ namespace astia::gfx {
     }
 
     bool display::master_is(const gfx_file& file) const {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return _master == &file;
     }
 
     u64 display::vblank_sequence() const {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return _vblank_sequence;
     }
@@ -136,7 +131,7 @@ namespace astia::gfx {
             return -EINVAL;
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master != &file)
                 return -EPERM;
@@ -189,7 +184,7 @@ namespace astia::gfx {
         }
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (result == 0) {
                 _scanout        = static_cast<scanout&&>(created.value);
@@ -199,8 +194,6 @@ namespace astia::gfx {
             }
 
             _latching = false;
-
-            _vblank_waiters.wake(flip_event);
         }
 
         return result;
@@ -211,7 +204,7 @@ namespace astia::gfx {
         mm::shptr<gfx_buffer> current{};
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master != &file)
                 return -EPERM;
@@ -250,7 +243,7 @@ namespace astia::gfx {
         u64 ticket = 0;
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master != &file)
                 return -EPERM;
@@ -284,7 +277,7 @@ namespace astia::gfx {
             if (result < 0)
                 return result;
 
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_master != &file)
                 return -ENODEV;
@@ -320,11 +313,9 @@ namespace astia::gfx {
         pending_flip completed{};
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             sequence = ++_vblank_sequence;
-
-            _vblank_waiters.wake(vblank_event);
 
             if (_pending.active && !_latching) {
                 _pending.sequence   = sequence;
@@ -343,14 +334,12 @@ namespace astia::gfx {
                     _latching     = true;
                     latch         = true;
                 }
-
-                _vblank_waiters.wake(flip_event);
             }
         }
 
         if (latch) {
             const mode_info mode = _hardware.display_mode();
-            const rect      damage{0, 0, mode.width, mode.height};
+            const rect      damage{0, 0, mode.width, _scanout_height};
 
             (void) _hardware.blit(_scanout.target(), _latch_buffer->memory(), damage,
                                   damage);
@@ -359,13 +348,11 @@ namespace astia::gfx {
             mm::shptr<gfx_buffer> previous{};
 
             {
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 previous  = static_cast<mm::shptr<gfx_buffer>&&>(_current);
                 _current  = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
                 _latching = false;
-
-                _vblank_waiters.wake(flip_event);
             }
         }
 
@@ -376,6 +363,10 @@ namespace astia::gfx {
     // --- gfx_file --------------------------------------------------------
 
     gfx_file::~gfx_file() {
+        // Once vblank completion can run from the display interrupt, a latch
+        // may be in flight here and drop_master() would return -EBUSY.  The
+        // release must then be deferred until the latch finishes instead of
+        // being ignored, so the master pointer never outlives this object.
         (void) _display.drop_master(*this);
 
         release_buffers();
@@ -398,7 +389,7 @@ namespace astia::gfx {
             const u64 sequence   = _display.vblank_sequence();
 
             {
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 if (_event_count != 0 || _event_dropped != 0) {
                     usz total = 0;
@@ -455,7 +446,7 @@ namespace astia::gfx {
     }
 
     u32 gfx_file::poll(u32 events, u32) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         u32 ready = 0;
 
@@ -470,7 +461,7 @@ namespace astia::gfx {
 
     void gfx_file::push_event(u32 type, u64 sequence, u64 user_data) {
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (_event_count == gfx_event_capacity) {
                 _event_head = (_event_head + 1) % gfx_event_capacity;
@@ -491,7 +482,7 @@ namespace astia::gfx {
 
     void gfx_file::master_lost() {
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             _master_lost = true;
         }
@@ -500,7 +491,7 @@ namespace astia::gfx {
     }
 
     mm::shptr<gfx_buffer> gfx_file::buffer_for(u32 handle) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         for (buffer_entry& entry : _buffers) {
             if (entry.handle == handle && entry.buffer)
@@ -523,7 +514,7 @@ namespace astia::gfx {
         buffer_entry released[gfx_max_buffers]{};
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             for (u32 index = 0; index < gfx_max_buffers; ++index) {
                 released[index] = static_cast<buffer_entry&&>(_buffers[index]);
@@ -562,7 +553,8 @@ namespace astia::gfx {
             return -EINVAL;
 
         if (request->desc.reserved != 0 ||
-            (request->desc.pitch != 0 && request->desc.pitch < request->desc.width * 4))
+            (request->desc.pitch != 0 && static_cast<u64>(request->desc.pitch) <
+                                             static_cast<u64>(request->desc.width) * 4))
             return -EINVAL;
 
         if ((request->desc.usage & ~(GFX_USAGE_CPU_WRITE | GFX_USAGE_SCANOUT)) != 0)
@@ -601,7 +593,7 @@ namespace astia::gfx {
         u32 handle = 0;
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             for (buffer_entry& entry : _buffers) {
                 if (!entry.buffer) {
@@ -639,7 +631,7 @@ namespace astia::gfx {
         buffer_entry released{};
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             for (buffer_entry& entry : _buffers) {
                 if (entry.handle != request->handle || !entry.buffer)
@@ -658,7 +650,7 @@ namespace astia::gfx {
     long gfx_file::ioctl_create_scanout(void* argp, usz size) {
         auto* request = argument<gfx_scanout_desc>(argp, size);
 
-        if (request == nullptr || request->buffer.reserved != 0)
+        if (request == nullptr || request->buffer.reserved != 0 || request->reserved != 0)
             return -EINVAL;
 
         auto buffer = buffer_for(request->buffer.handle);
@@ -710,13 +702,13 @@ namespace astia::gfx {
     long gfx_file::ioctl_wait_vblank(void* argp, usz size) {
         auto* request = argument<gfx_vblank>(argp, size);
 
-        if (request == nullptr || request->reserved != 0)
+        if (request == nullptr || request->reserved != 0 || request->sequence != 0)
             return -EINVAL;
 
         if (!_display.master_is(*this))
             return -EPERM;
 
-        u64 sequence = request->sequence;
+        u64 sequence = 0;
 
         const long result = _display.wait_vblank(sequence);
 
@@ -729,7 +721,14 @@ namespace astia::gfx {
     }
 
     long gfx_file::ioctl_take_master() {
-        return _display.take_master(*this);
+        const long result = _display.take_master(*this);
+        if (result == 0) {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _master_lost = false;
+        }
+
+        return result;
     }
 
     long gfx_file::ioctl_drop_master() {
