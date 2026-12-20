@@ -913,6 +913,22 @@ namespace astia::usb {
         }
     };
 
+    /// Host-controller side of one enumerated USB function.  Class drivers
+    /// only know this interface: whichever controller enumerated the device
+    /// implements it and stores itself in `usb_function::context`, so the
+    /// same HID or network driver can run on xHCI and EHCI hosts.
+    class function_host {
+        public:
+        virtual ~function_host() = default;
+
+        /// Bring the function up for `protocol` on `port`.  Returns 0 or a
+        /// negative errno.
+        virtual int host_start_function(int protocol, uint8_t port) = 0;
+
+        /// Tear the function down again.
+        virtual void host_stop_function(int protocol) = 0;
+    };
+
     struct driver_binding;
     using driver_match  = bool (*)(const device_model&, const interface_model&);
     using driver_bind   = bool (*)(const device_model&, const interface_model&, void**);
