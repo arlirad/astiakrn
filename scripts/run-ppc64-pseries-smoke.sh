@@ -115,7 +115,9 @@ port_require_pattern \
     '^mmu: ail-vector-ea=0xc000000000004000 real=0x0{16} image-pages=0x[0-9a-f]{8} slb-index=0x00000002 status=0x0{16}$'
 
 for vector in '0x0000000000000300 data-storage' \
+    '0x0000000000000380 data-segment' \
     '0x0000000000000400 instruction-storage' \
+    '0x0000000000000480 instruction-segment' \
     '0x0000000000000500 external' \
     '0x0000000000000700 program' \
     '0x0000000000000900 decrementer'; do
@@ -135,7 +137,7 @@ awk '
             bad = 1
         seen++
     }
-    END { exit !(seen == 5 && !bad) }
+    END { exit !(seen == 7 && !bad) }
 ' "$PORT_LOG" || port_die "exception vector readback does not match the installed branch"
 port_require_marker 'ASTIA PPC64 PSERIES BOOT: EXCEPTION VECTORS READY'
 port_require_pattern \

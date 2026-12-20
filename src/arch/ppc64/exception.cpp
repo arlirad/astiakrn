@@ -6,7 +6,9 @@ namespace astia::arch::ppc64 {
         constexpr u32 branch_mask   = 0x03fffffc;
 
         extern "C" void __ppc64_vector_data_storage();
+        extern "C" void __ppc64_vector_data_segment();
         extern "C" void __ppc64_vector_instruction_storage();
+        extern "C" void __ppc64_vector_instruction_segment();
         extern "C" void __ppc64_vector_external();
         extern "C" void __ppc64_vector_program();
         extern "C" void __ppc64_decrementer_handler();
@@ -54,8 +56,11 @@ namespace astia::arch::ppc64 {
     void install_exception_vectors() {
         const vector_site sites[installed_vector_count] = {
             {vector_data_storage, "data-storage", __ppc64_vector_data_storage},
+            {vector_data_segment, "data-segment", __ppc64_vector_data_segment},
             {vector_instruction_storage, "instruction-storage",
              __ppc64_vector_instruction_storage},
+            {vector_instruction_segment, "instruction-segment",
+             __ppc64_vector_instruction_segment},
             {vector_external, "external", __ppc64_vector_external},
             {vector_program, "program", __ppc64_vector_program},
             {vector_decrementer, "decrementer", __ppc64_decrementer_handler},
