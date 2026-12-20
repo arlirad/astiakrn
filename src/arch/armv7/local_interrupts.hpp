@@ -15,6 +15,7 @@ namespace astia::arch::armv7::smp {
         gic_interface_failed,
         local_interrupts_failed,
         timer_failed,
+        vector_base_failed,
     };
 
     /// Record `index`'s GIC target and configure its banked reschedule SGI.
