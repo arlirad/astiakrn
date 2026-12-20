@@ -373,6 +373,8 @@ namespace astia::arch {
     }
 
     void reassert_irq_routes() {
+        core::spinlock_guard guard(irq_lines_lock);
+
         for (u32 irq = 1; irq < max_irq_lines; ++irq) {
             if (irq_lines[irq].claimed)
                 (void) riscv32::plic::route_irq(irq);
