@@ -92,6 +92,10 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::arch::armv7 {
+    bool boot_random_seed_available() {
+        return boot_seed_count != 0;
+    }
+
     void install_boot_random_seed(const u8* bytes, usz length) {
         if (bytes == nullptr || length == 0)
             return;
