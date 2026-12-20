@@ -71,3 +71,31 @@
   userspace (debugfs, sysfs BAR0 or host vfio).
 - uCode revision sweep: only 8265-34 and -36 are still published, and both
   stall identically.
+
+## SCD ceiling: final state
+
+- Symptom: after a clean iwlmvm init the command queue serves 3-4 host
+  commands (1 when the uCode state is dirty) and then the SCD stops fetching.
+  No error is recorded and every comparable register matches a healthy
+  iwlwifi run.
+- Concrete device resource: the firmware reports the channel-7 (host
+  command) TX FIFO as 0x180 bytes versus 0x1c00 for channel 0 - the same
+  magnitude as the observed command budget - so the uCode stops draining the
+  command FIFO after a few frames. Queue counts are iwlwifi's: 31 queues,
+  command queue 0 mapped to FIFO 7.
+- The card state persists across VM boots and warm reboots; a stock iwlwifi
+  init clears it.
+- Ruled out: TFD size and ring, RX length semantics, queue-start ordering,
+  byte-count table, queue context, SCD registers, GP_CTRL, aggregation and
+  chain selects, scheduler kicks and per-command re-arm, SCD context
+  clearing, FH TX credits, paging alignment, command group and header,
+  firmware revision (34 and 36 behave the same), and warm restart in every
+  variant including NMI-first.
+- Not obtainable: SCD-internal state (debugfs, sysfs BAR0, host vfio and a
+  custom ground-truth kernel module all fail), and firmware log decoding
+  (current iwlwifi carries no decoder or event strings).
+- iwlwifi itself has no revive path: a stuck queue is handled by a firmware
+  NMI and restart.
+- Conclusion: the remaining limit is uCode-internal. The hardware path is
+  parked pending Intel SCD documentation or a different instrumentation
+  point.
