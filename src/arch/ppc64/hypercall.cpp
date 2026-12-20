@@ -50,4 +50,24 @@ namespace astia::arch::ppc64 {
 
         return r3;
     }
+
+    u64 hypercall_enter(u64 hpte_group, u64 hpte_v, u64 hpte_r, u64& index) {
+        constexpr u64 h_enter = 0x08;
+
+        register u64 r3 asm("r3") = h_enter;
+        register u64 r4 asm("r4") = 0; /* flags */
+        register u64 r5 asm("r5") = hpte_group;
+        register u64 r6 asm("r6") = hpte_v;
+        register u64 r7 asm("r7") = hpte_r;
+
+        asm volatile("sc 1"
+                     : "+r"(r3), "+r"(r4), "+r"(r5), "+r"(r6), "+r"(r7)
+                     :
+                     : "memory", "cr0", "ctr", "xer", "r0", "r8", "r9", "r10", "r11",
+                       "r12");
+
+        index = r4;
+
+        return r3;
+    }
 } // namespace astia::arch::ppc64
