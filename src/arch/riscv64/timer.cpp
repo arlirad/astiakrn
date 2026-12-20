@@ -38,7 +38,7 @@ namespace astia::arch::riscv64::timer {
     }
 
     void set_interval(u64 ticks) {
-        const u32 index = ::astia::arch::cpu::current_index();
+        const u32 index       = ::astia::arch::cpu::current_index();
         u64       interval_ns = 0;
 
         if (index < max_timer_harts &&
@@ -133,12 +133,12 @@ namespace astia::arch {
             deadline_ns > pending_deadline)
             return;
 
-        const u64 target =
-            riscv64::timer::next_comparator_deadline(pending_deadline, now_ns, deadline_ns);
+        const u64 target = riscv64::timer::next_comparator_deadline(pending_deadline,
+                                                                    now_ns, deadline_ns);
 
         pending_deadline = target;
 
-        u64       relative_ns = 1;
+        u64 relative_ns = 1;
 
         if (target > now_ns)
             relative_ns = target - now_ns;
