@@ -1,8 +1,7 @@
 #include "timer.hpp"
 
-#include <astia/arch/cpu.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
-#include <astia/core/timer.hpp>
 
 #include "csr.hpp"
 #include "sbi.hpp"
@@ -71,6 +70,10 @@ namespace astia::arch::riscv64::timer {
 namespace astia::arch {
     namespace {
         timer_hook periodic_hook = nullptr;
+
+        // SBI exposes one comparator per hart. Track the programmed deadline
+        // so a later module timer cannot postpone the periodic scheduler tick.
+        u64 pending_deadline = 0;
     } // namespace
 
     u64 timer_ticks() {
@@ -110,23 +113,35 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
+        // pending_deadline is shared between interrupt and process contexts;
+        // the guard is a no-op when already inside the timer interrupt.
+        arch::interrupt_guard gate;
+
         astia::arch::timers::timer_source& source =
             astia::arch::riscv64::timer::boot_timer;
 
         if (source.arm == nullptr || source.frequency_hz == 0)
             return;
 
-        const u32 index = ::astia::arch::cpu::current_index();
-        if (deadline_ns != 0 && index < riscv64::timer::max_timer_harts &&
-            riscv64::timer::scheduler_deadlines[index] != 0 &&
-            riscv64::timer::scheduler_deadlines[index] < deadline_ns)
-            deadline_ns = riscv64::timer::scheduler_deadlines[index];
+        const u64 now_ns = timer_ns();
 
-        const u64 now_ns      = timer_ns();
+        // An expired pending deadline means its interrupt has not run yet
+        // (possibly because interrupts are masked). Reprogramming a later
+        // timer would clear the pending tick, so preserve it unless the new
+        // deadline is even earlier.
+        if (pending_deadline != 0 && pending_deadline <= now_ns &&
+            deadline_ns > pending_deadline)
+            return;
+
+        const u64 target =
+            riscv64::timer::next_comparator_deadline(pending_deadline, now_ns, deadline_ns);
+
+        pending_deadline = target;
+
         u64       relative_ns = 1;
 
-        if (deadline_ns > now_ns)
-            relative_ns = deadline_ns - now_ns;
+        if (target > now_ns)
+            relative_ns = target - now_ns;
 
         u64 ticks = 0;
 
@@ -163,19 +178,14 @@ namespace astia::arch {
 
         const bool from_user = (riscv64::csr::read_sstatus() & sstatus_spp) == 0;
 
+        // The comparator fired, so nothing is pending. Reset before the hook:
+        // the hook may arm a core timer, and the tick re-arm will then select
+        // the earlier of the two deadlines.
+        pending_deadline = 0;
+
         if (periodic_hook != nullptr)
             periodic_hook(from_user);
 
-        const u32 index = ::astia::arch::cpu::current_index();
-        const u64 now   = timer_ns();
-        const u64 next_tick =
-            now > ~u64{0} - tick_interval_ns ? ~u64{0} : now + tick_interval_ns;
-
-        if (index < riscv64::timer::max_timer_harts)
-            riscv64::timer::scheduler_deadlines[index] = next_tick;
-
-        const u64 core_deadline = core::detail::earliest_timer_deadline();
-        arm_next_event(core_deadline != 0 && core_deadline < next_tick ? core_deadline
-                                                                       : next_tick);
+        arm_next_event(timer_ns() + tick_interval_ns);
     }
 } // namespace astia::arch
