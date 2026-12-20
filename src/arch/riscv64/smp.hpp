@@ -6,6 +6,8 @@
 // extension.  The secondaries install the boot hart's address space, take
 // their own stack and park until the scheduler knows about them.
 namespace astia::arch::riscv64::smp {
+    inline constexpr u32 max_harts = 8;
+
     /// Assign logical CPU indices from the device-tree hart ids: the hart
     /// this CPU booted on becomes index 0, the others follow in DTB order.
     /// `tp` holds the logical index while in S-mode.

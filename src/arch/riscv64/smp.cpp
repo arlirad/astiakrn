@@ -11,8 +11,6 @@
 namespace astia::arch::riscv64::smp {
     namespace {
         constexpr u32 stack_bytes = 16384;
-        // Mirrors the platform board hart ceiling.
-        constexpr u32 max_harts = 8;
 
         constexpr u64 extension_hsm       = 0x48534d;
         constexpr u64 function_hart_start = 0;

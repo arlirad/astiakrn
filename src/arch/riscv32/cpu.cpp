@@ -13,7 +13,6 @@ namespace astia::arch {
     void reassert_irq_routes();
 
     namespace {
-        constexpr u32 max_cpus    = 8;
         constexpr u32 sstatus_sie = u32{1} << 1;
 
         struct per_cpu_state {
@@ -28,7 +27,7 @@ namespace astia::arch {
 
     // C linkage: exception.S and context.S address the per-hart state by
     // name.  Only slot 0 is used until an SMP identity exists.
-    extern "C" per_cpu_state riscv32_cpus[max_cpus]{};
+    extern "C" per_cpu_state riscv32_cpus[riscv32::max_harts]{};
 
     namespace {
         static_assert(__builtin_offsetof(per_cpu_state, trap_nesting) ==
