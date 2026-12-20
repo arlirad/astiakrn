@@ -177,27 +177,34 @@ ASTIA_TEST(riscv64_signal_round_trip_preserves_user_floating_point_state) {
 
 ASTIA_TEST(riscv64_signal_round_trip_preserves_caller_saved_temporaries) {
     u64 frame[trap_frame_slots]{};
+
     fill_frame(frame);
 
     syscall_return image;
+
     riscv64_syscall_capture(image, frame);
 
     astia_riscv64_signal_context_t saved{};
+
     capture_signal_context(&saved, image, 0, 0, false);
 
     ASTIA_CHECK(offsetof(astia_riscv64_signal_context_t, t) == 200);
     ASTIA_CHECK(offsetof(astia_riscv64_signal_context_t, f) == 256);
     ASTIA_CHECK(sizeof(astia_riscv64_signal_context_t) == 544);
 
-    for (u32 index = 0; index < 7; ++index)
+    for (u32 index = 0; index < 7; ++index) {
         ASTIA_CHECK(saved.t[index] == frame[temp_slots[index]]);
+    }
 
     syscall_return resumed;
+
     ASTIA_CHECK(resumed.restore_signal(&saved) == 0);
 
     u64 restored[trap_frame_slots]{};
+
     riscv64_syscall_return(resumed, restored, 0);
 
-    for (u32 index = 0; index < 7; ++index)
+    for (u32 index = 0; index < 7; ++index) {
         ASTIA_CHECK(restored[temp_slots[index]] == frame[temp_slots[index]]);
+    }
 }
