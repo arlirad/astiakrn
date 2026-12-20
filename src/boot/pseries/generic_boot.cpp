@@ -81,6 +81,22 @@ namespace {
             }
         }
 
+        if (state.frame != 0) {
+            static const char* const slot_names[] = {
+                "r0",  "r3",  "r4",  "r5",  "r6",  "r7",  "r8",  "r9",  "r10", "r11",
+                "r12", "lr",  "ctr", "r1",  "xer", "cr",  "rep", "r2",  "srr0", "srr1",
+            };
+            const auto* slots = reinterpret_cast<const volatile u64*>(state.frame);
+
+            for (u32 index = 0; index < 20; ++index) {
+                output.write("  ");
+                output.write(slot_names[index]);
+                output.write("=0x");
+                output.write_hex(slots[12 + index], 16);
+                output.write_line("");
+            }
+        }
+
         // Backchain walk: each frame starts with the caller's SP and keeps
         // its return address in the ELFv2 linkage area at +16.
         u64 frame = state.sp;

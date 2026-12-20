@@ -12,6 +12,7 @@
 #include <astia/arch/ppc64/hypercall.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -939,6 +940,28 @@ namespace astia::arch {
                 return invalid_root_index;
 
             return static_cast<u32>(root - roots);
+        }
+
+        bool ensure_user_segment(u64 ea) {
+            // Only the lower-half user window may grow on demand: anything
+            // else is a kernel address the user is not allowed to reach.
+            if (ea < user_layout_policy::image_base ||
+                ea >= user_layout_policy::address_limit)
+                return false;
+
+            interrupt_spinlock_guard guard(global_lock);
+
+            root_table* root = active_root();
+
+            if (root == nullptr || root->kernel)
+                return false;
+
+            segment* value = add_segment(*root, ea & segment_mask);
+
+            if (value == nullptr)
+                return false;
+
+            return install_slb_entry(*root, *value);
         }
 
         void reactivate_root(u32 index) {

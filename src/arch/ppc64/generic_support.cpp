@@ -434,6 +434,14 @@ namespace astia::arch {
         return repaired;
     }
 
+    /// Data segment interrupt from the assembly vector: the SLB lacks the
+    /// segment for a user address.  Install it in the active address space
+    /// and re-execute the instruction; if the page itself is absent the DSI
+    /// path repairs or reports it next.
+    extern "C" bool astia_ppc64_segment_fault(u64 address) {
+        return astia::arch::ppc64::ensure_user_segment(address);
+    }
+
     u32 hardware_random(u64* words, u32 capacity) {
         if (words == nullptr || capacity == 0)
             return 0;
