@@ -65,6 +65,28 @@ namespace astia::arch {
                       __builtin_offsetof(image_layout, hi));
         static_assert(__builtin_offsetof(mips_signal_context, lo) ==
                       __builtin_offsetof(image_layout, lo));
+        static_assert(__builtin_offsetof(mips_signal_context, at) ==
+                      __builtin_offsetof(image_layout, at));
+        static_assert(__builtin_offsetof(mips_signal_context, t0) ==
+                      __builtin_offsetof(image_layout, t0));
+        static_assert(__builtin_offsetof(mips_signal_context, t1) ==
+                      __builtin_offsetof(image_layout, t1));
+        static_assert(__builtin_offsetof(mips_signal_context, t2) ==
+                      __builtin_offsetof(image_layout, t2));
+        static_assert(__builtin_offsetof(mips_signal_context, t3) ==
+                      __builtin_offsetof(image_layout, t3));
+        static_assert(__builtin_offsetof(mips_signal_context, t4) ==
+                      __builtin_offsetof(image_layout, t4));
+        static_assert(__builtin_offsetof(mips_signal_context, t5) ==
+                      __builtin_offsetof(image_layout, t5));
+        static_assert(__builtin_offsetof(mips_signal_context, t6) ==
+                      __builtin_offsetof(image_layout, t6));
+        static_assert(__builtin_offsetof(mips_signal_context, t7) ==
+                      __builtin_offsetof(image_layout, t7));
+        static_assert(__builtin_offsetof(mips_signal_context, t8) ==
+                      __builtin_offsetof(image_layout, t8));
+        static_assert(__builtin_offsetof(mips_signal_context, t9) ==
+                      __builtin_offsetof(image_layout, t9));
         static_assert(__builtin_offsetof(mips_signal_context, blocked) ==
                       sizeof(image_layout));
 
@@ -101,6 +123,17 @@ namespace astia::arch {
         out.gp        = in.gp;
         out.hi        = in.hi;
         out.lo        = in.lo;
+        out.at        = in.at;
+        out.t0        = in.t0;
+        out.t1        = in.t1;
+        out.t2        = in.t2;
+        out.t3        = in.t3;
+        out.t4        = in.t4;
+        out.t5        = in.t5;
+        out.t6        = in.t6;
+        out.t7        = in.t7;
+        out.t8        = in.t8;
+        out.t9        = in.t9;
         out.blocked   = blocked;
         out.flags     = alt_stack ? signal_context_alt_stack : 0;
         out.fault_epc = 0;
@@ -138,6 +171,17 @@ namespace astia::arch {
         out.ra        = frame.ra;
         out.hi        = frame.hi;
         out.lo        = frame.lo;
+        out.at        = frame.at;
+        out.t0        = frame.t0;
+        out.t1        = frame.t1;
+        out.t2        = frame.t2;
+        out.t3        = frame.t3;
+        out.t4        = frame.t4;
+        out.t5        = frame.t5;
+        out.t6        = frame.t6;
+        out.t7        = frame.t7;
+        out.t8        = frame.t8;
+        out.t9        = frame.t9;
         out.blocked   = blocked;
         out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_epc = frame.epc;
