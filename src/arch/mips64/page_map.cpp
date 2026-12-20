@@ -387,6 +387,17 @@ namespace astia::arch {
         if (entry == nullptr)
             return false;
 
+        if (entry->table.map_4k(virt, phys, to_pte_flags(flags)))
+            return true;
+
+        // Replacing an existing mapping is expected: the shared CoW repair
+        // maps the private copy before dropping the shared backing.  Drop the
+        // old PTE (and its stale TLB copy) and install the new one.
+        if (!entry->table.unmap(virt))
+            return false;
+
+        invalidate_page(virt, entry->asid);
+
         const bool mapped = entry->table.map_4k(virt, phys, to_pte_flags(flags));
         if (!mapped)
             astia::log::context<"arch">::child<"mips">::error(
