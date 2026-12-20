@@ -185,7 +185,38 @@ __ppc64_decrementer_handler:
     mr 0, 1              /* interrupted r1; the original r0 is in SPRG3 */
     mfsrr1 12
     andi. 12, 12, 0x4000
-    bne 3f               /* from user: never build the frame on the user stack */
+    beq 5f               /* from kernel: no free kernel stack to borrow */
+    /* From user: the interrupted stack is a user address, unusable in real
+       mode, but this thread's own kernel stack is free (the thread was in
+       user mode) and sized for the deepest kernel paths.  The polled-IRQ and
+       network receive chain alone needs tens of KiB, far more than a small
+       per-CPU exception stack can hold.  That stack is a translated heap
+       address, so first park the interrupted r1 and the target top on the
+       identity-mapped exception stack, turn translation on, and only then
+       switch.  Fall back to the exception stack before this CPU's kernel
+       stack top has been published. */
+    mfspr 12, 1023
+    rlwinm 12, 12, 0, 24, 31
+    sldi 12, 12, 3
+    addis 1, 12, __ppc64_syscall_stack_top@h
+    addi 1, 1, __ppc64_syscall_stack_top@l
+    ld 12, 0(1)
+    cmpdi 12, 0
+    beq 3f
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+    std 0, -8(1)         /* interrupted r1 */
+    std 12, -16(1)       /* thread kernel stack top */
+    mfmsr 12
+    ori 12, 12, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 12
+    isync
+    ld 0, -8(1)
+    ld 12, -16(1)
+    mr 1, 12
+    li 12, 0             /* same preemption policy as the exception-stack path */
+    b 4f
+5:
     /* The decision is about the INTERRUPTED MSR, not the handler's: entry
        cleared IR/DR, so the live MSR always looks like real mode. */
     mfsrr1 12
@@ -462,14 +493,18 @@ __ppc64_syscall_entry:
     ld 1, 520(1)
     rfid
     .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
+#endif
 
+    /* Per-CPU kernel stack tops.  The user syscall entry saves its frame
+       here, and the decrementer handler borrows the same stack for
+       user-mode ticks (see the user path above), so the table must exist
+       even in a bring-up image without the syscall entry. */
     .section .bss
     .align 3
     .globl __ppc64_syscall_stack_top
 __ppc64_syscall_stack_top:
     /* One u64 per CPU, indexed by (PIR & 0xff) in the entry above. */
     .space 8 * 256
-#endif
 
     /* Kernel stack for exceptions taken from problem state, where the
        interrupted r1 is a user address and cannot be used in real mode. */
