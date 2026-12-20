@@ -2,12 +2,16 @@
 #include <astia/atomic.hpp>
 
 #include "csr.hpp"
+#include "plic.hpp"
 #include "trap_state.hpp"
 
 // RISC-V 32-bit CPU primitives for the boot hart.  SMP identity (per-hart
 // state through tp/sscratch) comes with the scheduler bring-up; until then
 // the single boot CPU is index 0.
 namespace astia::arch {
+    /// Re-route every claimed IRQ line for the harts that are online now.
+    void reassert_irq_routes();
+
     namespace {
         constexpr u32 max_cpus    = 8;
         constexpr u32 sstatus_sie = u32{1} << 1;
@@ -31,8 +35,9 @@ namespace astia::arch {
                       RISCV32_TRAP_NESTING_OFFSET);
         static_assert(RISCV32_TRAP_NESTING_CAP == riscv32::trap_nesting_cap);
 
-        // Single-hart bring-up: hart 0 is the only online CPU.
-        volatile u32 online_mask = 1;
+        // Single-hart bring-up: hart 0 is the only online CPU.  Harts come
+        // and go while other harts read the mask, so it is atomic.
+        astia::atomic<u32> online_mask{1};
 
         per_cpu_state& local() {
             return riscv32_cpus[0];
@@ -45,7 +50,7 @@ namespace astia::arch {
 
     namespace platform {
         u32 online_cpu_count() {
-            u32 mask  = online_mask;
+            u32 mask  = online_mask.load(astia::memory_order::acquire);
             u32 count = 0;
 
             while (mask != 0) {
@@ -130,12 +135,17 @@ namespace astia::arch {
 
     void cpu::note_online(u32 cpu_index) {
         if (cpu_index < 32)
-            online_mask |= 1u << cpu_index;
+            online_mask.fetch_or(1u << cpu_index, astia::memory_order::acq_rel);
+
+        // Every claimed line must be enabled for the new hart's S-mode
+        // context, or an interrupt routed to it is never delivered.
+        riscv32::plic::set_route_harts(platform::online_cpu_count());
+        reassert_irq_routes();
     }
 
     void cpu::note_offline(u32 cpu_index) {
         if (cpu_index < 32)
-            online_mask &= ~(1u << cpu_index);
+            online_mask.fetch_and(~(1u << cpu_index), astia::memory_order::acq_rel);
     }
 
     void cpu::request_local_reschedule() {
