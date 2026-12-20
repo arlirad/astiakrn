@@ -67,3 +67,21 @@ ASTIA_TEST(page_table_protect_rejects_unmapped) {
     // never allocates or removes anything.
     ASTIA_CHECK(!table.protect(0x10000000, pte_present));
 }
+
+// The refill installs an entry only when it can satisfy the access.  A store
+// on a present read-only (copy-on-write) PTE must be declined: a valid but
+// clean EntryLo.D raises TLB modify on the retry, which re-enters the same
+// refill forever.
+ASTIA_TEST(pte_allows_access_requires_dirty_for_stores) {
+    ASTIA_CHECK(pte_allows_access(pte_present | pte_writable, true));
+    ASTIA_CHECK(pte_allows_access(pte_present | pte_writable, false));
+
+    // CoW / read-only mapping: loads are fine, stores need the CoW break.
+    ASTIA_CHECK(!pte_allows_access(pte_present, true));
+    ASTIA_CHECK(pte_allows_access(pte_present, false));
+
+    // Not mapped at all: neither access can proceed.
+    ASTIA_CHECK(!pte_allows_access(pte_writable, true));
+    ASTIA_CHECK(!pte_allows_access(pte_writable, false));
+    ASTIA_CHECK(!pte_allows_access(0, false));
+}
