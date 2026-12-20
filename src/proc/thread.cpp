@@ -405,10 +405,37 @@ namespace astia::proc {
         return true;
     }
 
-    void thread::arm_wait(std::coroutine_handle<> continuation) {
-        arch::interrupt_spinlock_guard guard(_wait_lock);
+    bool thread::arm_wait(std::coroutine_handle<> continuation,
+                          bool                    honour_cancellation) {
+        arch::interrupt_spinlock_guard wait_guard(_wait_lock);
+
+        // A wake that landed before the arm has nobody to hand its
+        // continuation to: wake_wait() recorded it in _wait_wake_pending.
+        // Refuse this park and consume the record, or the caller would
+        // suspend with the wake already spent and never resume.
+        if (_wait_wake_pending) {
+            _wait_wake_pending = false;
+
+            return false;
+        }
+
+        if (honour_cancellation && cancellation_pending())
+            return false;
 
         _async_wait_handle = continuation;
+
+        arch::interrupt_spinlock_guard park_guard(_resume_lock);
+
+        // Re-check under the park lock: a cancellation that lands after the
+        // first check is either seen here (withdraw the continuation) or
+        // arrives after the park is committed and wakes the thread.
+        if (honour_cancellation && cancellation_pending()) {
+            _async_wait_handle = {};
+
+            return false;
+        }
+
+        return true;
     }
 
     bool thread::arm_park_unless_cancelled(std::coroutine_handle<> continuation) {
