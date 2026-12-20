@@ -57,6 +57,31 @@ ASTIA_TEST(dl_address_reuses_a_non_lifo_hole) {
     ASTIA_CHECK(space.invariant_holds());
 }
 
+ASTIA_TEST(dl_address_small_gap_fits_two_images) {
+    // A10 layout: a 3 MiB dynamic-image gap.  With the old fixed 2 MiB
+    // alignment the first reservation consumed 2 MiB and libc could not fit;
+    // 64 KiB alignment keeps both images inside the gap.
+    constexpr u64 small_alignment = 0x10000;
+    constexpr u64 small_low       = 0x00800000;
+    constexpr u64 small_high      = small_low + 3_mib;
+
+    address_range_allocator<8> space{small_low, small_high, small_alignment};
+
+    const auto first = space.reserve(286720);
+
+    ASTIA_CHECK(first.valid());
+    ASTIA_CHECK(first.base == small_low);
+    ASTIA_CHECK(first.span == 0x50000);
+
+    const auto second = space.reserve(1187840);
+
+    ASTIA_CHECK(second.valid());
+    ASTIA_CHECK(second.base == first.end());
+    ASTIA_CHECK(second.span == 0x130000);
+    ASTIA_CHECK(second.end() <= small_high);
+    ASTIA_CHECK(space.invariant_holds());
+}
+
 ASTIA_TEST(dl_address_coalesces_adjacent_holes) {
     allocator space{low, high, alignment};
 
