@@ -238,6 +238,16 @@ namespace astia::boot::armv7::virt::smp {
         write_sctlr(context->sctlr);
         __asm__ volatile("isb" ::: "memory");
 
+        // The MMU enable must not have disturbed the vector base.
+        if (arch::armv7::cpu::read_vector_base() !=
+            reinterpret_cast<u32>(__vector_table)) {
+            arch::cpu::nointerrupts();
+
+            while (true) {
+                arch::cpu::halt();
+            }
+        }
+
         const u32 index = context->cpu_index;
 
         // Local bring-up runs with IRQs still masked; every failure is
