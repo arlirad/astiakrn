@@ -219,8 +219,11 @@ namespace {
         ASTIA_CHECK(mapped_calls >= 1);
     }
 
-    ASTIA_TEST(mmap_place_slot_query_falls_back_when_present) {
-        // No absent slot: the bounded probe walks the budget as before.
+    ASTIA_TEST(mmap_place_slot_query_rejects_when_the_budget_stops_present) {
+        // No absent slot: once the page budget is spent the rest of the span
+        // may hold translations the probe cannot inspect (device or heap
+        // windows are not described by VMAs), so placement is refused instead
+        // of accepted on the strength of the final page alone.
         u64 mapped_calls = 0;
 
         const bool absent = pages_absent(
@@ -232,8 +235,8 @@ namespace {
             },
             4, [&](u64) { return u64{0}; });
 
-        ASTIA_CHECK(absent);
-        ASTIA_CHECK(mapped_calls == 5); // 4 probed + the final page
+        ASTIA_CHECK(!absent);
+        ASTIA_CHECK(mapped_calls == 4);
     }
 } // namespace
 

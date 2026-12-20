@@ -202,10 +202,22 @@ namespace astia::proc {
             ++index;
         }
 
-        // The final page of a span the budget stopped early is still checked
-        // exactly.
-        if (index < pages && mapped(at + (pages - 1) * page_bytes))
-            return false;
+        // The budget stopped early.  Every remaining slot that is present may
+        // hold a translation the probe could not afford to inspect (device or
+        // heap windows are not described by VMAs), so reject instead of
+        // accepting on the strength of the final page alone.
+        while (index < pages) {
+            const u64 page = at + index * page_bytes;
+            const u64 skip = slot_absent(page);
+
+            if (skip < page_bytes)
+                return false;
+
+            const u64 skipped = skip / page_bytes;
+            const u64 left    = pages - index;
+
+            index += skipped < left ? skipped : left;
+        }
 
         return true;
     }
