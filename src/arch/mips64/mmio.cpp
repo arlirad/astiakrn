@@ -101,13 +101,20 @@ namespace astia::arch {
                       pci_mmio_mapping& mapping) {
         (void) prefetchable;
 
-        if (size == 0 || !page_aligned(physical) || !page_aligned(size) ||
-            physical >= kseg1_window)
+        if (size == 0 || !page_aligned(physical) || physical >= kseg1_window)
+            return false;
+
+        // Reservations are page-granular; a BAR may be smaller than a page
+        // (the rtl8139's is 256 bytes), so reserve its containing pages while
+        // the mapping keeps the true extent.
+        const u64 reserved = (size + 0xfffull) & ~u64{0xfffull};
+
+        if (reserved > kseg1_window - physical)
             return false;
 
         const u64 virtual_address = kseg1_base + physical;
 
-        if (mmio_reserve_generic(physical, size, virtual_address) !=
+        if (mmio_reserve_generic(physical, reserved, virtual_address) !=
             mmio_reserve_result::ok)
             return false;
 
@@ -117,6 +124,6 @@ namespace astia::arch {
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
-        (void) mmio_release_generic(virtual_address, size);
+        (void) mmio_release_generic(virtual_address, (size + 0xfffull) & ~u64{0xfffull});
     }
 } // namespace astia::arch
