@@ -22,7 +22,7 @@ namespace astia::arch {
     /// a4/a5 on the stack), and the result in v0 (v1 is the error indicator).
     class syscall_return {
         public:
-        static constexpr usz bytes = 25 * sizeof(u64);
+        static constexpr usz bytes = 36 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -106,6 +106,20 @@ namespace astia::arch {
             u64 gp;
             u64 hi;
             u64 lo;
+            /// Caller-saved set the O32 ABI lets a C handler clobber.  They
+            /// are appended after the original fields so every pre-existing
+            /// offset (signal context, fork bootstrap) stays put.
+            u64 at;
+            u64 t0;
+            u64 t1;
+            u64 t2;
+            u64 t3;
+            u64 t4;
+            u64 t5;
+            u64 t6;
+            u64 t7;
+            u64 t8;
+            u64 t9;
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -118,10 +132,12 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                           u64 status, u64 sp, const u64* callee, u64 fp,
-                                          u64 ra, u64 gp, u64 hi, u64 lo);
+                                          u64 ra, u64 gp, u64 at, const u64* temporaries,
+                                          u64 hi, u64 lo);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& epc,
                                          u64& status, u64& sp, u64* callee, u64& fp,
-                                         u64& ra, u64& gp, u64& hi, u64& lo, i64 result);
+                                         u64& ra, u64& gp, u64& at, u64* temporaries,
+                                         u64& hi, u64& lo, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);
