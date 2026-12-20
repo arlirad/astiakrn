@@ -114,6 +114,18 @@ namespace {
             return true;
         }
 
+        bool blit(astia::gfx::surface& destination, const astia::gfx::surface& source,
+                  const astia::gfx::rect& source_rect,
+                  const astia::gfx::rect& destination_rect) override {
+            const bool result = astia::gfx::device::blit(destination, source, source_rect,
+                                                         destination_rect);
+
+            if (blit_hook != nullptr)
+                blit_hook(blit_context);
+
+            return result;
+        }
+
         void release_surface(u32 handle) override {
             if (handle == 0)
                 return;
@@ -135,6 +147,8 @@ namespace {
 
         void (*wait_hook)(void*) = nullptr;
         void* wait_context       = nullptr;
+        void (*blit_hook)(void*) = nullptr;
+        void* blit_context       = nullptr;
         u32   vblank_calls       = 0;
 
         private:
@@ -649,6 +663,60 @@ ASTIA_TEST(gfx_scanout_rejects_wrong_geometry) {
     request.reserved       = 1;
 
     ASTIA_CHECK(ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_master_release_is_deferred_while_latching) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    gfx_handle release{};
+
+    release.handle = first.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
+
+    struct context {
+        fixture* f;
+        bool     busy      = false;
+        bool     abandoned = false;
+    } state{&f};
+
+    f.device.blit_hook = [](void* raw) {
+        auto* state = static_cast<context*>(raw);
+
+        state->busy = state->f->display.drop_master(*state->f->file) == -EBUSY;
+
+        if (state->busy) {
+            state->f->display.abandon_master(*state->f->file);
+
+            state->abandoned = true;
+        }
+    };
+    f.device.blit_context = &state;
+
+    f.display.vblank();
+
+    ASTIA_CHECK(state.busy);
+    ASTIA_CHECK(state.abandoned);
+    ASTIA_CHECK(!f.display.master_is(*f.file));
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    release.handle = second.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+
+    // The display is masterable again; it did not stay owned by a dead file.
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
 }
 
 ASTIA_TEST(gfx_close_with_pending_flip_releases_everything) {

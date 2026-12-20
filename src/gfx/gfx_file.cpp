@@ -125,6 +125,20 @@ namespace astia::gfx {
         return _vblank_sequence;
     }
 
+    void display::abandon_master(gfx_file& file) {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        if (_master != &file)
+            return;
+
+        // Never dereference `file` here: it may be mid-destruction.  The
+        // scanout and console are released by the latch completion below.
+        _master = nullptr;
+
+        if (_latching)
+            _release_deferred = true;
+    }
+
     long display::create_scanout(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
                                  const gfx_scanout_desc& desc) {
         if (!buffer)
@@ -346,6 +360,9 @@ namespace astia::gfx {
             (void) _scanout.present(damage);
 
             mm::shptr<gfx_buffer> previous{};
+            scanout               released{};
+            mm::shptr<gfx_buffer> detached{};
+            console_owner*        console = nullptr;
 
             {
                 arch::interrupt_spinlock_guard guard(_lock);
@@ -353,7 +370,19 @@ namespace astia::gfx {
                 previous  = static_cast<mm::shptr<gfx_buffer>&&>(_current);
                 _current  = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
                 _latching = false;
+
+                if (_release_deferred) {
+                    _release_deferred = false;
+                    released          = static_cast<scanout&&>(_scanout);
+                    _scanout_active   = false;
+                    _scanout_height   = 0;
+                    detached          = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+                    console           = _console;
+                }
             }
+
+            if (console != nullptr)
+                console->resume_graphics();
         }
 
         if (owner != nullptr && event)
@@ -364,10 +393,11 @@ namespace astia::gfx {
 
     gfx_file::~gfx_file() {
         // Once vblank completion can run from the display interrupt, a latch
-        // may be in flight here and drop_master() would return -EBUSY.  The
-        // release must then be deferred until the latch finishes instead of
-        // being ignored, so the master pointer never outlives this object.
-        (void) _display.drop_master(*this);
+        // may be in flight here and drop_master() returns -EBUSY.  The
+        // release is then deferred to the latch completion instead of being
+        // ignored, so the display's master pointer never outlives this object.
+        if (_display.drop_master(*this) == -EBUSY)
+            _display.abandon_master(*this);
 
         release_buffers();
     }
