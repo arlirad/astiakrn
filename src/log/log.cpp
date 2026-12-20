@@ -134,11 +134,27 @@ namespace astia::log::detail {
         /// device is a safe destination: a pipe or a regular file is some
         /// program's payload, and injecting kernel diagnostics there corrupts
         /// it (a git pack stream, for one).
+        /// Kernel-context diagnostics (early boot, idle, kernel threads and
+        /// interrupt handlers) must not write through a process tty.  The tty
+        /// is a userspace-owned object: a blocked process can hold its lock
+        /// while an IRQ or the idle thread logs, which is a self-deadlock.
+        bool kernel_context() {
+            proc::process* current = proc::current_process();
+            if (current == nullptr)
+                return true;
+
+            // pid 0 is a real process with stdio objects, not "no process".
+            // Idle and kernel threads are owned by it; IRQs can interrupt any
+            // process, hence the separate interrupt check.
+            return current == proc::kernel_process() || arch::cpu::in_interrupt();
+        }
+
         mm::shptr<fs::open_file> stream_for(level severity) {
             proc::process* current = proc::current_process();
-            auto           stream  = current == nullptr
-                                         ? mm::shptr<fs::open_file>{}
-                                         : current->descriptor(
+
+            auto stream = kernel_context()
+                              ? mm::shptr<fs::open_file>{}
+                              : current->descriptor(
                                     fd_t{severity == level::info ? STDOUT : STDERR});
 
             if (!stream || !stream->parent() ||
