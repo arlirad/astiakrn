@@ -88,6 +88,24 @@ SECTIONS
 
     /* AIO operation descriptors and syscall descriptors self-register from
        their handler translation units; the registries walk the bounds. */
+    . = ALIGN(4096);
+    __aio_handlers_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .aio_handlers : AT(__aio_handlers_lma)
+    {
+        __start_astia_aio_handlers = .;
+        KEEP(*(astia_aio_handlers))
+        __stop_astia_aio_handlers = .;
+    } :rodata
+
+    . = ALIGN(8);
+    __syscall_handlers_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .syscall_handlers : AT(__syscall_handlers_lma)
+    {
+        __start_astia_syscall_handlers = .;
+        KEEP(*(astia_syscall_handlers))
+        __stop_astia_syscall_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     . = ALIGN(4096);
