@@ -284,7 +284,6 @@ jobs:
             fi
           done
           echo "CPLUS_INCLUDE_PATH=$paths" >> "$GITHUB_ENV"
-          echo "C_INCLUDE_PATH=/usr/include:/usr/include/$(g++ -dumpmachine)" >> "$GITHUB_ENV"
 
       - name: Expose the pinned LLVM tools
         run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
