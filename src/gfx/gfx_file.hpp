@@ -117,6 +117,7 @@ namespace astia::gfx {
 
         scanout               _scanout{};
         bool                  _scanout_active = false;
+        u32                   _scanout_height = 0;
         mm::shptr<gfx_buffer> _current{};
 
         mm::shptr<gfx_buffer> _latch_buffer{};

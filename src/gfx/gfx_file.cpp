@@ -99,6 +99,7 @@ namespace astia::gfx {
             if (_scanout_active) {
                 released        = static_cast<scanout&&>(_scanout);
                 _scanout_active = false;
+                _scanout_height = 0;
             }
 
             current = static_cast<mm::shptr<gfx_buffer>&&>(_current);
@@ -193,6 +194,7 @@ namespace astia::gfx {
             if (result == 0) {
                 _scanout        = static_cast<scanout&&>(created.value);
                 _scanout_active = true;
+                _scanout_height = desc.visible_height;
                 _current        = buffer;
             }
 
@@ -222,6 +224,7 @@ namespace astia::gfx {
 
             released        = static_cast<scanout&&>(_scanout);
             _scanout_active = false;
+            _scanout_height = 0;
             current         = static_cast<mm::shptr<gfx_buffer>&&>(_current);
         }
 
@@ -231,6 +234,14 @@ namespace astia::gfx {
     long display::flip(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
                        const gfx_flip& request, u64& sequence) {
         if (!buffer)
+            return -EINVAL;
+
+        const mode_info mode = _hardware.display_mode();
+
+        const surface_info& info = buffer->info();
+
+        if (info.width != mode.width || info.pitch != mode.pitch ||
+            abi_format(info.format) != abi_format(mode.format))
             return -EINVAL;
 
         const bool want_event = (request.flags & GFX_FLIP_EVENT) != 0;
@@ -246,6 +257,9 @@ namespace astia::gfx {
 
             if (!_scanout_active)
                 return -ENODEV;
+
+            if (info.height < _scanout_height)
+                return -EINVAL;
 
             if (_pending.active || _latching)
                 return -EBUSY;
@@ -547,6 +561,10 @@ namespace astia::gfx {
         if (request == nullptr || request->desc.width == 0 || request->desc.height == 0)
             return -EINVAL;
 
+        if (request->desc.reserved != 0 ||
+            (request->desc.pitch != 0 && request->desc.pitch < request->desc.width * 4))
+            return -EINVAL;
+
         if ((request->desc.usage & ~(GFX_USAGE_CPU_WRITE | GFX_USAGE_SCANOUT)) != 0)
             return -EINVAL;
 
@@ -614,7 +632,8 @@ namespace astia::gfx {
 
     long gfx_file::ioctl_free(void* argp, usz size) {
         auto* request = argument<gfx_handle>(argp, size);
-        if (request == nullptr)
+
+        if (request == nullptr || request->reserved != 0)
             return -EINVAL;
 
         buffer_entry released{};
@@ -638,7 +657,8 @@ namespace astia::gfx {
 
     long gfx_file::ioctl_create_scanout(void* argp, usz size) {
         auto* request = argument<gfx_scanout_desc>(argp, size);
-        if (request == nullptr)
+
+        if (request == nullptr || request->buffer.reserved != 0)
             return -EINVAL;
 
         auto buffer = buffer_for(request->buffer.handle);
@@ -646,6 +666,13 @@ namespace astia::gfx {
             return -EINVAL;
 
         if ((buffer->usage() & GFX_USAGE_SCANOUT) == 0)
+            return -EINVAL;
+
+        const surface_info& info = buffer->info();
+
+        if (request->width != info.width || request->visible_height == 0 ||
+            request->visible_height > info.height || request->pitch != info.pitch ||
+            request->format != abi_format(info.format))
             return -EINVAL;
 
         return _display.create_scanout(*this, buffer, *request);
@@ -657,7 +684,8 @@ namespace astia::gfx {
 
     long gfx_file::ioctl_page_flip(void* argp, usz size) {
         auto* request = argument<gfx_flip>(argp, size);
-        if (request == nullptr)
+
+        if (request == nullptr || request->buffer.reserved != 0 || request->reserved != 0)
             return -EINVAL;
 
         if ((request->flags & ~(GFX_FLIP_EVENT | GFX_FLIP_BLOCK)) != 0)
@@ -681,7 +709,8 @@ namespace astia::gfx {
 
     long gfx_file::ioctl_wait_vblank(void* argp, usz size) {
         auto* request = argument<gfx_vblank>(argp, size);
-        if (request == nullptr)
+
+        if (request == nullptr || request->reserved != 0)
             return -EINVAL;
 
         if (!_display.master_is(*this))

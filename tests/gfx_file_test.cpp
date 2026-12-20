@@ -575,6 +575,38 @@ ASTIA_TEST(gfx_alloc_rejects_unsupported_requests) {
     request.desc.usage  = 1u << 31;
 
     ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    request.desc.usage = GFX_USAGE_CPU_WRITE;
+    request.desc.pitch = 4;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+
+    request.desc.pitch    = 0;
+    request.desc.reserved = 1;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_ALLOC_BUFFER, request) == -EINVAL);
+}
+
+ASTIA_TEST(gfx_flip_rejects_a_mismatched_buffer) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info scanout_buffer = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, scanout_buffer) == 0);
+
+    const gfx_buffer_info small = alloc(f, 2, 2);
+
+    ASTIA_CHECK(flip(f, small.handle, GFX_FLIP_EVENT) == -EINVAL);
+
+    gfx_flip request{};
+
+    request.buffer.handle = scanout_buffer.handle;
+    request.flags         = GFX_FLIP_EVENT;
+    request.reserved      = 1;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_PAGE_FLIP, request) == -EINVAL);
 }
 
 ASTIA_TEST(gfx_scanout_rejects_wrong_geometry) {
@@ -585,6 +617,16 @@ ASTIA_TEST(gfx_scanout_rejects_wrong_geometry) {
     const gfx_buffer_info info = alloc(f, 2, 2);
 
     ASTIA_CHECK(create_scanout(f, info) == -EINVAL);
+
+    gfx_scanout_desc request{};
+
+    request.buffer.handle  = info.handle;
+    request.width          = 2;
+    request.visible_height = 3;
+    request.pitch          = info.pitch;
+    request.format         = info.format;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_CREATE_SCANOUT, request) == -EINVAL);
 }
 
 ASTIA_TEST(gfx_close_with_pending_flip_releases_everything) {
