@@ -9,6 +9,8 @@
 #include "trap_state.hpp"
 
 namespace astia::arch::riscv32::timer {
+    static timer_detail::comparator_deadline pending_deadlines[max_harts]{};
+
     namespace {
         u64 source_counter(void*) {
             return read_time();
@@ -45,6 +47,10 @@ namespace astia::arch::riscv32::timer {
         u64       interval_ns = 0;
 
         if (frequency == 0 || !timer_ticks_to_ns(ticks, frequency, interval_ns)) {
+            const u32 index = ::astia::arch::cpu::current_index();
+            if (index < max_harts)
+                pending_deadlines[index].fired();
+
             sbi::set_timer(read_time() + ticks);
 
             return;
@@ -74,8 +80,7 @@ namespace astia::arch::riscv32::timer {
 
 namespace astia::arch {
     namespace {
-        timer_hook                        periodic_hook = nullptr;
-        timer_detail::comparator_deadline pending_deadlines[riscv32::max_harts]{};
+        timer_hook periodic_hook = nullptr;
     } // namespace
 
     u64 timer_ticks() {
@@ -138,7 +143,8 @@ namespace astia::arch {
         if (index >= riscv32::max_harts)
             return;
 
-        const auto decision = pending_deadlines[index].arm(now_ns, deadline_ns);
+        const auto decision =
+            riscv32::timer::pending_deadlines[index].arm(now_ns, deadline_ns);
 
         if (!decision.program)
             return;
@@ -191,7 +197,7 @@ namespace astia::arch {
         const u32 index = cpu::current_index();
 
         if (index < riscv32::max_harts)
-            pending_deadlines[index].fired();
+            riscv32::timer::pending_deadlines[index].fired();
 
         if (periodic_hook != nullptr)
             periodic_hook(from_user);
