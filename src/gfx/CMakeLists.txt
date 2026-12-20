@@ -1,5 +1,6 @@
 set(_gfx_sources
         device.cpp
+        gfx_file.cpp
 )
 
 if (ARCH STREQUAL "x86_64")
@@ -45,4 +46,4 @@ target_include_directories(gfx PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
 )
 
-target_link_libraries(gfx PUBLIC libcore mm hw log)
+target_link_libraries(gfx PUBLIC libcore mm hw log fs)

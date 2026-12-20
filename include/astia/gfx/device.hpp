@@ -62,6 +62,14 @@ namespace astia::gfx {
         }
     };
 
+    /// Current display mode.  A device with no display reports zeros.
+    struct mode_info {
+        u32                            width  = 0;
+        u32                            height = 0;
+        u32                            pitch  = 0;
+        boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
+    };
+
     /// Description of a display scanout.  `ring_rows`/`row_height` describe
     /// the terminal ring; zero means a plain linear scanout.
     struct scanout_desc {
@@ -132,6 +140,12 @@ namespace astia::gfx {
             return _canvas;
         }
 
+        /// Surface the scanout reads from.  A display server updates its
+        /// contents before presenting the next frame.
+        surface& target() {
+            return _target;
+        }
+
         u32 ring_rows() const {
             return _ring_rows;
         }
@@ -171,6 +185,11 @@ namespace astia::gfx {
         virtual ~device() = default;
 
         virtual const char* name() const = 0;
+
+        /// Display geometry and format currently being scanned out.
+        virtual mode_info display_mode() const {
+            return {};
+        }
 
         /// Allocate a CPU-writable surface.  Scanout targets are created with
         /// create_scanout() because they may need a special GTT mapping.

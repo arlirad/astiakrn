@@ -1,0 +1,776 @@
+#include "gfx_file.hpp"
+
+#include <astia/api/errno.h>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/mm/share.hpp>
+
+namespace astia::gfx {
+    namespace {
+        constexpr u32 poll_in  = 0x001;
+        constexpr u32 poll_err = 0x008;
+
+        /// The ABI names formats by value order; the boot framebuffer names
+        /// them by memory order.  XRGB8888 is B,G,R,X in little-endian
+        /// memory and X,R,G,B in big-endian memory.
+        optional<boot::framebuffer_pixel_format> native_format(u32 format) {
+            if (format != GFX_FORMAT_XRGB8888)
+                return error_t::einval;
+
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            return boot::framebuffer_pixel_format::rgbx8888;
+#else
+            return boot::framebuffer_pixel_format::bgrx8888;
+#endif
+        }
+
+        u32 abi_format(boot::framebuffer_pixel_format format) {
+            switch (format) {
+            case boot::framebuffer_pixel_format::rgbx8888:
+            case boot::framebuffer_pixel_format::bgrx8888:
+                return GFX_FORMAT_XRGB8888;
+            case boot::framebuffer_pixel_format::rgb888:
+            case boot::framebuffer_pixel_format::bgr888:
+                return 0;
+            }
+
+            return 0;
+        }
+
+        template <typename T>
+        T* argument(void* argp, usz size) {
+            if (argp == nullptr || size != sizeof(T))
+                return nullptr;
+
+            return static_cast<T*>(argp);
+        }
+    } // namespace
+
+    // --- display ---------------------------------------------------------
+
+    long display::take_master(gfx_file& file) {
+        console_owner* console = nullptr;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != nullptr)
+                return -EBUSY;
+
+            _master = &file;
+            console = _console;
+        }
+
+        if (console != nullptr && !console->suspend_graphics()) {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master == &file)
+                _master = nullptr;
+
+            return -EBUSY;
+        }
+
+        return 0;
+    }
+
+    long display::drop_master(gfx_file& file) {
+        console_owner*        console = nullptr;
+        pending_flip          pending{};
+        scanout               released{};
+        mm::shptr<gfx_buffer> current{};
+        mm::shptr<gfx_buffer> latch{};
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != &file)
+                return -EPERM;
+
+            if (_latching)
+                return -EBUSY;
+
+            _master = nullptr;
+
+            pending  = static_cast<pending_flip&&>(_pending);
+            _pending = {};
+
+            if (_scanout_active) {
+                released        = static_cast<scanout&&>(_scanout);
+                _scanout_active = false;
+                _scanout_height = 0;
+            }
+
+            current = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+            latch   = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
+
+            console = _console;
+        }
+
+        file.master_lost();
+
+        if (console != nullptr)
+            console->resume_graphics();
+
+        return 0;
+    }
+
+    bool display::master_is(const gfx_file& file) const {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        return _master == &file;
+    }
+
+    u64 display::vblank_sequence() const {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        return _vblank_sequence;
+    }
+
+    long display::create_scanout(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
+                                 const gfx_scanout_desc& desc) {
+        if (!buffer)
+            return -EINVAL;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != &file)
+                return -EPERM;
+
+            if (_scanout_active || _latching)
+                return -EBUSY;
+
+            _latching = true;
+        }
+
+        const mode_info mode = _hardware.display_mode();
+
+        long result = 0;
+
+        if (mode.width == 0 || mode.height == 0)
+            result = -ENODEV;
+        else if (desc.width != mode.width || desc.visible_height == 0 ||
+                 desc.visible_height > mode.height || desc.pitch != mode.pitch ||
+                 desc.format != abi_format(mode.format))
+            result = -EINVAL;
+
+        optional<scanout> created{error_t::enodev};
+
+        if (result == 0) {
+            scanout_desc hardware_desc{};
+
+            hardware_desc.width          = desc.width;
+            hardware_desc.visible_height = desc.visible_height;
+            hardware_desc.pitch          = desc.pitch;
+            hardware_desc.ring_rows      = 0;
+            hardware_desc.row_height     = 0;
+            hardware_desc.format         = mode.format;
+
+            created = _hardware.create_scanout(hardware_desc);
+
+            if (!created) {
+                const i64 error = error_errno(created.error);
+
+                result = error < 0 ? static_cast<long>(error) : -ENODEV;
+            }
+        }
+
+        if (result == 0) {
+            const rect damage{0, 0, mode.width, desc.visible_height};
+
+            if (!_hardware.blit(created.value.target(), buffer->memory(), damage, damage))
+                result = -EIO;
+            else
+                (void) created.value.present(damage);
+        }
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (result == 0) {
+                _scanout        = static_cast<scanout&&>(created.value);
+                _scanout_active = true;
+                _scanout_height = desc.visible_height;
+                _current        = buffer;
+            }
+
+            _latching = false;
+        }
+
+        return result;
+    }
+
+    long display::destroy_scanout(gfx_file& file) {
+        scanout               released{};
+        mm::shptr<gfx_buffer> current{};
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != &file)
+                return -EPERM;
+
+            if (!_scanout_active)
+                return -ENODEV;
+
+            if (_latching || _pending.active)
+                return -EBUSY;
+
+            released        = static_cast<scanout&&>(_scanout);
+            _scanout_active = false;
+            _scanout_height = 0;
+            current         = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+        }
+
+        return 0;
+    }
+
+    long display::flip(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
+                       const gfx_flip& request, u64& sequence) {
+        if (!buffer)
+            return -EINVAL;
+
+        const mode_info mode = _hardware.display_mode();
+
+        const surface_info& info = buffer->info();
+
+        if (info.width != mode.width || info.pitch != mode.pitch ||
+            abi_format(info.format) != abi_format(mode.format))
+            return -EINVAL;
+
+        const bool want_event = (request.flags & GFX_FLIP_EVENT) != 0;
+        const bool want_block = (request.flags & GFX_FLIP_BLOCK) != 0 || !want_event;
+
+        u64 ticket = 0;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != &file)
+                return -EPERM;
+
+            if (!_scanout_active)
+                return -ENODEV;
+
+            if (info.height < _scanout_height)
+                return -EINVAL;
+
+            if (_pending.active || _latching)
+                return -EBUSY;
+
+            _pending.active    = true;
+            _pending.buffer    = buffer;
+            _pending.file      = &file;
+            _pending.user_data = request.user_data;
+            _pending.event     = want_event;
+            _pending.ticket    = ++_next_ticket;
+            ticket             = _pending.ticket;
+        }
+
+        if (!want_block)
+            return 0;
+
+        while (true) {
+            u64 observed = 0;
+
+            const long result = wait_vblank(observed);
+
+            if (result < 0)
+                return result;
+
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != &file)
+                return -ENODEV;
+
+            if (_completed_ticket >= ticket) {
+                sequence = _completed_sequence;
+
+                return 0;
+            }
+        }
+    }
+
+    long display::wait_vblank(u64& sequence) {
+        // The hardware may sleep here, so this runs outside the lock.
+        if (!_hardware.wait_vblank(0))
+            return -EIO;
+
+        vblank();
+
+        sequence = vblank_sequence();
+
+        return 0;
+    }
+
+    void display::vblank() {
+        gfx_file* owner = nullptr;
+
+        u64  user_data = 0;
+        u64  sequence  = 0;
+        bool event     = false;
+        bool latch     = false;
+
+        pending_flip completed{};
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            sequence = ++_vblank_sequence;
+
+            if (_pending.active && !_latching) {
+                _pending.sequence   = sequence;
+                _completed_ticket   = _pending.ticket;
+                _completed_sequence = sequence;
+
+                owner     = _pending.file;
+                user_data = _pending.user_data;
+                event     = _pending.event;
+
+                completed = static_cast<pending_flip&&>(_pending);
+                _pending  = {};
+
+                if (_current.get() != completed.buffer.get()) {
+                    _latch_buffer = completed.buffer;
+                    _latching     = true;
+                    latch         = true;
+                }
+            }
+        }
+
+        if (latch) {
+            const mode_info mode = _hardware.display_mode();
+            const rect      damage{0, 0, mode.width, _scanout_height};
+
+            (void) _hardware.blit(_scanout.target(), _latch_buffer->memory(), damage,
+                                  damage);
+            (void) _scanout.present(damage);
+
+            mm::shptr<gfx_buffer> previous{};
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                previous  = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+                _current  = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
+                _latching = false;
+            }
+        }
+
+        if (owner != nullptr && event)
+            owner->push_event(GFX_EVENT_FLIP_COMPLETE, sequence, user_data);
+    }
+
+    // --- gfx_file --------------------------------------------------------
+
+    gfx_file::~gfx_file() {
+        // Once vblank completion can run from the display interrupt, a latch
+        // may be in flight here and drop_master() would return -EBUSY.  The
+        // release must then be deferred until the latch finishes instead of
+        // being ignored, so the master pointer never outlives this object.
+        (void) _display.drop_master(*this);
+
+        release_buffers();
+    }
+
+    fs::file_mode gfx_file::mode() const {
+        return fs::file_mode(fs::file_type::character,
+                             fs::default_character_device_permissions);
+    }
+
+    core::task<i64> gfx_file::readv(span<const fs::buffer> buffers, u64,
+                                    core::cltoken token, bool nonblock) {
+        for (usz index = 0; index < buffers.size(); ++index) {
+            if (buffers[index].length != 0 && buffers[index].length < sizeof(gfx_event))
+                co_return -EINVAL;
+        }
+
+        while (true) {
+            const u64 generation = _event_waiters.generation();
+            const u64 sequence   = _display.vblank_sequence();
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                if (_event_count != 0 || _event_dropped != 0) {
+                    usz total = 0;
+
+                    for (usz index = 0; index < buffers.size(); ++index) {
+                        auto* out = static_cast<u8*>(buffers[index].data);
+
+                        usz room = buffers[index].length;
+
+                        while (room >= sizeof(gfx_event)) {
+                            gfx_event event{};
+
+                            if (_event_dropped != 0) {
+                                event.type      = GFX_EVENT_OVERFLOW;
+                                event.sequence  = sequence;
+                                event.user_data = _event_dropped;
+                                _event_dropped  = 0;
+                            }
+                            else if (_event_count != 0) {
+                                event       = _events[_event_head];
+                                _event_head = (_event_head + 1) % gfx_event_capacity;
+
+                                --_event_count;
+                            }
+                            else {
+                                break;
+                            }
+
+                            __builtin_memcpy(out, &event, sizeof event);
+
+                            out += sizeof event;
+                            room -= sizeof event;
+                            total += sizeof event;
+                        }
+                    }
+
+                    co_return static_cast<i64>(total);
+                }
+
+                if (_master_lost)
+                    co_return 0;
+            }
+
+            if (nonblock)
+                co_return error_t::eagain;
+
+            if (token.canceled())
+                co_return error_t::ecanceled;
+
+            const auto woke = co_await _event_waiters.wait(poll_in, generation, token);
+            if (!woke)
+                co_return error_t::ecanceled;
+        }
+    }
+
+    u32 gfx_file::poll(u32 events, u32) {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        u32 ready = 0;
+
+        if (_event_count != 0 || _event_dropped != 0)
+            ready |= poll_in;
+
+        if (_master_lost)
+            ready |= poll_err;
+
+        return ready & events;
+    }
+
+    void gfx_file::push_event(u32 type, u64 sequence, u64 user_data) {
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_event_count == gfx_event_capacity) {
+                _event_head = (_event_head + 1) % gfx_event_capacity;
+
+                --_event_count;
+                ++_event_dropped;
+            }
+
+            const u32 tail = (_event_head + _event_count) % gfx_event_capacity;
+
+            _events[tail] = gfx_event{type, 0, sequence, user_data};
+
+            ++_event_count;
+        }
+
+        _event_waiters.wake(poll_in);
+    }
+
+    void gfx_file::master_lost() {
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _master_lost = true;
+        }
+
+        push_event(GFX_EVENT_MASTER_LOST, _display.vblank_sequence(), 0);
+    }
+
+    mm::shptr<gfx_buffer> gfx_file::buffer_for(u32 handle) {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        for (buffer_entry& entry : _buffers) {
+            if (entry.handle == handle && entry.buffer)
+                return entry.buffer;
+        }
+
+        return {};
+    }
+
+    u32 gfx_file::allocate_handle_locked() {
+        const u32 handle = _next_handle++;
+
+        if (_next_handle == 0)
+            _next_handle = 1;
+
+        return handle;
+    }
+
+    void gfx_file::release_buffers() {
+        buffer_entry released[gfx_max_buffers]{};
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            for (u32 index = 0; index < gfx_max_buffers; ++index) {
+                released[index] = static_cast<buffer_entry&&>(_buffers[index]);
+            }
+        }
+    }
+
+    long gfx_file::ioctl_info(void* argp, usz size) {
+        auto* info = argument<gfx_info>(argp, size);
+        if (info == nullptr)
+            return -EINVAL;
+
+        const mode_info mode = _display.hardware().display_mode();
+
+        gfx_info result{};
+
+        result.abi_version      = GFX_ABI_VERSION;
+        result.display_count    = mode.width != 0 && mode.height != 0 ? 1 : 0;
+        result.width            = mode.width;
+        result.height           = mode.height;
+        result.pitch            = mode.pitch;
+        result.format           = abi_format(mode.format);
+        result.max_buffers      = gfx_max_buffers;
+        result.max_buffer_bytes = gfx_max_buffer_bytes;
+        result.vblank_sequence  = _display.vblank_sequence();
+
+        *info = result;
+
+        return 0;
+    }
+
+    long gfx_file::ioctl_alloc(void* argp, usz size) {
+        auto* request = argument<gfx_alloc>(argp, size);
+
+        if (request == nullptr || request->desc.width == 0 || request->desc.height == 0)
+            return -EINVAL;
+
+        if (request->desc.reserved != 0 ||
+            (request->desc.pitch != 0 && static_cast<u64>(request->desc.pitch) <
+                                             static_cast<u64>(request->desc.width) * 4))
+            return -EINVAL;
+
+        if ((request->desc.usage & ~(GFX_USAGE_CPU_WRITE | GFX_USAGE_SCANOUT)) != 0)
+            return -EINVAL;
+
+        const auto format = native_format(request->desc.format);
+        if (!format)
+            return -EINVAL;
+
+        surface_desc desc{};
+
+        desc.width  = request->desc.width;
+        desc.height = request->desc.height;
+        desc.pitch  = request->desc.pitch;
+        desc.format = format.value;
+
+        if ((request->desc.usage & GFX_USAGE_CPU_WRITE) != 0)
+            desc.usage = desc.usage | surface_usage::cpu_write;
+
+        if ((request->desc.usage & GFX_USAGE_SCANOUT) != 0)
+            desc.usage = desc.usage | surface_usage::scanout;
+
+        auto memory = _display.hardware().alloc_surface(desc);
+        if (!memory)
+            return static_cast<long>(error_errno(memory.error));
+
+        if (memory.value.info().size > gfx_max_buffer_bytes)
+            return -E2BIG;
+
+        auto buffer = mm::share<gfx_buffer>(_display.hardware(),
+                                            static_cast<surface&&>(memory.value),
+                                            request->desc.usage);
+        if (!buffer)
+            return -ENOMEM;
+
+        u32 handle = 0;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            for (buffer_entry& entry : _buffers) {
+                if (!entry.buffer) {
+                    entry.handle = allocate_handle_locked();
+                    entry.buffer = buffer;
+                    handle       = entry.handle;
+
+                    break;
+                }
+            }
+        }
+
+        if (handle == 0)
+            return -ENOSPC;
+
+        const surface_info& info = buffer->info();
+
+        request->info        = {};
+        request->info.handle = handle;
+        request->info.width  = info.width;
+        request->info.height = info.height;
+        request->info.pitch  = info.pitch;
+        request->info.format = abi_format(info.format);
+        request->info.size   = info.size;
+
+        return 0;
+    }
+
+    long gfx_file::ioctl_free(void* argp, usz size) {
+        auto* request = argument<gfx_handle>(argp, size);
+
+        if (request == nullptr || request->reserved != 0)
+            return -EINVAL;
+
+        buffer_entry released{};
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            for (buffer_entry& entry : _buffers) {
+                if (entry.handle != request->handle || !entry.buffer)
+                    continue;
+
+                released = static_cast<buffer_entry&&>(entry);
+                entry    = {};
+
+                return 0;
+            }
+        }
+
+        return -EINVAL;
+    }
+
+    long gfx_file::ioctl_create_scanout(void* argp, usz size) {
+        auto* request = argument<gfx_scanout_desc>(argp, size);
+
+        if (request == nullptr || request->buffer.reserved != 0 || request->reserved != 0)
+            return -EINVAL;
+
+        auto buffer = buffer_for(request->buffer.handle);
+        if (!buffer)
+            return -EINVAL;
+
+        if ((buffer->usage() & GFX_USAGE_SCANOUT) == 0)
+            return -EINVAL;
+
+        const surface_info& info = buffer->info();
+
+        if (request->width != info.width || request->visible_height == 0 ||
+            request->visible_height > info.height || request->pitch != info.pitch ||
+            request->format != abi_format(info.format))
+            return -EINVAL;
+
+        return _display.create_scanout(*this, buffer, *request);
+    }
+
+    long gfx_file::ioctl_destroy_scanout() {
+        return _display.destroy_scanout(*this);
+    }
+
+    long gfx_file::ioctl_page_flip(void* argp, usz size) {
+        auto* request = argument<gfx_flip>(argp, size);
+
+        if (request == nullptr || request->buffer.reserved != 0 || request->reserved != 0)
+            return -EINVAL;
+
+        if ((request->flags & ~(GFX_FLIP_EVENT | GFX_FLIP_BLOCK)) != 0)
+            return -EINVAL;
+
+        auto buffer = buffer_for(request->buffer.handle);
+        if (!buffer)
+            return -EINVAL;
+
+        u64 sequence = 0;
+
+        const long result = _display.flip(*this, buffer, *request, sequence);
+
+        if (result < 0)
+            return result;
+
+        request->sequence = sequence;
+
+        return 0;
+    }
+
+    long gfx_file::ioctl_wait_vblank(void* argp, usz size) {
+        auto* request = argument<gfx_vblank>(argp, size);
+
+        if (request == nullptr || request->reserved != 0 || request->sequence != 0)
+            return -EINVAL;
+
+        if (!_display.master_is(*this))
+            return -EPERM;
+
+        u64 sequence = 0;
+
+        const long result = _display.wait_vblank(sequence);
+
+        if (result < 0)
+            return result;
+
+        request->sequence = sequence;
+
+        return 0;
+    }
+
+    long gfx_file::ioctl_take_master() {
+        const long result = _display.take_master(*this);
+        if (result == 0) {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _master_lost = false;
+        }
+
+        return result;
+    }
+
+    long gfx_file::ioctl_drop_master() {
+        return _display.drop_master(*this);
+    }
+
+    core::task<i64> gfx_file::ioctl(u64 request, void* argp, usz size, core::cltoken) {
+        switch (request) {
+        case GFX_IOCTL_GET_INFO:
+            co_return ioctl_info(argp, size);
+        case GFX_IOCTL_ALLOC_BUFFER:
+            co_return ioctl_alloc(argp, size);
+        case GFX_IOCTL_FREE_BUFFER:
+            co_return ioctl_free(argp, size);
+        case GFX_IOCTL_CREATE_SCANOUT:
+            co_return ioctl_create_scanout(argp, size);
+        case GFX_IOCTL_DESTROY_SCANOUT:
+            if (argp != nullptr || size != 0)
+                co_return -EINVAL;
+
+            co_return ioctl_destroy_scanout();
+        case GFX_IOCTL_PAGE_FLIP:
+            co_return ioctl_page_flip(argp, size);
+        case GFX_IOCTL_WAIT_VBLANK:
+            co_return ioctl_wait_vblank(argp, size);
+        case GFX_IOCTL_TAKE_MASTER:
+            if (argp != nullptr || size != 0)
+                co_return -EINVAL;
+
+            co_return ioctl_take_master();
+        case GFX_IOCTL_DROP_MASTER:
+            if (argp != nullptr || size != 0)
+                co_return -EINVAL;
+
+            co_return ioctl_drop_master();
+        case GFX_IOCTL_EXPORT_BUFFER:
+        case GFX_IOCTL_IMPORT_BUFFER:
+            // Buffer descriptors are the next slice: they need an anonymous
+            // file object and the descriptor table.
+            co_return -EOPNOTSUPP;
+        default:
+            co_return -ENOTTY;
+        }
+    }
+} // namespace astia::gfx
