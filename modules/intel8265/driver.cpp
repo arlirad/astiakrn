@@ -823,8 +823,56 @@ namespace astia::intel8265 {
                    static_cast<unsigned long long>(device));
         astia::log::flush();
 
-        return send_mvm_command(hcmd_paging_block, 0x1,
-                                span<const u8>(command, sizeof command));
+        if (!send_mvm_command(hcmd_paging_block, 0x1,
+                              span<const u8>(command, sizeof command)))
+            return false;
+
+        // The UMAC stores the decoded iwl_fw_paging_cmd in DCCM2 (see the
+        // SSTIC 2022 Intel Wi-Fi study).  Finding it proves the command was
+        // accepted; a missing entry means the paging image was rejected.
+        const u32 expected_flags = (1u << 9) | (1u << 8) | pages_last;
+
+        if (_link.grab_nic_access()) {
+            constexpr u32 dccm2_base = 0x880000;
+            constexpr u32 dccm2_size = 0x8000;
+            constexpr usz window     = 1024;
+
+            u32  words[window]{};
+            bool found = false;
+
+            for (u32 offset = 0; offset < dccm2_size && !found; offset += window * 4) {
+                const u32 remaining = dccm2_size - offset;
+                const usz count     = remaining < window * 4 ? remaining / 4 : window;
+
+                if (!_link.read_mem(dccm2_base + offset, words, count))
+                    break;
+
+                for (usz index = 0; index + 3 < count; ++index) {
+                    if (words[index] != expected_flags || words[index + 1] != 15 ||
+                        words[index + 2] != blocks)
+                        continue;
+
+                    logs::info("paging struct at %x: %x %x %x addr=%x",
+                               static_cast<unsigned>(dccm2_base + offset + index * 4),
+                               static_cast<unsigned>(words[index]),
+                               static_cast<unsigned>(words[index + 1]),
+                               static_cast<unsigned>(words[index + 2]),
+                               static_cast<unsigned>(words[index + 3]));
+
+                    found = true;
+
+                    break;
+                }
+            }
+
+            if (!found)
+                logs::error("paging struct not found in DCCM2");
+
+            _link.release_nic_access();
+            astia::log::flush();
+        }
+
+        return true;
     }
 
     bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload) {
