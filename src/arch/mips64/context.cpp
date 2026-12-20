@@ -139,6 +139,17 @@ namespace astia::arch {
             (reinterpret_cast<u64>(staged) - guard_bytes) & ~static_cast<u64>(0xf);
         value->ra = reinterpret_cast<u64>(&astia_mips64_user_fork_bootstrap);
 
+        // gp is not part of the staged n64 image and the kernel never uses it,
+        // so it still holds the parent's user global pointer here: hand it to
+        // the child, which resumes PIC user code (e.g. the libc fork child
+        // path) that loads from the GOT.  A zeroed context would leave the
+        // child loading through gp == 0.
+        u64 parent_gp;
+
+        __asm__ volatile("move %0, $28" : "=r"(parent_gp));
+
+        value->gp = parent_gp;
+
         return true;
     }
 

@@ -242,6 +242,8 @@ namespace astia::elf::loader {
             bool rela_tag   = false;
             bool relasz_tag = false;
             bool terminated = false;
+            // MIPS64 (N64) uses Elf64_Rel: the addend lives at the target word.
+            bool rel_in_field = false;
 
             for (u64 i = 0; i < dyn_count; ++i) {
                 const u8* entry = dyn + i * dyn_entry;
@@ -256,6 +258,9 @@ namespace astia::elf::loader {
                 }
 
                 if (tag == dt_rela) {
+                    if (rela_tag && rel_in_field)
+                        return false;
+
                     rela_vaddr = value;
                     rela_tag   = true;
                 }
@@ -268,10 +273,29 @@ namespace astia::elf::loader {
                         return false; // unexpected RELA entry size
                     }
                 }
+                else if (tag == dt_rel) {
+                    if (rela_tag && !rel_in_field)
+                        return false;
+
+                    rela_vaddr   = value;
+                    rela_tag     = true;
+                    rel_in_field = true;
+                }
+                else if (tag == dt_relsz) {
+                    rela_size  = value;
+                    relasz_tag = true;
+                }
+                else if (tag == dt_relent) {
+                    if (value != rel_entsize(v)) {
+                        return false; // unexpected REL entry size
+                    }
+                }
             }
 
-            if (!terminated || rela_tag != relasz_tag ||
-                rela_size % rela_size_bytes != 0 || (rela_size != 0 && rela_vaddr == 0) ||
+            const usz reloc_entry = rel_in_field ? rel_entsize(v) : rela_size_bytes;
+
+            if (!terminated || rela_tag != relasz_tag || rela_size % reloc_entry != 0 ||
+                (rela_size != 0 && rela_vaddr == 0) ||
                 (rela_size == 0 && rela_vaddr != 0))
                 return false;
 
@@ -287,18 +311,19 @@ namespace astia::elf::loader {
             if (!in_bounds(rela_off, rela_size, len))
                 return false;
 
-            u64 count = rela_size / rela_size_bytes;
+            u64 count = rela_size / reloc_entry;
 
             const u8* rela = bytes.data() + rela_off;
 
             for (u64 k = 0; k < count; ++k) {
-                const u8* entry = rela + k * rela_size_bytes;
+                const u8* entry = rela + k * reloc_entry;
 
                 const u32 type = rela_type(v, entry);
-                if (type == r_native_none)
+
+                if (native_is_none(type))
                     continue;
 
-                if (type != r_native_relative) {
+                if (!native_is_relative(type)) {
                     if (has_interp)
                         continue; // the interpreter resolves it
 
@@ -314,8 +339,27 @@ namespace astia::elf::loader {
                     loc_vaddr - span_start > ~u64{0} - mapped_addr)
                     return false;
 
-                const i64 addend = rela_addend(v, entry);
-                u64       value  = 0;
+                i64 addend = 0;
+
+                if (rel_in_field) {
+                    // REL keeps the addend at the target word.
+                    u64 target_off = 0;
+
+                    if (!vaddr_to_off(ph, phnum, loc_vaddr, len, target_off) ||
+                        !in_bounds(target_off, ptr_size, len))
+                        return false;
+
+                    const u8* current = bytes.data() + target_off;
+
+                    addend = v.is64 ? static_cast<i64>(read_u64_bytes(current, v.big))
+                                    : static_cast<i64>(static_cast<i32>(
+                                          read_u32_bytes(current, v.big)));
+                }
+                else {
+                    addend = rela_addend(v, entry);
+                }
+
+                u64 value = 0;
 
                 if (!checked_biased_value(mapped_addr, span_start, addend, value) ||
                     !pointer_fits(v, value))
@@ -709,6 +753,8 @@ namespace astia::elf::loader {
         u64  rela_size  = 0;
         bool rela_tag   = false;
         bool relasz_tag = false;
+        // MIPS64 (N64) uses Elf64_Rel: the addend lives at the target word.
+        bool rel_in_field = false;
 
         for (u16 i = 0; i < phnum; ++i) {
             if (ph[i].p_type != pt_dynamic)
@@ -751,6 +797,9 @@ namespace astia::elf::loader {
                     }
 
                     if (tag == dt_rela) {
+                        if (rela_tag && rel_in_field)
+                            co_return error_t::einval;
+
                         rela_vaddr = value;
                         rela_tag   = true;
                     }
@@ -760,6 +809,22 @@ namespace astia::elf::loader {
                     }
                     else if (tag == dt_relaent) {
                         if (value != rela_entry)
+                            co_return error_t::einval;
+                    }
+                    else if (tag == dt_rel) {
+                        if (rela_tag && !rel_in_field)
+                            co_return error_t::einval;
+
+                        rela_vaddr   = value;
+                        rela_tag     = true;
+                        rel_in_field = true;
+                    }
+                    else if (tag == dt_relsz) {
+                        rela_size  = value;
+                        relasz_tag = true;
+                    }
+                    else if (tag == dt_relent) {
+                        if (value != rel_entsize(v))
                             co_return error_t::einval;
                     }
                 }
@@ -776,7 +841,9 @@ namespace astia::elf::loader {
             break;
         }
 
-        if (rela_tag != relasz_tag || rela_size % rela_entry != 0 ||
+        const usz reloc_entry = rel_in_field ? rel_entsize(v) : rela_entry;
+
+        if (rela_tag != relasz_tag || rela_size % reloc_entry != 0 ||
             (rela_size != 0 && rela_vaddr == 0) || (rela_size == 0 && rela_vaddr != 0))
             co_return error_t::einval;
 
@@ -923,16 +990,17 @@ namespace astia::elf::loader {
                 if (read.value != static_cast<i64>(length))
                     co_return fail(error_t::eio);
 
-                const usz count = length / rela_entry;
+                const usz count = length / reloc_entry;
 
                 for (usz k = 0; k < count; ++k) {
-                    const u8* entry = scratch.value->rela_buffer + k * rela_entry;
+                    const u8* entry = scratch.value->rela_buffer + k * reloc_entry;
 
                     const u32 relocation_type = rela_type(v, entry);
-                    if (relocation_type == r_native_none)
+
+                    if (native_is_none(relocation_type))
                         continue;
 
-                    if (relocation_type != r_native_relative) {
+                    if (!native_is_relative(relocation_type)) {
                         if (defer_symbols)
                             continue;
 
@@ -949,8 +1017,35 @@ namespace astia::elf::loader {
                         co_return fail(error_t::einval);
 
                     const u64 location = mapped_addr + (location_vaddr - span_start);
-                    const i64 addend   = rela_addend(v, entry);
-                    u64       value    = 0;
+                    i64       addend   = 0;
+
+                    if (rel_in_field) {
+                        // REL keeps the addend at the target word: read it
+                        // from the file image before writing the biased
+                        // value back.
+                        u64 target_offset = 0;
+
+                        if (!vaddr_to_off(ph, phnum, location_vaddr, file_size,
+                                          target_offset))
+                            co_return fail(error_t::einval);
+
+                        u8 current[sizeof(u64)]{};
+
+                        auto read = co_await e.read(e.ctx, span<u8>(current, ptr_size),
+                                                    target_offset);
+
+                        if (!read || read.value != static_cast<i64>(ptr_size))
+                            co_return fail(error_t::eio);
+
+                        addend = v.is64 ? static_cast<i64>(read_u64_bytes(current, v.big))
+                                        : static_cast<i64>(static_cast<i32>(
+                                              read_u32_bytes(current, v.big)));
+                    }
+                    else {
+                        addend = rela_addend(v, entry);
+                    }
+
+                    u64 value = 0;
 
                     if (!checked_biased_value(mapped_addr, span_start, addend, value) ||
                         !pointer_fits(v, value))

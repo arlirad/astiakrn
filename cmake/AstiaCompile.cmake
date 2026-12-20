@@ -52,6 +52,13 @@ function(astia_add_module_object)
     if (ASTIA_TARGET_32BIT)
         set(_astia_module_api_flags -DASTIA_API_32BIT)
     endif ()
+    # Same rule as the kernel target (top-level CMakeLists): on this port the
+    # coroutine frame guard is armed in Debug.  A module built without it
+    # allocates frames without the canary header, and the kernel halts on the
+    # first resume of that coroutine.
+    if (ARCH STREQUAL "mips64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+        list(APPEND _astia_module_api_flags -DASTIA_TASK_DEBUG=1)
+    endif ()
     # The per-module option lists carry x86_64-only tuning flags
     # (-mcmodel=large, -mno-red-zone) and register restrictions
     # (-mno-sse, -mno-mmx, -mgeneral-regs-only) that 32-bit x86 and the

@@ -156,6 +156,7 @@ astia_mips64_user_bootstrap:
     mtc0    $8, $7
     ehb
     mtc0    $16, $14                /* EPC = user entry */
+    move    $25, $16                /* t9 = entry: PIC prologue needs it for gp */
     li      $8, 0x20000033        /* EXL | CU1 (userspace FPU) | UX | KSU=user
                                     | IE: n64 needs 64-bit user instructions */
     mtc0    $8, $12
