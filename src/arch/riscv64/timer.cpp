@@ -1,12 +1,16 @@
 #include "timer.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/core/timer.hpp>
 
 #include "csr.hpp"
 #include "sbi.hpp"
 
 namespace astia::arch::riscv64::timer {
     namespace {
+        constexpr u32 max_timer_harts = 8;
+
         u64 source_counter(void*) {
             return read_time();
         }
@@ -14,6 +18,11 @@ namespace astia::arch::riscv64::timer {
         void source_arm(void*, u64 relative_ticks) {
             sbi::set_timer(read_time() + relative_ticks);
         }
+
+        // SBI exposes one comparator per hart. Keep the periodic scheduler
+        // tick alongside core one-shot deadlines so a distant module timer
+        // cannot replace the tick and leave runnable threads unscheduled.
+        u64 scheduler_deadlines[max_timer_harts]{};
     } // namespace
 
     astia::arch::timers::timer_source boot_timer{
@@ -30,6 +39,16 @@ namespace astia::arch::riscv64::timer {
     }
 
     void set_interval(u64 ticks) {
+        const u32 index = ::astia::arch::cpu::current_index();
+        u64       interval_ns = 0;
+
+        if (index < max_timer_harts &&
+            timer_ticks_to_ns(ticks, boot_timer.frequency_hz, interval_ns)) {
+            const u64 now = timer_ns();
+            scheduler_deadlines[index] =
+                now > ~u64{0} - interval_ns ? ~u64{0} : now + interval_ns;
+        }
+
         sbi::set_timer(read_time() + ticks);
     }
 
@@ -97,6 +116,12 @@ namespace astia::arch {
         if (source.arm == nullptr || source.frequency_hz == 0)
             return;
 
+        const u32 index = ::astia::arch::cpu::current_index();
+        if (deadline_ns != 0 && index < riscv64::timer::max_timer_harts &&
+            riscv64::timer::scheduler_deadlines[index] != 0 &&
+            riscv64::timer::scheduler_deadlines[index] < deadline_ns)
+            deadline_ns = riscv64::timer::scheduler_deadlines[index];
+
         const u64 now_ns      = timer_ns();
         u64       relative_ns = 1;
 
@@ -141,6 +166,16 @@ namespace astia::arch {
         if (periodic_hook != nullptr)
             periodic_hook(from_user);
 
-        arm_next_event(timer_ns() + tick_interval_ns);
+        const u32 index = ::astia::arch::cpu::current_index();
+        const u64 now   = timer_ns();
+        const u64 next_tick =
+            now > ~u64{0} - tick_interval_ns ? ~u64{0} : now + tick_interval_ns;
+
+        if (index < riscv64::timer::max_timer_harts)
+            riscv64::timer::scheduler_deadlines[index] = next_tick;
+
+        const u64 core_deadline = core::detail::earliest_timer_deadline();
+        arm_next_event(core_deadline != 0 && core_deadline < next_tick ? core_deadline
+                                                                       : next_tick);
     }
 } // namespace astia::arch
