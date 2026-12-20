@@ -16,13 +16,14 @@ namespace astia::mm::heap::detail {
         void initialize(u8* base, usz bytes);
 
         bool contains(const void* ptr) const {
-            if (_base == nullptr || ptr == nullptr)
+            const usz base = _base.load(astia::memory_order::acquire);
+
+            if (base == 0 || ptr == nullptr)
                 return false;
 
             const usz address = reinterpret_cast<usz>(ptr);
 
-            return address >= reinterpret_cast<usz>(_base) &&
-                   address < reinterpret_cast<usz>(_end);
+            return address >= base && address < _end.load(astia::memory_order::acquire);
         }
 
         bool alloc(usz bytes, u8*& out);
@@ -39,8 +40,13 @@ namespace astia::mm::heap::detail {
         bool  try_alloc(slab* s, u8*& out);
 
         class_state _classes[small_class_count];
-        u8*         _base = nullptr;
-        u8*         _end  = nullptr;
+        // The arena window is published by initialize()/reset() from process
+        // context and read by carve()/contains() from any context, so the
+        // fields are atomic and a generation counter invalidates a carve that
+        // raced a reset.
+        atomic<u32> _generation{0};
+        atomic<usz> _base{0};
+        atomic<usz> _end{0};
         atomic<usz> _cursor{0};
     };
 } // namespace astia::mm::heap::detail
