@@ -319,6 +319,12 @@ namespace astia::dev {
         if (backend == nullptr)
             return false;
 
+        // A framebuffer VT already owns the tty: its console backend mirrors
+        // to the serial line, so rebinding the tty to serial would send
+        // userspace console output away from the visible screen.
+        if (manager.slots[0].backend != nullptr)
+            return true;
+
         if (!virtual_terminal_init(nullptr))
             return false;
 
