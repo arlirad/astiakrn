@@ -55,6 +55,9 @@ namespace astia::arch {
 ASTIA_TEST(riscv32_signal_syscall_round_trip) {
     ASTIA_CHECK(signal_context_bytes() == sizeof(astia_riscv32_signal_context_t));
     ASTIA_CHECK(signal_context_bytes() <= max_signal_context_bytes);
+    ASTIA_CHECK(offsetof(astia_riscv32_signal_context_t, t0) == 108);
+    ASTIA_CHECK(offsetof(astia_riscv32_signal_context_t, blocked) == 136);
+    ASTIA_CHECK(sizeof(astia_riscv32_signal_context_t) == 148);
 
     u32 source[trap_frame_slots]{};
 
@@ -131,7 +134,7 @@ ASTIA_TEST(riscv32_signal_syscall_round_trip) {
     ASTIA_CHECK(restored[4] == source[4]);
     ASTIA_CHECK(restored[10] == result);
 
-    for (u32 index = 1; index < 6; ++index) {
+    for (u32 index = 1; index < 8; ++index) {
         ASTIA_CHECK(restored[10 + index] == source[10 + index]);
     }
 
@@ -192,13 +195,13 @@ ASTIA_TEST(riscv32_signal_fault_capture) {
     ASTIA_CHECK(saved.blocked == blocked);
     ASTIA_CHECK(saved.flags == 2u); // fault, no alt stack
 
-    const u32 saved_args[6]    = {saved.a0, saved.a1, saved.a2,
-                                  saved.a3, saved.a4, saved.a5};
+    const u32 saved_args[8]    = {saved.a0, saved.a1, saved.a2, saved.a3,
+                                  saved.a4, saved.a5, saved.a6, saved.a7};
     const u32 saved_callee[12] = {saved.s0, saved.s1, saved.s2,  saved.s3,
                                   saved.s4, saved.s5, saved.s6,  saved.s7,
                                   saved.s8, saved.s9, saved.s10, saved.s11};
 
-    for (u32 index = 0; index < 6; ++index) {
+    for (u32 index = 0; index < 8; ++index) {
         ASTIA_CHECK(saved_args[index] == frame.x[10 + index]);
     }
 
