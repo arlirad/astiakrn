@@ -1,5 +1,7 @@
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/common.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
@@ -80,9 +82,31 @@ namespace astia::boot::malta::early {
 
         co_return error_t::enone;
     }
+
+    /// Malta's GT64120 exposes the PCI memory aperture at 0x10000000 (128 MiB,
+    /// below the I/O space at 0x18000000).  The firmware leaves device BARs
+    /// unprogrammed, so enumeration must be able to assign them from here or
+    /// no driver can map its device.
+    core::task<void> step_pci_window(init::context&) {
+        hw::pci_bar_window window{};
+
+        window.base     = 0x10000000ull;
+        window.limit    = 0x18000000ull;
+        window.is_64bit = false;
+
+        (void) hw::pci_add_bar_window(window);
+
+        // The PCI core reaches device BARs through these arch hooks; without
+        // them every driver's BAR acquire is refused.
+        (void) hw::pci_set_mmio_mapper(arch::pci_mmio_map, arch::pci_mmio_unmap);
+
+        co_return error_t::enone;
+    }
 } // namespace astia::boot::malta::early
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::malta::early::step_boot)
+ASTIA_INIT_STEP(devices, pci_window, astia::boot::malta::early::step_pci_window,
+                "boot_info")
 ASTIA_INIT_STEP(memory, paging, astia::boot::malta::early::step_paging, "frames")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::malta::early::step_interrupts, "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::malta::early::step_smp, "boot_info",
