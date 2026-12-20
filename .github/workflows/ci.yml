@@ -302,17 +302,15 @@ jobs:
         run: |
           # Bare-metal clang has no C++ standard library of its own and the
           # kernel only needs the freestanding subset, so point at the host
-          # libstdc++ headers (the same approach the MIPS port takes).  The
-          # host glibc headers are exposed last because libstdc++'s own
-          # headers include <features.h>.
-          version=$(g++ -dumpversion)
-          paths=
-          for dir in "/usr/include/c++/$version" \
-                     "/usr/include/$(g++ -dumpmachine)/c++/$version"; do
-            if [ -d "$dir" ]; then
-              paths="${paths:+$paths:}$dir"
-            fi
-          done
+          # C++ include environment exactly as the host g++ reports it
+          # (libstdc++ plus its multiarch and glibc companions - query it,
+          # never guess the version directories).  Only C++ sees it: the
+          # generic graph compiles vendored C (zstd, miniz) with the cross
+          # gcc, and host glibc headers in C_INCLUDE_PATH make that gcc take
+          # the host <features.h> and fail on gnu/stubs-32.h.
+          paths=$(echo | g++ -x c++ -E -v - 2>&1 >/dev/null |
+              sed -n '/#include <...> search starts here/,/End of search list/p' |
+              sed '1d;$d;s/^ //' | paste -sd: -)
           echo "CPLUS_INCLUDE_PATH=$paths" >> "$GITHUB_ENV"
 
       - name: Expose the pinned LLVM tools
