@@ -97,3 +97,28 @@ namespace {
         ASTIA_CHECK(words[(priority_base + 0 * 4) / sizeof(u32)] == 0);
     }
 } // namespace
+
+ASTIA_TEST(riscv32_plic_routes_a_hart_that_comes_online) {
+    astia_test::map_arena();
+
+    auto* words =
+        reinterpret_cast<volatile u32*>(static_cast<usz>(astia_test::arena_base));
+
+    plic::set_route(static_cast<u32>(astia_test::arena_base), 1);
+
+    const u32 first  = enable_word_of(plic::context_for_hart(0));
+    const u32 second = enable_word_of(plic::context_for_hart(1));
+
+    words[first + 1]  = 0;
+    words[second + 1] = 0;
+
+    ASTIA_CHECK(plic::route_irq(36));
+
+    // The second hart comes online: routing again must enable its S-mode
+    // context (irq 36 -> word 1, bit 4) without losing hart 0's.
+    plic::set_route_harts(2);
+
+    ASTIA_CHECK(plic::route_irq(36));
+    ASTIA_CHECK(words[first + 1] == (1u << 4));
+    ASTIA_CHECK(words[second + 1] == (1u << 4));
+}
