@@ -308,4 +308,31 @@ bool astia_atomic_compare_exchange(astia::usz size, void* pointer, void* expecte
         __builtin_trap();
     }
 }
+
+// Size-specific 8-byte entry points: clang emits these for a known-width
+// atomic (fetch-and, store) where 32-bit libgcc has no helper.  Same
+// interrupt-masked approach as the generic ABI above.
+astia::u64 astia_atomic_fetch_and_8(volatile void* pointer, astia::u64 value,
+                                    int) __asm__("__atomic_fetch_and_8");
+void       astia_atomic_store_8(volatile void* pointer, astia::u64 value,
+                                int) __asm__("__atomic_store_8");
+
+astia::u64 astia_atomic_fetch_and_8(volatile void* pointer, astia::u64 value, int) {
+    auto* slot = static_cast<volatile astia::u64*>(pointer);
+
+    const astia::u32 flags    = interrupt_save();
+    const astia::u64 previous = load_64(slot);
+
+    store_64(slot, previous & value);
+    interrupt_restore(flags);
+
+    return previous;
+}
+
+void astia_atomic_store_8(volatile void* pointer, astia::u64 value, int) {
+    const astia::u32 flags = interrupt_save();
+
+    store_64(static_cast<volatile astia::u64*>(pointer), value);
+    interrupt_restore(flags);
+}
 }

@@ -1,4 +1,5 @@
 add_library(libcore STATIC
+        assert.cpp
         memory.cpp
         string.cpp
 )
