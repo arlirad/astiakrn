@@ -8,6 +8,7 @@
 
 namespace astia::arch::ppc64 {
     bool read_hpte_debug(u64 virt, u64& hpte_v, u64& hpte_r, u64& hpte_index);
+    u32  slb_entries_debug(u64* esids, u64* vsids, u32 capacity);
 }
 #endif
 
@@ -277,6 +278,18 @@ int rtl8139::attach(astia::hw::pci_device* device) {
         out.write(" cmd=");
         out.write_hex(raw[0x37], 2);
         out.write_line("");
+
+        u64 esids[16]{};
+        u64 vsids[16]{};
+        const u32 slb_count = astia::arch::ppc64::slb_entries_debug(esids, vsids, 16);
+
+        for (u32 i = 0; i < slb_count; ++i) {
+            out.write("rtl8139: slb esid=");
+            out.write_hex(esids[i], 16);
+            out.write(" vsid=");
+            out.write_hex(vsids[i], 16);
+            out.write_line("");
+        }
     }
 
     if (mapped == 0 || size < 0x100)

@@ -825,6 +825,29 @@ namespace astia::arch {
     }
 
     namespace ppc64 {
+        /// Bring-up probe: copy every non-empty SLB entry into the caller's
+        /// arrays (raw ESID and VSID words, index order).
+        u32 slb_entries_debug(u64* esids, u64* vsids, u32 capacity) {
+            u32 found = 0;
+
+            for (u32 candidate = 0; candidate < 64 && found < capacity; ++candidate) {
+                u64 entry_esid = 0;
+                u64 entry_vsid = 0;
+
+                asm volatile("slbmfee %0, %1" : "=r"(entry_esid) : "r"(candidate));
+                asm volatile("slbmfev %0, %1" : "=r"(entry_vsid) : "r"(candidate));
+
+                if (entry_esid == 0 && entry_vsid == 0)
+                    continue;
+
+                esids[found] = entry_esid;
+                vsids[found] = entry_vsid;
+                ++found;
+            }
+
+            return found;
+        }
+
         /// Bring-up probe: look up the installed HPTE for `virt` in the kernel
         /// page map.  Returns false when no segment or HPTE exists.
         bool read_hpte_debug(u64 virt, u64& hpte_v, u64& hpte_r, u64& hpte_index) {
