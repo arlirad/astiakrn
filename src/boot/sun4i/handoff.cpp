@@ -85,11 +85,15 @@ namespace astia::boot::armv7::sun4i {
             u32 tags   = 0;
 
             while (offset + 8 <= window && tags < 256) {
-                const u32 size = read_le32(blob + offset);
-                const u32 tag  = read_le32(blob + offset + 4);
+                // An ATAG size counts 32-bit words, including the size and
+                // tag words themselves; ATAG_END is the only zero-size tag.
+                const u32 words = read_le32(blob + offset);
+                const u32 tag   = read_le32(blob + offset + 4);
 
-                if (tag == 0 || size < 8 || (size & 3u) != 0 || size > window - offset)
+                if (tag == 0 || words < 2 || words > (window - offset) / 4)
                     break;
+
+                const u32 size = words * 4;
 
                 switch (tag) {
                 case atags_core:
