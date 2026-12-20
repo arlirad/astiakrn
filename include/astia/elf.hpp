@@ -145,6 +145,10 @@ namespace astia::elf::loader {
         /// instead of rejecting the image.  Set for shared objects mapped by
         /// dlmap; the executable loader derives the same rule from PT_INTERP.
         bool defer_symbol_relocs = false;
+        /// Leave R_*_RELATIVE relocations in place: the userspace linker that
+        /// owns this image relocates it itself (ld.astia.so does, and some
+        /// architectures' GOT bootstrap depends on it).
+        bool defer_relative_relocs = false;
     };
 
     /// ELF64 `p_flags` permission bits (PF_X/PF_W/PF_R), in the ABI's order.

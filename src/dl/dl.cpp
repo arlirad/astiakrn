@@ -328,6 +328,9 @@ namespace astia::dl {
 
             environment.read_to             = read_to_span;
             environment.defer_symbol_relocs = defer_symbols;
+            // ld.astia.so relocates the images it maps itself, including its
+            // own GOT bootstrap; the kernel must leave those slots untouched.
+            environment.defer_relative_relocs = true;
 
             auto loaded = co_await elf::loader::load_executable_stream(environment, size);
             if (!loaded) {

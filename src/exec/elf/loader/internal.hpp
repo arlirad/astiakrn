@@ -121,6 +121,25 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_native_relative = 8;
 #endif
 
+    /// MIPS packs up to three relocation types into r_info (for example
+    /// R_MIPS_REL32/R_MIPS_64 is 0x1203); the primary type is the low byte.
+    /// Every other native ABI uses the whole field.
+    inline u32 native_primary_relocation(u32 type) {
+#if defined(ASTIA_ELF_MIPS)
+        return type & 0xffu;
+#else
+        return type;
+#endif
+    }
+
+    inline bool native_is_none(u32 type) {
+        return native_primary_relocation(type) == r_native_none;
+    }
+
+    inline bool native_is_relative(u32 type) {
+        return native_primary_relocation(type) == r_native_relative;
+    }
+
     inline constexpr u32 sht_symtab     = 2;
     inline constexpr u32 sht_strtab     = 3;
     inline constexpr u32 sht_rela       = 4;
@@ -146,6 +165,9 @@ namespace astia::elf::loader::detail {
     inline constexpr i64 dt_rela    = 7;
     inline constexpr i64 dt_relasz  = 8;
     inline constexpr i64 dt_relaent = 9;
+    inline constexpr i64 dt_rel     = 17;
+    inline constexpr i64 dt_relsz   = 18;
+    inline constexpr i64 dt_relent  = 19;
 
     inline constexpr u32 r_ppc64_none        = 0;
     inline constexpr u32 r_ppc64_rel24       = 10;
