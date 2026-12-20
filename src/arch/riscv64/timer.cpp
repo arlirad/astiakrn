@@ -15,7 +15,6 @@ namespace astia::arch::riscv64::timer {
         void source_arm(void*, u64 relative_ticks) {
             sbi::set_timer(read_time() + relative_ticks);
         }
-
     } // namespace
 
     astia::arch::timers::timer_source boot_timer{
@@ -116,6 +115,7 @@ namespace astia::arch {
             return;
 
         const auto decision = pending_deadlines[index].arm(now_ns, deadline_ns);
+
         if (!decision.program)
             return;
 
