@@ -28,7 +28,7 @@ namespace astia::arch::ppc64 {
 
     /// Branch-instruction entries installed in the classic IVT.  The
     /// firmware's system-call entry (0xc00) is deliberately preserved.
-    constexpr u32 installed_vector_count = 6;
+    constexpr u32 installed_vector_count = 8;
 
     struct installed_vector {
         u64         address  = 0;
