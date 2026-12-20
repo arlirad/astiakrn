@@ -20,6 +20,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dbg/panic_report.hpp>
+#include <astia/mm/heap.hpp>
 
 #include "../../plat/mips-malta/malta_uart.hpp"
 #include "context.hpp"
@@ -188,23 +189,40 @@ namespace astia::arch {
     bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
         constexpr u64 page_bytes = 4096;
 
-        if (size == 0 || (physical & (page_bytes - 1)) != 0 ||
-            (size & (page_bytes - 1)) != 0 || physical >= kseg_window)
+        if (size == 0 || physical >= kseg_window || size > kseg_window - physical)
+            return false;
+
+        // The generic reservation table is page-granular while a BAR may be
+        // smaller (rtl8139 is 256 bytes): reserve the covering pages and
+        // publish the offset so the caller reaches the BAR itself.
+        const u64 page_offset = physical & (page_bytes - 1);
+        const u64 map_base    = physical - page_offset;
+        const u64 map_size    = (page_offset + size + page_bytes - 1) & ~(page_bytes - 1);
+
+        if (map_base >= kseg_window || map_size > kseg_window - map_base)
             return false;
 
         // KSEG1 needs no page-table entry: the mapping is the alias.
-        const u64 virt = kseg1_start + physical;
+        const u64 virt = kseg1_start + map_base;
 
-        if (mmio_reserve_generic(physical, size, virt) != mmio_reserve_result::ok)
+        if (mmio_reserve_generic(map_base, map_size, virt) != mmio_reserve_result::ok)
             return false;
 
-        mapping = {physical, virt, physical, size};
+        mapping = {physical, virt + page_offset, virt, map_size};
 
         return true;
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
-        (void) mmio_release_generic(virtual_address, size);
+        constexpr u64 page_bytes = 4096;
+
+        const u64 map_base    = (virtual_address - kseg1_start) & ~(page_bytes - 1);
+        const u64 page_offset = virtual_address - kseg1_start - map_base;
+        // The caller passes the requested length back; the reservation was
+        // keyed by the page-rounded range, so recompute it the same way.
+        const u64 map_size = (page_offset + size + page_bytes - 1) & ~(page_bytes - 1);
+
+        (void) mmio_release_generic(kseg1_start + map_base, map_size);
     }
 
     // ---------------------------------------------------------------- CPU
@@ -625,6 +643,10 @@ namespace astia::arch {
 
     // ----------------------------------------------------------- contexts
     namespace {
+        // One context per live thread.  The daemon image runs init, daemond,
+        // sshd, its per-connection session and privsep children, plus the
+        // forked service processes; eight slots ran out and made fork()
+        // fail with EAGAIN under SSH load.
         constexpr u32 context_pool_size = 8;
 
         context context_pool[context_pool_size]{};
@@ -651,14 +673,26 @@ namespace astia::arch {
             u64 gp;
             u64 hi;
             u64 lo;
+            u64 at;
+            u64 t[10]; ///< t0-t9.
         };
 
         static_assert(sizeof(user_image) <= max_user_context_bytes);
     } // namespace
 
     extern "C" void astia_mips_context_bootstrap();
+    extern "C" void astia_mips_user_fork_bootstrap();
 
     context* context_create() {
+        // The static pool serves early boot, before the heap exists.  Runtime
+        // threads (services, forks) come from the heap: a fixed pool runs out
+        // as soon as a few processes are alive and makes fork fail with
+        // EAGAIN.
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
@@ -749,9 +783,43 @@ namespace astia::arch {
         return true;
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        // User-mode entry is M2b.
-        return false;
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        // The bootstrap in context.S hand-decodes these slots; on this
+        // big-endian target the 32-bit O32 register is the low word of the
+        // u64 slot, i.e. offset + 4.  Keep both sides pinned.
+        static_assert(__builtin_offsetof(user_image, epc) + 4 == 0x4c);
+        static_assert(__builtin_offsetof(user_image, status) + 4 == 0x54);
+        static_assert(__builtin_offsetof(user_image, sp) + 4 == 0x5c);
+        static_assert(__builtin_offsetof(user_image, callee) + 4 == 0x64);
+        static_assert(__builtin_offsetof(user_image, ra) + 4 == 0xac);
+        static_assert(__builtin_offsetof(user_image, gp) + 4 == 0xb4);
+        static_assert(__builtin_offsetof(user_image, at) + 4 == 0xcc);
+        static_assert(__builtin_offsetof(user_image, t) + 4 == 0xd4);
+        static_assert(__builtin_offsetof(user_image, t) + 9 * 8 + 4 == 0x11c);
+
+        if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
+            return false;
+
+        const u64 image_bytes = sizeof(user_image);
+        const u64 image_base  = (kernel_stack_top - image_bytes) & ~u64{15};
+
+        if (image_base == 0 || image_base >= kernel_stack_top)
+            return false;
+
+        // The fork bootstrap on this context restores the image and erets.
+        *reinterpret_cast<user_image*>(image_base) =
+            *reinterpret_cast<const user_image*>(image->data());
+
+        *value = context{};
+        // Keep the bootstrap's kernel sp below the staged image: an exception
+        // before it loads the user sp builds its 0x90-byte frame at sp - 0x90,
+        // which must not overwrite the image it is about to restore.
+        value->sp = static_cast<u32>(image_base);
+        value->ra = reinterpret_cast<u64>(&astia_mips_user_fork_bootstrap);
+        value->s0 = static_cast<u32>(image_base);
+
+        return true;
     }
 
     void context_abandon(context* value) {
@@ -802,6 +870,14 @@ namespace astia::arch {
                 return;
             }
         }
+
+        if (value != nullptr) {
+            // Same stack-lifetime invariant as the static pool.
+            if (value->trap_depth != 0)
+                __builtin_trap();
+
+            delete value;
+        }
     }
 
     usz user_context_bytes() {
@@ -822,15 +898,18 @@ namespace astia::arch {
 
         auto& out = *static_cast<user_image*>(result.data());
 
-        out        = user_image{};
-        out.mode   = static_cast<u64>(return_mode::ordinary);
-        out.a0     = a0;
-        out.a1     = a1;
-        out.a2     = a2;
-        out.a3     = a3;
-        out.arg4   = a4;
-        out.arg5   = a5;
-        out.epc    = image.raw_.epc;
+        out      = user_image{};
+        out.mode = static_cast<u64>(return_mode::ordinary);
+        out.a0   = a0;
+        out.a1   = a1;
+        out.a2   = a2;
+        out.a3   = a3;
+        out.arg4 = a4;
+        out.arg5 = a5;
+        // The child resumes after the syscall, like the parent's advanced
+        // EPC.  The image carries no branch-delay bit, and a syscall in a
+        // delay slot is not emitted.
+        out.epc    = image.raw_.epc + 4;
         out.status = image.raw_.status;
         out.sp     = image.raw_.sp;
 
@@ -838,11 +917,22 @@ namespace astia::arch {
             out.callee[index] = image.raw_.callee[index];
         }
 
-        out.fp = image.raw_.fp;
-        out.ra = image.raw_.ra;
-        out.gp = image.raw_.gp;
-        out.hi = image.raw_.hi;
-        out.lo = image.raw_.lo;
+        out.fp   = image.raw_.fp;
+        out.ra   = image.raw_.ra;
+        out.gp   = image.raw_.gp;
+        out.hi   = image.raw_.hi;
+        out.lo   = image.raw_.lo;
+        out.at   = image.raw_.at;
+        out.t[0] = image.raw_.t0;
+        out.t[1] = image.raw_.t1;
+        out.t[2] = image.raw_.t2;
+        out.t[3] = image.raw_.t3;
+        out.t[4] = image.raw_.t4;
+        out.t[5] = image.raw_.t5;
+        out.t[6] = image.raw_.t6;
+        out.t[7] = image.raw_.t7;
+        out.t[8] = image.raw_.t8;
+        out.t[9] = image.raw_.t9;
 
         return result;
     }
@@ -866,7 +956,7 @@ namespace astia::arch {
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
-                               u64 hi, u64 lo) {
+                               u64 gp, u64 at, const u64* temporaries, u64 hi, u64 lo) {
         auto& out = *reinterpret_cast<user_image*>(&image);
 
         out        = user_image{};
@@ -887,16 +977,19 @@ namespace astia::arch {
 
         out.fp = fp;
         out.ra = ra;
+        out.gp = gp;
         out.hi = hi;
         out.lo = lo;
+        out.at = at;
 
-        // gp has no exception-frame slot yet (astiakrn#349), so it stays zero
-        // and is not restored on return.
+        for (u32 index = 0; index < 10; ++index) {
+            out.t[index] = temporaries[index];
+        }
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
-                              u64& sp, u64* callee, u64& fp, u64& ra, u64& hi, u64& lo,
-                              i64 result) {
+                              u64& sp, u64* callee, u64& fp, u64& ra, u64& gp, u64& at,
+                              u64* temporaries, u64& hi, u64& lo, i64 result) {
         auto& in = *reinterpret_cast<user_image*>(&image);
 
         args[0] = static_cast<u64>(result);
@@ -914,8 +1007,14 @@ namespace astia::arch {
 
         fp = in.fp;
         ra = in.ra;
+        gp = in.gp;
         hi = in.hi;
         lo = in.lo;
+        at = in.at;
+
+        for (u32 index = 0; index < 10; ++index) {
+            temporaries[index] = in.t[index];
+        }
     }
 } // namespace astia::arch
 

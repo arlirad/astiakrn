@@ -18,6 +18,86 @@
 /* exception_frame_size in include/arch/riscv64/astia/arch/exception_frame.hpp */
 .equ TRAP_FRAME_SIZE, 0x230
 
+.macro ZERO_FP_REGS
+    .option push
+    .option arch, +d
+    li t0, 0
+    fmv.d.x f0, t0
+    fmv.d.x f1, t0
+    fmv.d.x f2, t0
+    fmv.d.x f3, t0
+    fmv.d.x f4, t0
+    fmv.d.x f5, t0
+    fmv.d.x f6, t0
+    fmv.d.x f7, t0
+    fmv.d.x f8, t0
+    fmv.d.x f9, t0
+    fmv.d.x f10, t0
+    fmv.d.x f11, t0
+    fmv.d.x f12, t0
+    fmv.d.x f13, t0
+    fmv.d.x f14, t0
+    fmv.d.x f15, t0
+    fmv.d.x f16, t0
+    fmv.d.x f17, t0
+    fmv.d.x f18, t0
+    fmv.d.x f19, t0
+    fmv.d.x f20, t0
+    fmv.d.x f21, t0
+    fmv.d.x f22, t0
+    fmv.d.x f23, t0
+    fmv.d.x f24, t0
+    fmv.d.x f25, t0
+    fmv.d.x f26, t0
+    fmv.d.x f27, t0
+    fmv.d.x f28, t0
+    fmv.d.x f29, t0
+    fmv.d.x f30, t0
+    fmv.d.x f31, t0
+    fscsr t0
+    .option pop
+.endm
+
+.macro RESTORE_FP_REGS image
+    .option push
+    .option arch, +d
+    fld f0, 200(\image)
+    fld f1, 208(\image)
+    fld f2, 216(\image)
+    fld f3, 224(\image)
+    fld f4, 232(\image)
+    fld f5, 240(\image)
+    fld f6, 248(\image)
+    fld f7, 256(\image)
+    fld f8, 264(\image)
+    fld f9, 272(\image)
+    fld f10, 280(\image)
+    fld f11, 288(\image)
+    fld f12, 296(\image)
+    fld f13, 304(\image)
+    fld f14, 312(\image)
+    fld f15, 320(\image)
+    fld f16, 328(\image)
+    fld f17, 336(\image)
+    fld f18, 344(\image)
+    fld f19, 352(\image)
+    fld f20, 360(\image)
+    fld f21, 368(\image)
+    fld f22, 376(\image)
+    fld f23, 384(\image)
+    fld f24, 392(\image)
+    fld f25, 400(\image)
+    fld f26, 408(\image)
+    fld f27, 416(\image)
+    fld f28, 424(\image)
+    fld f29, 432(\image)
+    fld f30, 440(\image)
+    fld f31, 448(\image)
+    ld t1, 456(\image)
+    fscsr t1
+    .option pop
+.endm
+
 .section .text
 .balign 4
 .global context_switch
@@ -90,11 +170,14 @@ astia_riscv64_user_start:
     mv sp, s1
     li t0, 0x102            /* SIE | SPP */
     csrc sstatus, t0
-    /* FP is scoped out of this PR: U-mode runs with FS=Off, so an FP
-       instruction traps instead of observing another thread's state.
-       The FP-ownership follow-up re-enables it per thread. */
+    /* Start with a defined, per-thread FP image. */
+    li t0, 0x2000
+    csrs sstatus, t0
+    ZERO_FP_REGS
     li t0, 0x6000
     csrc sstatus, t0
+    li t0, 0x2000
+    csrs sstatus, t0
     li t0, 0x20             /* SPIE: interrupts open in U-mode */
     csrs sstatus, t0
     sret
@@ -124,11 +207,11 @@ astia_riscv64_user_fork_bootstrap:
     ld t1, 64(t0)
     li t2, ~0x2
     and t1, t1, t2
-    /* FP is scoped out: never let the parent image enable it in the child. */
-    li t2, 0x6000
-    not t2, t2
-    and t1, t1, t2
-    csrw sstatus, t1
+    mv t3, t1
+    li t1, 0x6000
+    csrs sstatus, t1
+    RESTORE_FP_REGS t0
+    csrw sstatus, t3
 
     ld x8, 80(t0)
     ld x9, 88(t0)

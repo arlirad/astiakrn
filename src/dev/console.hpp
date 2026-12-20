@@ -12,6 +12,11 @@ namespace astia::dev {
         /// Push output buffered by the backend after a batch of bytes.
         virtual void flush() {}
 
+        /// The tty drained its input ring.  A backend that masked its
+        /// receive interrupt because the ring was full re-arms it here;
+        /// backends without receive flow control do nothing.
+        virtual void input_space() {}
+
         /// Text grid of the display, for TIOCGWINSZ.  Backends without one
         /// keep the tty default.
         virtual bool window_size(u32& columns, u32& rows) const {
@@ -32,6 +37,17 @@ namespace astia::dev {
     /// backend keeps receiving the same bytes as a diagnostic mirror, so a
     /// graphical console does not silence the serial line.
     bool select_console_backend(console_backend* backend);
+    /// Hand the diagnostic console to `backend` and first replay the output
+    /// it has not seen yet into it, so a graphical terminal that takes over
+    /// from the early UART console shows the log from the earliest retained
+    /// line.  The previous backend stays as the mirror and is not replayed
+    /// into, because it already received those bytes live.
+    ///
+    /// The history is a single-consumer boot buffer: a handover consumes it,
+    /// so a later handover to another backend only receives output since the
+    /// previous one, not the whole boot log.  Handing over to the backend
+    /// that is already selected only retries a refused backlog.
+    bool console_handover(console_backend* backend);
     /// Allow the graphical console to take over when a framebuffer exists.
     /// Test kernels keep the serial console so their QEMU harness can read it.
     void        set_framebuffer_console(bool enabled);

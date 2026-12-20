@@ -219,8 +219,11 @@ namespace {
         ASTIA_CHECK(mapped_calls >= 1);
     }
 
-    ASTIA_TEST(mmap_place_slot_query_falls_back_when_present) {
-        // No absent slot: the bounded probe walks the budget as before.
+    ASTIA_TEST(mmap_place_slot_query_rejects_when_the_budget_stops_present) {
+        // No absent slot: once the page budget is spent the rest of the span
+        // may hold translations the probe cannot inspect (device or heap
+        // windows are not described by VMAs), so placement is refused instead
+        // of accepted on the strength of the final page alone.
         u64 mapped_calls = 0;
 
         const bool absent = pages_absent(
@@ -232,8 +235,8 @@ namespace {
             },
             4, [&](u64) { return u64{0}; });
 
-        ASTIA_CHECK(absent);
-        ASTIA_CHECK(mapped_calls == 5); // 4 probed + the final page
+        ASTIA_CHECK(!absent);
+        ASTIA_CHECK(mapped_calls == 4);
     }
 } // namespace
 
@@ -252,4 +255,74 @@ ASTIA_TEST(mmap_place_pages_fit_in_bytes) {
     ASTIA_CHECK(!astia::proc::pages_fit_in_bytes(0x10000000000000ull, 4096));
     ASTIA_CHECK(astia::proc::pages_fit_in_bytes(0xfffffffffffffull, 4096));
     ASTIA_CHECK(astia::proc::pages_fit_in_bytes(~u64{0}, 1));
+}
+
+// The debug contract trap in place_mapping (unsorted, overlapping or
+// unaligned regions) is only exercised by real corruption: a host test
+// cannot catch the trap without aborting the whole test binary.
+
+ASTIA_TEST(mmap_place_steps_below_an_occupied_slice) {
+    mmap_region busy{};
+
+    busy.base  = 0x20000000;
+    busy.pages = 0x10;
+
+    const u64 ceiling = busy.end();
+    const u64 blocked = busy.base - want;
+
+    // The top slice of the only fitting hole ends on a translated page;
+    // the slice one page lower is free and must be chosen.
+    u64 placed = place_mapping(
+        &busy, 0, want, ceiling, 0, page,
+        [&](u64 at) { return overlaps(&busy, at, want); },
+        [&](u64 at) { return at != blocked; });
+
+    ASTIA_CHECK(placed == blocked - page);
+}
+
+ASTIA_TEST(mmap_place_abandons_a_hole_after_the_bounded_walk) {
+    mmap_region busy{};
+
+    busy.base  = 0x20000000;
+    busy.pages = 0x10;
+
+    const u64 ceiling = busy.end();
+    const u64 blocked_from =
+        busy.base - static_cast<u64>(astia::proc::placement_candidate_attempts) * page;
+
+    // Every candidate the bounded walk tries is occupied: the hole is
+    // abandoned instead of probing it without limit.
+    u64 placed = place_mapping(
+        &busy, 0, want, ceiling, 0, page,
+        [&](u64 at) { return overlaps(&busy, at, want); },
+        [&](u64 at) { return at < blocked_from; });
+
+    ASTIA_CHECK(placed == 0);
+}
+
+ASTIA_TEST(mmap_place_slot_query_accepts_when_the_budget_stops_at_a_slot_edge) {
+    // The budget is spent exactly on the first (present) slot; every later
+    // slot is absent, so the span is accepted - the rejection is not
+    // over-broad.
+    u64 mapped_calls = 0;
+
+    const bool absent = pages_absent(
+        0x40000000, 8 * 0x100000, page,
+        [&](u64) {
+            ++mapped_calls;
+
+            return false;
+        },
+        1024,
+        [&](u64 at) {
+            if (at < 0x40400000)
+                return u64{0};
+
+            const u64 slot_end = ((at >> 22) + 1) << 22;
+
+            return slot_end - at;
+        });
+
+    ASTIA_CHECK(absent);
+    ASTIA_CHECK(mapped_calls == 1024);
 }

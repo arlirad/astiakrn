@@ -122,6 +122,7 @@ __mips_exception_handler:
     sw $t9, EXC_FRAME_T9($sp)
     sw $ra, EXC_FRAME_RA($sp)
     sw $fp, EXC_FRAME_FP($sp)
+    sw $gp, EXC_FRAME_GP($sp)
 
     mfhi $k0
     sw $k0, EXC_FRAME_HI($sp)
@@ -136,6 +137,18 @@ __mips_exception_handler:
     sw $k0, EXC_FRAME_STATUS($sp)
     mfc0 $k0, $8, 0
     sw $k0, EXC_FRAME_BADVADDR($sp)
+
+    /* Run the kernel C handler with EXL clear and KSU=kernel.  With EXL set
+       (the hardware state on entry) a nested exception does not update EPC,
+       so its return would ERET to the stale user EPC and resume user code
+       with the kernel registers and stack.  Clearing EXL gives the nested
+       exception a valid EPC - the faulting kernel PC - to return to.  KSU is
+       cleared too: with EXL clear, KSU decides the CPU mode.  Interrupts
+       stay masked, as they were under EXL. */
+    mfc0 $k0, $12, 0
+    andi $k0, $k0, 0xffe4
+    mtc0 $k0, $12, 0
+    ehb
 
     move $a0, $sp
     jal astia_mips_exception_dispatch
@@ -212,6 +225,7 @@ __mips_exception_handler:
     lw $t9, EXC_FRAME_T9($sp)
     lw $ra, EXC_FRAME_RA($sp)
     lw $fp, EXC_FRAME_FP($sp)
+    lw $gp, EXC_FRAME_GP($sp)
 
     move $sp, $k1
     eret

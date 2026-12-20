@@ -24,10 +24,14 @@
  *   20    user-pointer validation: kernel-half and unmapped addresses
  *         must come back -EFAULT, never be touched
  *   21    spawnve: bad path/vector/element pointers come back
- *         -ENOENT/-E2BIG/-EFAULT without a trace, and the fixture's own
+ *         -ENOENT/-ENOEXEC/-EFAULT without a trace, and the fixture's own
  *         process (every boot's first spawn, pid 1) spawns and reaps
  *         one full copy of itself — children skip that case or they
- *         would recurse forever
+ *         would recurse forever.  Each check exits with its own code:
+ *         121 missing image, 122 malformed image, 123 bad path pointer,
+ *         124 bad argv pointer, 125 unmapped argv pointer, 126 bad argv
+ *         element, 127 unterminated vector, 128 self-spawn failed,
+ *         129 self-spawn did not exit 0
  *   22    READV over four iovecs, one of them empty, checked against a
  *         plain READ of the same range: a walk that stopped on the empty
  *         entry, or that restarted per entry, shows up as content in the
@@ -385,7 +389,6 @@ void c_main(const long* frame) {
     {
         const long read_only = astia_mmap(NULL, 4096, PROT_READ | PROT_WRITE,
                                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-
         if (read_only < 0)
             astia_exit(27);
 
@@ -418,7 +421,6 @@ void c_main(const long* frame) {
     {
         const long writable = astia_mmap(NULL, 4096, PROT_READ | PROT_WRITE,
                                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-
         if (writable < 0)
             astia_exit(28);
 
@@ -445,7 +447,6 @@ void c_main(const long* frame) {
     {
         const long mixed = astia_mmap(NULL, 2 * 4096, PROT_READ | PROT_WRITE,
                                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-
         if (mixed < 0)
             astia_exit(29);
 
@@ -636,26 +637,46 @@ void c_main(const long* frame) {
 
     /* --- spawnve: the three arguments are validated user pointers --- */
     if (astia_spawnve("/sbin/no-such-image", NULL, NULL) != -ENOENT)
-        astia_exit(21);
+        astia_exit(121); /* missing image */
 
-    if (astia_spawnve("/sbin/truncated-elf", NULL, NULL) != -EINVAL)
-        astia_exit(21);
+    if (astia_spawnve("/sbin/truncated-elf", NULL, NULL) != -ENOEXEC)
+        astia_exit(122); /* malformed image */
+
+    /* Every malformed image is rejected with a clean error, never a panic,
+       hang or fault: each spawn must fail and the process must continue. */
+    if (astia_spawnve("/sbin/mal-bad-phoff", NULL, NULL) >= 0)
+        astia_exit(130);
+
+    if (astia_spawnve("/sbin/mal-bad-phnum", NULL, NULL) >= 0)
+        astia_exit(131);
+
+    if (astia_spawnve("/sbin/mal-filesz-gt-memsz", NULL, NULL) >= 0)
+        astia_exit(132);
+
+    if (astia_spawnve("/sbin/mal-segment-beyond", NULL, NULL) >= 0)
+        astia_exit(133);
+
+    if (astia_spawnve("/sbin/mal-bad-interp", NULL, NULL) >= 0)
+        astia_exit(134);
+
+    if (astia_spawnve("/sbin/mal-entry-outside", NULL, NULL) >= 0)
+        astia_exit(135);
 
     if (astia_spawnve((const char*) 0xFFFFFFFF80000000ull, NULL, NULL) != -EFAULT)
-        astia_exit(21);
+        astia_exit(123); /* bad path pointer */
 
     if (astia_spawnve("/sbin/init", (char* const*) 0xFFFFFFFF80000000ull, NULL) !=
         -EFAULT)
-        astia_exit(21);
+        astia_exit(124); /* bad argv pointer */
 
     if (astia_spawnve("/sbin/init", (char* const*) 0x1234ull, NULL) != -EFAULT)
-        astia_exit(21);
+        astia_exit(125); /* unmapped argv pointer */
 
     {
         char* bad_element[] = {(char*) 0xFFFFFFFF80000000ull, NULL};
 
         if (astia_spawnve("/sbin/init", bad_element, NULL) != -EFAULT)
-            astia_exit(21);
+            astia_exit(126); /* bad argv element */
     }
 
     /* an unterminated vector is cut off with -E2BIG, never walked */
@@ -667,7 +688,7 @@ void c_main(const long* frame) {
         }
 
         if (astia_spawnve("/sbin/init", oversized, NULL) != -E2BIG)
-            astia_exit(21);
+            astia_exit(127); /* unterminated vector */
     }
 
     /* One real child — but only from the fixture's own process: every
@@ -683,10 +704,10 @@ void c_main(const long* frame) {
         int32_t child_status = -1;
 
         if (child <= 0)
-            astia_exit(21);
+            astia_exit(128); /* self-spawn failed */
 
         if (astia_waitpid((int32_t) child, &child_status) != child || child_status != 0)
-            astia_exit(21);
+            astia_exit(129); /* self-spawn did not exit 0 */
 
         /* The first program linked against libc.so instead of the archive. */
         char* dyn_argv[] = {(char*) "/bin/dyn_libc", NULL};

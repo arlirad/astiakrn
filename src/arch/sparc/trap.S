@@ -62,15 +62,22 @@ __trap_table:
 
         .include "window_spill.inc"
 
-/* Bytes reserved per trap level: the 160-byte frame plus the 96-byte area
- * the C callee's frame bottom may use (64-byte register save area and the
- * 6-word argument area).  Levels are one 16 KiB slice apart on the thread's
- * trap stack. */
-        .equ TRAP_FRAME_BYTES,  160
-        .equ TRAP_CALLEE_BYTES, 96
-        .equ TRAP_LEVEL_BYTES,  (TRAP_FRAME_BYTES + TRAP_CALLEE_BYTES)
-        .equ TRAP_SLICE_SHIFT,  15
-        .equ TRAP_MAX_NEST,     3
+/* Bytes reserved per trap level: the 160-byte frame, the ring snapshot a
+ * ring-3 software trap records next to it, and the 96-byte area the C
+ * callee's frame bottom may use (64-byte register save area and the 6-word
+ * argument area).  Levels are one 32 KiB slice apart on the thread's trap
+ * stack; the frame sits TRAP_CALLEE_BYTES above the C stack top of the
+ * level. */
+        .equ TRAP_FRAME_BYTES,    160
+        .equ TRAP_SNAPSHOT_WINDOWS, 8
+        .equ TRAP_SNAPSHOT_WIM,    (TRAP_SNAPSHOT_WINDOWS * 16)
+        .equ TRAP_SNAPSHOT_DEPTH,  (TRAP_SNAPSHOT_WIM + 1)
+        .equ TRAP_SNAPSHOT_WORDS,  (TRAP_SNAPSHOT_WINDOWS * 16 + 1 + 8 + 1)
+        .equ TRAP_SNAPSHOT_BYTES,  (TRAP_SNAPSHOT_WORDS * 4)
+        .equ TRAP_CALLEE_BYTES,    96
+        .equ TRAP_LEVEL_BYTES,    (TRAP_FRAME_BYTES + TRAP_SNAPSHOT_BYTES + TRAP_CALLEE_BYTES)
+        .equ TRAP_SLICE_SHIFT,    15
+        .equ TRAP_MAX_NEST,       3
 
         .global trap_common
 trap_common:
@@ -252,6 +259,83 @@ trap_common:
         nop
         nop
 
+        /*
+         * Ring snapshot for a forked child.  The child resumes the ring-3
+         * return tail with the parent's trap-entry ring, but the dispatch
+         * below overwrites the register file and the spill LIFO on its way
+         * through the C call chain.  The LIFO images below the entry depths
+         * survive (the dispatch only pushes on top of them), but the window
+         * contents do not: a window can be entered without a spill.  Record
+         * the whole ring here, at the point the return path expects it, plus
+         * WIM and the LIFO depths; context_prepare_fork copies it.
+         *
+         * Only a ring-3 software trap can lead to fork.  Rotating CWP with
+         * WRPSR never consults WIM, device interrupts are masked at PIL 15
+         * here, and only %g1-%g5 are touched (%g6/%g7 stay: %g7 is the
+         * thread pointer the C dispatch uses).
+         */
+        andcc   %l0, 0x40, %g0
+        bnz     trap_snapshot_done
+        nop
+        srl     %l3, 4, %g1
+        and     %g1, 0xff, %g1
+        cmp     %g1, 0x90
+        bne     trap_snapshot_done
+        nop
+
+        add     %l5, TRAP_FRAME_BYTES, %g1     /* snapshot base */
+        rd      %psr, %g5                     /* live PSR to restore */
+        mov     0, %g2
+trap_snapshot_loop:
+        and     %g5, -32, %g4
+        or      %g4, %g2, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g2, 6, %g4
+        add     %g1, %g4, %g4
+        st      %l0, [%g4 + 0x00]
+        st      %l1, [%g4 + 0x04]
+        st      %l2, [%g4 + 0x08]
+        st      %l3, [%g4 + 0x0c]
+        st      %l4, [%g4 + 0x10]
+        st      %l5, [%g4 + 0x14]
+        st      %l6, [%g4 + 0x18]
+        st      %l7, [%g4 + 0x1c]
+        st      %i0, [%g4 + 0x20]
+        st      %i1, [%g4 + 0x24]
+        st      %i2, [%g4 + 0x28]
+        st      %i3, [%g4 + 0x2c]
+        st      %i4, [%g4 + 0x30]
+        st      %i5, [%g4 + 0x34]
+        st      %i6, [%g4 + 0x38]
+        st      %i7, [%g4 + 0x3c]
+        inc     %g2
+        cmp     %g2, TRAP_SNAPSHOT_WINDOWS
+        bne     trap_snapshot_loop
+        nop
+        wr      %g5, %psr
+        nop
+        nop
+        nop
+        rd      %wim, %g4
+        st      %g4, [%g1 + TRAP_SNAPSHOT_WIM * 4]
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g4
+        mov     0, %g2
+trap_snapshot_depths:
+        sll     %g2, 13, %g3
+        ld      [%g4 + %g3], %g3
+        sll     %g2, 2, %g5
+        add     %g5, %g1, %g5
+        st      %g3, [%g5 + TRAP_SNAPSHOT_DEPTH * 4]
+        inc     %g2
+        cmp     %g2, TRAP_SNAPSHOT_WINDOWS
+        bne     trap_snapshot_depths
+        nop
+trap_snapshot_done:
+
         ld      [%l5 + 0x24], %o0
         ld      [%l5 + 0x28], %o1
         ld      [%l5 + 0x1c], %o2
@@ -303,7 +387,13 @@ trap_common:
          * spilled and later refilled - %l/%i come back from the kernel LIFO
          * but %o6 (the stack pointer) is not part of the image and may have
          * been reused by the C frame that ran here.
+         *
+         * A forked child enters here directly (astia_sparc_user_fork_entry):
+         * it has no dispatch to release, so it supplies %l5 itself and skips
+         * the nesting bookkeeping above.
          */
+        .global trap_return_frame
+trap_return_frame:
         ld      [%l5 + 0x04], %g2
         ld      [%l5 + 0x08], %g3
         ld      [%l5 + 0x0c], %g4
@@ -434,16 +524,17 @@ trap_common:
          * Restore the interrupted PSR (condition codes, CWP) with traps
          * still disabled, then return: RETT advances CWP, restores the
          * supervisor bit from PS and re-enables traps.  Returning to user
-         * mode masks PSR.PIL and PSR.EF: both are saved user state, but the
-         * kernel owns them - a user context must not return with interrupts
-         * masked (PIL=15 hangs the single-CPU machine) and the FPU is not
-         * context-switched yet, so EF must not enable it.
+         * mode masks PSR.PIL: it is saved user state, but the kernel owns
+         * it - a user context must not return with interrupts masked
+         * (PIL=15 hangs the single-CPU machine).  PSR.EF is kept: the FPU
+         * file is carried by context_switch, and a frame that enables it
+         * (the fp-disabled trap handler) must re-execute its instruction
+         * with the FPU on.
          */
         andcc   %l0, 0x40, %g0
         bnz     7f
         nop
         andn    %l0, 0xf00, %l0
-        andn    %l0, 0x1000, %l0
 7:
         wr      %l0, %psr
         nop

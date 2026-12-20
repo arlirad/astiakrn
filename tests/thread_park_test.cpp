@@ -159,6 +159,65 @@ ASTIA_TEST(thread_park_after_cancel_is_refused) {
     ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
 }
 
+// A wake that lands before a futex park arms its continuation must refuse
+// the park once instead of being overwritten: the waiter would otherwise
+// suspend with the wake already spent and no future waker.
+ASTIA_TEST(thread_wake_before_arm_wait_refuses_the_park_once) {
+    astia::proc::thread value(nullptr, 9);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    ASTIA_CHECK(!value.wake_wait());
+    ASTIA_CHECK(!value.arm_wait(pending.handle));
+    ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
+
+    ASTIA_CHECK(value.arm_wait(pending.handle));
+    ASTIA_CHECK(value.wake_wait());
+
+    value.resume_pending();
+
+    ASTIA_CHECK(resumed);
+}
+
+// A cancellation that lands before the futex arm must refuse the park: the
+// canceller saw a running thread and will not send a wake, so parking would
+// leave the waiter with no future waker.
+ASTIA_TEST(thread_cancel_before_arm_wait_refuses_the_park) {
+    astia::proc::thread value(nullptr, 10);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    ASTIA_CHECK(!value.request_cancellation());
+    ASTIA_CHECK(!value.arm_wait(pending.handle));
+    ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
+    ASTIA_CHECK(!value.wake_wait());
+
+    ASTIA_CHECK(!resumed);
+}
+
+// A non-cancellation-point futex wait arms despite the pending request; the
+// scheduler's park then commits the block and the request is delivered at
+// the thread's next cancellation point.
+ASTIA_TEST(thread_arm_wait_ignoring_cancellation_arms) {
+    astia::proc::thread value(nullptr, 11);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    ASTIA_CHECK(!value.request_cancellation());
+    ASTIA_CHECK(value.arm_wait(pending.handle, false));
+    ASTIA_CHECK(value.wake_wait());
+
+    value.resume_pending();
+
+    ASTIA_CHECK(resumed);
+}
+
 // A wake that lands before the waiter publishes its continuation (another
 // CPU, a signal delivered between the state scan and the arm) must not be
 // lost: the arm refuses to park once, the loop re-scans, and the next arm

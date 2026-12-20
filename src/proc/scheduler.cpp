@@ -55,7 +55,7 @@ namespace astia::proc::scheduler {
             while (true) {
                 arch::cpu::halt();
 
-                if (arch::cpu::consume_reschedule())
+                if (arch::cpu::consume_reschedule() || arch::cpu::consume_should_yield())
                     yield();
             }
         }

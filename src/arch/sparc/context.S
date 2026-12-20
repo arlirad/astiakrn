@@ -42,18 +42,132 @@
 .equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
 .equ CTX_TRAP_STACK_BASE, (600 + 8 * 8192 + 12)
 .equ CTX_TRAP_ABANDON,   (600 + 8 * 8192 + 16)
+/* FPU image (context.hpp fpu_state): %f0-%f31, %fsr, %fprs, valid. */
+.equ CTX_FPU,           (600 + 8 * 8192 + 32)
+.equ FPU_FSR,           128
+.equ FPU_FPRS,          132
+.equ FPU_VALID,         136
+
 /* Same geometry as context.hpp and trap.S. */
 .equ TRAP_SLICE_SHIFT,  15
 .equ TRAP_MAX_NEST,     3
+.equ TRAP_FRAME_BYTES,  160
+.equ TRAP_SNAPSHOT_BYTES, 552
+.equ TRAP_CALLEE_BYTES,  96
+.equ TRAP_LEVEL_BYTES,  (TRAP_FRAME_BYTES + TRAP_SNAPSHOT_BYTES + TRAP_CALLEE_BYTES)
 
         .section .text, "ax"
         .align 4
+
+/*
+ * Save/load the floating-point register file.  Both run with PSR.EF set by
+ * the caller (an FP instruction traps when it is clear) and only use the
+ * caller's volatile %o registers as scratch.
+ */
+.macro fpu_save base, tmp
+        std     %f0, [\base + CTX_FPU + 0x00]
+        std     %f2, [\base + CTX_FPU + 0x08]
+        std     %f4, [\base + CTX_FPU + 0x10]
+        std     %f6, [\base + CTX_FPU + 0x18]
+        std     %f8, [\base + CTX_FPU + 0x20]
+        std     %f10, [\base + CTX_FPU + 0x28]
+        std     %f12, [\base + CTX_FPU + 0x30]
+        std     %f14, [\base + CTX_FPU + 0x38]
+        std     %f16, [\base + CTX_FPU + 0x40]
+        std     %f18, [\base + CTX_FPU + 0x48]
+        std     %f20, [\base + CTX_FPU + 0x50]
+        std     %f22, [\base + CTX_FPU + 0x58]
+        std     %f24, [\base + CTX_FPU + 0x60]
+        std     %f26, [\base + CTX_FPU + 0x68]
+        std     %f28, [\base + CTX_FPU + 0x70]
+        std     %f30, [\base + CTX_FPU + 0x78]
+        st      %fsr, [\base + CTX_FPU + FPU_FSR]
+        rd      %fprs, \tmp
+        st      \tmp, [\base + CTX_FPU + FPU_FPRS]
+        mov     1, \tmp
+        st      \tmp, [\base + CTX_FPU + FPU_VALID]
+.endm
+
+.macro fpu_load base, tmp
+        ld      [\base + CTX_FPU + FPU_VALID], \tmp
+        cmp     \tmp, 0
+        be      9f
+        nop
+        ldd     [\base + CTX_FPU + 0x00], %f0
+        ldd     [\base + CTX_FPU + 0x08], %f2
+        ldd     [\base + CTX_FPU + 0x10], %f4
+        ldd     [\base + CTX_FPU + 0x18], %f6
+        ldd     [\base + CTX_FPU + 0x20], %f8
+        ldd     [\base + CTX_FPU + 0x28], %f10
+        ldd     [\base + CTX_FPU + 0x30], %f12
+        ldd     [\base + CTX_FPU + 0x38], %f14
+        ldd     [\base + CTX_FPU + 0x40], %f16
+        ldd     [\base + CTX_FPU + 0x48], %f18
+        ldd     [\base + CTX_FPU + 0x50], %f20
+        ldd     [\base + CTX_FPU + 0x58], %f22
+        ldd     [\base + CTX_FPU + 0x60], %f24
+        ldd     [\base + CTX_FPU + 0x68], %f26
+        ldd     [\base + CTX_FPU + 0x70], %f28
+        ldd     [\base + CTX_FPU + 0x78], %f30
+        ld      [\base + CTX_FPU + FPU_FSR], %fsr
+        ld      [\base + CTX_FPU + FPU_FPRS], \tmp
+        wr      \tmp, %fprs
+        ba      8f
+        nop
+9:
+        /* Never executed FP: hand back a zeroed file, not the last one. */
+        st      %g0, [\base + CTX_FPU + FPU_FSR]
+        st      %g0, [\base + CTX_FPU + FPU_FPRS]
+        ld      [\base + CTX_FPU + FPU_FSR], %fsr
+        wr      %g0, %fprs
+        mov     %g0, %o4
+        mov     %g0, %o5
+        std     %o4, [\base + CTX_FPU + 0x00]
+        std     %o4, [\base + CTX_FPU + 0x08]
+        std     %o4, [\base + CTX_FPU + 0x10]
+        std     %o4, [\base + CTX_FPU + 0x18]
+        std     %o4, [\base + CTX_FPU + 0x20]
+        std     %o4, [\base + CTX_FPU + 0x28]
+        std     %o4, [\base + CTX_FPU + 0x30]
+        std     %o4, [\base + CTX_FPU + 0x38]
+        std     %o4, [\base + CTX_FPU + 0x40]
+        std     %o4, [\base + CTX_FPU + 0x48]
+        std     %o4, [\base + CTX_FPU + 0x50]
+        std     %o4, [\base + CTX_FPU + 0x58]
+        std     %o4, [\base + CTX_FPU + 0x60]
+        std     %o4, [\base + CTX_FPU + 0x68]
+        std     %o4, [\base + CTX_FPU + 0x70]
+        std     %o4, [\base + CTX_FPU + 0x78]
+8:
+.endm
+
         .global context_switch
         .type context_switch, #function
 context_switch:
         /* Save the caller's window into *old (%o0). */
         mov     %o0, %g1
         mov     %o1, %g2
+
+        /*
+         * Carry the floating-point file with the ring.  The FPU is a
+         * CPU-wide resource like the register windows: save the outgoing
+         * image and install the incoming one (or a zeroed file) while the
+         * switch still runs on the outgoing context.  EF must be set to
+         * touch %f registers, and interrupts stay masked for the duration;
+         * the original PSR is restored afterwards.
+         */
+        rd      %psr, %o2
+        or      %o2, 0x1f00, %o3
+        wr      %o3, %psr
+        nop
+        nop
+        nop
+        fpu_save %o0, %o3
+        fpu_load %o1, %o3
+        wr      %o2, %psr
+        nop
+        nop
+        nop
 
         /*
          * Trap state is per thread: the trap stack and nesting depth of the
@@ -86,17 +200,20 @@ context_switch:
         st      %g4, [%g6 + (CTX_TRAP_STACK_TOP - CTX_TRAP_DEPTH)]
 
         /*
-         * Derive the incoming thread's top from its authoritative base and
-         * depth: top = base + (TRAP_MAX_NEST - depth) * slice.
+         * Rebuild the incoming thread's top from its authoritative base.
+         * The live frames of a suspended chain stay anchored at the full
+         * top: level k is at top - k * slice - TRAP_LEVEL_BYTES, so a resume
+         * at depth d must find level d-1 exactly where the trap entry left
+         * it.  Shifting the top down by the depth would move every resumed
+         * frame by one slice per level and return into an unwritten frame.
+         * The depth itself is still restored for the nesting bookkeeping.
          */
         add     %g2, %g5, %g6
         ld      [%g6], %g4
         sethi   %hi(trap_nest_depth), %g3
         st      %g4, [%g3 + %lo(trap_nest_depth)]
         ld      [%g6 + (CTX_TRAP_STACK_BASE - CTX_TRAP_DEPTH)], %g5
-        mov     TRAP_MAX_NEST, %g3
-        sub     %g3, %g4, %g3
-        sll     %g3, TRAP_SLICE_SHIFT, %g3
+        set     (TRAP_MAX_NEST << TRAP_SLICE_SHIFT), %g3
         add     %g5, %g3, %g5
         sethi   %hi(astia_sparc_trap_stack_top), %g3
         st      %g5, [%g3 + %lo(astia_sparc_trap_stack_top)]
@@ -273,6 +390,20 @@ context_switch:
         cmp     %g5, 8
         bne     2b
         nop
+        /*
+         * A context suspended inside a trap resumes its dispatch, which runs
+         * with external interrupts masked at PIL 15.  The captured PSR can
+         * still hold a lower level (a lock release inside the trap restored
+         * one that was recorded before the mask), so re-apply the trap mask
+         * here: otherwise a pending device interrupt re-enters the dispatcher
+         * on top of the suspended levels.  RETT restores the interrupted PSR.
+         */
+        ld      [%g2 + CTX_TRAP_DEPTH], %g4
+        cmp     %g4, 0
+        be      3f
+        nop
+        or      %g3, 0xf00, %g3
+3:
         wr      %g3, %psr
         nop
         nop
@@ -348,14 +479,38 @@ context_switch:
         /*
          * With the incoming stack pointer installed, traps can be enabled:
          * the C trampoline's first SAVE may then overflow a window and be
-         * serviced normally instead of halting in error mode.  The user-entry
-         * trampoline clears ET again before its RETT.
+         * serviced normally instead of halting in error mode.
+         *
+         * Only the C kernel trampoline needs that.  Every assembly
+         * trampoline (user entry, fork entry) clears ET itself right before
+         * its RETT; if traps stayed enabled there, a timer interrupt taken
+         * at that WRPSR would resume with ET set by the interrupt's RETT,
+         * and the trampoline's own RETT would then raise an
+         * illegal-instruction trap.  Select by target address, not PSR.PS:
+         * PS records the previous mode, and a kernel context created from a
+         * user syscall has S=1, PS=0.
+         *
+         * Both paths rewrite PSR: the compare sets ICC, and an assembly
+         * return must restore the context's condition codes too (with ET
+         * clear), not just the kernel path's.
          */
+        set     (astia_sparc_context_entry - 8), %g5
+        cmp     %g6, %g5
+        bne     7f
+        nop
         or      %g3, 0x20, %g1
         wr      %g1, %psr
         nop
         nop
         nop
+        ba      8f
+        nop
+7:
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+8:
         jmp     %g6 + 8
         nop
         .size context_switch, . - context_switch
@@ -403,6 +558,155 @@ astia_sparc_user_entry:
         jmp     %l1
         rett    %l2
         .size astia_sparc_user_entry, . - astia_sparc_user_entry
+
+/*
+ * Capture the live floating-point file into a context (fork inheritance).
+ * The caller runs in a trap, so EF may already be set; the original PSR is
+ * restored either way.  %o0 = context*.
+ */
+        .align 4
+        .global astia_sparc_fpu_capture
+        .type astia_sparc_fpu_capture, #function
+astia_sparc_fpu_capture:
+        rd      %psr, %o2
+        or      %o2, 0x1f00, %o3
+        wr      %o3, %psr
+        nop
+        nop
+        nop
+        fpu_save %o0, %o3
+        wr      %o2, %psr
+        nop
+        nop
+        nop
+        retl
+        nop
+        .size astia_sparc_fpu_capture, . - astia_sparc_fpu_capture
+
+/*
+ * Capture the live register ring, WIM and spill LIFO into a context
+ * (context_prepare_fork).  The caller runs with device interrupts masked, so
+ * nothing can change the ring between the window reads and the LIFO copy.
+ *
+ * The ring is read by rotating CWP with WRPSR, which never consults WIM: no
+ * window trap can fire and no spill/fill state changes.  The original CWP is
+ * restored before returning.  Only %g1-%g5 are touched; %g6/%g7 (callee-saved)
+ * and the caller's window stay intact.
+ *
+ * %o0 = context*.
+ */
+        .align 4
+        .global astia_sparc_capture_ring
+        .type astia_sparc_capture_ring, #function
+astia_sparc_capture_ring:
+        mov     %o0, %g1
+        rd      %psr, %g3
+        rd      %wim, %g4
+        st      %g4, [%g1 + CTX_WIM]
+        st      %g3, [%g1 + CTX_PSR]
+        /*
+         * Mask device interrupts for the duration: a trap taken while CWP is
+         * rotated would save and service windows against a ring that is not
+         * the running code's.  The saved PSR is restored at the end.
+         */
+        or      %g3, 0xf00, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        or      %g3, 0xf00, %g3
+        mov     0, %g2
+1:
+        and     %g3, -32, %g4
+        or      %g4, %g2, %g4
+        wr      %g4, %psr
+        nop
+        nop
+        nop
+        sll     %g2, 6, %g4
+        add     %g1, %g4, %g4
+        add     %g4, CTX_RING, %g4
+        st      %l0, [%g4 + 0x00]
+        st      %l1, [%g4 + 0x04]
+        st      %l2, [%g4 + 0x08]
+        st      %l3, [%g4 + 0x0c]
+        st      %l4, [%g4 + 0x10]
+        st      %l5, [%g4 + 0x14]
+        st      %l6, [%g4 + 0x18]
+        st      %l7, [%g4 + 0x1c]
+        st      %i0, [%g4 + 0x20]
+        st      %i1, [%g4 + 0x24]
+        st      %i2, [%g4 + 0x28]
+        st      %i3, [%g4 + 0x2c]
+        st      %i4, [%g4 + 0x30]
+        st      %i5, [%g4 + 0x34]
+        st      %i6, [%g4 + 0x38]
+        st      %i7, [%g4 + 0x3c]
+        inc     %g2
+        cmp     %g2, 8
+        bne     1b
+        nop
+        /*
+         * Copy the active spill LIFO into the context while the ring snapshot
+         * still matches it: the copy below must not run after any SAVE or
+         * RESTORE that could push or pop an image.  %g3 is reloaded from the
+         * saved PSR afterwards, so it carries data here.
+         */
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g4
+        add     %g1, CTX_SPILL, %g5
+        set     SPILL_STATE_WORDS, %g2
+2:
+        ld      [%g4], %g3
+        st      %g3, [%g5]
+        add     %g4, 4, %g4
+        add     %g5, 4, %g5
+        subcc   %g2, 1, %g2
+        bnz     2b
+        nop
+        ld      [%g1 + CTX_PSR], %g3
+        wr      %g3, %psr
+        nop
+        nop
+        nop
+        retl
+        nop
+        .size astia_sparc_capture_ring, . - astia_sparc_capture_ring
+
+/*
+ * First entry of a forked child.  context_prepare_fork captured the parent's
+ * ring, WIM and spill LIFO and staged a trap frame at the top of the child's
+ * trap stack, and stored the parent's trap-window CWP in the saved PSR, so
+ * this code runs in the parent's trap window.  It hands the frame to the
+ * ordinary ring-3 return tail (trap.S) with traps off, exactly as a syscall
+ * return would.
+ */
+        .align 4
+        .global astia_sparc_user_fork_entry
+        .type astia_sparc_user_fork_entry, #function
+astia_sparc_user_fork_entry:
+        /*
+         * context_prepare_fork has already rebuilt the trap-entry ring in
+         * the child context (registers, WIM and spill depths), so this runs
+         * in the trap window with the ring exactly as the parent saw it on
+         * entry.  Hand the staged frame to the ordinary ring-3 return tail
+         * with traps off, exactly as a syscall return would.
+         */
+        sethi   %hi(astia_sparc_trap_stack_top), %g1
+        ld      [%g1 + %lo(astia_sparc_trap_stack_top)], %g1
+        sub     %g1, TRAP_LEVEL_BYTES, %g1
+        add     %g1, TRAP_CALLEE_BYTES, %g1
+        mov     %g1, %l5
+        rd      %psr, %g2
+        andn    %g2, 0x20, %g2
+        wr      %g2, %psr
+        nop
+        nop
+        nop
+        sethi   %hi(trap_return_frame), %g1
+        jmp     %g1 + %lo(trap_return_frame)
+        nop
+        .size astia_sparc_user_fork_entry, . - astia_sparc_user_fork_entry
 
 /* Minimal ring-3 probe: one syscall, then spin. */
         .align 4

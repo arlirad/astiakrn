@@ -246,17 +246,22 @@ namespace astia::arch {
         }
 
         constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+        constexpr u32 temp_slots[7]    = {5, 6, 7, 28, 29, 30, 31};
 
         frame[1] = image.raw_.ra;
         frame[2] = image.raw_.sp;
         frame[4] = image.raw_.tp;
 
-        for (usz index = 0; index < 6; ++index) {
+        for (usz index = 0; index < 8; ++index) {
             frame[10 + index] = image.raw_.a[index];
         }
 
         for (usz index = 0; index < 12; ++index) {
             frame[callee_slots[index]] = image.raw_.callee[index];
+        }
+
+        for (usz index = 0; index < 7; ++index) {
+            frame[temp_slots[index]] = image.raw_.t[index];
         }
 
         frame[3]  = image.raw_.gp;
@@ -269,10 +274,11 @@ namespace astia::arch {
             return;
 
         constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+        constexpr u32 temp_slots[7]    = {5, 6, 7, 28, 29, 30, 31};
 
         image.raw_.mode = static_cast<u32>(return_mode::ordinary);
 
-        for (usz index = 0; index < 6; ++index) {
+        for (usz index = 0; index < 8; ++index) {
             image.raw_.a[index] = frame[10 + index];
         }
 
@@ -285,6 +291,10 @@ namespace astia::arch {
 
         for (usz index = 0; index < 12; ++index) {
             image.raw_.callee[index] = frame[callee_slots[index]];
+        }
+
+        for (usz index = 0; index < 7; ++index) {
+            image.raw_.t[index] = frame[temp_slots[index]];
         }
     }
 } // namespace astia::arch

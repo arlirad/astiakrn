@@ -33,7 +33,19 @@ namespace astia::arch {
         u64 tpidr;
     };
 
+    // Pinned against context.S (CONTEXT_*): the switch stores and loads
+    // this layout, so a field move must fail the build, not drift.
     static_assert(sizeof(context) == 120);
+    static_assert(__builtin_offsetof(context, x19) == 0);
+    static_assert(__builtin_offsetof(context, x20) == 8);
+    static_assert(__builtin_offsetof(context, x21) == 16);
+    static_assert(__builtin_offsetof(context, x22) == 24);
+    static_assert(__builtin_offsetof(context, x23) == 32);
+    static_assert(__builtin_offsetof(context, x24) == 40);
+    static_assert(__builtin_offsetof(context, x25) == 48);
+    static_assert(__builtin_offsetof(context, x26) == 56);
+    static_assert(__builtin_offsetof(context, x27) == 64);
+    static_assert(__builtin_offsetof(context, x28) == 72);
     static_assert(__builtin_offsetof(context, fp) == 80);
     static_assert(__builtin_offsetof(context, lr) == 88);
     static_assert(__builtin_offsetof(context, sp) == 96);

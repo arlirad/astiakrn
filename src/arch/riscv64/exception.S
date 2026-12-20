@@ -22,6 +22,86 @@
 .equ FRAME_SEPC,    256
 .equ FRAME_SSTATUS, 264
 
+.macro ZERO_FP_REGS
+    .option push
+    .option arch, +d
+    li t1, 0
+    fmv.d.x f0, t1
+    fmv.d.x f1, t1
+    fmv.d.x f2, t1
+    fmv.d.x f3, t1
+    fmv.d.x f4, t1
+    fmv.d.x f5, t1
+    fmv.d.x f6, t1
+    fmv.d.x f7, t1
+    fmv.d.x f8, t1
+    fmv.d.x f9, t1
+    fmv.d.x f10, t1
+    fmv.d.x f11, t1
+    fmv.d.x f12, t1
+    fmv.d.x f13, t1
+    fmv.d.x f14, t1
+    fmv.d.x f15, t1
+    fmv.d.x f16, t1
+    fmv.d.x f17, t1
+    fmv.d.x f18, t1
+    fmv.d.x f19, t1
+    fmv.d.x f20, t1
+    fmv.d.x f21, t1
+    fmv.d.x f22, t1
+    fmv.d.x f23, t1
+    fmv.d.x f24, t1
+    fmv.d.x f25, t1
+    fmv.d.x f26, t1
+    fmv.d.x f27, t1
+    fmv.d.x f28, t1
+    fmv.d.x f29, t1
+    fmv.d.x f30, t1
+    fmv.d.x f31, t1
+    fscsr t1
+    .option pop
+.endm
+
+.macro RESTORE_FP_REGS base
+    .option push
+    .option arch, +d
+    fld f0, 200(\base)
+    fld f1, 208(\base)
+    fld f2, 216(\base)
+    fld f3, 224(\base)
+    fld f4, 232(\base)
+    fld f5, 240(\base)
+    fld f6, 248(\base)
+    fld f7, 256(\base)
+    fld f8, 264(\base)
+    fld f9, 272(\base)
+    fld f10, 280(\base)
+    fld f11, 288(\base)
+    fld f12, 296(\base)
+    fld f13, 304(\base)
+    fld f14, 312(\base)
+    fld f15, 320(\base)
+    fld f16, 328(\base)
+    fld f17, 336(\base)
+    fld f18, 344(\base)
+    fld f19, 352(\base)
+    fld f20, 360(\base)
+    fld f21, 368(\base)
+    fld f22, 376(\base)
+    fld f23, 384(\base)
+    fld f24, 392(\base)
+    fld f25, 400(\base)
+    fld f26, 408(\base)
+    fld f27, 416(\base)
+    fld f28, 424(\base)
+    fld f29, 432(\base)
+    fld f30, 440(\base)
+    fld f31, 448(\base)
+    ld t1, 456(\base)
+    fscsr t1
+    .option pop
+.endm
+
 .section .vectors, "ax"
 .align 4
 .global __trap_vector
@@ -176,12 +256,18 @@ __trap_vector:
     csrw sscratch, zero
 5:
 
-    /* Restore the floating-point state if the frame saved one (FS was
-       Dirty on entry).  GPRs are restored afterwards, so t0 is scratch. */
+    /* Restore or initialize FP state before sret. */
     li t1, 0x6000
     and t2, t0, t1
     li t1, 0x6000
+    beq t2, t1, 7f
+    li t1, 0x2000
     bne t2, t1, 9f
+    li t1, 0x6000
+    csrs sstatus, t1
+    ZERO_FP_REGS
+    j 9f
+7:
     .option push
     .option arch, +d
     fld f0, 288(sp)

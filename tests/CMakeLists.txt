@@ -11,6 +11,7 @@ else()
     set(ASTIA_SOURCE_TREE_ROOT "${ASTIA_KERNEL_SOURCE_DIR}")
 endif()
 include("${ASTIA_CMAKE_DIR}/AstiaCTest.cmake")
+include("${ASTIA_CMAKE_DIR}/port-qemu.cmake")
 
 # The test allocation shim deliberately returns null to exercise the kernel's
 # out-of-memory paths.  That violates operator new's nonnull contract on
@@ -239,6 +240,9 @@ function(astia_add_host_test name)
     target_link_libraries(${name} PRIVATE c astia_test_support)
     target_include_directories(${name} PRIVATE ${_astia_test_includes})
     target_compile_options(${name} PRIVATE -fno-threadsafe-statics)
+    # Host tests link no log backend; unix_control.cpp keeps its SCM_RIGHTS
+    # diagnostic predicate but compiles out the warning (see the source).
+    target_compile_definitions(${name} PRIVATE ASTIA_UNIX_CONTROL_NO_LOG=1)
     astia_apply_host_sanitizers(${name})
     if (ASTIA_HOST_TEST_LAUNCHER)
         add_test(NAME ${name} COMMAND ${ASTIA_HOST_TEST_LAUNCHER}
@@ -351,6 +355,13 @@ astia_add_host_test(astia_ppc_fdt_test ppc_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/ppc-virt/fdt.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_ppc_fdt_test "boot;fdt;ppc;host;deterministic")
+astia_add_host_test(astia_armv7_fdt_test armv7_fdt_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/armv7-virt/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+target_include_directories(astia_armv7_fdt_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/armv7-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt)
+astia_add_test_label(astia_armv7_fdt_test "boot;fdt;armv7;host;deterministic")
 astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
@@ -383,6 +394,13 @@ target_compile_definitions(astia_riscv32_page_map_publish_test PRIVATE
         ASTIA_RISCV32_GENERIC=1)
 astia_add_test_label(astia_riscv32_page_map_publish_test
         "riscv32;page_map;host;deterministic")
+astia_add_host_test(astia_heap_slab_race_test
+        heap_slab_race_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap/slab_allocator.cpp)
+target_compile_definitions(astia_heap_slab_race_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(astia_heap_slab_race_test "mm;heap;host;deterministic")
+astia_add_host_test(astia_timer_deadline_test timer_deadline_test.cpp)
+astia_add_test_label(astia_timer_deadline_test "arch;timer;host;deterministic")
 astia_add_arena_test(astia_riscv64_page_map_publish_test
         riscv64_page_map_publish_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/page_map.cpp
@@ -400,6 +418,10 @@ astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_tes
 target_include_directories(astia_sparc_context_registry_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
 astia_add_test_label(astia_sparc_context_registry_test "sparc;deterministic;host")
+astia_add_host_test(astia_sparc_mmu_access_test sparc_mmu_access_test.cpp)
+target_include_directories(astia_sparc_mmu_access_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
+astia_add_test_label(astia_sparc_mmu_access_test "sparc;deterministic;host")
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
@@ -449,6 +471,8 @@ astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
 astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
 astia_add_host_test(astia_mmap_place_test mmap_place_test.cpp)
 astia_add_test_label(astia_mmap_place_test "host;deterministic")
+astia_add_host_test(astia_hw_regs_mmio_test hw_regs_mmio_test.cpp)
+astia_add_test_label(astia_hw_regs_mmio_test "hw;host;deterministic")
 astia_add_host_test(astia_memory_advice_test memory_advice_test.cpp)
 astia_add_test_label(astia_memory_advice_test "host;deterministic")
 
@@ -484,6 +508,36 @@ else ()
     add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
 endif ()
 astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
+
+# x86_64 signal FP: compile the shipping signal-context path against the
+# x86_64 host and drive an FXSAVE capture/restore round trip.  The kernel
+# builds x86_64 with -mgeneral-regs-only; matching that here keeps the FP
+# unit untouched between the inline asm and the capture/restore calls.  No
+# host sanitizers: their runtime calls may use XMM and would clobber the very
+# registers under test.
+if (NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-fsanitize")
+add_executable(astia_x86_64_signal_fp_test
+        x86_64_signal_fp_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/context.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_x86_64_signal_fp_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_x86_64_signal_fp_test PRIVATE c astia_test_support)
+target_include_directories(astia_x86_64_signal_fp_test PRIVATE ${_astia_test_includes})
+# The shipping TU keeps the kernel's -mgeneral-regs-only guarantee; the test
+# TU cannot use it because the host C++ headers require long-double support.
+set_source_files_properties(${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/context.cpp
+        PROPERTIES COMPILE_OPTIONS "-mgeneral-regs-only")
+target_compile_options(astia_x86_64_signal_fp_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_x86_64_signal_fp_test PRIVATE -Wl,--gc-sections)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_x86_64_signal_fp_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_x86_64_signal_fp_test>)
+else ()
+    add_test(NAME astia_x86_64_signal_fp_test COMMAND astia_x86_64_signal_fp_test)
+endif ()
+astia_add_test_label(astia_x86_64_signal_fp_test "x86_64;signal;host;deterministic")
+endif () # skipped in sanitizer builds: the runtime clobbers the XMM registers under test
 
 # armv7 signal: the pure context decisions and FSR translation, compiled
 # against the armv7 arch headers.  signal.cpp itself is not host-buildable
@@ -569,6 +623,7 @@ astia_add_test_label(astia_riscv32_plic_test "riscv32;host;deterministic")
 add_executable(astia_riscv64_context_tls_test
         riscv64_context_tls_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/signal.cpp
         support/freestanding_new.cpp)
 set_target_properties(astia_riscv64_context_tls_test PROPERTIES LINK_OPTIONS "")
 target_link_libraries(astia_riscv64_context_tls_test PRIVATE c astia_test_support)
@@ -582,6 +637,7 @@ target_link_options(astia_riscv64_context_tls_test PRIVATE -Wl,--gc-sections)
 # context.cpp's weak retirement fallback is guarded for the host assembler.
 set_source_files_properties(
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/context.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64/signal.cpp
         PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
 astia_apply_host_sanitizers(astia_riscv64_context_tls_test)
 if (ASTIA_HOST_TEST_LAUNCHER)
@@ -630,6 +686,51 @@ else ()
     add_test(NAME astia_ppc_signal_image_test COMMAND astia_ppc_signal_image_test)
 endif ()
 astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
+
+# ppc64 context pool: concurrent claim/release of the shipping header.  A host
+# build is required (the tests are the system toolchain's), and TSAN is only
+# added when the suite itself carries no other sanitizer: ASAN and TSAN
+# cannot share one binary.
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS "-fsanitize=thread")
+set(CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=thread")
+check_cxx_source_compiles("int main() { return 0; }" ASTIA_HOST_TSAN_AVAILABLE)
+unset(CMAKE_REQUIRED_FLAGS)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+if (NOT CMAKE_CROSSCOMPILING AND ASTIA_HOST_TSAN_AVAILABLE AND
+        NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-fsanitize")
+    # Deliberately not astia_add_host_test(): that links
+    # support/freestanding_new.cpp, whose global operator new/delete collide
+    # with the ones the TSAN runtime provides.  The host runtime already
+    # supplies them for this test.
+    add_executable(astia_ppc64_context_pool_test ppc64_context_pool_test.cpp)
+    set_target_properties(astia_ppc64_context_pool_test PROPERTIES LINK_OPTIONS "")
+    target_link_libraries(astia_ppc64_context_pool_test PRIVATE c astia_test_support
+            Threads::Threads)
+    target_include_directories(astia_ppc64_context_pool_test PRIVATE
+            ${_astia_test_includes}
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64)
+    target_compile_options(astia_ppc64_context_pool_test PRIVATE
+            -fno-threadsafe-statics -fsanitize=thread)
+    target_link_options(astia_ppc64_context_pool_test PRIVATE -fsanitize=thread)
+    if (ASTIA_HOST_TEST_LAUNCHER)
+        add_test(NAME astia_ppc64_context_pool_test
+                COMMAND ${ASTIA_HOST_TEST_LAUNCHER}
+                        $<TARGET_FILE:astia_ppc64_context_pool_test>)
+    else ()
+        add_test(NAME astia_ppc64_context_pool_test
+                COMMAND astia_ppc64_context_pool_test)
+    endif ()
+    astia_add_test_label(astia_ppc64_context_pool_test "ppc64;proc;thread;host;deterministic")
+endif ()
+
+# ppc64 rfid/sigreturn image policy: PR must agree with the address window,
+# and a restored MSR is judged against the fixed user allowlist.
+astia_add_host_test(astia_ppc64_return_image_test ppc64_return_image_test.cpp)
+target_include_directories(astia_ppc64_return_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc64)
+astia_add_test_label(astia_ppc64_return_image_test "ppc64;arch;signal;host;deterministic")
+
 astia_add_host_test(astia_user_layout_policy_test user_layout_policy_test.cpp)
 astia_add_test_label(astia_user_layout_policy_test "arch;host;deterministic")
 astia_add_host_test(astia_i686_irq_dispatch_test i686_irq_dispatch_test.cpp
@@ -801,6 +902,18 @@ astia_add_host_test(astia_pipe_test
 target_compile_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 target_link_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 astia_add_test_label(astia_pipe_test "deterministic;ipc")
+astia_add_host_test(astia_epoll_scan_test
+        epoll_scan_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
+        support/device_ready_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
+)
+target_compile_options(astia_epoll_scan_test PRIVATE -fno-sanitize=vptr)
+target_link_options(astia_epoll_scan_test PRIVATE -fno-sanitize=vptr)
+astia_add_test_label(astia_epoll_scan_test "deterministic;fs")
 astia_add_host_test(astia_fs_position_test
         fs_position_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
@@ -918,6 +1031,7 @@ target_link_options(astia_power_syscall_test PRIVATE
 astia_add_host_test(astia_console_test
         console_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/console.cpp)
+target_link_libraries(astia_console_test PRIVATE Threads::Threads)
 astia_add_host_test(astia_ownership_test ownership_test.cpp)
 astia_add_host_test(astia_signal_test signal_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp)
@@ -2119,11 +2233,21 @@ astia_add_arena_test(astia_address_space_test
 # never reaches, so stubs only cover the handful of symbols that survive.
 astia_add_arena_test(astia_process_mmap_test
         process_mmap_test.cpp
+        readiness_waiter_test.cpp
+        pipe_fork_test.cpp
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/readiness_waiter.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
+        support/device_ready_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
@@ -3578,6 +3702,24 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/bin
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_init_libc_image} ${_fix_dir}/boot_stage/bin/init_libc
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc ${_fix_dir}/boot_stage/sbin/mal-bad-phoff
+                bad-phoff
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc ${_fix_dir}/boot_stage/sbin/mal-bad-phnum
+                bad-phnum
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc
+                ${_fix_dir}/boot_stage/sbin/mal-filesz-gt-memsz filesz-gt-memsz
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc
+                ${_fix_dir}/boot_stage/sbin/mal-segment-beyond segment-beyond
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc ${_fix_dir}/boot_stage/sbin/mal-bad-interp
+                bad-interp
+                COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/make_malformed_elf.py
+                ${_fix_dir}/boot_stage/bin/init_libc
+                ${_fix_dir}/boot_stage/sbin/mal-entry-outside entry-outside
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/exec_argv_probe ${_fix_dir}/boot_stage/bin/
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/lib
@@ -3807,8 +3949,11 @@ if (ARCH STREQUAL "x86_64")
         add_custom_target(astia_production_exit_initrd ALL
                 DEPENDS ${_fix_dir}/production_exit_initrd.cpio)
 
+        port_qemu_load(x86_64-pc)
+        set(_port_qemu_timeout ${PORT_QEMU_TIMEOUT})
+
         astia_add_qemu_boot_test(astia_initrd_boot
-                TIMEOUT 300
+                TIMEOUT ${_port_qemu_timeout}
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio
@@ -3885,7 +4030,7 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/boot_initrd.cpio)
 
         astia_add_qemu_boot_test(astia_initrd_boot_gzip
-                TIMEOUT 300
+                TIMEOUT ${_port_qemu_timeout}
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.gz
@@ -3904,7 +4049,7 @@ if (ARCH STREQUAL "x86_64")
         )
 
         astia_add_qemu_boot_test(astia_initrd_boot_zstd
-                TIMEOUT 300
+                TIMEOUT ${_port_qemu_timeout}
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.zst

@@ -68,7 +68,24 @@ namespace {
 
             for (astia::u32 drained = 0;
                  drained < receive_drain_limit && !uart.receive_empty(); ++drained) {
-                (void) astia::dev::tty_input_write(uart.read_byte());
+                if (!astia::dev::tty_input_write(uart.read_byte())) {
+                    // The tty ring is full and dropped the byte.  Mask the
+                    // receive sources so the level line stops asserting.
+                    //
+                    // Order matters on SMP: a reader can drain the ring and
+                    // run input_space() (which re-enables RX) between the
+                    // failed write and this mask.  If the mask landed after
+                    // that re-arm, nothing would enable RX again.  Masking
+                    // first closes that window: the re-check below either
+                    // sees the freed space and re-arms now, or leaves RX
+                    // masked and the reader's later input_space() does it.
+                    uart.disable_receive_interrupt();
+
+                    if (astia::dev::tty_input_has_space())
+                        uart.enable_receive_interrupt();
+
+                    break;
+                }
             }
 
             uart.clear_interrupts(pl011_uart::receive_interrupt_bits);
@@ -81,6 +98,13 @@ namespace {
             pl011_uart{base_}.enable_receive_interrupt();
 
             return true;
+        }
+
+        /// A tty read freed ring space: re-arm the receive sources masked
+        /// while the ring was full.
+        void input_space() override {
+            if (base_ != 0)
+                pl011_uart{base_}.enable_receive_interrupt();
         }
 
         private:
@@ -227,6 +251,11 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     console.initialize(static_cast<astia::u32>(pl011_clock));
 
+    // Install the vector base before the MMU is enabled: with SCTLR.V
+    // cleared, an exception between the enable and the VBAR write would
+    // vector through whatever VBAR still held.
+    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+
     // Identity-map the device windows below RAM (GIC, PL011, PCIe) and the
     // RAM window above it.  The user address range below the first device
     // section stays unmapped and belongs to process address spaces.
@@ -242,7 +271,13 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
         }
     }
 
-    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+    // The MMU enable must not have disturbed the vector base.
+    if (astia::arch::armv7::cpu::read_vector_base() !=
+        reinterpret_cast<astia::u32>(__vector_table)) {
+        while (true) {
+            astia::arch::armv7::cpu::halt();
+        }
+    }
 
     if (!astia::arch::armv7::gicv2::initialize(
             static_cast<astia::u32>(info.gic_distributor.base),

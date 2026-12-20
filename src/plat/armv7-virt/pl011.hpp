@@ -26,6 +26,10 @@ namespace astia::plat::armv7_virt {
 
         /// Unmask the receive and receive-timeout interrupts (UARTIMSC).
         void enable_receive_interrupt() const;
+        /// Mask them again.  The tty does this when its input ring is full:
+        /// leaving the level-sensitive source unmasked would keep the line
+        /// asserted while every byte is dropped.
+        void disable_receive_interrupt() const;
 
         /// Raw interrupt status (UARTRIS).
         u32 interrupt_status() const;

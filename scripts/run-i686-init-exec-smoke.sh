@@ -10,10 +10,15 @@ set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 build="${ASTIA_I686_GENERIC_BUILD:-${root}/build/i686-generic}"
-qemu="${QEMU:-qemu-system-i386}"
+. "$root/scripts/port-qemu.sh"
+port_qemu_load i686-pc || {
+    echo "no QEMU recipe for i686-pc" >&2
+    exit 2
+}
+qemu="${QEMU:-$PORT_QEMU}"
 cmake_bin="${CMAKE:-cmake}"
 toolchain="${root}/cmake/toolchain-i686-pc.cmake"
-timeout_seconds="${ASTIA_I686_TIMEOUT:-120}"
+timeout_seconds="${ASTIA_I686_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 
 die() { printf 'i686 init exec smoke: error: %s\n' "$*" >&2; exit 1; }
 
@@ -34,7 +39,7 @@ log="$build/qemu-init-exec-smoke.log"
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
-    -M pc -m 256M -display none -monitor none -serial stdio -no-reboot \
+    $PORT_QEMU_MACHINE -m "$PORT_QEMU_MEMORY" -display none -monitor none -serial stdio -no-reboot \
     -kernel "$image" -initrd "$initrd" >"$log" 2>&1
 status=$?
 set -e
@@ -43,8 +48,9 @@ cat "$log"
 printf '%s\n' '--- end QEMU serial output ---'
 [[ "$status" -eq 0 || "$status" -eq 124 ]] || die "QEMU exited with status $status"
 grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
-# ENOEXEC (8) as init's exit code: the exec failed and init kept running.
-grep -Eq 'init exited pid=1 status=2048' "$log" ||
-    die "init did not survive the failed exec with ENOEXEC"
+# 0x61: the bad-interp exec came back -ENOEXEC and the FP probe child saw an
+# empty x87 stack (0x60 would mean the parent's st0 leaked through exec).
+grep -Eq 'init exited pid=1 status=24832' "$log" ||
+    die "the exec FP probe did not report a clean x87 state (0x61)"
 grep -Fq 'eip=0x00000000' "$log" && die "init resumed at address zero - #569 regressed"
 printf 'i686 init exec smoke: PASS\n'

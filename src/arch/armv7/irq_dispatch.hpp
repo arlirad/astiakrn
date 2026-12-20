@@ -7,7 +7,9 @@
 // line and this layer hands it to the registered handler.
 namespace astia::arch {
     /// Dispatch one acknowledged GICv2 INTID to the handler registered for
-    /// it.  False when no route owns the line.
+    /// it.  The port has one u8 line namespace: a line is the low eight bits
+    /// of the INTID, shared by local interrupts (SGI/PPI), the serial console
+    /// and the PCI INTx bridge.  False when no route owns the line.
     bool dispatch_irq_handler(u8 irq);
 
     /// Hold the dispatch depth across a whole IRQ service (acknowledge,

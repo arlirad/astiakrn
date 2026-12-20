@@ -15,6 +15,7 @@
 
 .syntax unified
 .arm
+.fpu vfpv3-d16
 .section .text, "ax"
 .align 2
 .global astia_armv7_secondary_entry
@@ -50,6 +51,17 @@ astia_armv7_secondary_entry:
     cpsid i
     mov sp, r2                     /* per-CPU SVC stack */
     mcr p15, 0, r3, c13, c0, 4      /* TPIDRPRW */
+
+    /* Per-core VFP/NEON enable, the same setup as the primary in start.S:
+       CPACR is banked per core, so a secondary that skips this traps on the
+       first context switch. */
+    mrc p15, 0, r1, c1, c0, 2       /* CPACR */
+    orr r1, r1, #0x00f00000         /* CP10/CP11 full access */
+    mcr p15, 0, r1, c1, c0, 2
+    isb
+    mov r1, #0x40000000             /* FPEXC.EN */
+    vmsr fpexc, r1
+    isb
 
     mov r0, r4
     bl astia_armv7_secondary_main

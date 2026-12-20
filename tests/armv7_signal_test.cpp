@@ -10,6 +10,7 @@
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
 
+#include "context.hpp"
 #include "fault_dispatch.hpp"
 #include "signal_context.hpp"
 #include "test.hpp"
@@ -171,4 +172,62 @@ ASTIA_TEST(armv7_signal_thumb_context_needs_an_arm_rewrite) {
     image.image.cpsr = thumb_cpsr;
 
     ASTIA_CHECK(armv7::validate_signal_context_image(image).faults);
+}
+
+ASTIA_TEST(armv7_vfp_context_layout_is_pinned) {
+    // The switch asm and the signal/VFP movers hard-code these offsets.  The
+    // headers pin them with static_assert; repeating them here keeps the
+    // ABI visible to the host test that owns the signal-context decisions.
+    ASTIA_CHECK(offsetof(astia::arch::vfp_state, fpscr) == 0);
+    ASTIA_CHECK(offsetof(astia::arch::vfp_state, d) == 4);
+    ASTIA_CHECK(sizeof(astia::arch::vfp_state) == 65 * sizeof(uint32_t));
+
+    ASTIA_CHECK(offsetof(astia::arch::context, sp) == 0);
+    ASTIA_CHECK(offsetof(astia::arch::context, tpidr) == 4);
+    ASTIA_CHECK(offsetof(astia::arch::context, user_sp) == 8);
+    ASTIA_CHECK(offsetof(astia::arch::context, user_lr) == 12);
+    ASTIA_CHECK(offsetof(astia::arch::context, vfp) == 16);
+    ASTIA_CHECK(offsetof(astia::arch::context, vfp.fpscr) == 16);
+    ASTIA_CHECK(offsetof(astia::arch::context, vfp.d) == 20);
+    ASTIA_CHECK(sizeof(astia::arch::context) == 276);
+
+    // The VFP area is appended after fault_pc: every pre-VFP offset and the
+    // restorer stack slot stay where the old ABI put them.
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, image) == 0);
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, blocked) == 80);
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, flags) == 84);
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, fault_pc) == 88);
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, vfp) == 92);
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, vfp.fpscr) == 92);
+    ASTIA_CHECK(offsetof(astia_armv7_signal_context_t, vfp.d) == 96);
+    ASTIA_CHECK(sizeof(astia_armv7_vfp_state_t) == 260);
+    ASTIA_CHECK(sizeof(astia_armv7_signal_context_t) == 352);
+    ASTIA_CHECK(ASTIA_SIGNAL_CONTEXT_STACK_OFFSET == 8);
+}
+
+ASTIA_TEST(armv7_signal_context_vfp_area_is_opaque) {
+    // The VFP words are handler-writable payload, not something validation
+    // decodes: sigreturn installs whatever the handler left there.
+    auto image = user_image();
+
+    image.vfp.fpscr = 0x03000000;
+    image.vfp.d[0]  = 0xdeadbeef;
+    image.vfp.d[63] = 0xfeedface;
+
+    const signal_restore_state state = armv7::validate_signal_context_image(image);
+
+    ASTIA_CHECK(state.valid);
+    ASTIA_CHECK(!state.faults);
+}
+
+ASTIA_TEST(armv7_undefined_exception_signal_mapping) {
+    // A plain undefined instruction is SIGILL; a trapped VFP exception
+    // (FPEXC.EX) is SIGFPE.  Memory-fault words stay unclassified so the
+    // generic SIGSEGV/SIGBUS mapping applies.
+    ASTIA_CHECK(armv7::exception_signal(armv7::fault_error_ill) ==
+                astia::signal_number::ill);
+    ASTIA_CHECK(armv7::exception_signal(armv7::fault_error_fpe) ==
+                astia::signal_number::fpe);
+    ASTIA_CHECK(armv7::exception_signal(0) == astia::signal_number{});
+    ASTIA_CHECK(armv7::exception_signal(1) == astia::signal_number{});
 }

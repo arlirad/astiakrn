@@ -5,6 +5,7 @@
 
 #include "cpu.hpp"
 #include "mmu.hpp"
+#include "srmmu_access.hpp"
 
 // SPARC V8 Reference MMU implementation of the shared page_map API.
 //
@@ -39,7 +40,6 @@ namespace astia::arch {
         constexpr u32 pte_type_page    = 2;
         constexpr u32 pte_write        = 1u << 2;
         constexpr u32 pte_execute      = 1u << 3;
-        constexpr u32 pte_no_read      = 1u << 4;
         constexpr u32 pte_referenced   = 1u << 5;
         constexpr u32 pte_modified     = 1u << 6;
         constexpr u32 pte_cache        = 1u << 7;
@@ -236,13 +236,13 @@ namespace astia::arch {
         }
 
         u32 page_entry(u32 physical, page_flags flags) {
-            u32 entry = (physical >> 4) | pte_type_page | pte_referenced | pte_modified;
+            // User mappings keep no-read clear; kernel mappings set it, so the
+            // SRMMU denies ring 3 while the supervisor keeps the intended
+            // read/write/execute permissions.
+            const u32 access = sparc::access_for(flags);
 
-            if (has_flag(flags, page_flags::writable))
-                entry |= pte_write;
-
-            if (!has_flag(flags, page_flags::no_execute))
-                entry |= pte_execute;
+            u32 entry = (physical >> 4) | pte_type_page | (access << 2) | pte_referenced |
+                        pte_modified;
 
             const bool device = has_flag(flags, page_flags::device) ||
                                 has_flag(flags, page_flags::cache_disable);
@@ -659,7 +659,9 @@ namespace astia::arch {
         bool      found = false;
         const u32 pte   = leaf_entry(*this, virt, found);
 
-        return found && (pte & pte_no_read) == 0;
+        // ACC=5 sets no-read yet still allows a user load, so check the whole
+        // access field against the SRMMU permission table.
+        return found && sparc::user_accessible((pte >> 2) & 7u);
     }
 
     bool page_map::executable(vaddr_t virt) const {

@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/platform.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/boot.hpp>
 #include <astia/boot/riscv32/fdt.hpp>
@@ -310,7 +311,8 @@ extern "C" [[noreturn]] void astia_riscv32_early_main(astia::u32 hart_id,
 
     astia::arch::riscv32::plic::initialize(info.plic.base, plic_context);
 
-    astia::arch::riscv32::plic::set_route(info.plic.base, plic_context);
+    astia::arch::riscv32::plic::set_route(info.plic.base,
+                                          astia::arch::platform::online_cpu_count());
 
     const astia::u32 frequency =
         info.timebase_frequency != 0 ? info.timebase_frequency : 10000000;

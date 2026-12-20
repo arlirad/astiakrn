@@ -54,6 +54,7 @@ namespace astia::arch {
         };
 
         irq_slot         irq_lines[max_irq_lines]{};
+        core::spinlock   irq_lines_lock;
         vector_slot      vectors[max_vectors]{};
         mmio_reservation reservations[max_mmio_reservations]{};
         u32              next_vector_owner = 1;
@@ -320,16 +321,25 @@ namespace astia::arch {
         if (irq >= max_irq_lines || handler == nullptr)
             return false;
 
+        core::spinlock_guard guard(irq_lines_lock);
+
         irq_slot& slot = irq_lines[irq];
 
         if (slot.claimed)
             return false;
 
+        // Claim before enabling the source, and roll the claim back if the
+        // PLIC cannot be programmed: a handler that is never delivered must
+        // not stay recorded.
         slot         = irq_slot{};
         slot.handler = handler;
         slot.claimed = true;
 
-        riscv32::plic::route_irq(irq);
+        if (!riscv32::plic::route_irq(irq)) {
+            slot = irq_slot{};
+
+            return false;
+        }
 
         return true;
     }
@@ -338,6 +348,8 @@ namespace astia::arch {
                               irq_callback_leave leave, void* context) {
         if (irq >= max_irq_lines || handler == nullptr)
             return false;
+
+        core::spinlock_guard guard(irq_lines_lock);
 
         irq_slot& slot = irq_lines[irq];
 
@@ -351,9 +363,22 @@ namespace astia::arch {
         slot.context = context;
         slot.claimed = true;
 
-        riscv32::plic::route_irq(irq);
+        if (!riscv32::plic::route_irq(irq)) {
+            slot = irq_slot{};
+
+            return false;
+        }
 
         return true;
+    }
+
+    void reassert_irq_routes() {
+        core::spinlock_guard guard(irq_lines_lock);
+
+        for (u32 irq = 1; irq < max_irq_lines; ++irq) {
+            if (irq_lines[irq].claimed)
+                (void) riscv32::plic::route_irq(irq);
+        }
     }
 
     bool register_irq_callback(u8 irq, irq_callback& callback) {

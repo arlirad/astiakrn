@@ -74,19 +74,31 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     private:
     friend struct rtl8139_test_access;
 
-    astia::hw::pci_device*      _pci        = nullptr;
-    bool                        _bus_master = false;
-    pci_mmio_region             _bar;
-    rtl8139_regs                _registers;
-    dma_buffer                  _rx_ring_dma;
+    astia::hw::pci_device* _pci        = nullptr;
+    bool                   _bus_master = false;
+    pci_mmio_region        _bar;
+    rtl8139_regs           _registers;
+    dma_buffer             _rx_ring_dma;
+    /// Device (bus) addresses of the RX ring and of each live TX descriptor,
+    /// translated through the PCI DMA window.  Zero means no mapping.
+    u64                         _rx_bus       = 0;
+    u64                         _rx_bus_bytes = 0;
+    u64                         _tx_bus[astia::rtl8139::tx_descriptor_count]{};
+    u64                         _tx_bus_bytes[astia::rtl8139::tx_descriptor_count]{};
+    bool                        _tx_logged = false;
     rx_ring                     _rx_ring;
     tx_ring                     _tx_ring;
     astia::atomic<device_state> _state{device_state::detached};
     static inline bool (*_reset_hook)() = nullptr;
 
     astia::core::spinlock _process{};
-    u32                   _tx_next    = 0;
-    u32                   _rx_dropped = 0;
+    u32                   _tx_next = 0;
+    // Touched from interrupt context (irq()), so plain increments would be a
+    // read-modify-write race as soon as more than one CPU runs the handler.
+    astia::atomic<u32> _rx_dropped{0};
+    astia::atomic<u32> _irq_count{0};
+    astia::atomic<u32> _rx_packets{0};
+    astia::atomic<u32> _tx_completed{0};
 
     device_state state() const;
 
@@ -94,7 +106,16 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
 
     u8* rx_buffer() const;
 
-    bool physical_address_ok(u64 physical) const;
+    bool dma_address_ok(u64 address) const;
+
+    /// Translate the RX ring into the device address space.  False when the
+    /// platform DMA window (or its TCE budget) cannot map it.
+    bool map_rx_dma();
+
+    void unmap_rx_dma();
+
+    /// Drop the mapping of one TX descriptor after the device released it.
+    void unmap_tx_dma(u32 index);
 
     bool reset_hardware();
 
@@ -104,9 +125,9 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
 
     void publish_cursor(u16 cursor, bool dropped);
 
-    void drain_rx_irq();
+    unsigned drain_rx_irq();
 
-    void drain_tx_irq();
+    unsigned drain_tx_irq();
 
     /// Called with `_process` held: stops the transmitter and aborts
     /// every descriptor the device may still be DMA-ing from.

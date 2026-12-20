@@ -51,8 +51,11 @@ def configure(root):
             ("kernel/tests/init_libc.c", "kernel", ".c"),
             ("libc/src/process/pthread.c", "libc", ".c"),
             ("libc/src/process/semaphore.c", "libc", ".c"),
-            ("user/gnulib/**", "user", None),
         )
+        # The gnulib tree is not part of every checkout; only exempt it when
+        # it is actually present.
+        if (root / "user" / "gnulib").is_dir():
+            OUT_OF_SCOPE_ALLOWLIST += (("user/gnulib/**", "user", None),)
         SCAN_ROOTS = ("kernel", "modules")
     else:
         CPP_ALLOWLIST = (
@@ -197,6 +200,17 @@ def self_test():
         write_fixture(root, "kernel/src/arch/sparc/runtime.cpp")
         write_fixture(root, "libc/src/process/pthread.c")
         write_fixture(root, "libc/src/process/semaphore.c")
+
+        # The gnulib tree is optional in a checkout: the same root must
+        # validate before it exists (the absent-tree branch of #950).
+        configure(root)
+        for error in validate_allowlist(root):
+            print(error, file=sys.stderr)
+            print("atomic boundary self-test rejects a checkout without gnulib",
+                  file=sys.stderr)
+
+            return False
+
         (root / "user" / "gnulib").mkdir(parents=True)
         write_fixture(
             root,

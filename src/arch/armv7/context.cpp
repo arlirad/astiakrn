@@ -2,6 +2,7 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/exception_frame.hpp>
+#include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -26,11 +27,14 @@ namespace astia::arch {
         constexpr u32 fork_frame_words =
             fork_frame_word_offset + armv7::exception_frame_size / sizeof(u32);
 
-        static_assert(sizeof(context) == 4 * sizeof(u32));
+        static_assert(sizeof(context) == 69 * sizeof(u32));
         static_assert(__builtin_offsetof(context, sp) == 0);
         static_assert(__builtin_offsetof(context, tpidr) == sizeof(u32));
         static_assert(__builtin_offsetof(context, user_sp) == 2 * sizeof(u32));
         static_assert(__builtin_offsetof(context, user_lr) == 3 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, vfp) == 4 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, vfp.fpscr) == 4 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, vfp.d) == 5 * sizeof(u32));
         static_assert(fork_frame_words * sizeof(u32) ==
                       (frame_words + 2) * sizeof(u32) + armv7::exception_frame_size);
 
@@ -55,6 +59,21 @@ namespace astia::arch {
 
         static_assert(sizeof(user_image) <= max_user_context_bytes);
 
+        // The session image is the C syscall ABI mirror plus the thread
+        // pointer: pin every field so a reorder here cannot drift from
+        // astia_armv7_syscall_image_t (the restorer/cmsghdr class of bug).
+        static_assert(__builtin_offsetof(user_image, mode) == 0);
+        static_assert(__builtin_offsetof(user_image, r) == 4);
+        static_assert(__builtin_offsetof(user_image, pc) == 32);
+        static_assert(__builtin_offsetof(user_image, cpsr) == 36);
+        static_assert(__builtin_offsetof(user_image, sp) == 40);
+        static_assert(__builtin_offsetof(user_image, callee) == 44);
+        static_assert(__builtin_offsetof(user_image, fp) == 72);
+        static_assert(__builtin_offsetof(user_image, lr) == 76);
+        static_assert(__builtin_offsetof(user_image, tpidr) == 80);
+        static_assert(sizeof(user_image) ==
+                      sizeof(astia_armv7_syscall_image_t) + sizeof(u32));
+
         [[nodiscard]] bool prepare_frame(context* value, u64 stack_top, u64 link,
                                          u64 entry, u64 argument) {
             if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
@@ -72,6 +91,9 @@ namespace astia::arch {
             frame[link_index]     = static_cast<u32>(link);
 
             value->sp = static_cast<u32>(reinterpret_cast<usz>(frame));
+            // A fresh context starts with a cleared VFP file; the switch
+            // installs it before the thread's first instruction runs.
+            value->vfp = {};
 
             return true;
         }
@@ -162,6 +184,28 @@ namespace astia::arch {
         }
 
         return nullptr;
+    }
+
+    void context_reset_fp(context* value) {
+        static const vfp_state empty{};
+
+        if (value != nullptr)
+            value->vfp = empty;
+
+        // A pending VFP exception belongs to the old image, and the restore
+        // below cannot run while FPEXC.EX is set: clear EX first (EN stays
+        // enabled), then install the empty file.
+        u32 fpexc = 0;
+
+        __asm__ volatile(".fpu vfpv4\n\tvmrs %0, fpexc" : "=r"(fpexc));
+
+        fpexc &= ~0x80000000u;
+
+        __asm__ volatile(".fpu vfpv4\n\tvmsr fpexc, %0\n\tisb" : : "r"(fpexc) : "memory");
+
+        // Install the empty file into the live registers as well: the new
+        // image must not read the previous one's VFP registers.
+        armv7::armv7_vfp_restore(&empty);
     }
 
     void context_destroy(context* value) {
@@ -269,6 +313,11 @@ namespace astia::arch {
 
         value->sp    = static_cast<u32>(reinterpret_cast<usz>(words));
         value->tpidr = in.tpidr;
+
+        // The child inherits the parent's hardware floating-point file.  The
+        // parent is the running thread here, so the live registers are its
+        // state (a preempted parent is restored before it resumes).
+        armv7::armv7_vfp_save(&value->vfp);
 
         return true;
     }

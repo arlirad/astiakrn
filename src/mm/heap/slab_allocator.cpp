@@ -7,36 +7,47 @@
 
 namespace astia::mm::heap::detail {
     void slab_allocator::reset() {
-        _base = nullptr;
-        _end  = nullptr;
-
+        _base.store(0, astia::memory_order::relaxed);
+        _end.store(0, astia::memory_order::relaxed);
         _cursor.store(0, astia::memory_order::relaxed);
+        _generation.fetch_add(1, astia::memory_order::acq_rel);
 
         for (auto& cls : _classes) {
-            cls.current = nullptr;
+            // current is read lock-free through atomic_ref on the hot path,
+            // so the reset must store it atomically too.
+            astia::atomic_ref<slab*>(cls.current)
+                .store(nullptr, astia::memory_order::release);
+
+            // The partial/all lists are only touched under the class lock.
+            arch::interrupt_spinlock_guard guard(cls.lock);
+
             cls.partial = nullptr;
             cls.all     = nullptr;
         }
     }
 
     void slab_allocator::initialize(u8* base, usz bytes) {
-        _base = base;
-        _end  = base == nullptr ? nullptr : base + bytes;
+        const usz start = reinterpret_cast<usz>(base);
 
-        _cursor.store(reinterpret_cast<usz>(base), astia::memory_order::relaxed);
+        _base.store(start, astia::memory_order::relaxed);
+        _end.store(start == 0 ? 0 : start + bytes, astia::memory_order::relaxed);
+        _cursor.store(start, astia::memory_order::relaxed);
+        _generation.fetch_add(1, astia::memory_order::acq_rel);
 
         const usz object_offset = align_up(sizeof(slab), slab_object_align);
 
         for (u32 i = 0; i < small_class_count; ++i) {
             auto& cls = _classes[i];
 
-            cls.object_size   = small_class_sizes[i];
-            cls.object_offset = static_cast<u32>(object_offset);
-            cls.object_count =
-                static_cast<u16>((slab_bytes - object_offset) / cls.object_size);
-            cls.current = nullptr;
-            cls.partial = nullptr;
-            cls.all     = nullptr;
+            // The geometry depends only on compile-time sizes: write it once.
+            // Rewriting it on a re-initialize would race initialize_slab()
+            // running in another thread after a concurrent reset().
+            if (cls.object_size == 0) {
+                cls.object_size   = small_class_sizes[i];
+                cls.object_offset = static_cast<u32>(object_offset);
+                cls.object_count =
+                    static_cast<u16>((slab_bytes - object_offset) / cls.object_size);
+            }
         }
     }
 
@@ -76,17 +87,25 @@ namespace astia::mm::heap::detail {
         }
     }
 
-    slab* slab_allocator::carve(u32 class_index) {
-        if (_base == nullptr || _end == nullptr)
+    slab* slab_allocator::carve(u32 class_index, u32& generation_out) {
+        const u32 generation = _generation.load(astia::memory_order::acquire);
+        const usz base       = _base.load(astia::memory_order::acquire);
+
+        generation_out = generation;
+
+        if (base == 0)
             return nullptr;
 
         // Bump the arena without the class lock.  The caller publishes the
         // slab once it decides to keep it, so zeroing 64 KiB does not stretch
         // the critical section that protects the class lists.
         const usz start = _cursor.fetch_add(slab_bytes, astia::memory_order::acq_rel);
-        const usz end   = reinterpret_cast<usz>(_end);
+        const usz end   = _end.load(astia::memory_order::acquire);
 
-        if (start > end || end - start < slab_bytes)
+        // A reset() interleaved with the bump invalidates the window: reject
+        // it by generation, and never initialize a slab below the base.
+        if (_generation.load(astia::memory_order::acquire) != generation || end == 0 ||
+            start < base || start > end || end - start < slab_bytes)
             return nullptr;
 
         auto* s = reinterpret_cast<slab*>(start);
@@ -212,10 +231,23 @@ namespace astia::mm::heap::detail {
             // Carve outside the class lock: the arena bump is atomic and the
             // zeroing is local to the new slab, so it must not stretch the
             // critical section that protects the class lists.
-            slab* fresh = carve(class_index);
+            u32 carve_generation = 0;
+
+            slab* fresh = carve(class_index, carve_generation);
+
+#if defined(ASTIA_HOST_TEST)
+            if (slab_carve_test_hook != nullptr)
+                slab_carve_test_hook();
+#endif
 
             {
                 arch::interrupt_spinlock_guard guard(cls.lock);
+
+                // A reset() after the carve invalidates the window: never
+                // publish a slab carved from it (that slice is lost until
+                // the next reset).
+                if (_generation.load(astia::memory_order::acquire) != carve_generation)
+                    return false;
 
                 if (astia::atomic_ref<slab*>(cls.current)
                         .load(astia::memory_order::acquire) != s) {
@@ -246,8 +278,10 @@ namespace astia::mm::heap::detail {
     void slab_allocator::free(void* ptr) {
         const usz address = reinterpret_cast<usz>(ptr);
 
-        if (_base == nullptr || address < reinterpret_cast<usz>(_base) ||
-            address >= reinterpret_cast<usz>(_end))
+        const usz base = _base.load(astia::memory_order::acquire);
+
+        if (base == 0 || address < base ||
+            address >= _end.load(astia::memory_order::acquire))
             return;
 
         auto* s = reinterpret_cast<slab*>(address & ~(slab_bytes - 1));

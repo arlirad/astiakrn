@@ -39,6 +39,8 @@ namespace astia::arch {
         saved->a3         = image.raw_.a[3];
         saved->a4         = image.raw_.a[4];
         saved->a5         = image.raw_.a[5];
+        saved->a6         = image.raw_.a[6];
+        saved->a7         = image.raw_.a[7];
         saved->sepc       = image.raw_.sepc;
         saved->sstatus    = image.raw_.sstatus;
         saved->sp         = image.raw_.sp;
@@ -57,6 +59,13 @@ namespace astia::arch {
         saved->ra         = image.raw_.ra;
         saved->tp         = image.raw_.tp;
         saved->gp         = image.raw_.gp;
+        saved->t0         = image.raw_.t[0];
+        saved->t1         = image.raw_.t[1];
+        saved->t2         = image.raw_.t[2];
+        saved->t3         = image.raw_.t[3];
+        saved->t4         = image.raw_.t[4];
+        saved->t5         = image.raw_.t[5];
+        saved->t6         = image.raw_.t[6];
         saved->blocked    = blocked;
         saved->flags      = alt_stack ? signal_context_alt_stack : 0;
         saved->fault_sepc = 0;
@@ -78,6 +87,8 @@ namespace astia::arch {
         saved->a3      = frame.x[13];
         saved->a4      = frame.x[14];
         saved->a5      = frame.x[15];
+        saved->a6      = frame.x[16];
+        saved->a7      = frame.x[17];
         saved->sepc    = frame.sepc;
         saved->sstatus = frame.sstatus;
         saved->sp      = frame.x[2];
@@ -96,6 +107,13 @@ namespace astia::arch {
         saved->ra      = frame.x[1];
         saved->tp      = frame.x[4];
         saved->gp      = frame.x[3];
+        saved->t0      = frame.x[5];
+        saved->t1      = frame.x[6];
+        saved->t2      = frame.x[7];
+        saved->t3      = frame.x[28];
+        saved->t4      = frame.x[29];
+        saved->t5      = frame.x[30];
+        saved->t6      = frame.x[31];
         saved->blocked = blocked;
         saved->flags = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         saved->fault_sepc = frame.sepc;

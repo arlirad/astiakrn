@@ -85,6 +85,17 @@ namespace astia::boot::pseries {
             return 63 - count_leading_zeros(value);
         }
 
+        /// Big-endian cell run as one integer; up to eight cells (64 bits).
+        u64 read_cells(const u8* value, u32 cells) {
+            u64 result = 0;
+
+            for (u32 index = 0; index < cells && index < 8; ++index) {
+                result = (result << 32) | astia::core::be<u32>::load(value + index * 4);
+            }
+
+            return result;
+        }
+
         u32 htab_shift_for_memory(u64 bytes) {
             if (bytes == 0)
                 return min_htab_shift;
@@ -112,23 +123,74 @@ namespace astia::boot::pseries {
         }
 
         struct node_state {
-            u32       address_cells      = 2;
-            u32       size_cells         = 1;
-            bool      is_memory          = false;
-            bool      is_hvterm          = false;
-            bool      is_uart            = false;
-            bool      has_reg            = false;
-            u64       reg_base           = 0;
-            u64       reg_size           = 0;
-            const u8* reg_value          = nullptr;
-            u32       reg_length         = 0;
-            const u8* available_value    = nullptr;
-            u32       available_length   = 0;
-            u32       reg_shift          = 0;
-            u32       reg_io_width       = 1;
-            u32       clock_frequency    = 0;
-            u32       path_length_before = 0;
+            u32                  address_cells       = 2;
+            u32                  size_cells          = 1;
+            bool                 is_memory           = false;
+            bool                 is_hvterm           = false;
+            bool                 is_uart             = false;
+            bool                 is_pci              = false;
+            bool                 has_reg             = false;
+            u64                  reg_base            = 0;
+            u64                  reg_size            = 0;
+            const u8*            reg_value           = nullptr;
+            u32                  reg_length          = 0;
+            const u8*            available_value     = nullptr;
+            u32                  available_length    = 0;
+            u32                  reg_shift           = 0;
+            u32                  reg_io_width        = 1;
+            u32                  clock_frequency     = 0;
+            u32                  bus_first           = 0;
+            u32                  bus_last            = 0;
+            bool                 has_bus_range       = false;
+            u32                  child_address_cells = 3;
+            u32                  child_size_cells    = 2;
+            boot_info::pci_range ranges[boot_info::max_pci_ranges]{};
+            u32                  range_count       = 0;
+            u32                  dma_address_cells = 2;
+            u32                  dma_size_cells    = 2;
+            const u8*            dma_window_value  = nullptr;
+            u32                  dma_window_length = 0;
+            u32                  ddw_tokens[3]{};
+            bool                 has_ddw            = false;
+            u32                  path_length_before = 0;
         };
+
+        /// Decode the PHB `ranges` property with the inherited parent cells
+        /// and the node's own child cells.  Each entry is
+        /// [child address, parent address, size]; the first child cell of a
+        /// PCI address carries the space code in its top bits.
+        void decode_pci_ranges(node_state& state, const devtree::property& value) {
+            const u32 parent_cells = state.address_cells;
+            const u32 child_cells  = state.child_address_cells;
+            const u32 size_cells   = state.child_size_cells;
+
+            if (child_cells < 1 || child_cells > 3 || parent_cells < 1 ||
+                parent_cells > 2 || size_cells < 1 || size_cells > 2)
+                return;
+
+            const u32 entry_cells = parent_cells + child_cells + size_cells;
+            const u32 entry_bytes = entry_cells * 4;
+
+            if (entry_bytes == 0)
+                return;
+
+            for (u32 offset = 0; offset + entry_bytes <= value.length &&
+                                 state.range_count < boot_info::max_pci_ranges;
+                 offset += entry_bytes) {
+                const u8* entry = value.value + offset;
+
+                boot_info::pci_range range{};
+
+                range.flags       = astia::core::be<u32>::load(entry);
+                range.pci_address = read_cells(entry + 4, child_cells - 1);
+                range.cpu_address = read_cells(entry + child_cells * 4, parent_cells);
+                range.size =
+                    read_cells(entry + (child_cells + parent_cells) * 4, size_cells);
+
+                if (range.size != 0)
+                    state.ranges[state.range_count++] = range;
+            }
+        }
 
         class pseries_visitor final : public devtree::visitor {
             public:
@@ -143,6 +205,17 @@ namespace astia::boot::pseries {
                 state               = node_state{};
                 state.address_cells = value.address_cells;
                 state.size_cells    = value.size_cells;
+
+                {
+                    u32 name_length = 0;
+
+                    while (value.name[name_length] != '\0') {
+                        ++name_length;
+                    }
+
+                    state.is_pci = ascii_starts_with(
+                        reinterpret_cast<const u8*>(value.name), name_length, "pci@");
+                }
 
                 state.path_length_before = path_length_;
 
@@ -201,6 +274,23 @@ namespace astia::boot::pseries {
                         state.is_uart = true;
                 }
 
+                if (text_equals(path_, "/rtas") && value.length >= 4) {
+                    // /rtas carries the firmware image size and one token
+                    // property per RTAS function.
+                    const u32 cell = astia::core::be<u32>::load(value.value);
+
+                    if (text_equals(value.name, "linux,rtas-base"))
+                        info_.rtas_base = cell;
+                    else if (text_equals(value.name, "linux,rtas-entry"))
+                        info_.rtas_entry = cell;
+                    else if (text_equals(value.name, "rtas-size"))
+                        info_.rtas_size = cell;
+                    else if (text_equals(value.name, "ibm,read-pci-config"))
+                        info_.rtas_read_pci_config_token = cell;
+                    else if (text_equals(value.name, "ibm,write-pci-config"))
+                        info_.rtas_write_pci_config_token = cell;
+                }
+
                 if (text_equals(value.name, "reg")) {
                     state.has_reg    = true;
                     state.reg_value  = value.value;
@@ -234,6 +324,56 @@ namespace astia::boot::pseries {
                 if (text_equals(value.name, "clock-frequency") && value.length == 4)
                     state.clock_frequency = astia::core::be<u32>::load(value.value);
 
+                // The PHB bus range bounds the configuration addresses the
+                // firmware accepts (one MiB of config space per bus).
+                if (state.is_pci && text_equals(value.name, "bus-range") &&
+                    value.length >= 8) {
+                    state.bus_first     = astia::core::be<u32>::load(value.value);
+                    state.bus_last      = astia::core::be<u32>::load(value.value + 4);
+                    state.has_bus_range = true;
+                }
+
+                if (state.is_pci && text_equals(value.name, "#address-cells") &&
+                    value.length == 4) {
+                    state.child_address_cells = astia::core::be<u32>::load(value.value);
+                }
+
+                if (state.is_pci && text_equals(value.name, "#size-cells") &&
+                    value.length == 4) {
+                    state.child_size_cells = astia::core::be<u32>::load(value.value);
+                }
+
+                if (state.is_pci && text_equals(value.name, "ranges"))
+                    decode_pci_ranges(state, value);
+
+                // The DMA window address/size cell counts precede the window
+                // property in practice, but decode the window at end_node so
+                // the order in the blob cannot matter.
+                if (state.is_pci && text_equals(value.name, "ibm,#dma-address-cells") &&
+                    value.length == 4) {
+                    state.dma_address_cells = astia::core::be<u32>::load(value.value);
+                }
+
+                if (state.is_pci && text_equals(value.name, "ibm,#dma-size-cells") &&
+                    value.length == 4) {
+                    state.dma_size_cells = astia::core::be<u32>::load(value.value);
+                }
+
+                if (state.is_pci && text_equals(value.name, "ibm,dma-window")) {
+                    state.dma_window_value  = value.value;
+                    state.dma_window_length = value.length;
+                }
+
+                if (state.is_pci && text_equals(value.name, "ibm,ddw-applicable") &&
+                    value.length >= 12) {
+                    for (u32 token = 0; token < 3; ++token) {
+                        state.ddw_tokens[token] =
+                            astia::core::be<u32>::load(value.value + token * 4);
+                    }
+
+                    state.has_ddw = true;
+                }
+
                 return true;
             }
 
@@ -242,6 +382,53 @@ namespace astia::boot::pseries {
                     return false;
 
                 node_state& state = stack_[depth_ - 1];
+
+                if (state.is_pci && info_.pci_node_count < boot_info::max_pci_nodes) {
+                    boot_info::pci_node& entry = info_.pci_nodes[info_.pci_node_count++];
+
+                    copy_text(entry.path, sizeof entry.path, value.path);
+
+                    entry.reg_length    = state.reg_length;
+                    entry.bus_first     = state.bus_first;
+                    entry.bus_last      = state.bus_last;
+                    entry.has_bus_range = state.has_bus_range;
+                    entry.range_count   = state.range_count;
+                    entry.has_ddw       = state.has_ddw;
+
+                    for (u32 token = 0; token < 3; ++token) {
+                        entry.ddw_tokens[token] = state.ddw_tokens[token];
+                    }
+
+                    for (u32 range = 0; range < state.range_count; ++range) {
+                        entry.ranges[range] = state.ranges[range];
+                    }
+
+                    // ibm,dma-window: LIOBN, bus address, size, with the
+                    // address/size cell counts advertised by the node.
+                    const u32 dma_address_cells = state.dma_address_cells;
+                    const u32 dma_size_cells    = state.dma_size_cells;
+
+                    if (state.dma_window_value != nullptr && dma_address_cells >= 1 &&
+                        dma_address_cells <= 2 && dma_size_cells >= 1 &&
+                        dma_size_cells <= 2 &&
+                        state.dma_window_length >=
+                            4 + 4 * (dma_address_cells + dma_size_cells)) {
+                        entry.dma_liobn =
+                            astia::core::be<u32>::load(state.dma_window_value);
+                        entry.dma_bus_base = ::astia::boot::pseries::read_cells(
+                            state.dma_window_value + 4, dma_address_cells);
+                        entry.dma_size = ::astia::boot::pseries::read_cells(
+                            state.dma_window_value + 4 + dma_address_cells * 4,
+                            dma_size_cells);
+                        entry.has_dma_window = entry.dma_size != 0;
+                    }
+
+                    for (u32 cell = 0; cell < 4 && (cell + 1) * 4 <= state.reg_length;
+                         ++cell) {
+                        entry.cells[cell] =
+                            astia::core::be<u32>::load(state.reg_value + cell * 4);
+                    }
+                }
 
                 if (text_equals(value.path, "/rtas")) {
                     info_.rtas_present = true;

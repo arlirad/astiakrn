@@ -51,6 +51,19 @@ namespace astia::arch::mips {
         return reinterpret_cast<void*>(kseg0_base + physical);
     }
 
+    /// True when a TLB entry built from these software PTE flags can complete
+    /// the access.  A store additionally needs EntryLo.D, which the MIPS
+    /// ports only set from pte_writable: a valid-but-clean entry makes the
+    /// retried store raise TLB modify instead of making progress, so the
+    /// refill must decline to install it and let the fault be repaired (CoW)
+    /// first.
+    inline bool pte_allows_access(u64 flags, bool write) {
+        if ((flags & pte_present) == 0)
+            return false;
+
+        return !write || (flags & pte_writable) != 0;
+    }
+
     /// The root table is two 4 KiB frames (1024 entries), level-2 tables are
     /// one, so the allocator works in contiguous page runs.
     inline constexpr u32 root_pages = 2;

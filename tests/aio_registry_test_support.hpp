@@ -132,6 +132,11 @@ namespace astia::io::aio::test_support {
     void set_timer(u64 hz, u64 ticks);
     void add_timer_ticks(u64 ticks);
     void release_parked(ring::ring_slot& slot);
+
+    /// How many device-ready notifications reached the AIO layer (the host
+    /// stubs for io_device_ready_context count them).
+    u32  device_ready_count();
+    u32  device_ready_count(const fs::file* device);
     void set_defer_resumes(bool defer);
     u32  drain_deferred_resumes();
 

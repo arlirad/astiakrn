@@ -3,8 +3,13 @@
 #include "board.hpp"
 #include "emergency_console.hpp"
 #include "intc.hpp"
+#include "lance.hpp"
 #include "power.hpp"
 #include "timer.hpp"
+
+// Implemented by the generic arch timer (arch/sparc/port.cpp) when the
+// generic kernel graph is linked; the bring-up stage has no timer source.
+extern "C" void astia_sparc_timer_interrupt(void) __attribute__((weak));
 
 namespace astia::boot::sparc::sun4m::irq {
     namespace {
@@ -15,7 +20,10 @@ namespace astia::boot::sparc::sun4m::irq {
         constexpr u32 cpu_timer_pil     = 14;
 
         volatile u32 delivered = 0;
-        u32          wanted    = 0;
+        // The early-boot timer proof arms a finite budget with start_timer();
+        // the generic kernel never does and expects the tick to keep running,
+        // so the default is "no budget".
+        u32 wanted = ~0u;
     } // namespace
 
     void dispatch(u32 level) {
@@ -23,12 +31,22 @@ namespace astia::boot::sparc::sun4m::irq {
             auto* limit = reinterpret_cast<volatile u32*>(
                 static_cast<usz>(platform::system_timer_base));
 
-            // Reading the limit clears the condition; re-arming restarts the
-            // interval.
+            // Reading the limit clears the condition.
             const u32 value = *limit;
 
             delivered = delivered + 1;
 
+            // The generic image owns the timer through the shared source:
+            // it accounts the period, services the expired event and always
+            // reinstates the periodic deadline.
+            if (astia_sparc_timer_interrupt != nullptr) {
+                astia_sparc_timer_interrupt();
+
+                return;
+            }
+
+            // Early-boot proof: re-arm while the budget lasts, then close the
+            // source.  Re-arming restarts the interval.
             if (delivered < wanted)
                 *limit = value;
             else
@@ -46,6 +64,11 @@ namespace astia::boot::sparc::sun4m::irq {
 
             return;
         }
+
+        // Device sources route through the Slavio master controller; the
+        // platform driver owning a source installs a handler there.
+        if (platform::intc::dispatch_level(level))
+            return;
 
         emergency::put_text("\nASTIA SPARC SUN4M BOOT: IRQ UNEXPECTED level=0x");
         emergency::put_hex(level);

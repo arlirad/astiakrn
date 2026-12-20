@@ -207,8 +207,11 @@ namespace astia::dev {
             destination[2] = r;
         }
 
+        // Opaque: the alpha byte is ignored by XRGB scanouts but honoured by
+        // ARGB ones (the A10 display engine blends on it), and a transparent
+        // console is never wanted.
         if (!packed)
-            destination[3] = 0;
+            destination[3] = 0xff;
     }
 
     u32 framebuffer_renderer::colour(u8 index) const {

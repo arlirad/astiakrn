@@ -9,6 +9,11 @@ set -Eeuo pipefail
 # kernel window), so it only passes on a tree that carries it.
 
 PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${PORT_ROOT}/scripts/port-qemu.sh"
+port_qemu_load sun4i-cubieboard || {
+    echo "no QEMU recipe for sun4i-cubieboard" >&2
+    exit 2
+}
 
 PORT_NAME=sun4i-generic
 PORT_ARCH=armv7
@@ -19,16 +24,16 @@ PORT_BUILD_DIR="${ASTIA_SUN4I_GENERIC_BUILD:-${PORT_ROOT}/build/sun4i-a10-generi
 PORT_TARGET=astiakrn
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astiakrn"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
-PORT_TIMEOUT="${ASTIA_SUN4I_TIMEOUT:-30}"
-PORT_QEMU="${QEMU:-qemu-system-arm}"
+PORT_TIMEOUT="${ASTIA_SUN4I_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
+PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_READELF="${READELF:-arm-none-eabi-readelf}"
 PORT_CMAKE_ARGS=(
     -DASTIA_SUN4I_GENERIC=ON
     -DASTIA_ARMV7_KERNEL_WINDOW_BASE=0x01000000
 )
 PORT_QEMU_ARGS=(
-    -machine cubieboard
-    -m 512M
+    $PORT_QEMU_MACHINE
+    -m "$PORT_QEMU_MEMORY"
     -display none
     -monitor none
     -serial stdio

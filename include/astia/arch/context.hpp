@@ -25,10 +25,17 @@ namespace astia::arch {
     /// image yet documents that and leaves this a no-op.
     void context_activate_fs_base(const context* value, syscall_return& image);
 
+    /// Clear the hardware floating-point state at an exec boundary: both the
+    /// live registers and `value`'s saved image.  Without it the new image
+    /// can read the previous image's FP registers (an information leak across
+    /// a setuid exec).  Weak: ports with FP state define it, the others leave
+    /// it null and are a no-op.
+    void context_reset_fp(context* value) __attribute__((weak));
+
     /// Upper bound on a port's resumable user-context image.  Generic code
     /// owns an opaque buffer of this size; the port asserts its own layout
     /// fits, so no generic TU needs the register layout.
-    inline constexpr usz max_user_context_bytes = 256;
+    inline constexpr usz max_user_context_bytes = 512;
 
     /// Exact size of the port's resumable user-context image.
     usz user_context_bytes();
@@ -81,6 +88,21 @@ namespace astia::arch {
     /// resume trampoline builds its iretq frame on.
     bool context_prepare_fork(context*, u64 kernel_stack_top, const user_context* image);
     void context_destroy(context*);
+
+    /// Opaque token identifying one claim of a context.  A port that can
+    /// hand the same address out again uses it to tell an old owner from a
+    /// new one; ports without ownership tracking leave it zero.
+    using context_token = u64;
+
+    /// Optional ownership hooks for ports with recyclable contexts.  The
+    /// generic thread code captures the token right after context_create()
+    /// and presents it at destruction, falling back to context_destroy()
+    /// when the port does not define them.  Weak so every other port keeps
+    /// its one-argument destroy.
+    extern "C" context_token astia_context_claim_token(const context*)
+        __attribute__((weak));
+    extern "C" bool astia_context_destroy_owned(context*, context_token)
+        __attribute__((weak));
 
     /// Mark a context that will never resume (a thread that finished inside a
     /// trap).  Ports that keep trap state in the context clear it here so the
