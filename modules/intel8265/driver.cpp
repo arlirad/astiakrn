@@ -845,6 +845,17 @@ namespace astia::intel8265 {
                            static_cast<unsigned>(response.length));
 
                 if (response.cmd == cmd && response.group == group) {
+                    if (cmd == hcmd_shared_mem && group == group_shared_mem &&
+                        parse_shared_mem_cfg(
+                            span<const u8>(response.payload, response.payload_length),
+                            _shared_mem))
+                        logs::info("smem addr=%x size=%x page=%x page_size=%x rx=%x",
+                                   static_cast<unsigned>(_shared_mem.shared_mem_addr),
+                                   static_cast<unsigned>(_shared_mem.shared_mem_size),
+                                   static_cast<unsigned>(_shared_mem.page_buff_addr),
+                                   static_cast<unsigned>(_shared_mem.page_buff_size),
+                                   static_cast<unsigned>(_shared_mem.rxfifo_addr));
+
                     _tx.reclaim();
 
                     return true;

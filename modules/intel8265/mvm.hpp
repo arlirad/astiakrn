@@ -372,6 +372,30 @@ namespace astia::intel8265 {
     void build_add_sta_cmd_v10(const add_sta_cmd_v10& config,
                                u8                     out[add_sta_v10_cmd_bytes]);
 
+    inline constexpr usz shared_mem_txfifo_count          = 8;
+    inline constexpr usz shared_mem_rxfifo_count          = 2;
+    inline constexpr usz shared_mem_internal_txfifo_count = 6;
+    inline constexpr usz shared_mem_cfg_bytes             = 100;
+
+    /// struct iwl_shared_mem_cfg_v2: the firmware's memory layout.
+    struct shared_mem_cfg {
+        u32 shared_mem_addr  = 0;
+        u32 shared_mem_size  = 0;
+        u32 sample_buff_addr = 0;
+        u32 sample_buff_size = 0;
+        u32 txfifo_addr      = 0;
+        u32 txfifo_size[shared_mem_txfifo_count]{};
+        u32 rxfifo_size[shared_mem_rxfifo_count]{};
+        u32 page_buff_addr       = 0;
+        u32 page_buff_size       = 0;
+        u32 rxfifo_addr          = 0;
+        u32 internal_txfifo_addr = 0;
+        u32 internal_txfifo_size[shared_mem_internal_txfifo_count]{};
+    };
+
+    /// Decode SHARED_MEM_ALLOC_API_S_VER_2.
+    bool parse_shared_mem_cfg(span<const u8> payload, shared_mem_cfg& out);
+
     enum class mvm_engine_state : u8 { idle, running, complete, failed };
 
     enum class mvm_event_result : u8 { ignored, matched, error };
