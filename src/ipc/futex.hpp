@@ -70,11 +70,17 @@ namespace astia::proc {
                              bool cancellation_point = false);
         bool futex_test_complete(const futex_test_registration& registration,
                                  thread*                        self);
-        bool futex_test_detach(thread* target);
-        u32  futex_test_wake(u64 address, u32 count);
-        void futex_test_expire(u64 now);
-        void futex_test_reset();
-        u32  futex_test_waiter_count();
+        /// Test seam: runs inside the park, under the bucket lock and just
+        /// before the continuation is armed.  It lets a test inject the wake
+        /// that races the arm.
+        using futex_test_pre_arm = void (*)(thread&);
+        extern futex_test_pre_arm futex_test_pre_arm_hook;
+        void                      futex_test_set_pre_arm(futex_test_pre_arm hook);
+        bool                      futex_test_detach(thread* target);
+        u32                       futex_test_wake(u64 address, u32 count);
+        void                      futex_test_expire(u64 now);
+        void                      futex_test_reset();
+        u32                       futex_test_waiter_count();
     } // namespace detail
 #endif
 } // namespace astia::proc
