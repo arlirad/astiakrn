@@ -31,14 +31,16 @@ _start:
 
     /* Enter 64-bit mode.  r12 is loaded with 1 << 63 through the bridge.
        FP, VEC and VSX stay enabled for the life of the kernel: user threads
-       own those registers, and the context switch saves the whole file. */
+       own those registers, and the context switch saves the whole file.
+       The L=0 form is the one that writes the whole MSR: mtmsrd with L=1
+       only updates EE and RI, so it would leave SF clear. */
     mfmsr 11
     lis 12, 0x8000
     sldi 12, 12, 32
     or 11, 11, 12
     ori 11, 11, 0x2000
     oris 11, 11, 0x0280
-    mtmsrd 11, 1
+    mtmsrd 11
     isync
 
     /* Clear .bss (the stack lives at its end). */
