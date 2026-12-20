@@ -6,6 +6,7 @@
 
 #include "csr.hpp"
 #include "sbi.hpp"
+#include "trap_state.hpp"
 
 namespace astia::arch::riscv32::timer {
     namespace {
@@ -40,7 +41,19 @@ namespace astia::arch::riscv32::timer {
     }
 
     void set_interval(u64 ticks) {
-        sbi::set_timer(read_time() + ticks);
+        const u32 frequency   = boot_timer.frequency_hz;
+        u64       interval_ns = 0;
+
+        if (frequency == 0 || !timer_ticks_to_ns(ticks, frequency, interval_ns)) {
+            sbi::set_timer(read_time() + ticks);
+
+            return;
+        }
+
+        const u64 now      = ::astia::arch::timer_ns();
+        const u64 deadline = now > ~u64{0} - interval_ns ? ~u64{0} : now + interval_ns;
+
+        ::astia::arch::arm_next_event(deadline);
     }
 
     void enable_interrupt() {
@@ -61,9 +74,8 @@ namespace astia::arch::riscv32::timer {
 
 namespace astia::arch {
     namespace {
-        timer_hook                        periodic_hook   = nullptr;
-        constexpr u32                     max_timer_harts = 8;
-        timer_detail::comparator_deadline pending_deadlines[max_timer_harts]{};
+        timer_hook                        periodic_hook = nullptr;
+        timer_detail::comparator_deadline pending_deadlines[riscv32::max_harts]{};
     } // namespace
 
     u64 timer_ticks() {
@@ -122,7 +134,8 @@ namespace astia::arch {
         // clear it and postpone the tick, so leave the comparator alone
         // unless the new deadline is even earlier.
         const u32 index = cpu::current_index();
-        if (index >= max_timer_harts)
+
+        if (index >= riscv32::max_harts)
             return;
 
         const auto decision = pending_deadlines[index].arm(now_ns, deadline_ns);
@@ -176,7 +189,8 @@ namespace astia::arch {
         // the hook, which may arm an earlier deadline of its own - the tick
         // re-arm then takes the minimum instead of overwriting it.
         const u32 index = cpu::current_index();
-        if (index < max_timer_harts)
+
+        if (index < riscv32::max_harts)
             pending_deadlines[index].fired();
 
         if (periodic_hook != nullptr)
