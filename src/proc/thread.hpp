@@ -262,9 +262,15 @@ namespace astia::proc {
         void             finish();
         core::task<long> join(void** result = nullptr);
         bool             arm_join(std::coroutine_handle<> continuation);
-        void             arm_wait(std::coroutine_handle<> continuation);
-        bool             arm_park_unless_cancelled(std::coroutine_handle<> continuation);
-        bool             wake_wait();
+        /// Arm `continuation` for the next wake.  Returns false when a wake
+        /// (or, with `honour_cancellation`, a cancellation) landed first: no
+        /// continuation is left armed and the caller must not suspend.
+        /// Non-cancellation-point waits pass false so a request stays
+        /// pending until the thread's next cancellation point.
+        bool arm_wait(std::coroutine_handle<> continuation,
+                      bool                    honour_cancellation = true);
+        bool arm_park_unless_cancelled(std::coroutine_handle<> continuation);
+        bool wake_wait();
         /// Park unless a continuation is already queued.  `honour_cancellation`
         /// is false for a handler-owned non-cancellable wait, which must stay
         /// parked with the request pending.

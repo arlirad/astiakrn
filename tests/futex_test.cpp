@@ -287,3 +287,79 @@ ASTIA_TEST(futex_repeated_signal_and_cancel_cycles_leave_no_waiter) {
 
     delete target;
 }
+
+// A wake that lands between the bucket registration and the park's arm must
+// refuse the park instead of being overwritten.  A process-wide exit or kill
+// wakes threads without taking the bucket lock, so it can hit exactly this
+// window; the waiter would then suspend with the wake already spent and no
+// future waker (futex_tick has already unlinked it if it was the timer).
+ASTIA_TEST(futex_wake_before_park_arm_is_not_lost) {
+    using namespace astia::proc;
+
+    detail::futex_test_reset();
+
+    auto*      target = make_thread(7);
+    astia::u32 word{};
+
+    detail::futex_test_set_pre_arm([](thread& waiter) { (void) waiter.wake_wait(); });
+
+    auto operation = detail::futex_test_wait(target, &word, 0, address_of(word), 1000);
+
+    ASTIA_CHECK(operation.resume());
+
+    detail::futex_test_set_pre_arm(nullptr);
+
+    const bool completed = operation.done();
+
+    ASTIA_CHECK(completed);
+
+    if (!completed) {
+        // Pre-fix cleanup: the arm overwrote the wake, so deliver it now.
+        ASTIA_CHECK(target->wake_wait());
+        target->resume_pending();
+    }
+
+    ASTIA_CHECK(!operation.failed());
+    ASTIA_CHECK(*operation.value() == 0);
+    ASTIA_CHECK(detail::futex_test_waiter_count() == 0);
+
+    delete target;
+}
+
+// The same window with a cancellation: request_cancellation() saw a running
+// thread, so no wake follows.  The arm must refuse the park and the wait must
+// report -EINTR instead of sleeping.
+ASTIA_TEST(futex_cancel_before_park_arm_is_not_lost) {
+    using namespace astia::proc;
+
+    detail::futex_test_reset();
+
+    auto*      target = make_thread(8);
+    astia::u32 word{};
+
+    detail::futex_test_set_pre_arm(
+        [](thread& waiter) { (void) waiter.request_cancellation(); });
+
+    auto operation =
+        detail::futex_test_wait(target, &word, 0, address_of(word), 1000, true);
+
+    ASTIA_CHECK(operation.resume());
+
+    detail::futex_test_set_pre_arm(nullptr);
+
+    const bool completed = operation.done();
+
+    ASTIA_CHECK(completed);
+
+    if (!completed) {
+        // Pre-fix cleanup: the arm overwrote the park, so wake it now.
+        ASTIA_CHECK(target->wake_wait());
+        target->resume_pending();
+    }
+
+    ASTIA_CHECK(!operation.failed());
+    ASTIA_CHECK(*operation.value() == -EINTR);
+    ASTIA_CHECK(detail::futex_test_waiter_count() == 0);
+
+    delete target;
+}
