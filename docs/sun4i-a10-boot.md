@@ -149,8 +149,8 @@ driver runs on xHCI and EHCI hosts.
 | EHCI0 / OHCI0 | `0x01c14000` / `0x01c14400` | 39 / 64 |
 | EHCI1 / OHCI1 | `0x01c1c000` / `0x01c1c400` | 40 / 65 |
 
-The bring-up probes EHCI0 directly: the A10 has no PCI host bridge and the
-device window is identity-mapped. It polls the controller status instead of
+The bring-up probes both EHCI pairs directly: the A10 has no PCI host bridge
+and the device window is identity-mapped. It polls the controller status instead of
 taking the INTC line, so no interrupt routing is needed yet. DMA buffers are
 kernel frames; the Cortex-A8 data cache is cleaned before the controller
 reads a descriptor or buffer and invalidated before the CPU reads completion
@@ -170,9 +170,12 @@ enumeration, HID binding and completed control and interrupt transfers, then
 boots again with a `usb-storage` device and requires a bulk-only INQUIRY
 round trip.
 
-The CCU gates, USB PHY and VBUS control are not programmed yet; QEMU does not
-model them. On hardware they are the next step before the tablet's WiFi
-module (EHCI1 / PHY2) can be used.
+QEMU does not model the A10 USB PHY, so the hardware glue is only compiled in
+with `-DASTIA_SUN4I_USB=ON`: an init step opens the EHCI AHB gates plus the
+shared PHY clock/resets, tunes PHY1/PHY2 through the bit-banged PHY control
+interface, and enables the HCI AHB pass-through bits. PHY0 (OTG) is left alone.
+VBUS control for the tablet's WiFi module still needs to be identified on
+hardware.
 
 ## Hardware notes
 
