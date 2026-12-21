@@ -119,6 +119,8 @@ namespace astia::gfx {
 
         start_service();
 
+        (void) _hardware.set_vblank_handler(&display::vblank_entry, this);
+
         return 0;
     }
 
@@ -165,6 +167,8 @@ namespace astia::gfx {
         }
 
         file.master_lost();
+
+        _hardware.clear_vblank_handler();
 
         if (console != nullptr)
             console->resume_graphics();
@@ -423,6 +427,10 @@ namespace astia::gfx {
         return 0;
     }
 
+    void display::vblank_entry(void* context) {
+        static_cast<display*>(context)->vblank_interrupt();
+    }
+
     void display::vblank() {
         (void) retire_vblank();
         service();
@@ -524,8 +532,13 @@ namespace astia::gfx {
             const mode_info mode = _hardware.display_mode();
             const rect      damage{0, 0, mode.width, height};
 
-            (void) _hardware.blit(_scanout.target(), target->memory(), damage, damage);
-            (void) _scanout.present(damage);
+            // A hardware plane flip is preferred: it can scan the buffer
+            // directly.  Otherwise fall back to a CPU copy into the scanout.
+            if (!_hardware.present_surface(target->memory())) {
+                (void) _hardware.blit(_scanout.target(), target->memory(), damage,
+                                      damage);
+                (void) _scanout.present(damage);
+            }
         }
 
         mm::shptr<gfx_buffer> previous{};

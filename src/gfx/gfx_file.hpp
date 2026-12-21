@@ -151,6 +151,9 @@ namespace astia::gfx {
 
         void start_service();
 
+        /// Interrupt-context trampoline for the device's vblank handler.
+        static void vblank_entry(void* context);
+
         public:
         private:
         struct pending_flip {

@@ -136,6 +136,25 @@ namespace {
             return true;
         }
 
+        bool set_vblank_handler(vblank_handler handler, void* context) override {
+            registered         = handler;
+            registered_context = context;
+            ++set_calls;
+
+            return true;
+        }
+
+        void clear_vblank_handler() override {
+            registered         = nullptr;
+            registered_context = nullptr;
+            ++clear_calls;
+        }
+
+        void notify_vblank() override {
+            if (registered != nullptr)
+                registered(registered_context);
+        }
+
         bool blit(astia::gfx::surface& destination, const astia::gfx::surface& source,
                   const astia::gfx::rect& source_rect,
                   const astia::gfx::rect& destination_rect) override {
@@ -183,13 +202,17 @@ namespace {
             return _live;
         }
 
-        void (*wait_hook)(void*) = nullptr;
-        void* wait_context       = nullptr;
-        void (*blit_hook)(void*) = nullptr;
-        void* blit_context       = nullptr;
-        u32   vblank_calls       = 0;
-        u32   blit_calls         = 0;
-        u32   flushes            = 0;
+        void (*wait_hook)(void*)          = nullptr;
+        void* wait_context                = nullptr;
+        void (*blit_hook)(void*)          = nullptr;
+        void*          blit_context       = nullptr;
+        u32            vblank_calls       = 0;
+        u32            blit_calls         = 0;
+        u32            flushes            = 0;
+        u32            set_calls          = 0;
+        u32            clear_calls        = 0;
+        vblank_handler registered         = nullptr;
+        void*          registered_context = nullptr;
 
         private:
         struct slot {
@@ -1008,6 +1031,35 @@ ASTIA_TEST(gfx_export_installs_a_mappable_descriptor) {
     captured.file = {};
 
     astia::gfx::set_descriptor_ops({});
+}
+
+ASTIA_TEST(gfx_master_registers_the_vblank_handler) {
+    fixture f;
+
+    take_master(f);
+
+    ASTIA_CHECK(f.device.set_calls == 1);
+    ASTIA_CHECK(f.device.registered != nullptr);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT, 4) == 0);
+
+    // Simulate the display interrupt: the handler retires the flip and wakes
+    // the service task, which does the heavy work.
+    f.device.notify_vblank();
+    astia::core::drain_resumes();
+
+    gfx_event events[2]{};
+
+    ASTIA_CHECK(read_events(f, events, 2) == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[0].user_data == 4);
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(f.device.clear_calls == 1);
+    ASTIA_CHECK(f.device.registered == nullptr);
 }
 
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {

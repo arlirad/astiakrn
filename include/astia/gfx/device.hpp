@@ -213,6 +213,25 @@ namespace astia::gfx {
             return {};
         }
 
+        using vblank_handler = void (*)(void* context);
+
+        /// Register the callback delivered from the display interrupt.  It
+        /// runs in interrupt context and must only retire state; a service
+        /// task does the rest.  Returns false when the device has no
+        /// interrupt source.
+        virtual bool set_vblank_handler(vblank_handler handler, void* context) {
+            (void) handler;
+            (void) context;
+
+            return false;
+        }
+
+        virtual void clear_vblank_handler() {}
+
+        /// Platform interrupt entry: acknowledge the display interrupt and
+        /// run the registered vblank handler.
+        virtual void notify_vblank() {}
+
         /// Allocate a CPU-writable surface.  Scanout targets are created with
         /// create_scanout() because they may need a special GTT mapping.
         virtual optional<surface> alloc_surface(const surface_desc& desc) = 0;
@@ -247,6 +266,15 @@ namespace astia::gfx {
         /// copy through the surface mappings; a GPU driver may override it.
         virtual bool blit(surface& destination, const surface& source,
                           const rect& source_rect, const rect& destination_rect);
+
+        /// Present `source` on the display without a CPU copy when the
+        /// hardware can scan it out directly.  Returns false when the
+        /// device cannot (the caller then blits).
+        virtual bool present_surface(surface& source) {
+            (void) source;
+
+            return false;
+        }
 
         protected:
         surface make_surface(u32 handle, const surface_info& info) {
