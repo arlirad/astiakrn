@@ -22,33 +22,27 @@ set(ASTIA_PORT_ENDIAN big)
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
 # clang's bare-metal MIPS driver finds no C++ standard library for
-# mips-unknown-elf.  The host libstdc++ headers are target-independent for
-# the subset the kernel uses (<type_traits>, <concepts>, <coroutine>, <new>),
-# so point the compiler at the newest installed one when it exists.  A
-# project that ships its own freestanding C++ headers can override this with
-# ASTIA_PORT_MIPS_CXX_HEADERS.
-file(GLOB _astia_mips_cxx_dirs "/usr/include/c++/*")
-list(FILTER _astia_mips_cxx_dirs INCLUDE REGEX "/[0-9]+$")
-if (_astia_mips_cxx_dirs AND NOT ASTIA_PORT_MIPS_CXX_HEADERS)
-    list(SORT _astia_mips_cxx_dirs COMPARE NATURAL ORDER DESCENDING)
-    list(GET _astia_mips_cxx_dirs 0 _astia_mips_cxx_dir)
-    file(GLOB _astia_mips_cxx_configs RELATIVE "${_astia_mips_cxx_dir}"
-            "${_astia_mips_cxx_dir}/*/bits/c++config.h")
-    set(_astia_mips_cxx_headers "${_astia_mips_cxx_dir}")
-    foreach (_config IN LISTS _astia_mips_cxx_configs)
-        if (NOT _config MATCHES "/32/")
-            get_filename_component(_arch_dir "${_astia_mips_cxx_dir}/${_config}" DIRECTORY)
-            get_filename_component(_arch_dir "${_arch_dir}" DIRECTORY)
-            list(APPEND _astia_mips_cxx_headers "${_arch_dir}")
-            break()
-        endif ()
+# mips-unknown-elf.  The kernel headers use the freestanding subset of the
+# C++ standard library (<new>, <type_traits>, <concepts>, <coroutine>), so
+# use the host libstdc++ headers header-only: nothing from the library is
+# linked (-nostdlib) and the templates compile for the MIPS target.  The
+# helper picks one consistent base + target-config pair (mismatched
+# versions made bits/c++config.h disagree with the -isystem headers).  A
+# project that ships its own freestanding C++ headers can override this
+# with ASTIA_PORT_MIPS_CXX_HEADERS.
+if (ASTIA_PORT_MIPS_CXX_HEADERS)
+    set(ASTIA_PORT_HOST_CXX_INCLUDES "")
+    foreach (_header_dir IN LISTS ASTIA_PORT_MIPS_CXX_HEADERS)
+        string(APPEND ASTIA_PORT_HOST_CXX_INCLUDES " -isystem ${_header_dir}")
     endforeach ()
-    set(ASTIA_PORT_MIPS_CXX_HEADERS "${_astia_mips_cxx_headers}" CACHE STRING
-            "C++ standard library header directories for the bare MIPS target")
+else ()
+    astia_port_find_host_cxx_includes()
 endif ()
-foreach (_header_dir IN LISTS ASTIA_PORT_MIPS_CXX_HEADERS)
-    string(APPEND CMAKE_CXX_FLAGS_INIT " -isystem ${_header_dir}")
-endforeach ()
+# The host libstdc++ headers still include glibc <features.h>; with no MIPS C
+# library installed on the runner that breaks.  The shim answers libstdc++'s
+# C-library probes without pulling in host glibc headers.
+string(APPEND CMAKE_CXX_FLAGS_INIT
+        " -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 
 # MIPS32 has no 64-bit atomic instruction: clang lowers 8-byte atomics to
 # libatomic helpers, which the port provides in src/arch/mips/support.cpp.
