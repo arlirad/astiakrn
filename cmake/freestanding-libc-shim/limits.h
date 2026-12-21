@@ -11,5 +11,4 @@
 #pragma once
 
 #include <features.h>
-
 #include_next <limits.h>
