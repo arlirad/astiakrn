@@ -25,8 +25,8 @@ esac
 log=${ASTIA_USB_LOG:-$artifacts/uhci-qemu.log}
 # A unix socket address is limited to 108 bytes and build trees can nest
 # deeper than that, so the monitor lives in a short directory.
-monitor_dir=${ASTIA_USB_MONITOR_DIR:-/tmp/opencode}
-[ -d "$monitor_dir" ] || monitor_dir=${TMPDIR:-/tmp}
+monitor_dir=${ASTIA_USB_MONITOR_DIR:-${TMPDIR:-/tmp}}
+[ -d "$monitor_dir" ] || monitor_dir=/tmp
 monitor=$monitor_dir/astia-uhci-monitor-$$.sock
 staging=$artifacts/uhci-initrd
 initrd=$artifacts/uhci-initrd.cpio
