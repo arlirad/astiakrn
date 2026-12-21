@@ -12,8 +12,9 @@ namespace astia::arch {
         u64 fp, ra;
         u64 hi, lo;
         u64 epc, status, badvaddr, sp;
+        u64 t9;
     };
 
-    static_assert(sizeof(interrupt_frame) == 22 * sizeof(u64));
+    static_assert(sizeof(interrupt_frame) == 23 * sizeof(u64));
     static_assert(alignof(interrupt_frame) == 8);
 } // namespace astia::arch
