@@ -1,6 +1,7 @@
 #include "page_map.hpp"
 
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 
 #if !defined(ASTIA_HOST_TEST)
 #include <astia/arch/user_layout.hpp>
@@ -419,7 +420,7 @@ namespace astia::arch {
             // Copy and link in one critical section: a concurrent kernel-half
             // publication is then either copied here or delivered to the
             // already-linked child, never missed.
-            core::spinlock_guard guard(kernel_slot_lock);
+            arch::interrupt_spinlock_guard guard(kernel_slot_lock);
 
             u32* source      = table_pointer(parent->root());
             u32* destination = table_pointer(frame);
@@ -481,7 +482,7 @@ namespace astia::arch {
         if (_parent == nullptr)
             return;
 
-        core::spinlock_guard guard(kernel_slot_lock);
+        arch::interrupt_spinlock_guard guard(kernel_slot_lock);
 
         page_map** link = &const_cast<page_map*>(_parent)->_first_child;
 
@@ -500,7 +501,7 @@ namespace astia::arch {
     }
 
     void page_map::migrate_registry(page_map& source) {
-        core::spinlock_guard guard(kernel_slot_lock);
+        arch::interrupt_spinlock_guard guard(kernel_slot_lock);
 
         _first_child  = source._first_child;
         _next_sibling = source._next_sibling;
@@ -558,7 +559,7 @@ namespace astia::arch {
     }
 
     void page_map::publish_kernel_entry(usz slot, u64 entry) {
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         publish_kernel_entry_locked(slot, entry);
     }
@@ -608,7 +609,7 @@ namespace astia::arch {
 
         const usz slot = level1_index(virt);
 
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         u32* level1 = table_pointer(_root);
 
@@ -664,7 +665,7 @@ namespace astia::arch {
 
         const usz slot = level1_index(virt);
 
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         u32 leaf = 0;
 
@@ -730,7 +731,7 @@ namespace astia::arch {
 
         const usz slot = level1_index(virt);
 
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         u32 leaf = 0;
 
