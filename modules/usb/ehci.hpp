@@ -180,6 +180,20 @@ namespace astia::usb::ehci {
         return static_cast<uint8_t>((token >> qtd_pid_shift) & qtd_pid_mask);
     }
 
+    /// The endpoint's data toggle after `transferred` bytes moved.
+    ///
+    /// USB 2.0 section 8.6.1: every max-sized packet flips DATA0/DATA1 while
+    /// a short packet ends the sequence, so the receiver keeps the toggle it
+    /// expected for the next phase (the BOT status stage relies on this).
+    constexpr bool advance_toggle(bool toggle, uint32_t transferred,
+                                  uint16_t max_packet) {
+        if (transferred == 0 || max_packet == 0 || transferred % max_packet != 0)
+            return toggle;
+
+        // One flip per complete packet; an even count lands on the same bit.
+        return ((transferred / max_packet) & 1u) != 0 ? !toggle : toggle;
+    }
+
     /// Fill one qTD for a buffer that must stay inside a single 4 KiB page
     /// (the page selector stays 0, so the first buffer pointer carries the
     /// complete address including its page offset).

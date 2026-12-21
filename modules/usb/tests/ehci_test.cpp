@@ -122,6 +122,23 @@ namespace {
         assert(link_terminate == 1u);
         assert(link_type_qh == 2u);
     }
+
+    void test_data_toggle_advance() {
+        // A short packet ends the sequence and keeps the toggle.
+        assert(advance_toggle(false, 31, 64) == false);
+        assert(advance_toggle(true, 36, 64) == true);
+        // A full packet flips it, and so does every complete packet run.
+        assert(advance_toggle(false, 64, 64) == true);
+        assert(advance_toggle(true, 64, 64) == false);
+        assert(advance_toggle(false, 128, 64) == false);
+        assert(advance_toggle(true, 128, 64) == true);
+        // Nothing moved, or no packet size: the toggle is unchanged.
+        assert(advance_toggle(false, 0, 64) == false);
+        assert(advance_toggle(true, 0, 64) == true);
+        assert(advance_toggle(false, 8, 0) == false);
+        // BOT INQUIRY: 36 bytes on a 64-byte endpoint stays DATA1 for the CSW.
+        assert(advance_toggle(true, 36, 64) == true);
+    }
 } // namespace
 
 int main() {
@@ -130,6 +147,7 @@ int main() {
     test_qtd_fill();
     test_qh_programming();
     test_link_types();
+    test_data_toggle_advance();
 
     return 0;
 }
