@@ -6,6 +6,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/log.hpp>
 #include <astia/resource_limits.hpp>
 
 #include "../proc/proc.hpp"
@@ -35,6 +36,10 @@ namespace astia::proc {
             u64                                 ticket             = 0;
             mm::shptr<process>                  owner_ref;
             mm::shptr<thread>                   value;
+            /// Control-block address recorded when the waiter was published;
+            /// a mismatch at expiry means something wrote the shptr after it
+            /// was installed (diagnostic for the corrupt-shptr panic).
+            u64                                 published_control = 0;
 
             void release_shared_mapping() {
                 mm::phys_region* region = backing;
@@ -96,6 +101,8 @@ namespace astia::proc {
 
             value.ticket         = ticket;
             bucket.waiters[slot] = static_cast<futex_waiter&&>(value);
+            bucket.waiters[slot].published_control =
+                reinterpret_cast<u64>(bucket.waiters[slot].value.control());
 
             registration = {ticket, slot};
 
@@ -670,6 +677,32 @@ namespace astia::proc {
 
                     for (u32 i = 0; i < futex_bucket_capacity; ++i) {
                         auto& waiter = bucket.waiters[i];
+
+                        // A control pointer that moved since publish means
+                        // the shptr was overwritten in place; dereferencing
+                        // it is exactly the corrupt-shptr panic.  Report the
+                        // slot once and skip it instead.
+                        const u64 control =
+                            reinterpret_cast<u64>(waiter.value.control());
+
+                        if (control != waiter.published_control) {
+                            static bool reported = false;
+
+                            if (!reported) {
+                                reported = true;
+
+                                log::print(log::level::error,
+                                           "futex: waiter control changed bucket=%u "
+                                           "slot=%u published=%llx now=%llx owner=%llx "
+                                           "address=%llx ticket=%llu",
+                                           bucket_index, i, waiter.published_control,
+                                           control,
+                                           reinterpret_cast<u64>(waiter.owner),
+                                           waiter.address, waiter.ticket);
+                            }
+
+                            continue;
+                        }
 
                         if (!waiter.value || waiter.deadline == 0 ||
                             waiter.deadline > now)

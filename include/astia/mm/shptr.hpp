@@ -122,6 +122,12 @@ namespace astia::mm {
             return _control == nullptr ? nullptr : static_cast<T*>(_control->value);
         }
 
+        /// Raw control-block address, for diagnostics only: a caller can
+        /// compare it against a remembered value without dereferencing it.
+        const void* control() const {
+            return _control;
+        }
+
         T* operator->() const {
             return get();
         }
