@@ -1,3 +1,4 @@
+#include <astia/api/gfx.h>
 #include <astia/api/termios.h>
 #include <astia/atomic.hpp>
 
@@ -85,6 +86,64 @@ namespace astia::io::aio::operations {
                 expected = sizeof(struct astia_tty_name);
                 output   = true;
             }
+            else if (view.request() >= GFX_IOCTL_GET_INFO &&
+                     view.request() <= GFX_IOCTL_DROP_MASTER) {
+                switch (view.request()) {
+                case GFX_IOCTL_GET_INFO:
+                    expected = sizeof(struct gfx_info);
+                    output   = true;
+
+                    break;
+                case GFX_IOCTL_ALLOC_BUFFER:
+                    expected = sizeof(struct gfx_alloc);
+                    input    = true;
+                    output   = true;
+
+                    break;
+                case GFX_IOCTL_FREE_BUFFER:
+                    expected = sizeof(struct gfx_handle);
+                    input    = true;
+
+                    break;
+                case GFX_IOCTL_EXPORT_BUFFER:
+                    expected = sizeof(struct gfx_fd_export);
+                    input    = true;
+                    output   = true;
+
+                    break;
+                case GFX_IOCTL_IMPORT_BUFFER:
+                    expected = sizeof(struct gfx_fd_import);
+                    input    = true;
+                    output   = true;
+
+                    break;
+                case GFX_IOCTL_CREATE_SCANOUT:
+                    expected = sizeof(struct gfx_scanout_desc);
+                    input    = true;
+
+                    break;
+                case GFX_IOCTL_PAGE_FLIP:
+                    expected = sizeof(struct gfx_flip);
+                    input    = true;
+                    output   = true;
+
+                    break;
+                case GFX_IOCTL_WAIT_VBLANK:
+                    expected = sizeof(struct gfx_vblank);
+                    input    = true;
+                    output   = true;
+
+                    break;
+                case GFX_IOCTL_DESTROY_SCANOUT:
+                case GFX_IOCTL_TAKE_MASTER:
+                case GFX_IOCTL_DROP_MASTER:
+                    expected = 0;
+
+                    break;
+                default:
+                    co_return -ENOTTY;
+                }
+            }
             else {
                 co_return -ENOTTY;
             }
@@ -103,8 +162,11 @@ namespace astia::io::aio::operations {
 
             constexpr usz termios_size  = sizeof(struct termios);
             constexpr usz tty_name_size = sizeof(struct astia_tty_name);
+            constexpr usz gfx_size      = sizeof(struct gfx_alloc);
             constexpr usz ioctl_storage_size =
-                termios_size > tty_name_size ? termios_size : tty_name_size;
+                termios_size > tty_name_size
+                    ? (termios_size > gfx_size ? termios_size : gfx_size)
+                    : (tty_name_size > gfx_size ? tty_name_size : gfx_size);
 
             alignas(8) u8 ioctl_storage[ioctl_storage_size]{};
 
