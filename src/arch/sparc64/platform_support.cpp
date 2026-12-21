@@ -140,14 +140,19 @@ namespace astia::arch {
         if (!address.valid() || offset >= 0x100)
             return 0xffffffffu;
 
-        return __builtin_bswap32(pci_read32(pci_config_address(address, offset)));
+        // The ASI physical-bypass load already returns the PCI register in
+        // its natural little-endian value (vendor in the low half); swapping
+        // again byte-reverses every ID and class field.
+        return pci_read32(pci_config_address(address, offset));
     }
 
     void pci_config_write32(pci_bdf address, u16 offset, u32 value) {
         if (!address.valid() || offset >= 0x100)
             return;
 
-        pci_write32(pci_config_address(address, offset), __builtin_bswap32(value));
+        // Symmetric with the read: the ASI access carries the register value
+        // unchanged.
+        pci_write32(pci_config_address(address, offset), value);
     }
 
     void pci_config_write8(pci_bdf address, u16 offset, u8 value) {

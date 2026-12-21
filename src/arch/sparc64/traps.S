@@ -244,8 +244,16 @@ astia_sparc64_trap_table:
     TRAP_ENTRY delegate_trap
     .endr
     TRAP_ENTRY tick_irq
-    .set trap_index, 0x4f
-    .rept 0x64 - 0x4f
+    .rept 0x60 - 0x4f
+    TRAP_ENTRY delegate_trap
+    .endr
+    /* TT 0x60: TT_IVEC, the Sabre's interrupt vector delivery. */
+#ifdef ASTIA_SPARC64_GENERIC
+    TRAP_ENTRY ivec_irq
+#else
+    TRAP_ENTRY delegate_trap
+#endif
+    .rept 0x64 - 0x61
     TRAP_ENTRY delegate_trap
     .endr
     /* TT 0x64-0x67: instruction MMU miss; 0x68-0x6b: data MMU miss.  They
@@ -1147,6 +1155,25 @@ tick_irq:
     wr    %g6, %tick_cmpr
 
     retry
+
+#ifdef ASTIA_SPARC64_GENERIC
+/*
+ * TT_IVEC (0x60): a Sabre line was delivered.  The vector (INO) is in
+ * ivec_data[0]; the C half dispatches the line, writes the ICLR and clears the
+ * receive status.  The trap leaves interrupts globally disabled (PSTATE.IG),
+ * so no other trap can preempt the acknowledgement.
+ */
+ivec_irq:
+    SET_NESTED_SCRATCH
+    sethi %hi(active_kernel_stack_top), %g3
+    or    %g3, %lo(active_kernel_stack_top), %g3
+    ldx   [%g3], %g3
+    sub   %g3, 0x87f, %g3
+    mov   %g3, %sp
+    call  astia_sparc64_ivec_dispatch
+    nop
+    retry
+#endif
 
     .globl astia_sparc64_trap_code_end
 astia_sparc64_trap_code_end:

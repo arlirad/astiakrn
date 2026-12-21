@@ -5,14 +5,17 @@
 // yet.  Paging publishes the heap window on the TSB-backed kernel page map.
 
 #include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/boot.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../dev/console.hpp"
 #include "board.hpp"
+#include "sabre_intx.hpp"
 #include "trap_state.hpp"
 
 extern "C" char __image_end[];
@@ -202,13 +205,12 @@ namespace astia::boot::sparc64::sun4u {
             // real physical range the initrd step can mount.
             astia::u64 copied_initrd = 0;
 
-            auto* const initrd_target = reinterpret_cast<astia::u8*>(
-                astia::arch::kernel_base + initrd_file_base);
+            auto* const initrd_target =
+                reinterpret_cast<astia::u8*>(astia::arch::kernel_base + initrd_file_base);
 
-            if (fw_cfg_initrd_file(initrd_target, initrd_file_capacity,
-                                   copied_initrd)) {
+            if (fw_cfg_initrd_file(initrd_target, initrd_file_capacity, copied_initrd)) {
                 boot_information.initrd.paddr = initrd_file_base;
-                boot_information.initrd.size = copied_initrd;
+                boot_information.initrd.size  = copied_initrd;
             }
             else {
                 const astia::u32 initrd_size = fw_cfg_read_u32(fw_cfg_initrd_size);
@@ -228,10 +230,9 @@ namespace astia::boot::sparc64::sun4u {
                                             astia::mm::memory_type::usable);
                 boot_information.memory.add(initrd_file_base, size,
                                             astia::mm::memory_type::reserved);
-                boot_information.memory.add(
-                    initrd_file_base + size,
-                    ram_window - (initrd_file_base + size),
-                    astia::mm::memory_type::usable);
+                boot_information.memory.add(initrd_file_base + size,
+                                            ram_window - (initrd_file_base + size),
+                                            astia::mm::memory_type::usable);
             }
             else {
                 boot_information.memory.add(image_end, ram_window - image_end,
@@ -282,7 +283,18 @@ namespace astia::boot::sparc64::sun4u {
 
     astia::core::task<void> step_interrupts(astia::init::context&) {
         // The %tick handler is installed by the early bring-up; the generic
-        // tick service is wired when the timer hook is consumed.
+        // tick service is wired when the timer hook is consumed.  The Sabre
+        // INTx backend must exist before PCI enumeration binds drivers, so
+        // their IRQ claims resolve to a real line instead of the polled
+        // fallback.
+        astia::arch::sparc64::install_sabre_intx();
+
+        // PCI BAR mapping needs the arch mapper: without it no driver can
+        // own its device's MMIO window.
+        if (!astia::hw::pci_set_mmio_mapper(astia::arch::pci_mmio_map,
+                                            astia::arch::pci_mmio_unmap))
+            co_return astia::error_t::eio;
+
         co_return astia::error_t::enone;
     }
 

@@ -17,6 +17,7 @@ if (ARCH STREQUAL "sparc64")
                 context.S
                 context.cpp
                 interrupts.cpp
+                pci_intx.cpp
                 page_map.cpp
                 platform_support.cpp
                 port.cpp
