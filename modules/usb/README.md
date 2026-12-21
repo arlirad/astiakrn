@@ -1,7 +1,8 @@
-# USB xHCI HID keyboard and Android networking module
+# USB host stack: xHCI and EHCI
 
-This directory contains a bounded C++ USB host stack and an ET_REL xHCI PCI
-driver. `usb_protocol.hpp` owns the typed host-side USB model: little-endian
+This directory contains a bounded C++ USB host stack and ET_REL host drivers
+for xHCI (PCI) and EHCI (Allwinner A10 platform MMIO). `usb_protocol.hpp` owns
+the typed host-side USB model: little-endian
 descriptor decoding, bounded configuration parsing, HID descriptor validation,
 interface and endpoint validation, enumeration state transitions,
 generation-checked transfer lifetime, standard setup requests, and a fixed-size
@@ -44,6 +45,30 @@ QMP, and requires `USB_KEYS:abc` from the reader. It attaches a QEMU
 `qemu-xhci` controller and `usb-kbd` device, so it exercises the complete
 enumeration → HID boot protocol → interrupt polling → tty path. The
 `usb_qemu_keyboard_vga_smoke` target remains a lightweight topology check.
+
+## EHCI (Allwinner A10)
+
+`ehci.hpp` and `ehci.cpp` add an EHCI 1.0 host controller driver for the
+Allwinner A10. It owns the asynchronous schedule (control and bulk) and the
+periodic schedule (interrupt), performs root-port reset and enumeration with
+the `usb_protocol.hpp` parser, and publishes HID functions through the shared
+`function_host` interface, so the same HID class driver runs on xHCI and EHCI
+hosts. DMA memory comes from `dma_buffer`; on Cortex-A8 the driver cleans the
+data cache before the controller reads a descriptor or buffer and invalidates
+it before the CPU reads completion status.
+
+`run-ehci-qemu.sh` boots the sun4i kernel on QEMU's `cubieboard` machine with
+a high-speed keyboard (control, interrupt and HID class binding) and then with
+a mass-storage device (bulk-only INQUIRY). It wraps the kernel as a uImage so
+QEMU loads the initrd and passes ATAGS:
+
+```sh
+modules/usb/run-ehci-qemu.sh build/sun4i-a10-generic/src/astiakrn \
+    build/sun4i-a10-generic/modules/usb/usb.km
+```
+
+The A10 CCU gates, USB PHY and VBUS control are not programmed yet; QEMU does
+not model them, so they are the next step for the hardware tablet.
 
 ## Android USB tethering
 

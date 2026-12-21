@@ -10,6 +10,17 @@ set(ASTIA_ARCH_INCLUDE_DIR
 include(${CMAKE_SOURCE_DIR}/cmake/AstiaCompile.cmake)
 include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
+# Target-only codegen switches shared by the loadable modules.  The x86_64
+# port needs its red-zone and large code model disabled; ARMv7 selects the
+# ARM-mode soft-float ABI the kernel and userspace both use.
+if(ARCH STREQUAL "x86_64")
+    set(ASTIA_MODULE_ARCH_FLAGS -mno-red-zone -mcmodel=large)
+elseif(ARCH STREQUAL "armv7")
+    set(ASTIA_MODULE_ARCH_FLAGS -march=armv7-a -marm -mfloat-abi=soft)
+else()
+    set(ASTIA_MODULE_ARCH_FLAGS "")
+endif()
+
 find_program(ASTIA_MODULE_QEMU qemu-system-x86_64)
 if(ASTIA_BUILD_TESTS AND NOT ASTIA_MODULE_QEMU)
     message(STATUS
@@ -80,6 +91,7 @@ if(ASTIA_BUILD_TESTS)
             usb_enumeration_unit_target
             usb_dma_unit_target
             usb_mmio_width_unit_target
+            usb_ehci_unit_target
             rtl8139_unit_target
             rtl8139_teardown_target
             rtl8139_start_target
