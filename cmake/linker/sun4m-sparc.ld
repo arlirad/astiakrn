@@ -23,6 +23,17 @@ KERNEL_VMA = 0x00004000;
 KERNEL_LMA = 0xf0004000;
 STACK_SIZE = 0x8000;
 
+/*
+ * QEMU's sun4m machine loads the kernel at 0x4000 and reserves the page at
+ * 0x7ff000 for the kernel command line, with the initrd at 0x800000
+ * (hw/sparc/sun4m.c: KERNEL_LOAD_ADDR, CMDLINE_ADDR, INITRD_LOAD_ADDR).
+ * Those are compile-time QEMU constants, not command-line options, so the
+ * image has to fit below them: QEMU refuses to start when a load segment
+ * overlaps ("Some ROM regions are overlapping"), and past 0x800000 it would
+ * overwrite the initrd.
+ */
+KERNEL_WINDOW_END = 0x007ff000;
+
 PHDRS
 {
     text PT_LOAD FLAGS(5);
@@ -141,6 +152,14 @@ SECTIONS
 
     __image_end = .;
     __kernel_end = .;
+
+    /*
+     * Fail here, with the address, instead of failing in QEMU with a ROM
+     * overlap.  A Debug build of the full generic kernel does not fit; use
+     * -DCMAKE_BUILD_TYPE=RelWithDebInfo (or Release) for sun4m.
+     */
+    ASSERT(__image_end <= KERNEL_WINDOW_END,
+           "sun4m kernel image overruns QEMU's low-memory window: __image_end is past 0x7ff000 (cmdline page) / 0x800000 (initrd load address); use -DCMAKE_BUILD_TYPE=RelWithDebInfo or trim the image")
 
     /DISCARD/ :
     {

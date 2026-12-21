@@ -114,6 +114,16 @@ LOAD  VirtAddr 0x00004000  PhysAddr 0xf0004000
 
 The entry point is `0x4000`; the trap table is 4096-byte aligned.
 
+The same file fixes the rest of the low-memory layout: the kernel command
+line page at `0x7ff000` (`CMDLINE_ADDR`) and the initrd at `0x800000`
+(`INITRD_LOAD_ADDR`). These are compile-time QEMU constants, not
+command-line options, so the image must end at or below `0x7ff000`; QEMU
+refuses to start when a load segment overlaps ("Some ROM regions are
+overlapping"), and an image reaching `0x800000` would overwrite the initrd.
+`cmake/linker/sun4m-sparc.ld` asserts the limit. The early bring-up stage
+fits in Debug, but the full generic kernel does not: build sun4m generic
+kernels with `-DCMAKE_BUILD_TYPE=RelWithDebInfo` (or `Release`).
+
 OpenBIOS hands over the Sun-compatible romvec in `%o0` and the debug vector
 in `%o1` (`arch/sparc32/switch.S` in OpenBIOS). The romvec is the v0
 compatibility vector (`struct linux_romvec`): magic `0x10010407` at offset
