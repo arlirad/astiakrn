@@ -392,7 +392,7 @@ astia_ppc64_context_snapshot_fp:
     ori 5, 6, 0x2000
     oris 5, 5, 0x0280
     rlwinm 5, 5, 0, 17, 15
-    mtmsr 5
+    mtmsrd 5
     isync
     addi 5, 3, 208
     .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63
@@ -410,7 +410,7 @@ astia_ppc64_context_snapshot_fp:
        file we just snapshotted (VSR0 holds both). */
     addi 5, 3, 208
     lxvd2x 0, 0, 5
-    mtmsr 6
+    mtmsrd 6
     isync
     blr
     .size astia_ppc64_context_snapshot_fp, . - astia_ppc64_context_snapshot_fp

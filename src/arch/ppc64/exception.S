@@ -20,6 +20,8 @@
 \name:
     /* C++ global data is addressed through r2, which still holds the
        interrupted context's TOC; stash it and load the kernel TOC. */
+    mflr 4               /* interrupted LR (the fault handler clobbers it) */
+    mr 5, 1              /* interrupted stack pointer, for the backchain */
     mtsprg 2, 2
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l
@@ -29,6 +31,9 @@
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     li 3, \vector
+    li 4, 0
+    li 5, 0
+    li 6, 0
     /* ELFv2 global entry computes the TOC from r12, so a plain branch has
        to leave the function address there. */
     lis 12, fatal_exception@h
@@ -139,9 +144,12 @@ __ppc64_vector_data_storage:
     ld 1, 200(1)
     rfid
 3:
-    lis 1, __ppc64_exception_stack_end@h
-    ori 1, 1, __ppc64_exception_stack_end@l
+    /* r1 is still the saved frame: the reporter prints it (the C call grows
+       down from it, so the frame itself stays intact). */
     li 3, 0x300
+    li 4, 0
+    li 5, 0
+    mr 6, 1
     lis 12, fatal_exception@h
     ori 12, 12, fatal_exception@l
     b fatal_exception
@@ -149,7 +157,105 @@ __ppc64_vector_data_storage:
 #else
 fatal_stub __ppc64_vector_data_storage, 0x300
 #endif
+#ifdef ASTIA_PPC64_GENERIC
+/*
+ * Data segment interrupt: the SLB has no entry for a user address.  Install
+ * the segment for the active address space and return to the interrupted
+ * instruction; an absent page then takes the ordinary DSI path.  Same frame
+ * as the DSI handler: 96 r0, 104..176 r3..r12, 184 LR, 192 CTR, 200 r1,
+ * 208 XER, 216 CR, 224 repair result, 232 r2, 240 SRR0, 248 SRR1.
+ */
+    .globl __ppc64_vector_data_segment
+    .type __ppc64_vector_data_segment, @function
+__ppc64_vector_data_segment:
+    mtsprg 1, 12
+    lis 12, __ppc64_exception_stack_end@h
+    ori 12, 12, __ppc64_exception_stack_end@l
+    stdu 12, -256(12)
+    std 1, 200(12)
+    std 2, 232(12)
+    std 0, 96(12)
+    std 3, 104(12)
+    std 4, 112(12)
+    std 5, 120(12)
+    std 6, 128(12)
+    std 7, 136(12)
+    std 8, 144(12)
+    std 9, 152(12)
+    std 10, 160(12)
+    std 11, 168(12)
+    mfsprg 0, 1
+    std 0, 176(12)
+    mflr 0
+    std 0, 184(12)
+    mfctr 0
+    std 0, 192(12)
+    mfxer 0
+    std 0, 208(12)
+    mfcr 0
+    std 0, 216(12)
+
+    mr 1, 12
+    mfsrr0 0
+    std 0, 240(1)
+    mfsrr1 0
+    std 0, 248(1)
+    /* Only problem-state faults are repairable. */
+    mfsrr1 0
+    andi. 0, 0, 0x4000
+    beq 3f
+    /* The segment table lives in the translated kernel half. */
+    mfmsr 0
+    ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 0
+    isync
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    mfspr 3, 19 /* DAR */
+    bl astia_ppc64_segment_fault
+    std 3, 224(1)
+
+    ld 0, 216(1)
+    mtcrf 0xff, 0
+    ld 0, 208(1)
+    mtxer 0
+    ld 0, 192(1)
+    mtctr 0
+    ld 0, 184(1)
+    mtlr 0
+    ld 3, 104(1)
+    ld 4, 112(1)
+    ld 5, 120(1)
+    ld 6, 128(1)
+    ld 7, 136(1)
+    ld 8, 144(1)
+    ld 9, 152(1)
+    ld 10, 160(1)
+    ld 11, 168(1)
+    ld 12, 176(1)
+    ld 0, 224(1)
+    cmpdi 0, 0
+    beq 3f
+    ld 0, 240(1)
+    mtsrr0 0
+    ld 0, 248(1)
+    mtsrr1 0
+    ld 2, 232(1)
+    ld 0, 96(1)
+    ld 1, 200(1)
+    rfid
+3:
+    li 3, 0x380
+    li 4, 0
+    li 5, 0
+    mr 6, 1
+    lis 12, fatal_exception@h
+    ori 12, 12, fatal_exception@l
+    b fatal_exception
+    .size __ppc64_vector_data_segment, . - __ppc64_vector_data_segment
+#else
 fatal_stub __ppc64_vector_data_segment, 0x380
+#endif
 fatal_stub __ppc64_vector_instruction_storage, 0x400
 fatal_stub __ppc64_vector_instruction_segment, 0x480
 /* External interrupts (XICS/IPIs) are not delivered to the guest kernel yet:
@@ -529,6 +635,29 @@ __ppc64_syscall_entry:
     bl astia_syscall_dispatch
 
     std 3, 536(1)         /* user return value */
+
+    /* execve hands the new entry point over in the syscall image instead of
+       switching contexts.  Mode 0 (ordinary) with a moved srr0 is an exec:
+       adopt its srr0/srr1/stack before the cross-context check validates the
+       new pair.  Signal delivery (mode 1) and sigreturn (mode 2) are not
+       consumed on this return path yet. */
+    ld 0, 160(1)
+    cmpdi 0, 0
+    bne .Lresume_done
+    ld 0, 216(1)
+    ld 9, 648(1)
+    cmpld 0, 9
+    beq .Lresume_done
+    std 0, 648(1)
+    /* ELFv2 global entry computes its TOC from r12, so the new image must
+       see r12 = entry (first entry does the same in context_prepare_user). */
+    std 0, 608(1)
+    ld 0, 224(1)
+    std 0, 656(1)
+    ld 0, 232(1)
+    std 0, 520(1)
+.Lresume_done:
+
     /* Last chance to catch a crossed context before rfid: srr0/srr1 must
        agree on user vs kernel, then give the scheduler its pending tick. */
     ld 3, 648(1)
