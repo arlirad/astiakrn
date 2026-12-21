@@ -308,7 +308,9 @@ ASTIA_TEST(platform_ignores_foreign_interrupt_parent) {
     builder.property_text("compatible", "allwinner,sun4i-a10-ehci");
     builder.property_reg(0x01c14000, 0x1000);
     builder.property_u32("interrupt-parent", 2);
+
     const u32 interrupts[] = {39};
+
     builder.property_cells("interrupts", interrupts, 1);
     builder.end_node();
 

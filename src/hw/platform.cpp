@@ -265,7 +265,6 @@ namespace astia::hw {
 
                 const mm::shptr<platform_device_info> added =
                     platform_devices().add_shared(pending_);
-
                 if (added)
                     (void) platform_bus().add_child(added);
 
@@ -401,7 +400,6 @@ namespace astia::hw {
                 continue;
 
             slot = mm::shptr<platform_device_info>(new platform_device_info(value));
-
             if (!slot)
                 return {};
 
@@ -496,7 +494,6 @@ namespace astia::hw {
 
         for (u32 index = 0; index < count; ++index) {
             mm::shptr<platform_device_info> owned = platform_devices().at_shared(index);
-
             if (!owned)
                 continue;
 
