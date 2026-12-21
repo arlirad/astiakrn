@@ -1,8 +1,10 @@
 #include "ehci.hpp"
 
+#include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/hw/driver.hpp>
+#include <astia/hw/platform.hpp>
 #include <astia/hw/usb.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -23,11 +25,10 @@ namespace astia::usb::ehci {
     namespace {
         using ehci_logs = astia::log::context<"usb">::child<"ehci">;
 
-        // A10 USB host bases: EHCI0/OHCI0 and EHCI1/OHCI1.  The QEMU
-        // cubieboard model puts both pairs at the same addresses.  The
-        // tablet's USB WiFi module hangs off the second pair (FEX usbc2).
-        constexpr uint32_t sun4i_ehci0_base = 0x01c14000;
-        constexpr uint32_t sun4i_ehci1_base = 0x01c1c000;
+        // The A10 exposes two EHCI/OHCI pairs.  Their MMIO bases come from
+        // the platform bus (device tree on hardware, the board table in the
+        // port when firmware hands over no FDT); nothing here is hardcoded.
+        constexpr unsigned controller_slots = 4;
 
         constexpr unsigned timeout_spins = 2000000;
 
@@ -1340,46 +1341,94 @@ namespace astia::usb::ehci {
         };
     } // namespace
 
-    int probe_sun4i() {
+    namespace {
         // The class binding stores a function_host pointer in the USB
-        // topology, which outlives this call: the controllers must live in
-        // module BSS, not on the stack of the probe.
-        //
-        // Lifetime rule: module_main() marks the image resident, so this
-        // storage cannot be unloaded while a binding exists.  Any future
-        // unload path must detach the function first - host_stop_function()
-        // runs detach_function() - before the image is released.
-        constexpr uint32_t bases[] = {sun4i_ehci0_base, sun4i_ehci1_base};
+        // topology, which outlives a probe: controllers live in module BSS.
+        alignas(controller) unsigned char controller_storage[controller_slots]
+                                                            [sizeof(controller)];
+        controller* controller_instances[controller_slots]{};
+        astia::u32  controller_bases[controller_slots]{};
 
-        constexpr unsigned count = sizeof bases / sizeof bases[0];
-
-        alignas(controller) static unsigned char storage[count][sizeof(controller)];
-        static controller*                       instances[count]{};
-
-        int  total   = 0;
-        bool started = false;
-
-        for (unsigned index = 0; index < count; ++index) {
-            controller*& instance = instances[index];
-
-            if (instance == nullptr)
-                instance = new (storage[index]) controller;
-
-            if (!instance->start(bases[index])) {
-                ehci_logs::error("EHCI%u unavailable", index);
-
-                continue;
+        controller* controller_for(astia::u32 base) {
+            for (unsigned index = 0; index < controller_slots; ++index) {
+                if (controller_instances[index] != nullptr &&
+                    controller_bases[index] == base)
+                    return controller_instances[index];
             }
 
-            started = true;
+            for (unsigned index = 0; index < controller_slots; ++index) {
+                if (controller_instances[index] != nullptr)
+                    continue;
 
-            const int found = instance->enumerate_ports();
+                controller_bases[index]     = base;
+                controller_instances[index] = new (controller_storage[index]) controller;
 
-            ehci_logs::info("enumeration finished devices=%d", found);
+                return controller_instances[index];
+            }
 
-            total += found;
+            return nullptr;
         }
 
-        return started ? total : -1;
+        /// Binds to the EHCI nodes the platform bus publishes.  The base is
+        /// the device's first reg range, so the same driver serves the A10
+        /// device tree and the port's board-table fallback.
+        class platform_driver final : public astia::hw::driver {
+            public:
+            const char* name() const override {
+                return "ehci-sun4i";
+            }
+
+            bool match(const astia::hw::device_info& info) const override {
+                const auto* platform = astia::hw::platform_device_info::get(info);
+
+                return platform != nullptr &&
+                       platform->compatible_is("allwinner,sun4i-a10-ehci");
+            }
+
+            astia::core::task<astia::i64>
+            probe(const astia::hw::device_info& info) override {
+                const auto* platform = astia::hw::platform_device_info::get(info);
+
+                if (platform == nullptr || platform->range_count() == 0)
+                    co_return -ENODEV;
+
+                const astia::u32 base = static_cast<astia::u32>(platform->range(0).base);
+                controller*      instance = controller_for(base);
+
+                if (instance == nullptr || !instance->start(base)) {
+                    ehci_logs::error("EHCI unavailable at 0x%x", base);
+
+                    co_return -ENODEV;
+                }
+
+                const int found = instance->enumerate_ports();
+
+                ehci_logs::info("enumeration finished devices=%d", found);
+
+                co_return 0;
+            }
+
+            astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
+                co_return 0;
+            }
+
+            astia::core::task<void> stop(const astia::hw::device_info&) override {
+                co_return astia::error_t::enone;
+            }
+
+            astia::core::task<void> remove(const astia::hw::device_info&) override {
+                co_return astia::error_t::enone;
+            }
+        };
+
+        platform_driver platform_driver_instance;
+    } // namespace
+
+    int register_platform_driver() {
+        astia::hw::driver_handle handle{};
+
+        return static_cast<int>(astia::hw::drivers().register_driver(
+            platform_driver_instance, handle, astia::hw::kernel_owner,
+            astia::hw::driver_resource_mmio));
     }
 } // namespace astia::usb::ehci

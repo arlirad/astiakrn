@@ -329,6 +329,8 @@ namespace {
 
         ASTIA_CHECK(info.kind == handoff_kind::fdt);
         ASTIA_CHECK(info.dtb_size == total);
+        ASTIA_CHECK(info.dtb_base ==
+                    static_cast<astia::u64>(reinterpret_cast<astia::usz>(blob)));
         ASTIA_CHECK(info.memory_count == 1);
         ASTIA_CHECK(info.memory[0].base == 0x40000000);
         ASTIA_CHECK(info.memory[0].size == 0x20000000);

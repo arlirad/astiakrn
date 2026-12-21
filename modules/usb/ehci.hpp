@@ -257,8 +257,8 @@ namespace astia::usb::ehci {
         entry.next_qtd = first_qtd;
     }
 
-    /// Probe the Allwinner A10 EHCI controllers and enumerate the devices
-    /// attached to them.  Returns the number of enumerated devices, or a
-    /// negative errno when no controller could be started.
-    int probe_sun4i();
+    /// Register the EHCI platform driver.  The platform bus (device tree or the
+    /// port's board table) publishes the controllers and the driver registry
+    /// binds them; returns 0 or the registration error.
+    int register_platform_driver();
 } // namespace astia::usb::ehci

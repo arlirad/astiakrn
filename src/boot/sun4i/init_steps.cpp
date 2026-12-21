@@ -2,6 +2,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/hw/platform.hpp>
 #include <astia/init.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/heap.hpp>
@@ -41,6 +42,64 @@ namespace astia::boot::armv7::sun4i::early {
         /// Cortex-A8, so its handler owns the PIT status bit.
         void timer_interrupt() {
             astia::plat::sun4i::timer::clear_irq();
+        }
+
+        void copy_text(const char* source, char* destination, astia::usz capacity) {
+            astia::usz index = 0;
+
+            while (source[index] != '\0' && index + 1 < capacity) {
+                destination[index] = source[index];
+
+                ++index;
+            }
+
+            destination[index] = '\0';
+        }
+
+        void append_text(char* destination, astia::usz capacity, const char* text) {
+            astia::usz length = 0;
+
+            while (length < capacity && destination[length] != '\0') {
+                ++length;
+            }
+
+            copy_text(text, destination + length, capacity - length);
+        }
+
+        /// Fixed board table for handoffs without a device tree (QEMU's
+        /// cubieboard passes ATAGS).  The entries describe the same EHCI
+        /// pairs the A10 device tree does, so the platform drivers bind
+        /// identically on both paths.
+        struct legacy_platform_device {
+            const char* name;
+            astia::u64  base;
+            astia::u32  interrupt;
+        };
+
+        astia::core::task<void> publish_legacy_platform_devices() {
+            constexpr legacy_platform_device table[] = {
+                {"usb@1c14000", ehci0_base, ehci0_irq},
+                {"usb@1c1c000", ehci1_base, ehci1_irq},
+            };
+
+            for (const legacy_platform_device& entry : table) {
+                astia::hw::platform_device device{};
+
+                copy_text("/soc/", device.path, sizeof device.path);
+                append_text(device.path, sizeof device.path, entry.name);
+                copy_text(entry.name, device.name, sizeof device.name);
+                copy_text("allwinner,sun4i-a10-ehci", device.compatible,
+                          sizeof device.compatible);
+
+                device.ranges[0]     = {entry.base, 0x100};
+                device.range_count   = 1;
+                device.interrupt     = entry.interrupt;
+                device.has_interrupt = true;
+
+                (void) co_await astia::hw::platform_add(device);
+            }
+
+            co_return astia::error_t::enone;
         }
     } // namespace
 
@@ -133,6 +192,26 @@ namespace astia::boot::armv7::sun4i::early {
         co_return astia::error_t::enone;
     }
 
+    /// Publish the platform devices and bind their drivers.  Firmware (the
+    /// device tree) is authoritative; the fixed board table stands in when the
+    /// handoff carried none.  This runs in the late phase because a driver
+    /// probe may suspend while it enumerates its bus.
+    astia::core::task<void> step_platform(astia::init::context&) {
+        const auto& info = platform_info();
+
+        if (info.dtb_size != 0 && info.dtb_base != 0) {
+            (void) co_await astia::hw::platform_enumerate(
+                reinterpret_cast<const astia::u8*>(
+                    static_cast<astia::usz>(info.dtb_base)),
+                info.dtb_size);
+        }
+        else {
+            co_await publish_legacy_platform_devices();
+        }
+
+        co_return astia::error_t::enone;
+    }
+
     /// Single-core port: there is no secondary CPU to bring up, so the step
     /// only publishes the boot CPU's topology state.
     astia::core::task<void> step_smp(astia::init::context&) {
@@ -150,5 +229,6 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::armv7::sun4i::early::step_con
                 "fs", "interrupts")
 ASTIA_INIT_STEP(devices, usb_host, astia::boot::armv7::sun4i::early::step_usb_host,
                 "interrupts")
+ASTIA_INIT_STEP(late, platform, astia::boot::armv7::sun4i::early::step_platform, "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::armv7::sun4i::early::step_smp, "boot_info",
                 "interrupts")

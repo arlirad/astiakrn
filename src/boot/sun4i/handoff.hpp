@@ -30,6 +30,9 @@ namespace astia::boot::armv7::sun4i {
 
         handoff_kind kind     = handoff_kind::none;
         u32          dtb_size = 0;
+        /// Physical base of the flattened device tree, kept next to its size:
+        /// the platform bus walks it after the early boot code is gone.
+        u64 dtb_base = 0;
 
         /// Highest DRAM address the port will use (end of the last memory
         /// region, or the QEMU default when the handoff carries none).
