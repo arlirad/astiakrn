@@ -271,10 +271,15 @@ namespace astia::proc {
                       bool                    honour_cancellation = true);
         bool arm_park_unless_cancelled(std::coroutine_handle<> continuation);
         bool wake_wait();
-        /// True while a continuation is queued for the scheduler to resume:
-        /// a thread with a queued resume must get a run slot even if its
-        /// state word still says running.
+        /// True while a continuation is queued for the scheduler to resume.
         bool has_pending_resume();
+        /// True while the thread is suspended with a continuation armed: the
+        /// exact condition a wake must hand a run slot to, regardless of the
+        /// state word (a stale wake can leave it at running).
+        bool parked();
+        /// Drop the parked mark when the thread is dispatched: from then on
+        /// the state word running is exact and a wake must not enqueue it.
+        void clear_parked();
         /// Park unless a continuation is already queued.  `honour_cancellation`
         /// is false for a handler-owned non-cancellable wait, which must stay
         /// parked with the request pending.
@@ -481,6 +486,7 @@ namespace astia::proc {
         std::coroutine_handle<> _async_join_handle{};
         std::coroutine_handle<> _async_wait_handle{};
         bool                    _wait_wake_pending = false;
+        bool                    _parked            = false;
         core::spinlock          _wait_lock;
         core::spinlock          _resume_lock;
         std::coroutine_handle<> _pending_resume[2]{};

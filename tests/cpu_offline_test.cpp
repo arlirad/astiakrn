@@ -67,6 +67,10 @@ namespace {
             return pending;
         }
 
+        bool parked() const {
+            return false;
+        }
+
         fake_thread* wake_next() const {
             return next;
         }

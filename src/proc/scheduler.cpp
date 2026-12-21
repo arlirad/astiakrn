@@ -541,6 +541,7 @@ namespace astia::proc::scheduler {
 
             if (!requeued.queued) {
                 previous->state(thread_state::running);
+                previous->clear_parked();
 
                 return;
             }
@@ -558,19 +559,23 @@ namespace astia::proc::scheduler {
             next = cpus[cpu_index].idle_thread;
 
         if (next == nullptr) {
-            if (previous->state() != thread_state::dead)
+            if (previous->state() != thread_state::dead) {
                 previous->state(thread_state::running);
+                previous->clear_parked();
+            }
 
             return;
         }
 
         if (next == previous) {
             previous->state(thread_state::running);
+            previous->clear_parked();
 
             return;
         }
 
         next->state(thread_state::running);
+        next->clear_parked();
         proc::set_current_thread(next);
 
         if (next->owner()->address_space() != nullptr)
