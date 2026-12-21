@@ -21,8 +21,12 @@ namespace astia::proc {
             return false;
 
         // Already dispatched: a running thread cannot be lost, and queueing
-        // it again would run one thread twice.
-        if (previous == thread_state::running)
+        // it again would run one thread twice.  A parked thread whose state
+        // word still says running is the exception - a stale wake left it
+        // running - and it is only admitted when a resume is queued for it.
+        // Restoring `running` below on a failed admit is safe for the same
+        // reason: the queued resume forces the next wake to admit.
+        if (previous == thread_state::running && !value->has_pending_resume())
             return true;
 
         value->state(thread_state::runnable);

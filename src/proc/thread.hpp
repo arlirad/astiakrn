@@ -271,6 +271,10 @@ namespace astia::proc {
                       bool                    honour_cancellation = true);
         bool arm_park_unless_cancelled(std::coroutine_handle<> continuation);
         bool wake_wait();
+        /// True while a continuation is queued for the scheduler to resume:
+        /// a thread with a queued resume must get a run slot even if its
+        /// state word still says running.
+        bool has_pending_resume();
         /// Park unless a continuation is already queued.  `honour_cancellation`
         /// is false for a handler-owned non-cancellable wait, which must stay
         /// parked with the request pending.

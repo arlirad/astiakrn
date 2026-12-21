@@ -488,6 +488,12 @@ namespace astia::proc {
         return state() == thread_state::blocked;
     }
 
+    bool thread::has_pending_resume() {
+        arch::interrupt_spinlock_guard guard(_resume_lock);
+
+        return _pending_resume_count != 0;
+    }
+
     bool thread::wake_wait() {
         std::coroutine_handle<> continuation{};
 
