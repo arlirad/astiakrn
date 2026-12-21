@@ -406,6 +406,10 @@ astia_ppc64_context_snapshot_fp:
     stw 7, 192(3)
     mfspr 0, 256
     std 0, 200(3)
+    /* mffs/mfvscr clobbered f0/v0; give the parent back the register
+       file we just snapshotted (VSR0 holds both). */
+    addi 5, 3, 208
+    lxvd2x 0, 0, 5
     mtmsr 6
     isync
     blr
