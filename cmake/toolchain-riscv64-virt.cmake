@@ -54,6 +54,7 @@ else ()
     # (there is no target C library at all here).
     set(CMAKE_CXX_FLAGS_INIT
             "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+astia_port_expose_host_c_includes()
 
     set(ASTIA_PORT_MODULE_FLAGS
             "--target=${ASTIA_TRIPLE} ${ASTIA_CPU_FLAGS} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
