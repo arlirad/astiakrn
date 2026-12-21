@@ -441,13 +441,23 @@ namespace astia::proc {
     bool thread::arm_park_unless_cancelled(std::coroutine_handle<> continuation) {
         arch::interrupt_spinlock_guard wait_guard(_wait_lock);
 
-        if (cancellation_pending())
+        // A refused park means this thread keeps running: the caller may have
+        // marked it blocked before the scan, so every refusal restores the
+        // running state.  Leaving it blocked would hand the scheduler a
+        // running thread it believes is parked.
+        auto refuse = [this]() {
+            state(thread_state::running);
+
             return false;
+        };
+
+        if (cancellation_pending())
+            return refuse();
 
         if (_wait_wake_pending) {
             _wait_wake_pending = false;
 
-            return false;
+            return refuse();
         }
 
         _async_wait_handle = continuation;
@@ -461,7 +471,7 @@ namespace astia::proc {
         if (cancellation_pending()) {
             _async_wait_handle = {};
 
-            return false;
+            return refuse();
         }
 
         state(thread_state::blocked);
