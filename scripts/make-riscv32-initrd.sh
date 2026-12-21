@@ -4,7 +4,7 @@
 #   make-riscv32-initrd.sh <output.cpio>
 #
 # The archive is a newc/cpio image carrying a freestanding /sbin/init that
-# yields forever (src/boot/riscv32-virt/fixtures/init_stub.S), plus the /dev
+# yields forever (src/boot/virt/arch/riscv32/fixtures/init_stub.S), plus the /dev
 # and /tmp mount points the kernel expects.  The init ELF is linked at the
 # port's user image base, read from
 # include/arch/riscv32/astia/arch/user_layout.hpp.
@@ -22,7 +22,7 @@ fi
 
 output="$1"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-stub="${root}/src/boot/riscv32-virt/fixtures/init_stub.S"
+stub="${root}/src/boot/virt/arch/riscv32/fixtures/init_stub.S"
 layout="${root}/include/arch/riscv32/astia/arch/user_layout.hpp"
 cc="${CC:-clang}"
 march="${MARCH:-rv32imac_zicsr_zifencei_zicntr}"

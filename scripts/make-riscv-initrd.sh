@@ -8,7 +8,7 @@
 # "init exited ... status=1792".
 #
 # The archive is a newc/cpio image carrying a freestanding /sbin/init that
-# yields forever (src/boot/riscv64-virt/fixtures/init_stub.S), plus the /dev
+# yields forever (src/boot/virt/arch/riscv64/fixtures/init_stub.S), plus the /dev
 # and /tmp mount points the kernel expects.  The init ELF is linked at the
 # port's user image base, read from
 # include/arch/riscv64/astia/arch/user_layout.hpp.
@@ -33,10 +33,10 @@ fi
 
 output="$1"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-stub="${root}/src/boot/riscv64-virt/fixtures/init_stub.S"
+stub="${root}/src/boot/virt/arch/riscv64/fixtures/init_stub.S"
 
 if [[ "$mode" == "signal" ]]; then
-    stub="${root}/src/boot/riscv64-virt/fixtures/init_signal_stub.c"
+    stub="${root}/src/boot/virt/arch/riscv64/fixtures/init_signal_stub.c"
 fi
 layout="${root}/include/arch/riscv64/astia/arch/user_layout.hpp"
 cc="${CC:-clang}"
