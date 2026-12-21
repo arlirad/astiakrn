@@ -16,6 +16,7 @@
 
 namespace astia::gfx {
     inline constexpr u32 gfx_max_buffers      = 64;
+    inline constexpr u32 gfx_max_exported     = 64;
     inline constexpr u32 gfx_event_capacity   = 64;
     inline constexpr u64 gfx_max_buffer_bytes = 64ull * 1024 * 1024;
 
@@ -63,8 +64,12 @@ namespace astia::gfx {
     /// be passed to another process.
     class gfx_buffer_file final : public fs::file, public fs::mappable {
         public:
-        explicit gfx_buffer_file(mm::shptr<gfx_buffer> buffer)
-            : _buffer(static_cast<mm::shptr<gfx_buffer>&&>(buffer)) {}
+        explicit gfx_buffer_file(mm::shptr<gfx_buffer> buffer);
+
+        ~gfx_buffer_file() override;
+
+        gfx_buffer_file(const gfx_buffer_file&)            = delete;
+        gfx_buffer_file& operator=(const gfx_buffer_file&) = delete;
 
         optional<fs::mappable&> as_mappable() override {
             return *this;
@@ -289,6 +294,7 @@ namespace astia::gfx {
         long ioctl_alloc(void* argp, usz size);
         long ioctl_free(void* argp, usz size);
         long ioctl_export(void* argp, usz size);
+        long ioctl_import(void* argp, usz size);
         long ioctl_create_scanout(void* argp, usz size);
         long ioctl_destroy_scanout();
         long ioctl_page_flip(void* argp, usz size);

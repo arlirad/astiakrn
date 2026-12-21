@@ -75,6 +75,60 @@ namespace astia::gfx {
         }
 
         descriptor_ops registered_descriptor_ops{};
+
+        // Identity table for exported buffer descriptors: the file object is
+        // shared by every process the descriptor is passed to, so it is the
+        // key that turns a descriptor back into a buffer handle.
+        struct exported_buffer {
+            fs::file*             file = nullptr;
+            mm::shptr<gfx_buffer> buffer{};
+        };
+
+        exported_buffer exported_buffers[gfx_max_exported]{};
+        core::spinlock  exported_lock;
+
+        void register_exported(fs::file& file, const mm::shptr<gfx_buffer>& buffer) {
+            core::spinlock_guard guard(exported_lock);
+
+            for (exported_buffer& entry : exported_buffers) {
+                if (entry.file != nullptr)
+                    continue;
+
+                entry.file   = &file;
+                entry.buffer = buffer;
+
+                return;
+            }
+        }
+
+        void unregister_exported(fs::file& file) {
+            mm::shptr<gfx_buffer> released{};
+
+            {
+                core::spinlock_guard guard(exported_lock);
+
+                for (exported_buffer& entry : exported_buffers) {
+                    if (entry.file != &file)
+                        continue;
+
+                    entry.file = nullptr;
+                    released   = static_cast<mm::shptr<gfx_buffer>&&>(entry.buffer);
+
+                    break;
+                }
+            }
+        }
+
+        mm::shptr<gfx_buffer> lookup_exported(fs::file& file) {
+            core::spinlock_guard guard(exported_lock);
+
+            for (exported_buffer& entry : exported_buffers) {
+                if (entry.file == &file)
+                    return entry.buffer;
+            }
+
+            return {};
+        }
     } // namespace
 
     void set_descriptor_ops(const descriptor_ops& ops) {
@@ -676,6 +730,15 @@ namespace astia::gfx {
         co_return 0;
     }
 
+    gfx_buffer_file::gfx_buffer_file(mm::shptr<gfx_buffer> buffer)
+        : _buffer(static_cast<mm::shptr<gfx_buffer>&&>(buffer)) {
+        register_exported(*this, _buffer);
+    }
+
+    gfx_buffer_file::~gfx_buffer_file() {
+        unregister_exported(*this);
+    }
+
     mm::phys_region* gfx_buffer_file::memory_region() {
         mm::phys_region* region = _buffer->region();
 
@@ -1028,6 +1091,57 @@ namespace astia::gfx {
         return 0;
     }
 
+    long gfx_file::ioctl_import(void* argp, usz size) {
+        auto* request = argument<gfx_fd_import>(argp, size);
+
+        if (request == nullptr || request->reserved != 0)
+            return -EINVAL;
+
+        if (registered_descriptor_ops.resolve == nullptr)
+            return -ENOSYS;
+
+        mm::shptr<fs::file> source = registered_descriptor_ops.resolve(
+            registered_descriptor_ops.context, request->fd);
+        if (!source)
+            return -EBADF;
+
+        mm::shptr<gfx_buffer> buffer = lookup_exported(*source);
+        if (!buffer)
+            return -EINVAL;
+
+        u32 handle = 0;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            for (buffer_entry& entry : _buffers) {
+                if (entry.buffer)
+                    continue;
+
+                entry.handle = allocate_handle_locked();
+                entry.buffer = buffer;
+                handle       = entry.handle;
+
+                break;
+            }
+        }
+
+        if (handle == 0)
+            return -ENOSPC;
+
+        const surface_info& info = buffer->info();
+
+        request->info        = {};
+        request->info.handle = handle;
+        request->info.width  = info.width;
+        request->info.height = info.height;
+        request->info.pitch  = info.pitch;
+        request->info.format = abi_format(info.format);
+        request->info.size   = info.size;
+
+        return 0;
+    }
+
     long gfx_file::ioctl_create_scanout(void* argp, usz size) {
         auto* request = argument<gfx_scanout_desc>(argp, size);
 
@@ -1156,9 +1270,7 @@ namespace astia::gfx {
         case GFX_IOCTL_EXPORT_BUFFER:
             co_return ioctl_export(argp, size);
         case GFX_IOCTL_IMPORT_BUFFER:
-            // Importing needs the buffer identity behind a descriptor; the
-            // descriptor is already mappable, which covers drawing.
-            co_return -EOPNOTSUPP;
+            co_return ioctl_import(argp, size);
         default:
             co_return -ENOTTY;
         }
