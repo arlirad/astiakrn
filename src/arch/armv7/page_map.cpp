@@ -179,6 +179,16 @@ namespace astia::arch {
             return (entry & l1_type_mask) == l1_section;
         }
 
+        /// Publish one translation-table descriptor.  The MMU walker reads the
+        /// tables from the point of coherency and does not snoop a dirty
+        /// data-cache line, so the write must be cleaned before the TLB is
+        /// invalidated.  Callers still invalidate the TLB afterwards.
+        void commit_entry(u32& entry, u32 value) {
+            entry = value;
+
+            armv7::cache::clean_data(reinterpret_cast<u64>(&entry), sizeof entry);
+        }
+
         struct memory_attributes {
             u32 tex;
             u32 c;
@@ -382,9 +392,18 @@ namespace astia::arch {
             if (table == nullptr)
                 return nullptr;
 
-            entry =
-                (static_cast<u32>(reinterpret_cast<usz>(table)) & coarse_address_mask) |
-                l1_coarse;
+            // The table was zeroed by the CPU, so its lines are dirty: clean
+            // them before publishing the L1 descriptor.  A walker translating
+            // in this 1 MiB region in between could otherwise read recycled
+            // DRAM (possibly another process's descriptors) instead of a
+            // fault.  This path also runs on an already-active map - the
+            // kernel heap creates its tables after activation.
+            armv7::cache::clean_data(reinterpret_cast<u64>(table),
+                                     level2_entries * sizeof(u32));
+
+            commit_entry(entry, (static_cast<u32>(reinterpret_cast<usz>(table)) &
+                                 coarse_address_mask) |
+                                    l1_coarse);
 
             return table;
         }
@@ -403,9 +422,14 @@ namespace astia::arch {
                 table[index] = (base + static_cast<u32>(index * page_size)) | attributes;
             }
 
-            section =
-                (static_cast<u32>(reinterpret_cast<usz>(table)) & coarse_address_mask) |
-                l1_coarse;
+            // The whole table was just written: clean it in one pass, then
+            // publish the L1 descriptor that makes the walker use it.
+            armv7::cache::clean_data(reinterpret_cast<u64>(table),
+                                     level2_entries * sizeof(u32));
+
+            commit_entry(section, (static_cast<u32>(reinterpret_cast<usz>(table)) &
+                                   coarse_address_mask) |
+                                      l1_coarse);
 
             return true;
         }
@@ -484,8 +508,9 @@ namespace astia::arch {
         if (table == nullptr)
             return false;
 
-        table[level2_index(virt)] =
-            (static_cast<u32>(phys) & page_address_mask) | page_attributes(flags);
+        commit_entry(table[level2_index(virt)],
+                     (static_cast<u32>(phys) & page_address_mask) |
+                         page_attributes(flags));
 
         invalidate(virt);
 
@@ -508,9 +533,9 @@ namespace astia::arch {
             if (is_l1_table(entry))
                 return false;
 
-            entry =
-                (static_cast<u32>(phys + half * section_size) & section_address_mask) |
-                section_attributes(flags);
+            commit_entry(entry, (static_cast<u32>(phys + half * section_size) &
+                                 section_address_mask) |
+                                    section_attributes(flags));
         }
 
         invalidate(virt);
@@ -539,7 +564,7 @@ namespace astia::arch {
             if (leaf_offset(virt, level) != 0)
                 return false;
 
-            root[index1] = 0;
+            commit_entry(root[index1], 0);
 
             invalidate(virt);
 
@@ -551,12 +576,11 @@ namespace astia::arch {
 
         const usz index2 = level2_index(virt);
 
-        table[index2] = 0;
+        commit_entry(table[index2], 0);
 
         const bool release = table_empty(table, level2_entries);
-
         if (release)
-            root[index1] = 0;
+            commit_entry(root[index1], 0);
 
         invalidate(virt);
 
@@ -585,7 +609,8 @@ namespace astia::arch {
         auto* table = reinterpret_cast<u32*>(
             static_cast<usz>(root[level1_index(virt)] & coarse_address_mask));
 
-        table[level2_index(virt)] = (leaf & page_address_mask) | page_attributes(flags);
+        commit_entry(table[level2_index(virt)],
+                     (leaf & page_address_mask) | page_attributes(flags));
 
         invalidate(virt);
 
@@ -665,6 +690,8 @@ namespace astia::arch {
         // second-level table it points at to the point of coherency first.
         // Without this the walker can read stale entries and abort as soon as
         // the new map is installed (QEMU has no cache and never shows it).
+        // This is a bulk fallback for installing a map, not a substitute for
+        // cleaning each descriptor update on a map that is already active.
         const u32 table = static_cast<u32>(_root);
 
         astia::arch::armv7::cache::clean_data(table, 4096 * sizeof(u32));
