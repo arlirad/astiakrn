@@ -5,9 +5,11 @@
 // MIPS64 (n64 ABI) kernel execution context for the boot-CPU scheduler stage.
 //
 // The saved set is the n64 callee-saved register subset (s0-s7, fp/s8, ra, sp)
-// plus CP0 Status and the HI/LO multiplier pair.  HI/LO are caller-saved by the
-// ABI, but saving them keeps a switch taken from an exception path (where a
-// division may be in flight) safe as well.
+// plus CP0 Status, the HI/LO multiplier pair and the CP1 register file (the
+// 32 n64 FPRs and FCSR).  HI/LO are caller-saved by the ABI, but saving them
+// keeps a switch taken from an exception path (where a division may be in
+// flight) safe as well.  The kernel itself is soft-float; the CP1 half is the
+// user's hard-float state, saved eagerly on every switch.
 namespace astia::arch {
     struct context {
         u64 s0;
@@ -34,9 +36,15 @@ namespace astia::arch {
         /// Diagnostic only: the stack top when the trap was entered.  Never
         /// used to restore the trap path (the scheduler publishes the stack).
         u64 trap_stack;
+        /// CP1 register file: the n64 user FPU state (32 x 64-bit FPRs) plus
+        /// FCSR.  Saved eagerly on every switch; the kernel itself is
+        /// soft-float and never touches these.
+        u64 f[32];
+        u32 fcsr;
+        u32 reserved_fp;
     };
 
-    static_assert(sizeof(context) == 168);
+    static_assert(sizeof(context) == 432);
     static_assert(__builtin_offsetof(context, fp) == 64);
     static_assert(__builtin_offsetof(context, ra) == 72);
     static_assert(__builtin_offsetof(context, sp) == 80);
@@ -50,6 +58,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, gp) == 144);
     static_assert(__builtin_offsetof(context, trap_depth) == 152);
     static_assert(__builtin_offsetof(context, trap_stack) == 160);
+    static_assert(__builtin_offsetof(context, f) == 168);
+    static_assert(__builtin_offsetof(context, fcsr) == 424);
 
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);

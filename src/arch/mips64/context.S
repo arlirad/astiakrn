@@ -7,10 +7,14 @@
  *   0x20 s4  0x28 s5  0x30 s6  0x38 s7
  *   0x40 fp  0x48 ra  0x50 sp  0x58 status
  *   0x60 hi  0x68 lo
+ *   0xa8 f0 ... 0x1a8 fcsr  (the 32 n64 CP1 registers + FCSR)
  *
  * Only s0-s7/fp/ra are callee-saved across an n64 call; SP is switched
  * explicitly and Status is carried with the context so interrupt masking
  * survives a switch.  HI/LO are saved for switches taken from an exception.
+ * The CP1 register file belongs to the user image: the kernel is soft-float,
+ * so it is saved and restored eagerly for every switch, with CU1 opened just
+ * long enough to reach the registers.
  */
 
     .set noreorder
@@ -37,6 +41,8 @@
     .equ CONTEXT_GP,        0x90
     .equ CONTEXT_TRAP_DEPTH, 0x98
     .equ CONTEXT_TRAP_STACK, 0xa0
+    .equ CONTEXT_F0,       0xa8
+    .equ CONTEXT_FCSR,     0x1a8
 
     .text
     .balign 16
@@ -57,6 +63,49 @@ context_switch:
 
     mfc0    $8, $12
     sd      $8, CONTEXT_STATUS($4)
+    /* CP1 is reachable only with CU1 set; the target status restored at the
+       end of the switch puts the gate back to its saved value. */
+    lui     $10, 0x2000
+    or      $8, $8, $10
+    mtc0    $8, $12
+    ehb
+    .set hardfloat
+    .set fp=64
+    sdc1    $f0,  CONTEXT_F0+0x00($4)
+    sdc1    $f1,  CONTEXT_F0+0x08($4)
+    sdc1    $f2,  CONTEXT_F0+0x10($4)
+    sdc1    $f3,  CONTEXT_F0+0x18($4)
+    sdc1    $f4,  CONTEXT_F0+0x20($4)
+    sdc1    $f5,  CONTEXT_F0+0x28($4)
+    sdc1    $f6,  CONTEXT_F0+0x30($4)
+    sdc1    $f7,  CONTEXT_F0+0x38($4)
+    sdc1    $f8,  CONTEXT_F0+0x40($4)
+    sdc1    $f9,  CONTEXT_F0+0x48($4)
+    sdc1    $f10, CONTEXT_F0+0x50($4)
+    sdc1    $f11, CONTEXT_F0+0x58($4)
+    sdc1    $f12, CONTEXT_F0+0x60($4)
+    sdc1    $f13, CONTEXT_F0+0x68($4)
+    sdc1    $f14, CONTEXT_F0+0x70($4)
+    sdc1    $f15, CONTEXT_F0+0x78($4)
+    sdc1    $f16, CONTEXT_F0+0x80($4)
+    sdc1    $f17, CONTEXT_F0+0x88($4)
+    sdc1    $f18, CONTEXT_F0+0x90($4)
+    sdc1    $f19, CONTEXT_F0+0x98($4)
+    sdc1    $f20, CONTEXT_F0+0xa0($4)
+    sdc1    $f21, CONTEXT_F0+0xa8($4)
+    sdc1    $f22, CONTEXT_F0+0xb0($4)
+    sdc1    $f23, CONTEXT_F0+0xb8($4)
+    sdc1    $f24, CONTEXT_F0+0xc0($4)
+    sdc1    $f25, CONTEXT_F0+0xc8($4)
+    sdc1    $f26, CONTEXT_F0+0xd0($4)
+    sdc1    $f27, CONTEXT_F0+0xd8($4)
+    sdc1    $f28, CONTEXT_F0+0xe0($4)
+    sdc1    $f29, CONTEXT_F0+0xe8($4)
+    sdc1    $f30, CONTEXT_F0+0xf0($4)
+    sdc1    $f31, CONTEXT_F0+0xf8($4)
+    cfc1    $8, $31
+    sw      $8, CONTEXT_FCSR($4)
+    .set softfloat
     mfhi    $8
     sd      $8, CONTEXT_HI($4)
     mflo    $8
@@ -91,6 +140,44 @@ context_switch:
     ld      $31, CONTEXT_RA($5)
     ld      $29, CONTEXT_SP($5)
 
+    .set hardfloat
+    .set fp=64
+    ldc1    $f0,  CONTEXT_F0+0x00($5)
+    ldc1    $f1,  CONTEXT_F0+0x08($5)
+    ldc1    $f2,  CONTEXT_F0+0x10($5)
+    ldc1    $f3,  CONTEXT_F0+0x18($5)
+    ldc1    $f4,  CONTEXT_F0+0x20($5)
+    ldc1    $f5,  CONTEXT_F0+0x28($5)
+    ldc1    $f6,  CONTEXT_F0+0x30($5)
+    ldc1    $f7,  CONTEXT_F0+0x38($5)
+    ldc1    $f8,  CONTEXT_F0+0x40($5)
+    ldc1    $f9,  CONTEXT_F0+0x48($5)
+    ldc1    $f10, CONTEXT_F0+0x50($5)
+    ldc1    $f11, CONTEXT_F0+0x58($5)
+    ldc1    $f12, CONTEXT_F0+0x60($5)
+    ldc1    $f13, CONTEXT_F0+0x68($5)
+    ldc1    $f14, CONTEXT_F0+0x70($5)
+    ldc1    $f15, CONTEXT_F0+0x78($5)
+    ldc1    $f16, CONTEXT_F0+0x80($5)
+    ldc1    $f17, CONTEXT_F0+0x88($5)
+    ldc1    $f18, CONTEXT_F0+0x90($5)
+    ldc1    $f19, CONTEXT_F0+0x98($5)
+    ldc1    $f20, CONTEXT_F0+0xa0($5)
+    ldc1    $f21, CONTEXT_F0+0xa8($5)
+    ldc1    $f22, CONTEXT_F0+0xb0($5)
+    ldc1    $f23, CONTEXT_F0+0xb8($5)
+    ldc1    $f24, CONTEXT_F0+0xc0($5)
+    ldc1    $f25, CONTEXT_F0+0xc8($5)
+    ldc1    $f26, CONTEXT_F0+0xd0($5)
+    ldc1    $f27, CONTEXT_F0+0xd8($5)
+    ldc1    $f28, CONTEXT_F0+0xe0($5)
+    ldc1    $f29, CONTEXT_F0+0xe8($5)
+    ldc1    $f30, CONTEXT_F0+0xf0($5)
+    ldc1    $f31, CONTEXT_F0+0xf8($5)
+    lw      $8, CONTEXT_FCSR($5)
+    ctc1    $8, $31
+    ehb
+    .set softfloat
     ld      $8, CONTEXT_STATUS($5)
     mtc0    $8, $12
     ld      $8, CONTEXT_HI($5)
