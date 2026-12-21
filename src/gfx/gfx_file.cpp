@@ -559,6 +559,19 @@ namespace astia::gfx {
         return _display.scanout_region();
     }
 
+    long gfx_file::size() const {
+        mm::phys_region* region = _display.scanout_region();
+
+        if (region == nullptr)
+            return 0;
+
+        const long result = static_cast<long>(region->pages() * mm::page_size);
+
+        region->release_ref();
+
+        return result;
+    }
+
     core::task<i64> gfx_file::sync_mapping(mm::phys_region* mapping, u64 offset,
                                            u64 length, u32, core::cltoken) {
         if (mapping == nullptr)
