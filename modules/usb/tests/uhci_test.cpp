@@ -186,20 +186,34 @@ namespace {
         // Failures retry with the same toggle and give up at the limit.
         state.reset();
 
-        const uint32_t stalled =
-            (make_td_status(false) & ~status_active) | status_stalled;
+        const uint32_t crc_error =
+            (make_td_status(false) & ~status_active) | status_crc_error;
 
         for (unsigned attempt = 1; attempt < interrupt_failure_limit; ++attempt) {
-            assert(state.step(stalled, 8, 8) == interrupt_action::retry);
+            assert(state.step(crc_error, 8, 8) == interrupt_action::retry);
             assert(!state.toggle);
         }
 
-        assert(state.step(stalled, 8, 8) == interrupt_action::give_up);
+        assert(state.step(crc_error, 8, 8) == interrupt_action::give_up);
         assert(state.failures == interrupt_failure_limit);
+        assert(state.last_status == crc_error);
 
         // A success clears the error history and resumes delivery.
         assert(state.step(done, 8, 8) == interrupt_action::report);
         assert(state.failures == 0);
+
+        // A stall is final: no retries, the toggle returns to DATA0 for a
+        // restart after the halt is cleared, and the status is kept for the
+        // give-up log.
+        const uint32_t stalled =
+            (make_td_status(false) & ~status_active) | status_stalled;
+
+        state.reset();
+        assert(state.step(done, 8, 8) == interrupt_action::report);
+        assert(state.toggle);
+        assert(state.step(stalled, 8, 8) == interrupt_action::give_up);
+        assert(!state.toggle);
+        assert(state.last_status == stalled);
     }
 
     void test_terminate_handshake() {
