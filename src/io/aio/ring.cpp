@@ -663,6 +663,19 @@ namespace astia::io::aio::ring {
         if (!slot || !ring_layout_ok(*slot, ring))
             return -EINVAL;
 
+        proc::process* current = proc::current_process();
+        proc::process* owner   = slot->owner.get();
+
+        // A ring is process-owned: another process must not be able to tear it
+        // down under its owner.  The deferred reclaim path unmaps through
+        // slot->owner, but an explicit destroy always belongs to the owner.
+        // No logging here: this runs under the ring-pool lock with interrupts
+        // masked, and the MIPS syscall entry already prints the IODESTROY
+        // attribution before dispatch.
+        if (owner != nullptr &&
+            (current == nullptr || raw_id(owner->pid()) != raw_id(current->pid())))
+            return -EPERM;
+
         // The slot keepalive above is what keeps *slot valid; drop the pool
         // lock before taking the slot lock (ring_lock -> pool only).
         pool_guard.release_lock();

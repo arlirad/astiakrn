@@ -499,6 +499,45 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         }
 
         uart.write_line("");
+
+        if (frame->v0 == SYS_IO_DESTROY) {
+            // Attribute an io_destroy that tears a live ring down.  The ring
+            // pointer is a0; ra is the return address into the caller, and
+            // the stack words are printed only where the page is mapped.
+            astia::proc::process* process = astia::proc::current_process();
+            astia::proc::thread*  thread  = astia::proc::current_thread();
+
+            uart.write("MIPS IODESTROY pid=0x");
+            uart.write_hex(process != nullptr ? astia::raw_id(process->pid()) : 0u, 8);
+            uart.write(" tid=0x");
+            uart.write_hex(thread != nullptr ? thread->tid() : 0u, 8);
+            uart.write(" ring=0x");
+            uart.write_hex(frame->a0, 8);
+            uart.write(" ra=0x");
+            uart.write_hex(frame->ra, 8);
+            uart.write(" sp=0x");
+            uart.write_hex(frame->sp, 8);
+
+            const auto* stack = reinterpret_cast<const volatile u32*>(frame->sp);
+
+            for (astia::u32 index = 0; index < 12; ++index) {
+                const astia::u64 address =
+                    static_cast<astia::u64>(frame->sp) + index * 4u;
+                const astia::u64 page = address & ~astia::mm::page_mask;
+
+                if (process == nullptr || process->address_space()->translate(page) ==
+                                              astia::mm::address_space::invalid)
+                    break;
+
+                uart.write(" 0x");
+                uart.write_hex(static_cast<astia::u32>(address), 8);
+                uart.write("=0x");
+                uart.write_hex(stack[index], 8);
+            }
+
+            uart.write_line("");
+        }
+
         uart.write("D");
 
         const i64 result = astia_syscall_dispatch(frame->v0, args[0], args[1], args[2],
