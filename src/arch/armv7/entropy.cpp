@@ -1,5 +1,7 @@
 #include <astia/arch/armv7/entropy.hpp>
 #include <astia/arch/entropy.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
 
 #include "timer.hpp"
 
@@ -10,6 +12,11 @@ namespace astia::arch {
 
         u64 boot_seed[boot_seed_words]{};
         u32 boot_seed_count = 0;
+
+        /// Guards the seed words and the count: hardware_random() consumes
+        /// them on first use from any context, and install_boot_random_seed()
+        /// may run beside it on this SMP port.
+        core::spinlock boot_seed_lock;
 
         // PL031 data register (seconds since the Unix epoch), installed from
         // the FDT when the machine carries the RTC.
@@ -38,6 +45,8 @@ namespace astia::arch {
     u32 hardware_random(u64* words, u32 capacity) {
         if (words == nullptr || capacity == 0)
             return 0;
+
+        astia::arch::interrupt_spinlock_guard guard(boot_seed_lock);
 
         // The loader seed is the one source an observer cannot model; the
         // timer reading only decorrelates identical seeds between machines.
@@ -99,6 +108,8 @@ namespace astia::arch::armv7 {
     void install_boot_random_seed(const u8* bytes, usz length) {
         if (bytes == nullptr || length == 0)
             return;
+
+        astia::arch::interrupt_spinlock_guard guard(boot_seed_lock);
 
         constexpr usz bytes_per_word = sizeof(u64);
 
