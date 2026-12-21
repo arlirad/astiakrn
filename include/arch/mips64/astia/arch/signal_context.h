@@ -29,3 +29,13 @@ typedef struct astia_mips64_signal_context {
     uint64_t f[32];
     uint64_t fcsr;
 } astia_mips64_signal_context_t;
+
+/* Restore the CP1 register file from a saved signal context.  Called from
+ * restore_signal() with the full context storage. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+void astia_mips64_restore_signal_fp(const void* context);
+#ifdef __cplusplus
+}
+#endif

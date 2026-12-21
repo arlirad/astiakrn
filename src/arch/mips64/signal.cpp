@@ -36,7 +36,6 @@ static_assert(offsetof(astia_mips64_signal_context_t, fault_epc) == 224);
 static_assert(offsetof(astia_mips64_signal_context_t, f) == 232);
 static_assert(offsetof(astia_mips64_signal_context_t, fcsr) == 488);
 
-
 namespace {
     /* The mips64 signal tail carries the user CP1 register file.  The kernel
      * is soft-float, so CU1 is opened only around the transfers and the
@@ -50,46 +49,45 @@ namespace {
 
         __asm__ volatile("mtc0 %0, $12" : : "r"(enabled) : "memory");
         __asm__ volatile("ehb");
-        __asm__ volatile(
-            ".set push\n\t"
-            ".set hardfloat\n\t"
-            ".set fp=64\n\t"
-            "sdc1 $f0, 0(%0)\n\t"
-            "sdc1 $f1, 8(%0)\n\t"
-            "sdc1 $f2, 16(%0)\n\t"
-            "sdc1 $f3, 24(%0)\n\t"
-            "sdc1 $f4, 32(%0)\n\t"
-            "sdc1 $f5, 40(%0)\n\t"
-            "sdc1 $f6, 48(%0)\n\t"
-            "sdc1 $f7, 56(%0)\n\t"
-            "sdc1 $f8, 64(%0)\n\t"
-            "sdc1 $f9, 72(%0)\n\t"
-            "sdc1 $f10, 80(%0)\n\t"
-            "sdc1 $f11, 88(%0)\n\t"
-            "sdc1 $f12, 96(%0)\n\t"
-            "sdc1 $f13, 104(%0)\n\t"
-            "sdc1 $f14, 112(%0)\n\t"
-            "sdc1 $f15, 120(%0)\n\t"
-            "sdc1 $f16, 128(%0)\n\t"
-            "sdc1 $f17, 136(%0)\n\t"
-            "sdc1 $f18, 144(%0)\n\t"
-            "sdc1 $f19, 152(%0)\n\t"
-            "sdc1 $f20, 160(%0)\n\t"
-            "sdc1 $f21, 168(%0)\n\t"
-            "sdc1 $f22, 176(%0)\n\t"
-            "sdc1 $f23, 184(%0)\n\t"
-            "sdc1 $f24, 192(%0)\n\t"
-            "sdc1 $f25, 200(%0)\n\t"
-            "sdc1 $f26, 208(%0)\n\t"
-            "sdc1 $f27, 216(%0)\n\t"
-            "sdc1 $f28, 224(%0)\n\t"
-            "sdc1 $f29, 232(%0)\n\t"
-            "sdc1 $f30, 240(%0)\n\t"
-            "sdc1 $f31, 248(%0)\n\t"
-            ".set pop"
-            :
-            : "r"(out.f)
-            : "memory");
+        __asm__ volatile(".set push\n\t"
+                         ".set hardfloat\n\t"
+                         ".set fp=64\n\t"
+                         "sdc1 $f0, 0(%0)\n\t"
+                         "sdc1 $f1, 8(%0)\n\t"
+                         "sdc1 $f2, 16(%0)\n\t"
+                         "sdc1 $f3, 24(%0)\n\t"
+                         "sdc1 $f4, 32(%0)\n\t"
+                         "sdc1 $f5, 40(%0)\n\t"
+                         "sdc1 $f6, 48(%0)\n\t"
+                         "sdc1 $f7, 56(%0)\n\t"
+                         "sdc1 $f8, 64(%0)\n\t"
+                         "sdc1 $f9, 72(%0)\n\t"
+                         "sdc1 $f10, 80(%0)\n\t"
+                         "sdc1 $f11, 88(%0)\n\t"
+                         "sdc1 $f12, 96(%0)\n\t"
+                         "sdc1 $f13, 104(%0)\n\t"
+                         "sdc1 $f14, 112(%0)\n\t"
+                         "sdc1 $f15, 120(%0)\n\t"
+                         "sdc1 $f16, 128(%0)\n\t"
+                         "sdc1 $f17, 136(%0)\n\t"
+                         "sdc1 $f18, 144(%0)\n\t"
+                         "sdc1 $f19, 152(%0)\n\t"
+                         "sdc1 $f20, 160(%0)\n\t"
+                         "sdc1 $f21, 168(%0)\n\t"
+                         "sdc1 $f22, 176(%0)\n\t"
+                         "sdc1 $f23, 184(%0)\n\t"
+                         "sdc1 $f24, 192(%0)\n\t"
+                         "sdc1 $f25, 200(%0)\n\t"
+                         "sdc1 $f26, 208(%0)\n\t"
+                         "sdc1 $f27, 216(%0)\n\t"
+                         "sdc1 $f28, 224(%0)\n\t"
+                         "sdc1 $f29, 232(%0)\n\t"
+                         "sdc1 $f30, 240(%0)\n\t"
+                         "sdc1 $f31, 248(%0)\n\t"
+                         ".set pop"
+                         :
+                         : "r"(out.f)
+                         : "memory");
 
         astia::u32 fcsr = 0;
 
@@ -114,46 +112,45 @@ namespace {
 
         __asm__ volatile("mtc0 %0, $12" : : "r"(enabled) : "memory");
         __asm__ volatile("ehb");
-        __asm__ volatile(
-            ".set push\n\t"
-            ".set hardfloat\n\t"
-            ".set fp=64\n\t"
-            "ldc1 $f0, 0(%0)\n\t"
-            "ldc1 $f1, 8(%0)\n\t"
-            "ldc1 $f2, 16(%0)\n\t"
-            "ldc1 $f3, 24(%0)\n\t"
-            "ldc1 $f4, 32(%0)\n\t"
-            "ldc1 $f5, 40(%0)\n\t"
-            "ldc1 $f6, 48(%0)\n\t"
-            "ldc1 $f7, 56(%0)\n\t"
-            "ldc1 $f8, 64(%0)\n\t"
-            "ldc1 $f9, 72(%0)\n\t"
-            "ldc1 $f10, 80(%0)\n\t"
-            "ldc1 $f11, 88(%0)\n\t"
-            "ldc1 $f12, 96(%0)\n\t"
-            "ldc1 $f13, 104(%0)\n\t"
-            "ldc1 $f14, 112(%0)\n\t"
-            "ldc1 $f15, 120(%0)\n\t"
-            "ldc1 $f16, 128(%0)\n\t"
-            "ldc1 $f17, 136(%0)\n\t"
-            "ldc1 $f18, 144(%0)\n\t"
-            "ldc1 $f19, 152(%0)\n\t"
-            "ldc1 $f20, 160(%0)\n\t"
-            "ldc1 $f21, 168(%0)\n\t"
-            "ldc1 $f22, 176(%0)\n\t"
-            "ldc1 $f23, 184(%0)\n\t"
-            "ldc1 $f24, 192(%0)\n\t"
-            "ldc1 $f25, 200(%0)\n\t"
-            "ldc1 $f26, 208(%0)\n\t"
-            "ldc1 $f27, 216(%0)\n\t"
-            "ldc1 $f28, 224(%0)\n\t"
-            "ldc1 $f29, 232(%0)\n\t"
-            "ldc1 $f30, 240(%0)\n\t"
-            "ldc1 $f31, 248(%0)\n\t"
-            ".set pop"
-            :
-            : "r"(in.f)
-            : "memory");
+        __asm__ volatile(".set push\n\t"
+                         ".set hardfloat\n\t"
+                         ".set fp=64\n\t"
+                         "ldc1 $f0, 0(%0)\n\t"
+                         "ldc1 $f1, 8(%0)\n\t"
+                         "ldc1 $f2, 16(%0)\n\t"
+                         "ldc1 $f3, 24(%0)\n\t"
+                         "ldc1 $f4, 32(%0)\n\t"
+                         "ldc1 $f5, 40(%0)\n\t"
+                         "ldc1 $f6, 48(%0)\n\t"
+                         "ldc1 $f7, 56(%0)\n\t"
+                         "ldc1 $f8, 64(%0)\n\t"
+                         "ldc1 $f9, 72(%0)\n\t"
+                         "ldc1 $f10, 80(%0)\n\t"
+                         "ldc1 $f11, 88(%0)\n\t"
+                         "ldc1 $f12, 96(%0)\n\t"
+                         "ldc1 $f13, 104(%0)\n\t"
+                         "ldc1 $f14, 112(%0)\n\t"
+                         "ldc1 $f15, 120(%0)\n\t"
+                         "ldc1 $f16, 128(%0)\n\t"
+                         "ldc1 $f17, 136(%0)\n\t"
+                         "ldc1 $f18, 144(%0)\n\t"
+                         "ldc1 $f19, 152(%0)\n\t"
+                         "ldc1 $f20, 160(%0)\n\t"
+                         "ldc1 $f21, 168(%0)\n\t"
+                         "ldc1 $f22, 176(%0)\n\t"
+                         "ldc1 $f23, 184(%0)\n\t"
+                         "ldc1 $f24, 192(%0)\n\t"
+                         "ldc1 $f25, 200(%0)\n\t"
+                         "ldc1 $f26, 208(%0)\n\t"
+                         "ldc1 $f27, 216(%0)\n\t"
+                         "ldc1 $f28, 224(%0)\n\t"
+                         "ldc1 $f29, 232(%0)\n\t"
+                         "ldc1 $f30, 240(%0)\n\t"
+                         "ldc1 $f31, 248(%0)\n\t"
+                         ".set pop"
+                         :
+                         : "r"(in.f)
+                         : "memory");
 
         const astia::u32 fcsr = static_cast<astia::u32>(in.fcsr);
 
@@ -352,12 +349,16 @@ namespace astia::arch {
             __asm__ volatile("mtlo %0" : : "r"(raw.lo) : "memory");
             __asm__ volatile("mtc0 %0, $4, 2" : : "r"(raw.userlocal) : "memory");
             __asm__ volatile("ehb");
-
-            restore_fp_tail(*reinterpret_cast<const astia_mips64_signal_context_t*>(
-                &image));
         }
 
         (void) result;
+    }
+
+    extern "C" void astia_mips64_restore_signal_fp(const void* storage) {
+        if (storage == nullptr)
+            return;
+
+        restore_fp_tail(*static_cast<const astia_mips64_signal_context_t*>(storage));
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
