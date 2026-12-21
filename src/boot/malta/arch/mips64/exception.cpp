@@ -34,9 +34,11 @@ extern "C" astia::i64 astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia
 
 namespace astia::arch {
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
-                               u64 status, u64 sp, const u64* callee, u64 fp, u64 lr);
+                               u64 status, u64 sp, const u64* callee, u64 fp, u64 lr,
+                               u64 t9);
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
-                              u64& sp, u64* callee, u64& fp, u64& lr, i64 result);
+                              u64& sp, u64* callee, u64& fp, u64& lr, u64& t9,
+                              i64 result);
 } // namespace astia::arch
 
 #include "board.hpp"
@@ -126,10 +128,12 @@ namespace {
     /// faulting address is in the user half: the syscall return path and the
     /// bootstrap windows carry KSU=user while still executing kernel code, and
     /// a kernel fault there must not be delivered as a user signal.
-    bool user_mode(const exception_frame& frame, u64 address) {
-        constexpr u64 user_limit = 0x80000000ull; // USEG on this port
-
-        return (frame.status & 0x18u) != 0 && address < user_limit;
+    bool user_mode(const exception_frame& frame) {
+        // KSU records the interrupted mode; the faulting address does not -
+        // a user fault can carry a kernel-half badvaddr (a wild pointer) and
+        // must still reach the signal path instead of halting the machine.
+        return (frame.status & astia::arch::mips::cp0::status_ksu_mask) ==
+               astia::arch::mips::cp0::status_ksu_user;
     }
 
     /// Offer an unrepairable user fault to the process layer, which may
@@ -159,6 +163,7 @@ namespace {
         signal_frame.status   = frame.status;
         signal_frame.badvaddr = address;
         signal_frame.sp       = frame.sp;
+        signal_frame.t9       = frame.t9;
 
         if (!astia::arch::offer_user_fault_signal(&signal_frame, address, error))
             return false;
@@ -193,6 +198,10 @@ namespace {
         frame.epc    = signal_frame.epc;
         frame.status = signal_frame.status;
         frame.sp     = signal_frame.sp;
+        // A handler is being entered: MIPS PIC code takes its GOT anchor
+        // from t9 = entry, which ERET does not otherwise establish.  The
+        // interrupted t9 was captured into the signal context above.
+        frame.t9 = frame.epc;
 
         return true;
     }
@@ -407,7 +416,7 @@ extern "C" int astia_mips64_tlb_refill(astia::u64 frame_address) {
 
     auto& fault_frame = *reinterpret_cast<exception_frame*>(frame_address);
 
-    if (user_mode(fault_frame, bad)) {
+    if (user_mode(fault_frame)) {
         u64 cause = 0;
 
         __asm__ volatile("mfc0 %0, $13" : "=r"(cause));
@@ -536,7 +545,8 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 #endif
 
         astia::arch::syscall_entry_capture(image, args, frame.epc + advance, frame.status,
-                                           frame.sp, callee, frame.fp, frame.ra);
+                                           frame.sp, callee, frame.fp, frame.ra,
+                                           frame.t9);
 
         const u64 number = frame.v0;
         i64       result = 0;
@@ -587,7 +597,7 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 #endif
 
         astia::arch::syscall_entry_return(image, args, frame.epc, frame.status, frame.sp,
-                                          callee, frame.fp, frame.ra, result);
+                                          callee, frame.fp, frame.ra, frame.t9, result);
 
         frame.a0 = args[0];
         frame.a1 = args[1];
@@ -637,7 +647,7 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
         __asm__ volatile("dmfc0 %0, $8" : "=r"(address));
 
-        if (user_mode(fault_frame, address)) {
+        if (user_mode(fault_frame)) {
             if (deliver_user_fault(fault_frame, address, code))
                 return 1;
         }
