@@ -127,10 +127,12 @@ target_include_directories(mod PUBLIC
 
 target_link_libraries(mod PUBLIC elf initrd libcore mm dev net log proc fs io sys)
 
-# MIPS has no big-endian ELF64 module loader, and ppc32 has no ELF32
-# big-endian ET_REL loader with PPC relocations yet: link the resident devfs
+# MIPS still has no big-endian ELF64 module loader: link the resident devfs
 # into the kernel and mount /dev directly (ASTIA_DEVFS_BUILTIN in init.cpp).
-if ((ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64" OR ARCH STREQUAL "ppc") AND
+# ppc32 used the same fallback until its ET_REL loader gained the PPC
+# relocation forms - it now loads devfs as a module ("devfs resident rc=0"),
+# so the capability exists and the arch no longer needs the fallback.
+if ((ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64") AND
         EXISTS ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp)
     target_sources(mod PRIVATE
             ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
