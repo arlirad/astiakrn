@@ -1,6 +1,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/hw/uart16550.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -8,6 +9,8 @@
 #include "board.hpp"
 #include "boot_state.hpp"
 #include "smp.hpp"
+
+#include <new>
 
 // Generic init steps the RISC-V port must register: the boot information
 // handoff, the heap virtual window on top of the kernel page map, and the
@@ -63,6 +66,62 @@ namespace astia::boot::riscv64::virt::early {
         co_return astia::error_t::enone;
     }
 
+    /// The arch library used to carry inert global operator delete stubs for
+    /// the heap-less bring-up image.  Those stubs were strong while the real
+    /// allocator in mm/new.cpp is weak, so every image that linked the arch
+    /// library resolved deallocations to the inert copy: each deallocation was
+    /// dropped and the heap grew without bound.  Probe both deallocation forms
+    /// the image emits - unsized and sized - instead of trusting the link: one
+    /// allocation through the global operators must leave the heap exactly
+    /// where it started.
+    core::task<void> step_heap_linkage(init::context&) {
+        const usz baseline = astia::mm::heap::used();
+
+        void* unsized = ::operator new(512);
+        if (unsized == nullptr)
+            co_return astia::error_t::enomem;
+
+        const usz unsized_allocated = astia::mm::heap::used();
+
+        ::operator delete(unsized);
+
+        const usz unsized_released = astia::mm::heap::used();
+
+        if (unsized_allocated <= baseline || unsized_released != baseline) {
+            astia::log::context<"mm">::error(
+                "global unsized delete does not release heap memory: baseline=%u "
+                "allocated=%u released=%u",
+                static_cast<unsigned>(baseline), static_cast<unsigned>(unsized_allocated),
+                static_cast<unsigned>(unsized_released));
+
+            co_return astia::error_t::eio;
+        }
+
+        constexpr usz sized_size = 768;
+
+        void* sized = ::operator new(sized_size);
+        if (sized == nullptr)
+            co_return astia::error_t::enomem;
+
+        const usz sized_allocated = astia::mm::heap::used();
+
+        ::operator delete(sized, sized_size);
+
+        const usz sized_released = astia::mm::heap::used();
+
+        if (sized_allocated <= baseline || sized_released != baseline) {
+            astia::log::context<"mm">::error(
+                "global sized delete does not release heap memory: baseline=%u "
+                "allocated=%u released=%u",
+                static_cast<unsigned>(baseline), static_cast<unsigned>(sized_allocated),
+                static_cast<unsigned>(sized_released));
+
+            co_return astia::error_t::eio;
+        }
+
+        co_return astia::error_t::enone;
+    }
+
     namespace {
         /// Diagnostic console over the NS16550A MMIO block for platforms
         /// whose serial port is not exposed as a 16550 tty driver.
@@ -103,6 +162,8 @@ namespace astia::boot::riscv64::virt::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::riscv64::virt::early::step_boot_info)
 ASTIA_INIT_STEP(memory, paging, astia::boot::riscv64::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(memory, heap_linkage,
+                astia::boot::riscv64::virt::early::step_heap_linkage, "paging")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::riscv64::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::riscv64::virt::early::step_smp, "boot_info",
