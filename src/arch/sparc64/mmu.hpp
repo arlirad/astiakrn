@@ -30,13 +30,17 @@ namespace astia::arch::sparc64::mmu {
     /// Add one mapping to the TSB (used by the MMU translation proof and by
     /// device discovery).  `load_delta` is virtual minus physical for the
     /// kernel image; the TSB is written through the physical-bypass ASI so
-    /// filling it never depends on its own mappings.  Returns false when
-    /// both ways are taken.
+    /// filling it never depends on its own mappings.  User mappings go to
+    /// way 0, kernel mappings to the pinned way 1, so a user address space
+    /// can never displace a kernel entry.  Returns false when the mapping's
+    /// way is taken by a different tag.
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
                          page_kind kind, astia::u64 load_delta, bool user = false);
 
-    /// Remove both TSB entries for `virtual_address` and demap the page from
-    /// the I/D TLBs.  `load_delta` is virtual minus physical for the image.
+    /// Remove the TSB entries holding `virtual_address` and demap the page
+    /// from the I/D TLBs.  Slots with another tag are left alone even when
+    /// they share the index.  `load_delta` is virtual minus physical for the
+    /// image.
     void tsb_remove_mapping(astia::u64 virtual_address, astia::u64 load_delta);
 
     /// Demap one page from both TLBs (no TSB change).

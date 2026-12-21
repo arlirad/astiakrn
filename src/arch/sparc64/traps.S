@@ -571,6 +571,8 @@ fast_instruction_miss:
     sub   %g2, %g4, %g2         ! physical address of the tag
     ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4          ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4          ! Target carries a context in 60:48
     brz   %g4, 1f
     nop
     sethi %hi(TSB_WAY_BYTES), %g4 ! way 1 lives one TSB size above; the
@@ -578,6 +580,8 @@ fast_instruction_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4          ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4          ! Target carries a context in 60:48
     brz   %g4, 1f
     nop
     ! Debug: miss_debug = {Tag Target, way1 slot VA}.  The slot contents can
@@ -615,6 +619,8 @@ fast_data_miss:
     sub   %g2, %g4, %g2         ! physical address of the tag
     ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4          ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4          ! Target carries a context in 60:48
     brz   %g4, 1f
     nop
     sethi %hi(TSB_WAY_BYTES), %g4 ! way 1 lives one TSB size above; the
@@ -622,6 +628,8 @@ fast_data_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
+    sllx  %g4, 22, %g4          ! compare the VA tag only: the Tag
+    srlx  %g4, 22, %g4          ! Target carries a context in 60:48
     brz   %g4, 1f
     nop
     ! Debug: miss_debug = {way0 PA, target, way0 tag, way1 tag}.  Values are
@@ -807,7 +815,9 @@ nested_miss:
 
 .Lnest_park:
     /* Capture the failure inputs for the monitor: miss_debug =
-       {{way0 PA, target, way0 tag, way1 tag, TT}}. */
+       {{slot PA, target, slot tag, %tpc, %tstate}}. */
+    rdpr  %tpc, %g1
+    rdpr  %tstate, %g6
     sethi %hi(miss_debug), %g4
     or    %g4, %lo(miss_debug), %g4
     sethi %hi(KERNEL_LOAD_DELTA), %g5
@@ -816,9 +826,13 @@ nested_miss:
     stxa  %g2, [%g4] 0x15
     add   %g4, 8, %g5
     stxa  %g3, [%g5] 0x15
-    ldxa  [%g2] 0x15, %g1
+    ldxa  [%g2] 0x15, %g2
     add   %g5, 8, %g5
-    stxa  %g1, [%g5] 0x15
+    stxa  %g2, [%g5] 0x15
+    add   %g5, 8, %g5
+    stxa  %g1, [%g5] 0x15       ! %tpc of the nested trap
+    add   %g5, 8, %g5
+    stxa  %g6, [%g5] 0x15       ! %tstate of the nested trap
     ba    .Lnest_park
     nop
 
@@ -1186,6 +1200,9 @@ miss_debug:
      * stack so the frame survives even when the trap came from a bad stack.
      * The entry window needs the usual 2047 bias plus 128 bytes of save area
      * below trap_stack_top; the frame itself grows upward from %sp.
+     *
+     * 64 KiB: the dispatcher's C call chain (page-map resolution into the heap
+     * allocator) used more than the old 8 KiB and walked off the bottom.
      */
     .balign 8
     .globl trap_frame_storage
@@ -1203,7 +1220,7 @@ trap_stack_guard:
     .balign 16
     .globl trap_stack_bottom
 trap_stack_bottom:
-    .space 0x2000
+    .space 0x10000
     .globl trap_stack_top
 trap_stack_top:
 

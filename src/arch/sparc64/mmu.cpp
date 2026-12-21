@@ -117,11 +117,16 @@ namespace astia::arch::sparc64::mmu {
             const astia::u64 page_mask     = page_size - 1;
             const astia::u64 page_physical = physical_address & ~page_mask;
 
+            // Deliberately without the lock bit: TSB entries are demand-filled
+            // into the TLB, and a fill that locks would permanently consume a
+            // TLB slot for every page ever touched - once all 64 are locked the
+            // MMU silently drops every further fill and the CPU livelocks.
+            // Only the explicit trap-path pins (map/lock_region) lock.
+            //
             // A user page must not carry the privileged bit: the hardware
             // raises an access fault when ring 3 fetches a supervisor page.
             astia::u64 tte = tte_valid | (size_field(page_size) << 61) |
-                             (page_physical & tte_physical_mask) | tte_lock |
-                             tte_writable;
+                             (page_physical & tte_physical_mask) | tte_writable;
 
             if (!user)
                 tte |= tte_privileged;
@@ -229,20 +234,21 @@ namespace astia::arch::sparc64::mmu {
         const astia::u64 tag = virtual_address >> 22;
         const astia::u64 tte = make_tte(physical_address, page_size_8k, kind, user);
 
-        for (astia::u32 way = 0; way < tsb_ways; ++way) {
-            const astia::u64 slot =
-                tsb_address() + tsb_word_index(virtual_address, way) * 8;
-            const astia::u64 old = bypass_load(slot, load_delta);
+        // Way 0 is the user-space allocation, way 1 the pinned kernel set:
+        // a user address space can fill or empty its own way but can never
+        // displace a kernel mapping, which is what made kernel VAs unresolvable
+        // inside nested misses (#857).
+        const astia::u32 way  = user ? 0 : 1;
+        const astia::u64 slot = tsb_address() + tsb_word_index(virtual_address, way) * 8;
+        const astia::u64 old  = bypass_load(slot, load_delta);
 
-            if (old == 0 || old == 1 || old == tag) {
-                bypass_store(slot, load_delta, tag);
-                bypass_store(slot + 8, load_delta, tte);
+        if (old != 0 && old != 1 && old != tag)
+            return false;
 
-                return true;
-            }
-        }
+        bypass_store(slot, load_delta, tag);
+        bypass_store(slot + 8, load_delta, tte);
 
-        return false;
+        return true;
     }
 
     astia::u64 read_tsb_register(bool instruction) {
@@ -268,9 +274,17 @@ namespace astia::arch::sparc64::mmu {
     }
 
     void tsb_remove_mapping(astia::u64 virtual_address, astia::u64 load_delta) {
+        // Only clear slots that hold this VA's tag: two VAs 512 MiB apart share
+        // a TSB index, and blindly clearing both ways would drop the other
+        // mapping (e.g. a pinned kernel entry) from the table.
+        const astia::u64 tag = virtual_address >> 22;
+
         for (astia::u32 way = 0; way < tsb_ways; ++way) {
             const astia::u64 slot =
                 tsb_address() + tsb_word_index(virtual_address, way) * 8;
+
+            if (bypass_load(slot, load_delta) != tag)
+                continue;
 
             bypass_store(slot, load_delta, 0);
             bypass_store(slot + 8, load_delta, 0);
@@ -298,7 +312,7 @@ namespace astia::arch::sparc64::mmu {
 
         const astia::u64 page_virtual  = virtual_address & ~page_mask;
         const astia::u64 page_physical = physical_address & ~page_mask;
-        const astia::u64 tte           = make_tte(page_physical, page_size, kind, false);
+        const astia::u64 tte = make_tte(page_physical, page_size, kind, false) | tte_lock;
         const astia::u64 index_address = static_cast<astia::u64>(index) << 3;
 
         asi_store<dmmu_demap>(page_virtual, 0);
@@ -369,7 +383,8 @@ namespace astia::arch::sparc64::mmu {
                     return false;
 
                 const astia::u64 tte = make_tte(address - load_delta, page_size_8k,
-                                                page_kind::normal, false);
+                                                page_kind::normal, false) |
+                                       tte_lock;
 
                 if (mmu_index == 0) {
                     asi_store<dmmu>(tag_access_address, address);

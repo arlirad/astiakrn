@@ -41,10 +41,11 @@ namespace astia::arch {
     namespace {
         constexpr u32 max_cpus = platform::max_cpu_count;
 
-        // Kernel virtual window reserved for MMIO mappings: TSB index
-        // 0x3000-0x37ff, clear of the kernel image, heap, direct map, module
-        // payload, ring and process TLS windows.
-        constexpr u64 mmio_window_base = 0x60000000ull;
+        // Kernel virtual window reserved for MMIO mappings.  The TSB index is
+        // VA<28:13>: this window (0x58000000) maps to 0xc000-0xc7ff, directly
+        // above the 128 MiB direct map (0x8000-0xbfff), clear of the kernel
+        // image (from 0x0002) and the heap window (0x4000-0x4fff).
+        constexpr u64 mmio_window_base = 0x58000000ull;
         constexpr u64 mmio_window_size = 0x01000000ull;
         // SPARC V9 physical addresses are limited to 43 bits on this target.
         constexpr u64 mmio_physical_limit = 1ull << 43;
