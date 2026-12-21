@@ -26,6 +26,7 @@
 #include "ncm.hpp"
 #include "ohci.hpp"
 #include "rndis.hpp"
+#include "uhci.hpp"
 #include "usb_bus.hpp"
 
 #include <new>
@@ -3852,5 +3853,15 @@ astia::core::task<void> module_main() {
     (void) astia::usb::ohci::probe_sun4i();
 #endif
 
-    co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
+    // UHCI is an I/O-port controller with its own driver registration; it is
+    // a no-op on ports that do not carry it.  The rollback fixture links only
+    // this translation unit with an injected xHCI failure, so it skips it.
+#ifndef ASTIA_USB_TEST_BAR_MAP_FAILURE
+    const int uhci_result = astia::usb::uhci::register_driver();
+#else
+    const int uhci_result = 0;
+#endif
+
+    co_return result == 0 && uhci_result == 0 ? astia::error_t::enone
+                                              : astia::error_t::eio;
 }

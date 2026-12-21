@@ -1,8 +1,9 @@
-# USB host stack: xHCI, EHCI and OHCI
+# USB host stack: xHCI, EHCI, OHCI and UHCI
 
 This directory contains a bounded C++ USB host stack and ET_REL host drivers
-for xHCI (PCI), EHCI (Allwinner A10 platform MMIO) and OHCI (Allwinner A10
-platform MMIO). `usb_protocol.hpp` owns the typed host-side USB model:
+for xHCI (PCI), EHCI (Allwinner A10 platform MMIO), OHCI (Allwinner A10
+platform MMIO) and UHCI (x86 PCI I/O ports). `usb_protocol.hpp` owns the typed
+host-side USB model:
 little-endian
 descriptor decoding, bounded configuration parsing, HID descriptor validation,
 interface and endpoint validation, enumeration state transitions,
@@ -35,6 +36,41 @@ endpoint bits, invalid transfer attributes, duplicate endpoints, inconsistent
 interface endpoint counts, and missing SuperSpeed companion descriptors.
 Unknown class and vendor descriptors are retained in the byte stream but
 otherwise ignored.
+
+## UHCI
+
+`uhci.hpp` carries the UHCI 1.1 wire format: the I/O-port register map, port
+status bits, queue-head and transfer-descriptor layouts, and the link, token and
+status field helpers. `uhci.cpp` is the PCI function driver. It matches class
+0x0c/subclass 0x03/programming interface 0x00 with an I/O BAR, enables I/O
+decoding and bus mastering, resets the controller, and builds a 1024-entry
+frame list whose chain is interrupt, control, then bulk. Every TD address is a
+32-bit DMA address below 4 GiB; x86 is cache-coherent, so publishing a chain
+only needs a full fence before the queue element pointer is written.
+
+Transfers share one synchronous engine: a TD chain is published through a
+queue head's element pointer and polled until every TD retires. Control
+transfers split the data stage into runs of max-sized packets, track the data
+toggle per TD, append the zero-length packet a max-sized OUT stage needs, and
+give the status stage the opposite direction with DATA1. TD slots rotate
+through the pool, and a timed-out transfer is quarantined by stopping the
+controller, waiting for it to halt, detaching the queue, and restarting, so no
+slot is reused while the controller might still own it. Port reset follows the
+USB 2.0 root-port sequence: UHCI has no software port power switch, so the
+reset signal is driven for 20 ms, the EOP is allowed to finish, the change bits
+are cleared, the port is enabled, and the device gets its 10 ms recovery time.
+
+Enumeration reuses `usb_protocol.hpp` and publishes a boot-keyboard interface as
+a `usb_function`, which the shared HID class driver binds through
+`function_host`. The first slice covers controller bring-up, enumeration,
+control transfers and HID binding; the interrupt endpoint poll, bulk transfers
+and the mass-storage path follow. On platforms where a companion EHCI shares
+the root ports, port ownership (the EHCI `POWNER` bit) is the EHCI driver's
+handoff to make before UHCI probes; this module has no PCI EHCI driver, and the
+A10 EHCI bindings do not share Intel companion ports. `run-uhci-qemu.sh` boots
+the module on QEMU's `piix3-usb-uhci` with a full-speed keyboard and requires
+the controller-ready, port-enabled, configured, HID-report and class-bound
+lines from the serial log.
 
 Build the ET_REL object and host tests with CMake. The host test includes a
 synthetic xHCI register image and exercises setup, TRB, ring, cancellation,

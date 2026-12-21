@@ -1,0 +1,1263 @@
+#include "uhci.hpp"
+
+#if defined(__x86_64__) || defined(__i386__)
+
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/arch/x86/io.hpp>
+#include <astia/hw/driver.hpp>
+#include <astia/hw/pci.hpp>
+#include <astia/hw/usb.hpp>
+#include <astia/log.hpp>
+#include <astia/mm/dma_buffer.hpp>
+#include <astia/module.hpp>
+
+#include "hid_keyboard.hpp"
+#include "usb_bus.hpp"
+#include "usb_protocol.hpp"
+
+#include <new>
+
+namespace astia::usb::uhci {
+    namespace {
+        using uhci_logs = astia::log::context<"usb">::child<"uhci">;
+
+        // One USB frame is 1 ms.  The schedule is polled, so this bounds how
+        // long a caller waits for the controller to retire a transfer.
+        constexpr unsigned transfer_timeout_ms = 200;
+
+        // TD memory is recycled only after the controller has moved past it:
+        // the pool rotates and a timed-out transfer quiesces the controller
+        // before any slot can be reused.
+        constexpr unsigned td_capacity =
+            astia::mm::page_size / sizeof(transfer_descriptor);
+
+        // One contiguous DMA allocation split into fixed roles.  The frame
+        // list must be 4 KiB aligned, which a page boundary gives for free.
+        constexpr unsigned frame_page   = 0;
+        constexpr unsigned queue_page   = 1;
+        constexpr unsigned td_page      = 2;
+        constexpr unsigned setup_page   = 3;
+        constexpr unsigned data_page    = 4;
+        constexpr unsigned memory_pages = 5;
+
+        // Queue slots inside queue_page, 16-byte aligned as the controller
+        // requires.  The terminator TD shares the page after the queue heads.
+        constexpr unsigned queue_interrupt   = 0;
+        constexpr unsigned queue_control     = 1;
+        constexpr unsigned queue_bulk        = 2;
+        constexpr unsigned queue_stride      = 16;
+        constexpr unsigned terminator_offset = 0x30;
+
+        constexpr unsigned data_bytes          = astia::mm::page_size;
+        constexpr unsigned max_transfer_tds    = 96;
+        constexpr unsigned packets_per_td      = 16;
+        constexpr unsigned max_ports           = 8;
+        constexpr unsigned controller_capacity = 4;
+
+        // UHCI root ports have no software power switch; power is always on.
+        // The reset timing follows the USB 2.0 root-port rules: drive reset
+        // for at least 10 ms, then let the device recover (TRSTRCY).
+        constexpr unsigned reset_milliseconds                = 20;
+        constexpr unsigned reset_recovery_milliseconds       = 10;
+        constexpr unsigned set_address_recovery_milliseconds = 2;
+        constexpr unsigned reset_eop_microseconds            = 10;
+
+        constexpr unsigned timeout_spins = 4000000;
+
+        constexpr uint16_t pci_command_io_space   = 1u << 0;
+        constexpr uint16_t pci_command_bus_master = 1u << 2;
+
+        constexpr const char* controller_names[] = {"usb:uhci0", "usb:uhci1", "usb:uhci2",
+                                                    "usb:uhci3"};
+        constexpr const char* function_names[]   = {"usb:uhci0:f0", "usb:uhci1:f0",
+                                                    "usb:uhci2:f0", "usb:uhci3:f0"};
+
+        void zero_bytes(void* destination, unsigned length) {
+            auto* bytes = static_cast<uint8_t*>(destination);
+
+            for (unsigned i = 0; i < length; ++i) {
+                bytes[i] = 0;
+            }
+        }
+
+        void copy_bytes(void* destination, const void* source, unsigned length) {
+            auto*       to   = static_cast<uint8_t*>(destination);
+            const auto* from = static_cast<const uint8_t*>(source);
+
+            for (unsigned i = 0; i < length; ++i) {
+                to[i] = from[i];
+            }
+        }
+
+        void delay_us(unsigned microseconds) {
+            const astia::u32 hz = astia::arch::timer_hz();
+            if (hz == 0) {
+                for (unsigned spin = 0; spin < microseconds * 8; ++spin) {
+                    astia::arch::cpu::relax();
+                }
+
+                return;
+            }
+
+            const astia::u64 ticks =
+                (static_cast<astia::u64>(hz) * microseconds + 999999) / 1000000;
+            const astia::u64 deadline =
+                astia::arch::timer_ticks() + (ticks == 0 ? 1 : ticks);
+
+            while (astia::arch::timer_ticks() < deadline) {
+                astia::arch::cpu::relax();
+            }
+        }
+
+        void delay_ms(unsigned milliseconds) {
+            delay_us(milliseconds * 1000);
+        }
+
+        struct transfer_result {
+            bool     completed   = false;
+            bool     failed      = false;
+            unsigned transferred = 0;
+        };
+
+        /// One link of a TD chain: what the controller should do and where.
+        struct transfer_step {
+            uint8_t  pid          = pid_in;
+            bool     toggle       = false;
+            uint16_t length       = 0;
+            uint32_t buffer       = 0;
+            bool     short_packet = false;
+        };
+
+        class controller final : public function_host {
+            public:
+            void slot(unsigned value) {
+                index_ = value;
+            }
+
+            astia::hw::pci_bdf address() const {
+                return bdf_;
+            }
+
+            bool start(astia::hw::pci_device& device) {
+                if (started_)
+                    return false;
+
+                pci_ = &device;
+                bdf_ = device.bdf;
+
+                if (device.bar_count <= 4 || !device.bars[4].present ||
+                    device.bars[4].kind != astia::hw::pci_bar_kind::io ||
+                    device.bars[4].size < 0x20 ||
+                    device.bars[4].address + device.bars[4].size - 1 > 0xffff) {
+                    uhci_logs::error("no usable I/O BAR");
+
+                    pci_ = nullptr;
+
+                    return false;
+                }
+
+                port_base_  = static_cast<uint16_t>(device.bars[4].address);
+                bar_length_ = device.bars[4].size;
+
+                original_command_   = astia::hw::pci_read16(pci_, 0x04);
+                bus_master_changed_ = (original_command_ & pci_command_bus_master) == 0;
+
+                if (!astia::hw::pci_enable_bus_master(pci_)) {
+                    uhci_logs::error("bus mastering failed");
+
+                    pci_ = nullptr;
+
+                    return false;
+                }
+
+                const uint16_t command = astia::hw::pci_read16(pci_, 0x04);
+
+                if ((command & pci_command_io_space) == 0) {
+                    if (!astia::hw::pci_write16(
+                            pci_, 0x04,
+                            static_cast<uint16_t>(command | pci_command_io_space))) {
+                        uhci_logs::error("I/O space enable failed");
+                        rollback_pci();
+
+                        return false;
+                    }
+
+                    io_space_changed_ = true;
+                }
+
+                if (!memory_.allocate(memory_pages, true, uint64_t{1} << 32)) {
+                    uhci_logs::error("DMA memory unavailable");
+                    rollback_pci();
+
+                    return false;
+                }
+
+                if (!reset() || !initialize_schedule() || !start_controller()) {
+                    memory_.release();
+                    rollback_pci();
+
+                    return false;
+                }
+
+                started_ = true;
+
+                uhci_logs::info("controller ready ports=%u", port_count());
+
+                return true;
+            }
+
+            bool started() const {
+                return started_;
+            }
+
+            void stop() {
+                if (!started_)
+                    return;
+
+                detach_function();
+
+                // Halt the schedule before the DMA memory behind it goes away.
+                write16(reg_command,
+                        static_cast<uint16_t>(read16(reg_command) & ~command_run));
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((read16(reg_status) & status_halted) != 0)
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+
+                write16(reg_interrupt, 0);
+                write16(reg_status, status_write_to_clear);
+                memory_.release();
+                rollback_pci();
+
+                started_ = false;
+            }
+
+            int enumerate_ports() {
+                int found = 0;
+
+                const unsigned ports = port_count();
+
+                for (unsigned port = 0; port < ports; ++port) {
+                    const uint16_t status = read_port(port);
+
+                    if ((status & port_connected) == 0) {
+                        if ((status & port_write_to_clear) != 0)
+                            clear_port_changes(port, port_write_to_clear);
+
+                        continue;
+                    }
+
+                    bool low_speed = false;
+
+                    if (!reset_port(port, low_speed)) {
+                        uhci_logs::warning("port %u reset failed", port + 1);
+
+                        continue;
+                    }
+
+                    uhci_logs::info("port %u enabled speed=%s", port + 1,
+                                    low_speed ? "low" : "full");
+
+                    if (enumerate_device(static_cast<uint8_t>(port + 1), low_speed))
+                        ++found;
+                }
+
+                return found;
+            }
+
+            int host_start_function(int protocol, uint8_t port) override {
+                (void) port;
+
+                // The HID class driver is the only class registered by this
+                // module and its protocol enum starts at zero.
+                if (protocol != 0)
+                    return -95;
+
+                const setup_packet boot_protocol{0x21, 0x0b, 0, active_interface_.number,
+                                                 0};
+                transfer_result    request =
+                    control(active_address_, active_max_packet_, boot_protocol, nullptr,
+                            0, false, low_speed_);
+
+                if (!request.completed || request.failed) {
+                    uhci_logs::info("boot protocol request failed");
+
+                    return -95;
+                }
+
+                // A finite idle rate makes the keyboard produce a report even
+                // when its state is unchanged, so a later interrupt poll
+                // completes instead of NAKing forever on an idle device.
+                const setup_packet set_idle{0x21, 0x0a, static_cast<uint16_t>(10 << 8),
+                                            active_interface_.number, 0};
+                request = control(active_address_, active_max_packet_, set_idle, nullptr,
+                                  0, false, low_speed_);
+
+                if (!request.completed || request.failed) {
+                    uhci_logs::info("idle rate request failed");
+
+                    return -95;
+                }
+
+                uint8_t            report[8]{};
+                const setup_packet get_report{0xa1, 0x01, static_cast<uint16_t>(0x0100),
+                                              active_interface_.number, 8};
+
+                request = control(active_address_, active_max_packet_, get_report, report,
+                                  8, true, low_speed_);
+
+                if (!request.completed || request.failed || request.transferred < 8) {
+                    uhci_logs::info("input report request failed");
+
+                    return -95;
+                }
+
+                hid::boot_report decoded{};
+
+                if (hid::decode_boot_report(report, 8, decoded) ==
+                    hid::report_status::accepted) {
+                    uhci_logs::info("HID report modifiers=%x keys=%x %x %x %x %x %x",
+                                    decoded.modifiers, decoded.keys[0], decoded.keys[1],
+                                    decoded.keys[2], decoded.keys[3], decoded.keys[4],
+                                    decoded.keys[5]);
+                }
+
+                // The steady-state interrupt endpoint poll is the follow-up
+                // slice; this one control report proves the HID path.
+                return 0;
+            }
+
+            void host_stop_function(int protocol) override {
+                (void) protocol;
+
+                detach_function();
+            }
+
+            private:
+            // ---- Register access ----
+            // UHCI lives in PCI I/O space: every register is a port access,
+            // not an MMIO mapping.
+            uint8_t read8(uint16_t offset) const {
+                return astia::arch::x86::inb(static_cast<uint16_t>(port_base_ + offset));
+            }
+
+            void write8(uint16_t offset, uint8_t value) const {
+                astia::arch::x86::outb(static_cast<uint16_t>(port_base_ + offset), value);
+            }
+
+            uint16_t read16(uint16_t offset) const {
+                return astia::arch::x86::inw(static_cast<uint16_t>(port_base_ + offset));
+            }
+
+            void write16(uint16_t offset, uint16_t value) const {
+                astia::arch::x86::outw(static_cast<uint16_t>(port_base_ + offset), value);
+            }
+
+            uint32_t read32(uint16_t offset) const {
+                return astia::arch::x86::inl(static_cast<uint16_t>(port_base_ + offset));
+            }
+
+            void write32(uint16_t offset, uint32_t value) const {
+                astia::arch::x86::outl(static_cast<uint16_t>(port_base_ + offset), value);
+            }
+
+            uint16_t read_port(unsigned port) const {
+                return read16(
+                    static_cast<uint16_t>(reg_port_status + port * port_status_stride));
+            }
+
+            void write_port(unsigned port, uint16_t value) const {
+                write16(
+                    static_cast<uint16_t>(reg_port_status + port * port_status_stride),
+                    value);
+            }
+
+            unsigned port_count() const {
+                unsigned limit =
+                    bar_length_ > reg_port_status
+                        ? static_cast<unsigned>((bar_length_ - reg_port_status) /
+                                                port_status_stride)
+                        : 0;
+                if (limit > max_ports)
+                    limit = max_ports;
+
+                for (unsigned port = 0; port < limit; ++port) {
+                    const uint16_t value = read_port(port);
+
+                    // A missing port either lacks the always-one reserved bit
+                    // or reads back as all ones / the QEMU disabled pattern.
+                    if ((value & port_reserved) == 0 || value == 0xffffu ||
+                        value == 0xff7fu)
+                        return port;
+                }
+
+                return limit;
+            }
+
+            void clear_port_changes(unsigned port, uint16_t changes) {
+                const uint16_t current = read_port(port);
+
+                // RWC bits clear on a one; everything else is written back
+                // unchanged and the reserved high bits stay zero.
+                write_port(port, static_cast<uint16_t>((current & ~(port_write_to_clear |
+                                                                    port_write_zero)) |
+                                                       (changes & port_write_to_clear)));
+            }
+
+            // ---- DMA memory ----
+            void* page(unsigned index) {
+                return static_cast<uint8_t*>(memory_.data()) +
+                       index * astia::mm::page_size;
+            }
+
+            uint32_t page_physical(unsigned index) {
+                return static_cast<uint32_t>(memory_.physical()) +
+                       index * static_cast<uint32_t>(astia::mm::page_size);
+            }
+
+            uint32_t physical_address(const void* address) {
+                return static_cast<uint32_t>(memory_.physical()) +
+                       static_cast<uint32_t>(static_cast<const uint8_t*>(address) -
+                                             static_cast<const uint8_t*>(memory_.data()));
+            }
+
+            queue_head* queue(unsigned slot) {
+                return reinterpret_cast<queue_head*>(
+                    static_cast<uint8_t*>(page(queue_page)) + slot * queue_stride);
+            }
+
+            uint32_t queue_physical(unsigned slot) {
+                return page_physical(queue_page) + slot * queue_stride;
+            }
+
+            transfer_descriptor* td(unsigned index) {
+                return reinterpret_cast<transfer_descriptor*>(
+                           static_cast<uint8_t*>(page(td_page))) +
+                       index;
+            }
+
+            uint32_t td_physical(unsigned index) {
+                return page_physical(td_page) +
+                       index * static_cast<uint32_t>(sizeof(transfer_descriptor));
+            }
+
+            transfer_descriptor* terminator() {
+                return reinterpret_cast<transfer_descriptor*>(
+                    static_cast<uint8_t*>(page(queue_page)) + terminator_offset);
+            }
+
+            uint32_t terminator_physical() {
+                return page_physical(queue_page) + terminator_offset;
+            }
+
+            uint32_t td_status(unsigned index) {
+                volatile const uint32_t* status = &td(index)->status;
+
+                return *status;
+            }
+
+            volatile uint32_t& queue_element(queue_head& head) {
+                return *static_cast<volatile uint32_t*>(&head.element);
+            }
+
+            // ---- Controller bring-up ----
+            bool reset() {
+                // HCRESET is only defined while the controller is stopped.
+                write16(reg_command, 0);
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((read16(reg_status) & status_halted) != 0)
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+
+                write16(reg_command, command_reset);
+
+                bool cleared = false;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((read16(reg_command) & command_reset) == 0) {
+                        cleared = true;
+
+                        break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                if (!cleared) {
+                    uhci_logs::error("reset did not complete");
+
+                    return false;
+                }
+
+                delay_ms(10);
+
+                // HCRESET does not clear the suspend, reset and resume bits of
+                // the port registers; write them away by hand.
+                const unsigned ports = port_count();
+
+                for (unsigned port = 0; port < ports; ++port) {
+                    write_port(port, 0);
+                }
+
+                write16(reg_interrupt, 0);
+                write16(reg_status, status_write_to_clear);
+
+                return true;
+            }
+
+            bool initialize_schedule() {
+                zero_bytes(page(frame_page), astia::mm::page_size);
+                zero_bytes(page(queue_page), astia::mm::page_size);
+                zero_bytes(page(td_page), astia::mm::page_size);
+                zero_bytes(page(setup_page), astia::mm::page_size);
+                zero_bytes(page(data_page), astia::mm::page_size);
+
+                queue_head* const interrupt = queue(queue_interrupt);
+                queue_head* const control   = queue(queue_control);
+                queue_head* const bulk      = queue(queue_bulk);
+
+                // Every frame walks the same chain: the interrupt queue,
+                // then control, then bulk.  A transfer publishes its TD
+                // chain through its queue's element pointer.
+                fill_queue_head(*interrupt,
+                                link_to_queue_head(queue_physical(queue_control)),
+                                link_terminate);
+                fill_queue_head(*control, link_to_queue_head(queue_physical(queue_bulk)),
+                                link_terminate);
+                fill_queue_head(*bulk, link_terminate,
+                                link_to_transfer_descriptor(terminator_physical()));
+
+                // Intel PIIX workaround: an inactive dummy TD keeps the
+                // controller from misbehaving on an otherwise empty schedule.
+                fill_transfer_descriptor(*terminator(), link_terminate, 0,
+                                         make_token(pid_in, 0x7f, 0, false, 0), 0);
+
+                auto* frames = static_cast<uint32_t*>(page(frame_page));
+
+                for (unsigned frame = 0; frame < frame_list_entries; ++frame) {
+                    frames[frame] = link_to_queue_head(queue_physical(queue_interrupt));
+                }
+
+                td_base_ = 0;
+
+                astia::arch::cpu::full_fence();
+                write32(reg_frame_list_base, page_physical(frame_page));
+                write8(reg_sof_modify, 64);
+                write16(reg_frame_number, 0);
+
+                return true;
+            }
+
+            bool start_controller() {
+                write16(reg_status, status_write_to_clear);
+
+                // Configure flag: use the programmed frame list.  Max packet
+                // 64 for the full-speed schedule.  Interrupts stay masked;
+                // bring-up is polled.
+                write16(reg_command,
+                        command_run | command_configure | command_max_packet);
+                write16(reg_interrupt, 0);
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((read16(reg_status) & status_halted) == 0)
+                        return true;
+
+                    astia::arch::cpu::relax();
+                }
+
+                uhci_logs::error("controller did not start");
+
+                return false;
+            }
+
+            void rollback_pci() {
+                if (bus_master_changed_) {
+                    (void) astia::hw::pci_disable_bus_master(pci_);
+
+                    bus_master_changed_ = false;
+                }
+
+                if (io_space_changed_) {
+                    const uint16_t command = astia::hw::pci_read16(pci_, 0x04);
+
+                    (void) astia::hw::pci_write16(
+                        pci_, 0x04,
+                        static_cast<uint16_t>(command & ~pci_command_io_space));
+
+                    io_space_changed_ = false;
+                }
+
+                pci_ = nullptr;
+            }
+
+            // ---- Transfers ----
+            /// Publish a TD chain on a queue and wait until every TD retires.
+            transfer_result execute(queue_head& head, uint8_t address, uint8_t endpoint,
+                                    bool low_speed, const transfer_step* steps,
+                                    unsigned count,
+                                    unsigned timeout_milliseconds = transfer_timeout_ms) {
+                transfer_result result{};
+
+                if (count == 0 || count > td_capacity || count > max_transfer_tds)
+                    return result;
+
+                const unsigned base = td_base_;
+
+                for (unsigned i = 0; i < count; ++i) {
+                    const unsigned index = (base + i) % td_capacity;
+                    const bool     last  = i + 1 == count;
+
+                    const uint32_t link =
+                        last ? link_terminate
+                             : td_physical((base + i + 1) % td_capacity) |
+                                   link_depth_first;
+
+                    fill_transfer_descriptor(
+                        *td(index), link,
+                        make_td_status(low_speed, false, steps[i].short_packet),
+                        make_token(steps[i].pid, address, endpoint, steps[i].toggle,
+                                   steps[i].length),
+                        steps[i].buffer);
+                }
+
+                td_base_ = (base + count) % td_capacity;
+
+                // The controller reads both the descriptors and the element
+                // pointer that publishes them through DMA, so the writes must
+                // be visible before it sees the pointer.
+                astia::arch::cpu::full_fence();
+
+                queue_element(head) = td_physical(base);
+
+                const astia::u32 hz = astia::arch::timer_hz();
+                const astia::u64 deadline =
+                    hz != 0
+                        ? astia::arch::timer_ticks() +
+                              (static_cast<astia::u64>(hz) * timeout_milliseconds + 999) /
+                                  1000
+                        : 0;
+
+                bool complete = false;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    complete = true;
+
+                    for (unsigned i = 0; i < count; ++i) {
+                        if (td_active(td_status((base + i) % td_capacity))) {
+                            complete = false;
+
+                            break;
+                        }
+                    }
+
+                    if (complete)
+                        break;
+
+                    if (hz != 0 && astia::arch::timer_ticks() >= deadline)
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+
+                astia::arch::cpu::full_fence();
+
+                queue_element(head) = link_terminate;
+
+                // The controller retires a TD before it updates the queue
+                // element.  A late element write would re-publish an old
+                // chain, so re-terminate until the write sticks.
+                if (queue_element(head) != link_terminate)
+                    queue_element(head) = link_terminate;
+
+                if (!complete) {
+                    // The controller may still own the TDs: stop it, wait
+                    // for it to halt, and only then let the slots rotate.
+                    quarantine(head);
+
+                    return result;
+                }
+
+                result.completed = true;
+
+                bool short_seen = false;
+
+                for (unsigned i = 0; i < count; ++i) {
+                    const uint32_t status = td_status((base + i) % td_capacity);
+
+                    if (td_failed(status)) {
+                        result.failed = true;
+
+                        break;
+                    }
+
+                    if (i == 0 || steps[i].length == 0 || short_seen)
+                        continue;
+
+                    const unsigned actual = actual_length(status);
+
+                    result.transferred += actual;
+
+                    if (actual < steps[i].length)
+                        short_seen = true;
+                }
+
+                return result;
+            }
+
+            void quarantine(queue_head& head) {
+                uhci_logs::warning("transfer timed out; resetting schedule");
+
+                write16(reg_command,
+                        static_cast<uint16_t>(read16(reg_command) & ~command_run));
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((read16(reg_status) & status_halted) != 0)
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+
+                queue_element(head) = link_terminate;
+
+                write16(reg_status, status_write_to_clear);
+                write16(reg_command,
+                        static_cast<uint16_t>(read16(reg_command) | command_run));
+            }
+
+            transfer_result control(uint8_t address, uint16_t max_packet,
+                                    const setup_packet& setup, void* buffer,
+                                    uint16_t length, bool data_in, bool low_speed) {
+                transfer_result result{};
+
+                if (length != setup.length || length > data_bytes || max_packet == 0)
+                    return result;
+
+                uint8_t* setup_memory = static_cast<uint8_t*>(page(setup_page));
+
+                copy_bytes(setup_memory, &setup, sizeof setup);
+
+                uint8_t* data_memory = static_cast<uint8_t*>(page(data_page));
+
+                if (!data_in && buffer != nullptr && length != 0)
+                    copy_bytes(data_memory, buffer, length);
+
+                transfer_step steps[max_transfer_tds];
+
+                unsigned count = 0;
+
+                steps[count++] = {pid_setup, false, 8, physical_address(setup_memory),
+                                  false};
+
+                // Every packet gets its own toggle, so a TD carries a whole
+                // run of max-sized packets and the next TD continues the
+                // sequence where the run ended.
+                bool     toggle = true; // DATA1 opens the data stage
+                unsigned offset = 0;
+
+                while (offset < length) {
+                    unsigned       chunk = length - offset;
+                    const unsigned limit =
+                        static_cast<unsigned>(max_packet) * packets_per_td;
+
+                    if (chunk > limit)
+                        chunk = limit;
+
+                    steps[count++] = {data_in ? pid_in : pid_out, toggle,
+                                      static_cast<uint16_t>(chunk),
+                                      physical_address(data_memory + offset), false};
+                    toggle         = advance_toggle(toggle, chunk, max_packet);
+                    offset += chunk;
+                }
+
+                // A short packet ends an OUT data stage; a final max-sized
+                // packet needs an explicit zero-length packet to do that.
+                if (!data_in && length != 0 && length % max_packet == 0)
+                    steps[count++] = {pid_out, toggle, 0, 0, false};
+
+                const bool status_in = length == 0 || !data_in;
+
+                steps[count++] = {static_cast<uint8_t>(status_in ? pid_in : pid_out),
+                                  true, 0, 0, false};
+
+                result =
+                    execute(*queue(queue_control), address, 0, low_speed, steps, count);
+
+                if (result.completed && !result.failed && data_in && buffer != nullptr &&
+                    length != 0) {
+                    unsigned transferred = result.transferred;
+                    if (transferred > length)
+                        transferred = length;
+
+                    copy_bytes(buffer, data_memory, transferred);
+                }
+
+                return result;
+            }
+
+            // ---- Ports ----
+            bool reset_port(unsigned port, bool& low_speed) {
+                uint16_t status = read_port(port);
+
+                if ((status & port_connected) == 0)
+                    return false;
+
+                low_speed = (status & port_low_speed) != 0;
+
+                // There is no port power switch to sequence on UHCI: the
+                // controller powers its ports as soon as it is running, so
+                // there is no power-good delay to wait out here.
+                write_port(port, static_cast<uint16_t>(
+                                     (status & ~(port_write_to_clear | port_write_zero)) |
+                                     port_reset));
+
+                delay_ms(reset_milliseconds);
+
+                status = read_port(port);
+
+                // Drop reset and give the controller time to send the EOP.
+                write_port(port, static_cast<uint16_t>(
+                                     (status & ~(port_write_to_clear | port_write_zero)) &
+                                     ~port_reset));
+                delay_us(reset_eop_microseconds);
+
+                // Reset raises connect and enable changes; clear them
+                // before the port is enabled.
+                clear_port_changes(port, port_write_to_clear);
+
+                status = read_port(port);
+
+                write_port(port, static_cast<uint16_t>(
+                                     (status & ~(port_write_to_clear | port_write_zero)) |
+                                     port_enabled));
+
+                status = read_port(port);
+
+                if ((status & port_enabled) == 0)
+                    return false;
+
+                delay_ms(reset_recovery_milliseconds);
+
+                return true;
+            }
+
+            // ---- Enumeration ----
+            uint8_t allocate_address() {
+                const uint8_t address = next_address_;
+
+                next_address_ = address == 127 ? 1 : static_cast<uint8_t>(address + 1);
+
+                return address;
+            }
+
+            bool enumerate_device(uint8_t port, bool low_speed) {
+                const usb_speed speed = low_speed ? usb_speed::low : usb_speed::full;
+
+                uint8_t         descriptor[8]{};
+                uint16_t        max_packet = 8;
+                transfer_result result     = control(
+                    0, max_packet, get_descriptor_request(descriptor_device, 0, 8),
+                    descriptor, 8, true, low_speed);
+
+                if (!result.completed || result.failed || result.transferred < 8 ||
+                    descriptor[1] != descriptor_device ||
+                    !valid_packet_size0(descriptor[7], speed)) {
+                    uhci_logs::error("device descriptor read failed");
+
+                    return false;
+                }
+
+                max_packet = descriptor[7];
+
+                const uint8_t address = allocate_address();
+
+                result = control(0, max_packet, set_address_request(address), nullptr, 0,
+                                 false, low_speed);
+
+                if (!result.completed || result.failed) {
+                    uhci_logs::error("set address failed");
+
+                    return false;
+                }
+
+                // The device needs a recovery interval before it answers at
+                // its new address.
+                delay_ms(set_address_recovery_milliseconds);
+
+                uint8_t           device_bytes[18]{};
+                device_descriptor device{};
+
+                result = control(address, max_packet,
+                                 get_descriptor_request(descriptor_device, 0, 18),
+                                 device_bytes, 18, true, low_speed);
+
+                if (!result.completed || result.failed ||
+                    !parse_device_descriptor(device_bytes, 18, device, speed)) {
+                    uhci_logs::error("device descriptor parse failed");
+
+                    return false;
+                }
+
+                max_packet = device.max_packet_size0;
+
+                uint8_t header[9]{};
+
+                result = control(address, max_packet,
+                                 get_descriptor_request(descriptor_configuration, 0, 9),
+                                 header, 9, true, low_speed);
+
+                if (!result.completed || result.failed || result.transferred < 9 ||
+                    header[1] != descriptor_configuration) {
+                    uhci_logs::error("configuration header failed");
+
+                    return false;
+                }
+
+                const uint16_t total = le16(header + 2);
+
+                if (total < 9 || total > data_bytes) {
+                    uhci_logs::error("configuration length %u unsupported", total);
+
+                    return false;
+                }
+
+                // The parsed model is large; the boot thread's kernel stack is
+                // 64 KiB, so keep it in module BSS instead of a stack frame.
+                static uint8_t             configuration_bytes[data_bytes];
+                static configuration_model configuration{};
+
+                zero_bytes(configuration_bytes, data_bytes);
+
+                result =
+                    control(address, max_packet,
+                            get_descriptor_request(descriptor_configuration, 0, total),
+                            configuration_bytes, total, true, low_speed);
+
+                if (!result.completed || result.failed ||
+                    !parse_configuration_descriptor(configuration_bytes, total,
+                                                    configuration)) {
+                    uhci_logs::error("configuration parse failed");
+
+                    return false;
+                }
+
+                result = control(address, max_packet,
+                                 set_configuration_request(configuration.value), nullptr,
+                                 0, false, low_speed);
+
+                if (!result.completed || result.failed) {
+                    uhci_logs::error("set configuration failed");
+
+                    return false;
+                }
+
+                uhci_logs::info("device configured interfaces=%u",
+                                configuration.interface_descriptors);
+
+                active_address_    = address;
+                active_max_packet_ = max_packet;
+                low_speed_         = low_speed;
+
+                for (unsigned index = 0; index < configuration.interface_descriptors;
+                     ++index) {
+                    const interface_model& item = configuration.interfaces[index];
+
+                    if (!hid::is_boot_keyboard(item))
+                        continue;
+
+                    active_interface_ = item;
+
+                    if (!publish_hid_function(port, item)) {
+                        uhci_logs::error("HID function publish failed");
+
+                        return true;
+                    }
+
+                    if (!bind_function()) {
+                        uhci_logs::error("HID class bind failed");
+
+                        return true;
+                    }
+
+                    uhci_logs::info("HID class bound interface=%u", item.number);
+
+                    return true;
+                }
+
+                uhci_logs::info("no class driver for the attached device");
+
+                return true;
+            }
+
+            // ---- USB function publication and class binding ----
+            void detach_function() {
+                if (active_function_.valid()) {
+                    (void) astia::hw::drivers().unbind_sync(active_function_);
+
+                    active_function_ = {};
+                }
+
+                if (function_node_) {
+                    function_node_->detach();
+
+                    function_node_ = {};
+                }
+
+                if (usb_node_) {
+                    usb_node_->detach();
+
+                    usb_node_ = {};
+                }
+            }
+
+            bool publish_hid_function(uint8_t port, const interface_model& item) {
+                detach_function();
+
+                if (index_ >= controller_capacity)
+                    return false;
+
+                usb_node_ = astia::hw::make_usb_device(controller_names[index_],
+                                                       next_usb_identity_++);
+
+                if (!usb_node_ || !usb_bus().add_child(usb_node_)) {
+                    usb_node_ = {};
+
+                    return false;
+                }
+
+                function_node_ = astia::hw::make_usb_function(
+                    function_names[index_], usb_node_->identity(),
+                    astia::hw::usb_function_kind::hid);
+                if (!function_node_) {
+                    detach_function();
+
+                    return false;
+                }
+
+                // Store the function_host subobject, not the most-derived
+                // controller: class drivers cast the opaque context straight
+                // to function_host* and a secondary base needs the
+                // adjustment.
+                function_node_->context(static_cast<function_host*>(this));
+                function_node_->argument(static_cast<astia::u64>(port));
+
+                function_node_->interface_class    = item.interface_class;
+                function_node_->interface_subclass = item.interface_subclass;
+                function_node_->interface_protocol = item.interface_protocol;
+
+                if (!usb_node_->add_child(function_node_)) {
+                    function_node_ = {};
+
+                    detach_function();
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            bool bind_function() {
+                active_function_ = {};
+
+                if (!function_node_)
+                    return false;
+
+                astia::mm::shptr<astia::hw::device_info> candidate(function_node_);
+
+                // module_main runs on the boot thread before there is a
+                // process, so the thread-context adapter cannot be used
+                // (-ESRCH).  The class driver's start path is synchronous,
+                // so drive the binding coroutine here directly.
+                auto operation = astia::hw::drivers().bind_device(
+                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
+                    active_function_);
+
+                unsigned spins = 0;
+
+                while (!operation.done() && operation.resume() && ++spins < 1000000) {
+                }
+
+                if (!operation.done()) {
+                    uhci_logs::error("bind did not finish");
+
+                    return false;
+                }
+
+                const astia::i64* bound = operation.value();
+
+                if (bound == nullptr || *bound != 0) {
+                    uhci_logs::error("bind result=%d",
+                                     bound != nullptr ? static_cast<int>(*bound) : -1);
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            astia::hw::pci_device*                    pci_ = nullptr;
+            astia::hw::pci_bdf                        bdf_{};
+            uint16_t                                  port_base_          = 0;
+            uint64_t                                  bar_length_         = 0;
+            unsigned                                  index_              = 0;
+            bool                                      started_            = false;
+            uint16_t                                  original_command_   = 0;
+            bool                                      bus_master_changed_ = false;
+            bool                                      io_space_changed_   = false;
+            astia::mm::dma_buffer                     memory_{};
+            unsigned                                  td_base_      = 0;
+            uint8_t                                   next_address_ = 1;
+            astia::mm::shptr<astia::hw::usb_device>   usb_node_{};
+            astia::mm::shptr<astia::hw::usb_function> function_node_{};
+            astia::hw::device_handle                  active_function_{};
+            interface_model                           active_interface_{};
+            uint8_t                                   active_address_    = 0;
+            uint16_t                                  active_max_packet_ = 8;
+            bool                                      low_speed_         = false;
+            astia::u32                                next_usb_identity_ = 0;
+        };
+
+        bool pci_match(const astia::hw::pci_device* device) {
+            return device != nullptr && device->class_code == 0x0c &&
+                   device->subclass == 0x03 && device->programming_interface == 0x00 &&
+                   device->bar_count > 4 && device->bars[4].present &&
+                   device->bars[4].kind == astia::hw::pci_bar_kind::io &&
+                   device->bars[4].size >= 0x20 &&
+                   device->bars[4].address + device->bars[4].size - 1 <= 0xffff;
+        }
+
+        // The controller instances live in module BSS: a class binding
+        // stores a function_host pointer in the USB topology that outlives
+        // the probe call.  module_main marks the image resident, so the
+        // storage cannot be unloaded while a binding exists.
+        alignas(controller) unsigned char controller_storage[controller_capacity]
+                                                            [sizeof(controller)];
+        controller* controller_instances[controller_capacity]{};
+
+        controller* acquire_controller() {
+            for (unsigned index = 0; index < controller_capacity; ++index) {
+                if (controller_instances[index] == nullptr) {
+                    controller_instances[index] =
+                        new (controller_storage[index]) controller;
+
+                    controller_instances[index]->slot(index);
+
+                    return controller_instances[index];
+                }
+
+                if (!controller_instances[index]->started()) {
+                    controller_instances[index]->slot(index);
+
+                    return controller_instances[index];
+                }
+            }
+
+            return nullptr;
+        }
+
+        controller* find_controller(astia::hw::pci_bdf address) {
+            for (unsigned index = 0; index < controller_capacity; ++index) {
+                controller* instance = controller_instances[index];
+
+                if (instance != nullptr && instance->address() == address)
+                    return instance;
+            }
+
+            return nullptr;
+        }
+
+        class uhci_driver final : public astia::hw::driver {
+            public:
+            const char* name() const override {
+                return "uhci";
+            }
+
+            bool match(const astia::hw::device_info& info) const override {
+                const auto* pci = astia::hw::pci_device_info::get(info);
+
+                return pci != nullptr && pci_match(&pci->device());
+            }
+
+            astia::core::task<astia::i64>
+            probe(const astia::hw::device_info& info) override {
+                uhci_logs::info("driver probe");
+
+                const auto* pci = astia::hw::pci_device_info::get(info);
+                if (pci == nullptr)
+                    co_return -19;
+
+                auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+                if (stable == nullptr)
+                    co_return -19;
+
+                controller* instance = acquire_controller();
+                if (instance == nullptr) {
+                    uhci_logs::info("no controller slot");
+
+                    co_return -16;
+                }
+
+                if (!instance->start(*stable)) {
+                    uhci_logs::info("start failed");
+
+                    co_return -19;
+                }
+
+                const int found = instance->enumerate_ports();
+
+                uhci_logs::info("enumeration finished devices=%d", found);
+
+                co_return 0;
+            }
+
+            astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
+                co_return 0;
+            }
+
+            astia::core::task<void> stop(const astia::hw::device_info&) override {
+                co_return astia::error_t::enone;
+            }
+
+            astia::core::task<void> remove(const astia::hw::device_info& info) override {
+                const auto* pci = astia::hw::pci_device_info::get(info);
+
+                if (pci != nullptr) {
+                    controller* instance = find_controller(pci->device().bdf);
+                    if (instance != nullptr)
+                        instance->stop();
+                }
+
+                co_return astia::error_t::enone;
+            }
+        };
+
+        uhci_driver driver;
+    } // namespace
+
+    int register_driver() {
+        astia::hw::driver_handle handle{};
+
+        const astia::i64 result = astia::hw::drivers().register_driver(
+            driver, handle, astia::hw::kernel_owner, astia::hw::driver_resource_dma);
+
+        uhci_logs::info("driver registration result=%d", static_cast<int>(result));
+
+        return result == 0 ? 0 : -5;
+    }
+} // namespace astia::usb::uhci
+
+#else
+
+namespace astia::usb::uhci {
+    int register_driver() {
+        return 0;
+    }
+} // namespace astia::usb::uhci
+
+#endif
