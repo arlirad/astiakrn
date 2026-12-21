@@ -44,9 +44,14 @@ namespace astia::arch {
         }
 
         void set_resume_point(u64 tpc, u64 sp, u64 tstate) noexcept {
-            raw_.tpc    = tpc;
-            raw_.tnpc   = tpc + 4;
-            raw_.sp     = sp;
+            raw_.tpc  = tpc;
+            raw_.tnpc = tpc + 4;
+            // SPARC V9 keeps %o6 2047 bytes below the real stack pointer: the
+            // entry crt0 undoes the bias with `add %fp, 0x7ff` before reading
+            // argc.  `sp` here is the unbiased initial stack pointer built by
+            // the exec stack setup, so apply the same bias the ring-3
+            // trampoline applies on first entry.
+            raw_.sp     = sp - 0x7ff;
             raw_.tstate = tstate;
         }
 

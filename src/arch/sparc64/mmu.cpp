@@ -234,21 +234,29 @@ namespace astia::arch::sparc64::mmu {
         const astia::u64 tag = virtual_address >> 22;
         const astia::u64 tte = make_tte(physical_address, page_size_8k, kind, user);
 
-        // Way 0 is the user-space allocation, way 1 the pinned kernel set:
-        // a user address space can fill or empty its own way but can never
-        // displace a kernel mapping, which is what made kernel VAs unresolvable
-        // inside nested misses (#857).
-        const astia::u32 way  = user ? 0 : 1;
-        const astia::u64 slot = tsb_address() + tsb_word_index(virtual_address, way) * 8;
-        const astia::u64 old  = bypass_load(slot, load_delta);
+        // Way 1 is the pinned kernel set: kernel mappings always win there and
+        // a user address space can never displace them (#857).  User mappings
+        // keep the second chance the hardware TSB would give them: way 0
+        // first, then way 1 only while no kernel entry occupies it.
+        for (astia::u32 way = user ? 0 : tsb_ways - 1; way < tsb_ways; ++way) {
+            const astia::u64 slot =
+                tsb_address() + tsb_word_index(virtual_address, way) * 8;
+            const astia::u64 old = bypass_load(slot, load_delta);
 
-        if (old != 0 && old != 1 && old != tag)
-            return false;
+            if (old != 0 && old != 1 && old != tag && user)
+                continue;
 
-        bypass_store(slot, load_delta, tag);
-        bypass_store(slot + 8, load_delta, tte);
+            bypass_store(slot, load_delta, tag);
+            bypass_store(slot + 8, load_delta, tte);
 
-        return true;
+            // A kernel mapping evicted an entry: drop the stale TLB entry too.
+            if (old != 0 && old != 1 && old != tag)
+                demap(virtual_address);
+
+            return true;
+        }
+
+        return false;
     }
 
     astia::u64 read_tsb_register(bool instruction) {
