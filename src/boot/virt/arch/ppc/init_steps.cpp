@@ -101,7 +101,7 @@ namespace astia::boot::ppc::virt::early {
 ASTIA_INIT_STEP(early, boot_info, astia::boot::ppc::virt::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::ppc::virt::early::step_paging, "frames")
 ASTIA_INIT_STEP(memory, heap_linkage, astia::boot::ppc::virt::early::step_heap_linkage,
-                "paging")
+                "paging", "heap")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::ppc::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::ppc::virt::early::step_smp, "boot_info",
