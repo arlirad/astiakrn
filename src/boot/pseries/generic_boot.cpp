@@ -63,6 +63,61 @@ namespace {
         output.write(" msr=0x");
         output.write_hex(state.msr, 16);
         output.write_line("");
+        output.write("exception: lr=0x");
+        output.write_hex(state.lr, 16);
+        output.write(" sp=0x");
+        output.write_hex(state.sp, 16);
+        output.write_line("");
+
+        if (state.srr0 < 0x400000) {
+            const auto* code = reinterpret_cast<const volatile u32*>(state.srr0);
+
+            for (u32 word = 0; word < 8; ++word) {
+                output.write("  code[");
+                output.write_hex(word, 2);
+                output.write("]=0x");
+                output.write_hex(code[word], 8);
+                output.write_line("");
+            }
+        }
+
+        if (state.frame != 0) {
+            static const char* const slot_names[] = {
+                "r0",  "r3", "r4",  "r5", "r6",  "r7", "r8",  "r9", "r10",  "r11",
+                "r12", "lr", "ctr", "r1", "xer", "cr", "rep", "r2", "srr0", "srr1",
+            };
+            const auto* slots = reinterpret_cast<const volatile u64*>(state.frame);
+
+            for (u32 index = 0; index < 20; ++index) {
+                output.write("  ");
+                output.write(slot_names[index]);
+                output.write("=0x");
+                output.write_hex(slots[12 + index], 16);
+                output.write_line("");
+            }
+        }
+
+        // Backchain walk: each frame starts with the caller's SP and keeps
+        // its return address in the ELFv2 linkage area at +16.
+        u64 frame = state.sp;
+
+        for (u32 depth = 0; depth < 8 && frame != 0; ++depth) {
+            const auto* words = reinterpret_cast<const volatile u64*>(frame);
+
+            output.write("  frame[");
+            output.write_hex(depth, 2);
+            output.write("] sp=0x");
+            output.write_hex(frame, 16);
+            output.write(" lr=0x");
+            output.write_hex(words[2], 16);
+            output.write_line("");
+
+            const u64 next = words[0];
+            if (next <= frame)
+                break;
+
+            frame = next;
+        }
     }
 
     [[noreturn]] void fail(const console& output, const char* reason) {

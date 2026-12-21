@@ -262,7 +262,10 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        return 0;
+        // Resume point of a syscall-resumed user image (exec): the rfid must
+        // land in problem state with the full ppc64 user MSR, exactly like a
+        // first entry.  Zero here would rfid into supervisor state.
+        return ppc64::user_msr_image;
     }
 
     usz user_context_bytes() {
@@ -429,6 +432,14 @@ namespace astia::arch {
         astia::arch::ppc64::reactivate_root(interrupted_root);
 
         return repaired;
+    }
+
+    /// Data segment interrupt from the assembly vector: the SLB lacks the
+    /// segment for a user address.  Install it in the active address space
+    /// and re-execute the instruction; if the page itself is absent the DSI
+    /// path repairs or reports it next.
+    extern "C" bool astia_ppc64_segment_fault(u64 address) {
+        return astia::arch::ppc64::ensure_user_segment(address);
     }
 
     u32 hardware_random(u64* words, u32 capacity) {
