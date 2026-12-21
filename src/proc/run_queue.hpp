@@ -158,6 +158,26 @@ namespace astia::proc {
             --_count;
         }
 
+        /// Raise `epoch` to the queue minimum, never lowering it: the epoch
+        /// is a monotonic high-water mark of the minimum vruntime.
+        template <typename PolicyFn>
+        u64 advance_epoch(u64 epoch, PolicyFn policy) const {
+            Value* low = lowest();
+
+            if (low == nullptr)
+                return epoch;
+
+            const u64 minimum = policy(low).vruntime;
+
+            return minimum > epoch ? minimum : epoch;
+        }
+
+        /// Raise a thread's vruntime to the epoch when it undercuts it.
+        /// Only raises, so the thread's relative nice credit is preserved.
+        static u64 clamped_vruntime(u64 vruntime, u64 epoch) {
+            return vruntime < epoch ? epoch : vruntime;
+        }
+
         /// The entry the heap considers first, ignoring eligibility: the
         /// minimum under the queue's ordering.  Used to clamp a waking or
         /// requeueing thread up to the current epoch so it cannot undercut

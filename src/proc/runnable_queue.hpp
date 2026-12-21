@@ -47,6 +47,15 @@ namespace astia::proc {
             return _queue.lowest();
         }
 
+        template <typename PolicyFn>
+        u64 advance_epoch(u64 epoch, PolicyFn policy) const {
+            return _queue.advance_epoch(epoch, policy);
+        }
+
+        static u64 clamped_vruntime(u64 vruntime, u64 epoch) {
+            return run_queue<Value, Capacity>::clamped_vruntime(vruntime, epoch);
+        }
+
         Value* value_at(u32 slot) const {
             return _queue.value_at(slot);
         }

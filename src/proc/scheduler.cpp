@@ -34,6 +34,7 @@ namespace astia::proc::scheduler {
             core::spinlock lock;
             queue_type     queue;
             thread*        idle_thread = nullptr;
+            u64            epoch       = 0;
 
             enum class lifecycle : u8 { offline, online } status = lifecycle::offline;
         } cpus[max_cpu_count];
@@ -101,15 +102,16 @@ namespace astia::proc::scheduler {
                 if (state.status != cpu_state::lifecycle::online)
                     return false;
 
-                // CFS-style epoch clamp: a thread that undercuts the queue
-                // minimum (a stale vruntime, e.g. one that was never charged
-                // while parked) would otherwise win every pick and starve
-                // everything already waiting.
+                // Clamp only at wake admission, to the monotonic epoch: a
+                // thread that undercuts it (a stale vruntime) would win every
+                // pick and starve everything already waiting.  A thread above
+                // the epoch keeps its full credit.
                 if (value->sched_class() == scheduling_class::normal) {
-                    if (thread* lowest = state.queue.lowest()) {
-                        if (value->vruntime() < lowest->vruntime())
-                            value->charge_runtime(lowest->vruntime() - value->vruntime());
-                    }
+                    const u64 clamped =
+                        queue_type::clamped_vruntime(value->vruntime(), state.epoch);
+
+                    if (clamped != value->vruntime())
+                        value->charge_runtime(clamped - value->vruntime());
                 }
 
                 return state.queue.enqueue(value, queue_policy(value));
@@ -125,14 +127,6 @@ namespace astia::proc::scheduler {
                 return {};
 
             arch::interrupt_spinlock_guard guard(state->lock);
-
-            if (previous->sched_class() == scheduling_class::normal) {
-                if (thread* lowest = state->queue.lowest()) {
-                    if (previous->vruntime() < lowest->vruntime())
-                        previous->charge_runtime(lowest->vruntime() -
-                                                 previous->vruntime());
-                }
-            }
 
             return state->queue.requeue(previous, queue_policy(previous), voluntary,
                                         runnable, queue_policy);
@@ -518,6 +512,11 @@ namespace astia::proc::scheduler {
                 current->charge_runtime(nice_charge(current->nice()));
 
             current->charge_cpu_tick(from_user);
+
+            // Monotonic epoch: the high-water mark of the queue minimum.
+            auto& state = cpus[arch::cpu::current_index()];
+
+            state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
         }
 
         // The timer handler must not switch stacks from inside IRQ dispatch.
@@ -542,6 +541,21 @@ namespace astia::proc::scheduler {
 
         if (gate_open && previous->sched_class() == scheduling_class::normal)
             previous->charge_runtime(nice_charge(previous->nice()));
+
+        {
+            auto& state = cpus[cpu_index];
+
+            state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
+
+            // Dispatch floor: a thread that undercuts the epoch (e.g. one
+            // never charged while parked) would win every pick and starve
+            // the queue.  Raising it to the epoch is a one-time floor, so
+            // the nice-weighted charge above it is untouched - unlike a
+            // clamp to the moving queue minimum, which collapsed weights.
+            if (previous->sched_class() == scheduling_class::normal &&
+                previous->vruntime() < state.epoch)
+                previous->charge_runtime(state.epoch - previous->vruntime());
+        }
 
         sys::io_process_deferred_ready();
 

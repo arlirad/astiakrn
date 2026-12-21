@@ -100,6 +100,100 @@ ASTIA_TEST(run_queue_lowest_reports_the_pick_order_minimum) {
     ASTIA_CHECK(values.lowest() == &items[2]);
 }
 
+ASTIA_TEST(run_queue_epoch_is_a_monotonic_high_water_of_the_minimum) {
+    queue values;
+    item  items[3];
+
+    const auto policy = [](const item* value) { return policy_for(*value); };
+
+    ASTIA_CHECK(values.advance_epoch(0, policy) == 0);
+
+    const u64 vruntimes[32]{50, 30, 10};
+
+    fill_normal(values, items, 3, vruntimes);
+
+    u64 epoch = values.advance_epoch(0, policy);
+
+    ASTIA_CHECK(epoch == 10);
+
+    /* Draining the minimum must not lower the epoch. */
+    const eligible ready{};
+
+    ASTIA_CHECK(values.pick(ready) == &items[2]);
+    /* The next minimum raises it to 30... */
+    epoch = values.advance_epoch(epoch, policy);
+
+    ASTIA_CHECK(epoch == 30);
+
+    /* ...and a later lower minimum never lowers it. */
+    item late{};
+
+    late.vruntime = 5;
+    (void) values.insert(&late, policy_for(late));
+    ASTIA_CHECK(values.advance_epoch(epoch, policy) == 30);
+}
+
+ASTIA_TEST(run_queue_clamp_only_raises) {
+    ASTIA_CHECK(queue::clamped_vruntime(5, 30) == 30);
+    ASTIA_CHECK(queue::clamped_vruntime(30, 30) == 30);
+    ASTIA_CHECK(queue::clamped_vruntime(40, 30) == 40);
+}
+
+// R3's weight check: the epoch floor must not collapse nice weighting.
+// With charge = 1024/(1-nice) for negative and 1024*(1+nice) otherwise,
+// nice -20 is charged 48 and nice 19 is charged 20480, so the expected pick
+// ratio is ~426:1, never 1:1.
+ASTIA_TEST(run_queue_epoch_floor_preserves_nice_weighting) {
+    queue values;
+    item  fast{};
+    item  slow{};
+
+    const auto policy = [](const item* value) { return policy_for(*value); };
+    const auto charge = [](int nice) -> u64 {
+        return nice < 0 ? 1024u / static_cast<u32>(1 - nice)
+                        : 1024u * static_cast<u32>(1 + nice);
+    };
+
+    (void) values.insert(&fast, policy_for(fast));
+    (void) values.insert(&slow, policy_for(slow));
+
+    u64 epoch      = 0;
+    u32 fast_picks = 0;
+    u32 slow_picks = 0;
+
+    const eligible ready{};
+
+    for (u32 round = 0; round < 4000; ++round) {
+        epoch = values.advance_epoch(epoch, policy);
+
+        item* picked = values.pick(ready);
+
+        if (picked == nullptr)
+            break;
+
+        /* Dispatch floor: never below the epoch. */
+        if (picked->vruntime < epoch)
+            picked->vruntime = epoch;
+
+        if (picked == &fast) {
+            ++fast_picks;
+            picked->vruntime += charge(-20);
+        }
+        else {
+            ++slow_picks;
+            picked->vruntime += charge(19);
+        }
+
+        (void) values.insert(picked, policy_for(*picked));
+    }
+
+    ASTIA_CHECK(fast_picks > 0);
+    ASTIA_CHECK(slow_picks > 0);
+    /* ~426:1 expected from the charge ratio - far from the 1:1 collapse. */
+    ASTIA_CHECK(fast_picks > slow_picks * 200);
+    ASTIA_CHECK(fast_picks < slow_picks * 800);
+}
+
 ASTIA_TEST(run_queue_zero_initialized_realtime_starts_empty) {
     queue values{};
     item  first;
