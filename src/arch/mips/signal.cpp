@@ -97,17 +97,26 @@ namespace astia::arch {
 
         const auto& in = image.raw_;
 
-        out           = mips_signal_context{};
-        out.mode      = static_cast<u64>(return_mode::ordinary);
-        out.v0        = static_cast<u64>(result);
-        out.v1        = image.mode() == return_mode::ordinary ? 0 : 1;
-        out.a0        = in.a0;
-        out.a1        = in.a1;
-        out.a2        = in.a2;
-        out.a3        = in.a3;
-        out.arg4      = in.arg4;
-        out.arg5      = in.arg5;
-        out.epc       = in.epc;
+        out      = mips_signal_context{};
+        out.mode = static_cast<u64>(return_mode::ordinary);
+        out.v0   = static_cast<u64>(result);
+        out.v1   = image.mode() == return_mode::ordinary ? 0 : 1;
+        out.a0   = in.a0;
+        out.a1   = in.a1;
+        out.a2   = in.a2;
+        out.a3   = in.a3;
+        out.arg4 = in.arg4;
+        out.arg5 = in.arg5;
+        // The trap's EPC points AT the syscall instruction (unlike x86,
+        // where the pushed return address is already past it), and v0 holds
+        // the syscall result.  Resuming there would re-execute the syscall
+        // with the result as its number - io_submit returning 1 becomes
+        // SYS_IO_DESTROY and tears the ring down under the caller (#951).
+        // The saved context must resume after the instruction, matching the
+        // x86 ports' return-address semantics.  A context captured while
+        // entering a handler already holds the handler address: do not move
+        // that one.
+        out.epc       = in.epc + (image.mode() == return_mode::ordinary ? 4 : 0);
         out.status    = in.status;
         out.sp        = in.sp;
         out.callee[0] = in.callee[0];
