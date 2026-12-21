@@ -1,0 +1,26 @@
+add_executable(astia_sparc64_bringup
+        early_main.cpp
+)
+
+target_include_directories(astia_sparc64_bringup PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4u/arch/sparc64
+)
+
+target_link_libraries(astia_sparc64_bringup PRIVATE
+        arch_sparc64
+        plat_sparc64_sun4u
+        libcore
+)
+
+target_link_options(astia_sparc64_bringup PRIVATE
+        "-T${ASTIA_LINKER_SCRIPT}"
+        "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
+        "-Wl,-z,max-page-size=0x2000"
+)
+
+set_target_properties(astia_sparc64_bringup PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
+        LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
+)
