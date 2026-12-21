@@ -13,6 +13,7 @@
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/mm/heap.hpp>
 
 namespace astia::arch {
     namespace {
@@ -37,7 +38,6 @@ namespace astia::arch {
         // PAPR hypercall opcodes (byte offsets into the hcall vector).
         constexpr u64 h_remove    = 0x04;
         constexpr u64 h_protect   = 0x18;
-        constexpr u64 h_enter     = 0x08;
         constexpr u64 h_success   = 0;
         constexpr u64 h_pteg_full = static_cast<u64>(-6);
 
@@ -75,6 +75,13 @@ namespace astia::arch {
             segment segments[max_segments]{};
             u32     count         = 0;
             u32     next_user_slb = user_slb_top;
+            /// One bit per HPTE index this root entered in the hypervisor's
+            /// shared hash table.  The HPTE slots are a hypervisor resource
+            /// that must be H_REMOVE'd when the address space dies; without
+            /// this record nothing can find them again (H_READ cannot filter
+            /// by VSID cheaply).  Allocated on first entry, freed with the
+            /// last slot.
+            u64* hpt_bitmap = nullptr;
         };
 
         root_table roots[max_roots]{};
@@ -101,6 +108,37 @@ namespace astia::arch {
 
         root_table* root_of(page_map& map) {
             return reinterpret_cast<root_table*>(static_cast<usz>(map.root()));
+        }
+
+        /// Bits of HPTE-index space the hypervisor's hash table covers.
+        usz hpt_bitmap_words() {
+            return htab_bits < 10 ? 0 : (1ull << (htab_bits - 10));
+        }
+
+        void record_hpte(root_table& root, u64 index) {
+            // The kernel root lives for the whole boot: its slots never need
+            // reclaiming, and the earliest mappings precede the heap.
+            if (root.kernel)
+                return;
+
+            if (root.hpt_bitmap == nullptr) {
+                const usz words = hpt_bitmap_words();
+                if (words == 0)
+                    return;
+
+                auto storage = mm::heap::alloc_zeroed(words * sizeof(u64));
+                if (!storage)
+                    return;
+
+                root.hpt_bitmap = reinterpret_cast<u64*>(storage.value);
+            }
+
+            root.hpt_bitmap[index / 64] |= u64{1} << (index % 64);
+        }
+
+        void forget_hpte(root_table& root, u64 index) {
+            if (root.hpt_bitmap != nullptr)
+                root.hpt_bitmap[index / 64] &= ~(u64{1} << (index % 64));
         }
 
         segment* find_segment(root_table& root, u64 esid) {
@@ -331,7 +369,7 @@ namespace astia::arch {
                    ((hpte_r & hpte_r_pp0) >> 55);
         }
 
-        bool enter_hpte(const root_table& root, const segment& value, u64 virt, u64 phys,
+        bool enter_hpte(root_table& root, const segment& value, u64 virt, u64 phys,
                         page_flags flags) {
             const u64 vpn    = (value.vsid << 16) | ((virt >> 12) & 0xffff);
             u64       hpte_v = hpte_v_for(vpn);
@@ -361,18 +399,23 @@ namespace astia::arch {
                 }
 
                 // Different frame: drop the stale entry so the slot is free.
-                (void) ppc64::hypercall(h_remove, 0, existing_index, 0, 0);
+                if (ppc64::hypercall(h_remove, 0, existing_index, 0, 0) == h_success)
+                    forget_hpte(root, existing_index);
             }
 
-            status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+            u64 slot = 0;
+
+            status = ppc64::hypercall_enter(group, hpte_v, hpte_r, slot);
             if (status == h_pteg_full) {
                 hpte_v |= hpte_v_secondary;
                 group  = (~hash & hash_mask) * 8;
-                status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+                status = ppc64::hypercall_enter(group, hpte_v, hpte_r, slot);
             }
 
             if (status != h_success)
                 last_hash_status = status;
+            else
+                record_hpte(root, slot);
 
             return status == h_success;
         }
@@ -540,8 +583,35 @@ namespace astia::arch {
 
         root_table* root = root_of(*this);
 
-        if (root != nullptr && !root->kernel)
-            root->used = false;
+        if (root == nullptr || root->kernel)
+            return;
+
+        // The HPTE slots this root entered live in the hypervisor's shared
+        // hash table, not in memory this object owns: dropping the root
+        // without H_REMOVEing them leaks table entries until H_ENTER starts
+        // failing with H_PTEG_FULL for every later fork.
+        if (root->hpt_bitmap != nullptr) {
+            const usz words = hpt_bitmap_words();
+
+            for (usz word = 0; word < words; ++word) {
+                u64 bits = root->hpt_bitmap[word];
+
+                while (bits != 0) {
+                    const u32 bit   = static_cast<u32>(__builtin_ctzll(bits));
+                    const u64 index = word * 64 + bit;
+
+                    (void) ppc64::hypercall(h_remove, 0, index, 0, 0);
+
+                    bits &= bits - 1;
+                }
+            }
+
+            mm::heap::free(root->hpt_bitmap);
+
+            root->hpt_bitmap = nullptr;
+        }
+
+        root->used = false;
     }
 
     void page_map::unlink_from_parent() {
@@ -661,6 +731,8 @@ namespace astia::arch {
         const u64 status = ppc64::hypercall(h_remove, 0, hpte_index, 0, 0);
         if (status != h_success)
             last_hash_status = status;
+        else
+            forget_hpte(*root_of(*this), hpte_index);
 
         return status == h_success;
     }
