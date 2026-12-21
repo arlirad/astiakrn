@@ -68,6 +68,16 @@ namespace astia::plat::sun4i::panel {
             *data = value;
         }
 
+        // Bring-up probe: skip the PWM block and blink PH7 so the LCD can
+        // report (by eye) whether the pin drives the backlight and its
+        // polarity.  4 units high, 1 unit low, repeated.
+        constexpr bool backlight_probe = true;
+
+        void spin(u32 loops) {
+            for (volatile u32 index = 0; index < loops; index = index + 1) {
+            }
+        }
+
         void pwm_write(u32 offset, u32 value) {
             *reg(pwm_base, offset) = value;
         }
@@ -109,6 +119,30 @@ namespace astia::plat::sun4i::panel {
         set_data(pio_bank_h, power_pin, true);
         set_data(pio_bank_h, backlight_pin, false);
 
+        if (backlight_probe) {
+            for (u32 round = 0; round < 3; ++round) {
+                set_data(pio_bank_h, backlight_pin, true);
+                spin(400000000);
+                set_data(pio_bank_h, backlight_pin, false);
+                spin(100000000);
+            }
+
+            // Touch the PWM block once.  Two quick blinks afterwards mean the
+            // access returned; silence means it wedged the bus.
+            pwm_write(pwm_ctrl, pwm_read(pwm_ctrl));
+
+            for (u32 round = 0; round < 2; ++round) {
+                set_data(pio_bank_h, backlight_pin, true);
+                spin(150000000);
+                set_data(pio_bank_h, backlight_pin, false);
+                spin(150000000);
+            }
+
+            set_data(pio_bank_h, backlight_pin, true);
+
+            return;
+        }
+
         pwm_set_duty(0);
         pwm_enable(false);
     }
@@ -119,8 +153,10 @@ namespace astia::plat::sun4i::panel {
 
         const u32 duty = (pwm_period * percent + 50) / 100;
 
-        pwm_set_duty(duty);
-        pwm_enable(percent != 0);
+        if (!backlight_probe) {
+            pwm_set_duty(duty);
+            pwm_enable(percent != 0);
+        }
 
         set_data(pio_bank_h, backlight_pin, percent != 0);
     }
