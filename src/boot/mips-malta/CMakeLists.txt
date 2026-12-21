@@ -2,10 +2,12 @@
 # links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_mips_bringup
         early_main.cpp
-        exception.cpp
+        arch/mips/exception.cpp
 )
 
 target_include_directories(astia_mips_bringup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/mips
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/mips-malta

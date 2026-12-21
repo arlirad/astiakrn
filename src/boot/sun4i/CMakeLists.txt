@@ -7,7 +7,7 @@
 add_library(boot_sun4i STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
-        exception.cpp
+        arch/armv7/exception.cpp
         handoff.cpp
         runtime.cpp
 )
@@ -27,6 +27,8 @@ if (ASTIA_SUN4I_LCD)
 endif ()
 
 target_include_directories(boot_sun4i PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i
 )
@@ -46,6 +48,8 @@ if (ASTIA_SUN4I_GENERIC)
     )
 
     target_include_directories(boot_sun4i_init PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
             ${ASTIA_KERNEL_SOURCE_DIR}/include
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
             ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i
@@ -56,10 +60,12 @@ endif ()
 
 add_executable(astia_sun4i_bringup
         early_main.cpp
-        irq.cpp
+        arch/armv7/irq.cpp
 )
 
 target_include_directories(astia_sun4i_bringup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i

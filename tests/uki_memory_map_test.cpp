@@ -1,4 +1,4 @@
-#include "efi/uki/memory_map.hpp"
+#include "boot/efi/uki/memory_map.hpp"
 #include "test.hpp"
 
 #include <algorithm>
