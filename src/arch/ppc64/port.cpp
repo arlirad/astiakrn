@@ -477,8 +477,21 @@ namespace astia::arch {
     /// (user context, or kernel context in real mode) must not be left
     /// holding a switched-out context: their reschedule stays pending for
     /// the syscall exit to consume.
+    namespace ppc64 {
+        void report_exception_stack_usage();
+    }
+
     extern "C" void astia_ppc64_decrementer_tick(u64 srr0, u64 srr1, u64 can_preempt) {
         astia_ppc64_check_return(srr0, srr1);
+
+        // Debug: report the shared exception stack's high-water mark every
+        // ~30 seconds of ticks so stack pressure is measurable without a crash.
+        {
+            static u64 report_ticks = 0;
+
+            if ((++report_ticks % 3000) == 0)
+                ppc64::report_exception_stack_usage();
+        }
 
         const bool from_user = (srr1 & ppc64::msr_pr) != 0;
 

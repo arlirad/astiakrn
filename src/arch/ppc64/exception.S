@@ -713,11 +713,16 @@ __ppc64_syscall_stack_top:
     .space 8 * 256
 
     /* Kernel stack for exceptions taken from problem state, where the
-       interrupted r1 is a user address and cannot be used in real mode. */
-    .section .bss
+       interrupted r1 is a user address and cannot be used in real mode.
+       Pre-filled with a magic pattern in .data so a crash report can scan
+       for the deepest written word (stack high-water mark) and prove or
+       disprove an overflow. */
+    .section .data
     .align 4
+    .globl __ppc64_exception_stack
 __ppc64_exception_stack:
-    .space 16384
+    .fill 4096, 4, 0xdeadbeef
+    .globl __ppc64_exception_stack_end
 __ppc64_exception_stack_end:
 
     /* 8 KiB per CPU for decrementer frames that cannot live on the

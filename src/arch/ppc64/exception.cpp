@@ -1,10 +1,42 @@
 #include <astia/arch/ppc64/exception.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
+#include <astia/log.hpp>
 
 namespace astia::arch::ppc64 {
     namespace {
         constexpr u32 branch_opcode = 0x48000000;
         constexpr u32 branch_mask   = 0x03fffffc;
+    } // namespace
+
+    extern "C" char __ppc64_exception_stack[];
+    extern "C" char __ppc64_exception_stack_end[];
+
+        /// Deepest word the shared exception stack ever held.  The stack is
+        /// magic-filled at link time, so the lowest overwritten word is the
+        /// high-water mark: a full stack means an overflow was imminent.
+        void report_exception_stack_usage() {
+            constexpr u32 magic = 0xdeadbeef;
+
+            const auto* words =
+                reinterpret_cast<const volatile u32*>(__ppc64_exception_stack);
+            const usz count =
+                static_cast<usz>(__ppc64_exception_stack_end - __ppc64_exception_stack) / 4;
+
+            usz deepest = 0;
+
+            for (usz index = 0; index < count; ++index) {
+                if (words[index] != magic)
+                    deepest = index + 1;
+            }
+
+            astia::log::print(
+                astia::log::level::panic,
+                "ppc64: exception-stack high-water=%llu of %llu bytes",
+                static_cast<unsigned long long>(deepest * 4),
+                static_cast<unsigned long long>(count * 4));
+        }
+
+    namespace {
 
         extern "C" void __ppc64_vector_data_storage();
         extern "C" void __ppc64_vector_data_segment();
@@ -118,6 +150,8 @@ namespace astia::arch::ppc64 {
         // before halting.
         if (vector == 0x300 || vector == 0x380 || vector == 0x400 || vector == 0x480)
             debug_dump_slb_state();
+
+        report_exception_stack_usage();
 
         if (reporter != nullptr)
             reporter(state);
