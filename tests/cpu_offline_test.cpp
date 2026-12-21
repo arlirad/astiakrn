@@ -63,6 +63,10 @@ namespace {
             pending = value;
         }
 
+        bool has_pending_resume() const {
+            return pending;
+        }
+
         fake_thread* wake_next() const {
             return next;
         }
