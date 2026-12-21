@@ -676,8 +676,7 @@ namespace astia::usb::ehci {
 
                     // A full packet leaves the sequence running (flip); a short
                     // packet ends it (keep the toggle for the next phase).
-                    if (result.transferred != 0 && result.transferred % max_packet == 0)
-                        toggle = !toggle;
+                    toggle = advance_toggle(toggle, result.transferred, max_packet);
 
                     if (data_in)
                         dma_invalidate(data, length);
@@ -730,7 +729,12 @@ namespace astia::usb::ehci {
                 zero_bytes(buffer, data_bytes);
 
                 // The BOT data stage always starts at DATA1, independent of
-                // the command block's toggle.
+                // the command block's toggle.  USB Mass Storage Class
+                // Bulk-Only Transport 1.0 §5.3 sends the CBW as DATA0 and the
+                // CSW as DATA1; the data stage's first packet follows the CBW
+                // with the toggle flipped (USB 2.0 §8.6.1).  QEMU does not
+                // model toggles, so this is a spec requirement the host test
+                // cannot observe.
                 bulk_in_toggle_ = true;
                 step = bulk(address, bulk_in.number, bulk_in.max_packet_size, buffer, 36,
                             true, bulk_in_toggle_);
@@ -816,6 +820,8 @@ namespace astia::usb::ehci {
 
                 if (!start_periodic(physical_address(head), interval)) {
                     ehci_logs::error("periodic schedule failed");
+                    idle_qh(*head);
+                    dma_clean(head, sizeof(qh));
 
                     return false;
                 }
@@ -853,8 +859,9 @@ namespace astia::usb::ehci {
 
                 const uint32_t remaining = token_remaining(entry->token);
 
-                if (length > remaining && (length - remaining) % max_packet == 0)
-                    interrupt_toggle_ = !interrupt_toggle_;
+                interrupt_toggle_ = advance_toggle(
+                    interrupt_toggle_, length > remaining ? length - remaining : 0,
+                    max_packet);
 
                 return true;
             }
@@ -901,6 +908,10 @@ namespace astia::usb::ehci {
 
                     astia::arch::cpu::relax();
                 }
+
+                // The schedule never reported active: clear PSE so the next
+                // attempt starts from a known state.
+                reg32(op_, op_usbcmd) = reg32(op_, op_usbcmd) & ~cmd_periodic_enable;
 
                 return false;
             }
@@ -1331,6 +1342,11 @@ namespace astia::usb::ehci {
         // The class binding stores a function_host pointer in the USB
         // topology, which outlives this call: the controller must live in
         // module BSS, not on the stack of the probe.
+        //
+        // Lifetime rule: module_main() marks the image resident, so this
+        // storage cannot be unloaded while a binding exists.  Any future
+        // unload path must detach the function first - host_stop_function()
+        // runs detach_function() - before the image is released.
         alignas(controller) static unsigned char storage[sizeof(controller)];
         static controller*                       instance = nullptr;
 
