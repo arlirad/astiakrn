@@ -144,7 +144,11 @@ __ppc64_vector_data_storage:
     mfsrr1 12
     andi. 12, 12, 0x4000
     bne 6f
+    /* 288 bytes below r1 are the interrupted leaf's red zone and the
+       next 64 its caller-provided parameter area; step past both so this
+       callee cannot touch them. */
     ld 1, 200(1) /* interrupted kernel r1 */
+    addi 1, 1, -384
     bl astia_ppc64_exception_exit
     b 7f
 6:
@@ -812,6 +816,12 @@ __ppc64_syscall_entry:
     ld 4, 656(1)
     bl astia_ppc64_check_return
     bl astia_reschedule_if_needed
+    /* sigreturn (mode 2): restore_signal() filled the image from the
+       validated user frame, so rebuild every register from it and return
+       straight to user mode. */
+    ld 0, 160(1)
+    cmpdi 0, 2
+    beq .Lsigreturn
     ld 0, 616(1)
     mtcrf 0xff, 0
     cmpdi 3, 0
@@ -845,6 +855,55 @@ __ppc64_syscall_entry:
     mtsrr1 0
     ld 13, 664(1)
     ld 1, 520(1)
+    rfid
+.Lsigreturn:
+    /* Image layout: 160 mode, 168..208 r3..r8, 216 srr0, 224 srr1,
+       232 sp, 240..376 r14..r31, 384 lr, 392 r2, 400 cr, 408 r0,
+       416..440 r9..r12, 448 xer, 456 ctr, 464 r13. */
+    ld 0, 400(1)
+    mtcrf 0xff, 0
+    ld 0, 448(1)
+    mtxer 0
+    ld 0, 456(1)
+    mtctr 0
+    ld 0, 384(1)
+    mtlr 0
+    ld 2, 392(1)
+    ld 3, 168(1)
+    ld 4, 176(1)
+    ld 5, 184(1)
+    ld 6, 192(1)
+    ld 7, 200(1)
+    ld 8, 208(1)
+    ld 9, 416(1)
+    ld 10, 424(1)
+    ld 11, 432(1)
+    ld 12, 440(1)
+    ld 13, 464(1)
+    ld 0, 216(1)
+    mtsrr0 0
+    ld 0, 224(1)
+    mtsrr1 0
+    ld 14, 240(1)
+    ld 15, 248(1)
+    ld 16, 256(1)
+    ld 17, 264(1)
+    ld 18, 272(1)
+    ld 19, 280(1)
+    ld 20, 288(1)
+    ld 21, 296(1)
+    ld 22, 304(1)
+    ld 23, 312(1)
+    ld 24, 320(1)
+    ld 25, 328(1)
+    ld 26, 336(1)
+    ld 27, 344(1)
+    ld 28, 352(1)
+    ld 29, 360(1)
+    ld 30, 368(1)
+    ld 31, 376(1)
+    ld 0, 408(1)
+    ld 1, 232(1)
     rfid
     .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
 #endif
