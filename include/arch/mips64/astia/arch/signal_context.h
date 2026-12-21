@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 /* Signal context saved across a handler on MIPS64: the n64 syscall return
- * image (first 25 words, see syscall_image.hpp) followed by the bookkeeping
+ * image (first 26 words, see syscall_image.hpp) followed by the bookkeeping
  * sigreturn validates.  Pure C so <astia/api/signal.h> can include it from a
  * C translation unit. */
 typedef struct astia_mips64_signal_context {

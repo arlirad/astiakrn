@@ -13,7 +13,7 @@
 #include <cstddef>
 
 // restore_signal() reinterprets the saved signal context as the n64 syscall
-// image, so the first 25 words of astia_mips64_signal_context_t must match
+// image, so the first 26 words of astia_mips64_signal_context_t must match
 // the syscall_return layout field for field; the bookkeeping words follow.
 static_assert(sizeof(astia_mips64_signal_context_t) == 62 * sizeof(astia::u64));
 static_assert(offsetof(astia_mips64_signal_context_t, mode) == 0);
@@ -206,6 +206,7 @@ namespace astia::arch {
         words[22] = raw.hi;
         words[23] = raw.lo;
         words[24] = fs_base;
+        words[25] = raw.t9;
 
         return result;
     }

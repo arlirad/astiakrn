@@ -111,7 +111,7 @@ namespace astia::arch {
         if (value == nullptr || image == nullptr)
             return false;
 
-        constexpr usz image_words = 25;
+        constexpr usz image_words = 26;
         constexpr usz image_bytes = image_words * sizeof(u64);
         constexpr usz guard_bytes = 64;
 

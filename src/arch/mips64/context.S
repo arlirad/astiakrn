@@ -350,6 +350,7 @@ astia_mips64_user_fork_bootstrap:
     ld      $23, 152($26)
     ld      $30, 160($26)
     ld      $31, 168($26)
+    ld      $25, 200($26)            /* t9: PIC anchor of the resumed code */
     ld      $29, 88($26)             /* user SP last */
     eret
     .size astia_mips64_user_fork_bootstrap, . - astia_mips64_user_fork_bootstrap
