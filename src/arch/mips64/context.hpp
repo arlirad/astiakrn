@@ -61,6 +61,10 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, f) == 168);
     static_assert(__builtin_offsetof(context, fcsr) == 424);
 
+    /// 1 when the CPU has a CP1 unit: the switch saves and restores the FP
+    /// register file only then (set from Config1.FP at boot).
+    extern "C" u32 astia_mips64_fpu_present;
+
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);
 

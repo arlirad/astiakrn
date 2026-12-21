@@ -16,6 +16,8 @@ extern "C" [[noreturn]] void astia_mips64_context_returned() {
 }
 
 namespace astia::arch {
+    extern "C" u32 astia_mips64_fpu_present = 1;
+
     namespace {
         constexpr usz context_pool_size = 16;
 
