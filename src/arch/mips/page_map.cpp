@@ -138,6 +138,13 @@ namespace astia::arch {
             if ((flags & pte_writable) != 0)
                 value |= cp0::entry_lo_dirty;
 
+            // RI/XI are the Release 3 protection bits; XI is honoured only
+            // when PageGrain.XIE is set, so set the TLB bit only when the
+            // enable actually stuck (it is enabled at boot).
+            if ((flags & pte_no_execute) != 0 &&
+                (cp0::read_page_grain() & cp0::page_grain_xie) != 0)
+                value |= cp0::entry_lo_xi;
+
             value |= cp0::entry_lo_valid;
 
             if ((flags & pte_user) == 0)
@@ -160,6 +167,9 @@ namespace astia::arch {
 
             if (has_flag(flags, page_flags::device))
                 value |= pte_device;
+
+            if (has_flag(flags, page_flags::no_execute))
+                value |= pte_no_execute;
 
             return value;
         }

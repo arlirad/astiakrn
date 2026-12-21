@@ -126,6 +126,29 @@ namespace astia::arch::mips::cp0 {
         return value;
     }
 
+    // Release 3 protection bits: RI/XI live above the PFN field (bit 31/30
+    // in the 32-bit register view) and are writable only when the matching
+    // PageGrain enable is set.  The existence is advertised by Config3's
+    // RXI/SM bits; writing the enable and reading it back is the spec's
+    // portable detection.
+    inline constexpr u32 entry_lo_ri    = 1u << 31;
+    inline constexpr u32 entry_lo_xi    = 1u << 30;
+    inline constexpr u32 page_grain_rie = 1u << 31;
+    inline constexpr u32 page_grain_xie = 1u << 30;
+
+    inline u32 read_page_grain() {
+        u32 value = 0;
+
+        __asm__ volatile("mfc0 %0, $5, 1" : "=r"(value));
+
+        return value;
+    }
+
+    inline void write_page_grain(u32 value) {
+        __asm__ volatile("mtc0 %0, $5, 1" : : "r"(value) : "memory");
+        __asm__ volatile("ehb");
+    }
+
     inline u32 read_index() {
         u32 value = 0;
 
@@ -161,6 +184,7 @@ namespace astia::arch::mips::cp0 {
     // mask deliberately stops below the RI/XI bits so a read-back never
     // folds them into a physical address.
     inline constexpr u32 entry_lo_pfn_mask = 0xffffffu << entry_lo_pfn_shift;
+    inline constexpr u64 entry_lo_xi64     = 1ull << 62;
 
     inline u64 read_entry_hi() {
         u64 value = 0;
