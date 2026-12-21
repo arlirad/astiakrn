@@ -10,6 +10,7 @@
 #include "../../dev/console.hpp"
 #include "arch/armv7/sun4i_intc.hpp"
 #include "arch/armv7/sun4i_timer.hpp"
+#include "arch/armv7/sun4i_usb.hpp"
 #include "board.hpp"
 #include "generic_boot.hpp"
 
@@ -124,6 +125,14 @@ namespace astia::boot::armv7::sun4i::early {
         co_return astia::error_t::enone;
     }
 
+    /// Power the USB PHY and open the host controller clocks/resets.  The USB
+    /// driver module probes the EHCI controllers once userspace loads it.
+    astia::core::task<void> step_usb_host(astia::init::context&) {
+        astia::plat::sun4i::usb::initialize();
+
+        co_return astia::error_t::enone;
+    }
+
     /// Single-core port: there is no secondary CPU to bring up, so the step
     /// only publishes the boot CPU's topology state.
     astia::core::task<void> step_smp(astia::init::context&) {
@@ -139,5 +148,7 @@ ASTIA_INIT_STEP(devices, interrupts, astia::boot::armv7::sun4i::early::step_inte
                 "paging")
 ASTIA_INIT_STEP(devices, console_tty, astia::boot::armv7::sun4i::early::step_console,
                 "fs", "interrupts")
+ASTIA_INIT_STEP(devices, usb_host, astia::boot::armv7::sun4i::early::step_usb_host,
+                "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::armv7::sun4i::early::step_smp, "boot_info",
                 "interrupts")
