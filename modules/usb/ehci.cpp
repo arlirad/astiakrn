@@ -1334,7 +1334,8 @@ namespace astia::usb::ehci {
         // topology, which outlives this call: the controllers must live in
         // module BSS, not on the stack of the probe.
         constexpr uint32_t bases[] = {sun4i_ehci0_base, sun4i_ehci1_base};
-        constexpr unsigned count   = sizeof bases / sizeof bases[0];
+
+        constexpr unsigned count = sizeof bases / sizeof bases[0];
 
         alignas(controller) static unsigned char storage[count][sizeof(controller)];
         static controller*                       instances[count]{};
@@ -1344,7 +1345,6 @@ namespace astia::usb::ehci {
 
         for (unsigned index = 0; index < count; ++index) {
             controller*& instance = instances[index];
-
             if (instance == nullptr)
                 instance = new (storage[index]) controller;
 

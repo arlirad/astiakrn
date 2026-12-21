@@ -5,7 +5,7 @@
 // Sources: A10 User Manual "USB", mainline phy-sun4i-usb.c and the U-Boot
 // driver it derives from (drivers/phy/allwinner/phy-sun4i-usb.c).
 namespace astia::plat::sun4i::usb {
-#if ASTIA_SUN4I_USB
+#if defined(ASTIA_SUN4I_USB) && ASTIA_SUN4I_USB
     namespace {
         // PHY control register at the PHY base + 0x04.  It is a shift
         // interface: bits 15:8 carry the target register address, bit 7 the
@@ -39,18 +39,26 @@ namespace astia::plat::sun4i::usb {
             volatile u32* const reg = register_at(usb_phy_base + phy_ctl);
 
             u32 word = *reg;
+
             word &= ~(0xffu << phy_ctl_addr_shift);
             word |= address << phy_ctl_addr_shift;
             *reg = word;
 
-            word = *reg;
-            word = value != 0 ? (word | phy_ctl_data) : (word & ~phy_ctl_data);
+            // The data bit and the clock strobe live in the register's low
+            // byte.  Like the vendor driver, touch only that byte so the
+            // address written above is never read back and rewritten.
+            volatile u8* const low = reinterpret_cast<volatile u8*>(reg);
+
+            u8 byte = *low;
+
+            byte = value != 0 ? static_cast<u8>(byte | phy_ctl_data)
+                              : static_cast<u8>(byte & ~phy_ctl_data);
 
             const u32 clock = 1u << (phy * 2);
-            word &= ~clock;
-            *reg = word;
-            *reg = word | clock;
-            *reg = word;
+
+            *low = static_cast<u8>(byte & ~clock);
+            *low = static_cast<u8>(byte | clock);
+            *low = static_cast<u8>(byte & ~clock);
         }
 
         /// The PHY register address advances with every data bit.
