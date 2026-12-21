@@ -311,6 +311,40 @@ namespace astia::arch {
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
         static_assert(sizeof(signal_context) == sizeof(astia_sparc_signal_context_t));
 
+        // The generic signal code treats the context as opaque words, but
+        // sigreturn writes it back field by field through
+        // astia_sparc_signal_context_t.  Pin every mirrored field so a
+        // reordering on either side fails the build instead of silently
+        // restoring the wrong register.
+        static_assert(__builtin_offsetof(signal_context, image) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, mode));
+        static_assert(__builtin_offsetof(user_image, mode) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, mode));
+        static_assert(__builtin_offsetof(user_image, o) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, o0));
+        static_assert(__builtin_offsetof(user_image, pc) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, pc));
+        static_assert(__builtin_offsetof(user_image, npc) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, npc));
+        static_assert(__builtin_offsetof(user_image, psr) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, psr));
+        static_assert(__builtin_offsetof(user_image, sp) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, sp));
+        static_assert(__builtin_offsetof(user_image, o7) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, o7));
+        static_assert(__builtin_offsetof(user_image, l) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, l0));
+        static_assert(__builtin_offsetof(user_image, i) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, i0));
+        static_assert(__builtin_offsetof(user_image, tp) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, tp));
+        static_assert(__builtin_offsetof(signal_context, blocked) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, blocked));
+        static_assert(__builtin_offsetof(signal_context, flags) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, flags));
+        static_assert(__builtin_offsetof(signal_context, fault_pc) ==
+                      __builtin_offsetof(astia_sparc_signal_context_t, fault_pc));
+
         constexpr u64 signal_context_alt_stack = 1u << 0;
         constexpr u64 signal_context_fault     = 1u << 1;
     } // namespace
@@ -452,7 +486,12 @@ namespace astia::arch {
 
         out.image.pc  = image.raw_.pc;
         out.image.npc = image.raw_.npc;
-        out.image.psr = image.raw_.psr;
+        // EF and PIL are kernel-owned: the fp-disabled trap turns EF on and
+        // leaves it in the live PSR, so the trap that delivered this signal
+        // can carry EF=1 here even though the return path clears it again.
+        // The stored image is validated on sigreturn (which rejects both
+        // bits), so a context captured with EF set would be unrestorable.
+        out.image.psr = image.raw_.psr & ~(0x1000u | 0xf00u);
         out.image.sp  = image.raw_.sp;
         out.image.o7  = image.raw_.o7;
 
@@ -558,7 +597,10 @@ namespace astia::arch {
 
         out.image.pc  = frame.pc;
         out.image.npc = frame.npc;
-        out.image.psr = frame.psr;
+        // EF and PIL are kernel-owned (see capture_signal_context): the
+        // fault may have happened with the FPU enabled, and sigreturn
+        // rejects a context that carries either bit.
+        out.image.psr = frame.psr & ~(0x1000u | 0xf00u);
         out.image.sp  = frame.sp;
         out.image.o7  = frame.user_o7;
 
