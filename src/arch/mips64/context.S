@@ -66,7 +66,7 @@ context_switch:
     /* CP1 is reachable only with CU1 set; the target status restored at the
        end of the switch puts the gate back to its saved value. */
     dla     $10, astia_mips64_fpu_present
-    lbu     $10, 0($10)
+    lw      $10, 0($10)
     beqz    $10, 1f
     nop
     lui     $10, 0x2000
@@ -146,7 +146,7 @@ context_switch:
     ld      $29, CONTEXT_SP($5)
 
     dla     $10, astia_mips64_fpu_present
-    lbu     $10, 0($10)
+    lw      $10, 0($10)
     beqz    $10, 2f
     nop
     .set hardfloat
@@ -220,6 +220,10 @@ context_switch:
     .globl context_save_fp
     .type context_save_fp, @function
 context_save_fp:
+    dla     $10, astia_mips64_fpu_present
+    lw      $10, 0($10)
+    beqz    $10, 9f
+    nop
     mfc0    $9, $12
     lui     $10, 0x2000
     or      $8, $9, $10
@@ -264,6 +268,7 @@ context_save_fp:
     .set softfloat
     mtc0    $9, $12
     ehb
+9:
     jr      $31
     nop
     .size context_save_fp, . - context_save_fp
