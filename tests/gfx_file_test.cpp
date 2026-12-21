@@ -1000,6 +1000,8 @@ ASTIA_TEST(gfx_export_installs_a_mappable_descriptor) {
 
     ASTIA_CHECK(region != nullptr);
     ASTIA_CHECK(captured.file->size() > 0);
+    ASTIA_CHECK(captured.file->mode().is_character_device());
+    ASTIA_CHECK(captured.file->mode().permissions().raw() == 0600);
 
     region->release_ref();
 
