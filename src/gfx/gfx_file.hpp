@@ -85,8 +85,15 @@ namespace astia::gfx {
             return _buffer;
         }
 
+        /// False when the identity table was full: the descriptor is still
+        /// mappable but could never be imported, so export refuses it.
+        bool registered() const {
+            return _registered;
+        }
+
         private:
         mm::shptr<gfx_buffer> _buffer;
+        bool                  _registered = false;
     };
 
     /// One display shared by every open of the device node.

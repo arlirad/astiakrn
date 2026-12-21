@@ -1196,6 +1196,31 @@ ASTIA_TEST(gfx_import_returns_a_handle_for_the_shared_buffer) {
     astia::gfx::set_descriptor_ops({});
 }
 
+ASTIA_TEST(gfx_export_reports_identity_table_exhaustion) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    astia::mm::shptr<astia::fs::file> files[astia::gfx::gfx_max_exported]{};
+
+    for (astia::u32 index = 0; index < astia::gfx::gfx_max_exported; ++index) {
+        ASTIA_CHECK(f.file->export_buffer(info.handle, files[index]) == 0);
+    }
+
+    astia::mm::shptr<astia::fs::file> extra{};
+
+    // A descriptor that could never be imported is refused up front.
+    ASTIA_CHECK(f.file->export_buffer(info.handle, extra) == -ENFILE);
+
+    for (auto& file : files) {
+        file = {};
+    }
+
+    ASTIA_CHECK(f.file->export_buffer(info.handle, extra) == 0);
+}
+
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
     fixture f;
 

@@ -78,36 +78,54 @@ namespace astia::gfx {
 
         // Identity table for exported buffer descriptors: the file object is
         // shared by every process the descriptor is passed to, so it is the
-        // key that turns a descriptor back into a buffer handle.
+        // key that turns a descriptor back into a buffer handle.  It is a
+        // kernel-wide bounded table, one entry per exported buffer file.
         struct exported_buffer {
             fs::file*             file = nullptr;
             mm::shptr<gfx_buffer> buffer{};
         };
 
-        exported_buffer exported_buffers[gfx_max_exported]{};
-        core::spinlock  exported_lock;
+        struct exported_registry {
+            exported_buffer entries[gfx_max_exported]{};
+            /// Only taken from task context (ioctl and buffer-file
+            /// destruction), never from an interrupt.
+            core::spinlock lock;
+        };
 
-        void register_exported(fs::file& file, const mm::shptr<gfx_buffer>& buffer) {
-            core::spinlock_guard guard(exported_lock);
+        /// Function-local so the table needs no dynamic initializer.
+        exported_registry& exported() {
+            static exported_registry value;
 
-            for (exported_buffer& entry : exported_buffers) {
+            return value;
+        }
+
+        bool register_exported(fs::file& file, const mm::shptr<gfx_buffer>& buffer) {
+            exported_registry& registry = exported();
+
+            core::spinlock_guard guard(registry.lock);
+
+            for (exported_buffer& entry : registry.entries) {
                 if (entry.file != nullptr)
                     continue;
 
                 entry.file   = &file;
                 entry.buffer = buffer;
 
-                return;
+                return true;
             }
+
+            return false;
         }
 
         void unregister_exported(fs::file& file) {
+            exported_registry& registry = exported();
+
             mm::shptr<gfx_buffer> released{};
 
             {
-                core::spinlock_guard guard(exported_lock);
+                core::spinlock_guard guard(registry.lock);
 
-                for (exported_buffer& entry : exported_buffers) {
+                for (exported_buffer& entry : registry.entries) {
                     if (entry.file != &file)
                         continue;
 
@@ -120,9 +138,11 @@ namespace astia::gfx {
         }
 
         mm::shptr<gfx_buffer> lookup_exported(fs::file& file) {
-            core::spinlock_guard guard(exported_lock);
+            exported_registry& registry = exported();
 
-            for (exported_buffer& entry : exported_buffers) {
+            core::spinlock_guard guard(registry.lock);
+
+            for (exported_buffer& entry : registry.entries) {
                 if (entry.file == &file)
                     return entry.buffer;
             }
@@ -732,11 +752,12 @@ namespace astia::gfx {
 
     gfx_buffer_file::gfx_buffer_file(mm::shptr<gfx_buffer> buffer)
         : _buffer(static_cast<mm::shptr<gfx_buffer>&&>(buffer)) {
-        register_exported(*this, _buffer);
+        _registered = register_exported(*this, _buffer);
     }
 
     gfx_buffer_file::~gfx_buffer_file() {
-        unregister_exported(*this);
+        if (_registered)
+            unregister_exported(*this);
     }
 
     mm::phys_region* gfx_buffer_file::memory_region() {
@@ -1060,8 +1081,14 @@ namespace astia::gfx {
             return -EOPNOTSUPP;
 
         file = mm::share<gfx_buffer_file>(buffer);
+        if (!file)
+            return -ENOMEM;
 
-        return file ? 0 : -ENOMEM;
+        // The descriptor would be mappable but unimportable.
+        if (!static_cast<gfx_buffer_file*>(file.get())->registered())
+            return -ENFILE;
+
+        return 0;
     }
 
     long gfx_file::ioctl_export(void* argp, usz size) {

@@ -23,13 +23,14 @@
  * GFX_IOCTL_EXPORT_BUFFER installs a descriptor for one buffer: mmap() that
  * descriptor (offset 0, MAP_SHARED) to share its frames, pass it to another
  * process over a UNIX socket, and GFX_IOCTL_IMPORT_BUFFER there turns it back
- * into a handle for the same buffer.  mmap() of the device descriptor shares
- * the front (currently scanned out) buffer: offset must be 0, flags
- * MAP_SHARED, and length at most the buffer size reported by
- * GFX_IOCTL_ALLOC_BUFFER.  Only the display master may map it, and it reports
- * size 0 until a scanout exists.  A mapping is a snapshot of that buffer at
- * mmap time - a later flip does not move it - and msync() writes userspace
- * pixels back where the display can read them.
+ * into a handle for the same buffer - the handle aliases the shared buffer,
+ * so writes through any holder are visible to all of them, not a private
+ * copy.  mmap() of the device descriptor shares the front (currently scanned
+ * out) buffer: offset must be 0, flags MAP_SHARED, and length at most the
+ * buffer size reported by GFX_IOCTL_ALLOC_BUFFER.  Only the display master
+ * may map it, and it reports size 0 until a scanout exists.  A mapping is a
+ * snapshot of that buffer at mmap time - a later flip does not move it - and
+ * msync() writes userspace pixels back where the display can read them.
  */
 
 #ifdef __cplusplus
