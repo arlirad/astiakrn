@@ -476,6 +476,8 @@ namespace astia::proc {
 
         state(thread_state::blocked);
 
+        _parked = true;
+
         return true;
     }
 
@@ -486,6 +488,18 @@ namespace astia::proc {
             .store(1, astia::memory_order::release);
 
         return state() == thread_state::blocked;
+    }
+
+    bool thread::parked() {
+        arch::interrupt_spinlock_guard guard(_resume_lock);
+
+        return _parked;
+    }
+
+    void thread::clear_parked() {
+        arch::interrupt_spinlock_guard guard(_resume_lock);
+
+        _parked = false;
     }
 
     bool thread::has_pending_resume() {
@@ -521,6 +535,8 @@ namespace astia::proc {
 
         state(thread_state::blocked);
 
+        _parked = true;
+
         return true;
     }
 
@@ -549,6 +565,7 @@ namespace astia::proc {
             }
 
             _pending_resume_count = 0;
+            _parked               = false;
         }
 
         for (u32 i = 0; i < count; ++i) {

@@ -65,6 +65,10 @@ namespace {
         bool has_pending_resume() const {
             return pending;
         }
+
+        bool parked() const {
+            return false;
+        }
     };
 
     using queue_type = runnable_queue<fake_thread, 4>;
