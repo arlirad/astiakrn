@@ -23,9 +23,9 @@ namespace astia::usb::ohci {
     namespace {
         using ohci_logs = astia::log::context<"usb">::child<"ohci">;
 
-        // A10 USB host bases: EHCI0/OHCI0 and EHCI1/OHCI1.  The QEMU
-        // cubieboard model puts the pairs at the same addresses.
-        constexpr uint32_t sun4i_ohci0_base = 0x01c14400;
+        // A10 USB host bases.  OHCI0 (0x01c14400) pairs with EHCI0 and OHCI1
+        // (0x01c1c400) with EHCI1; the QEMU cubieboard model uses the same
+        // addresses.
         constexpr uint32_t sun4i_ohci1_base = 0x01c1c400;
 
         constexpr unsigned timeout_spins = 2000000;
@@ -170,8 +170,9 @@ namespace astia::usb::ohci {
 
         class controller final : public function_host {
             public:
-            bool start(uint32_t base) {
-                base_ = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
+            bool start(uint32_t base, unsigned index) {
+                index_ = index;
+                base_  = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
 
                 // OHCI descriptors store 32-bit addresses: keep every DMA
                 // buffer below 4 GiB.
@@ -363,15 +364,12 @@ namespace astia::usb::ohci {
 
                 for (unsigned spin = 0; spin < timeout_spins; ++spin) {
                     if ((reg32(base_, hc_command_status) & command_hcr) == 0) {
-                        // A reset leaves the controller suspended; the host
-                        // controller functional state must be operational
-                        // before any list is processed.
-                        uint32_t control = reg32(base_, hc_control);
-
-                        control &= ~control_hcfs_mask;
-                        control |= control_hcfs_operational;
-                        reg32(base_, hc_control) = control;
-
+                        // A reset leaves the controller suspended, with HCCA
+                        // cleared.  initialize() programs the frame timing and
+                        // the HCCA before moving the functional state to
+                        // operational: OHCI 1.0 5.1.1.4 - a running controller
+                        // writes its frame number through HCCA+128, which is
+                        // physical 0x80 while HCCA is still zero.
                         return true;
                     }
 
@@ -386,12 +384,14 @@ namespace astia::usb::ohci {
             bool initialize() {
                 // Preserve the frame interval the firmware or reset set up;
                 // only fall back to the OHCI defaults when it reads as zero.
+                // FIT is toggled on every write of the register (OHCI 1.0
+                // 5.1.1.5) so the controller picks up the interval.
                 uint32_t interval = reg32(base_, hc_fm_interval);
 
                 if ((interval & fm_interval_fi_mask) == 0)
                     interval = 0x2edfu | (0x2778u << fm_interval_fsmps_shift);
 
-                reg32(base_, hc_fm_interval) = interval;
+                reg32(base_, hc_fm_interval) = interval ^ fm_interval_fit;
                 reg32(base_, hc_periodic_start) =
                     ((interval & fm_interval_fi_mask) * 9) / 10;
 
@@ -415,15 +415,21 @@ namespace astia::usb::ohci {
                     return false;
                 }
 
-                // Power the ports when the root hub implements power
-                // switching; without a power switch they are always powered.
-                if ((rh_descriptor_a_ & rh_a_nps) == 0)
-                    reg32(base_, hc_rh_status) = rh_status_lpsc;
-
-                const unsigned power_delay =
+                power_good_ms_ =
                     ((rh_descriptor_a_ & rh_a_potpgt_mask) >> rh_a_potpgt_shift) * 2;
-                if (power_delay != 0)
-                    delay_ms(power_delay);
+                if (power_good_ms_ < 100)
+                    power_good_ms_ = 100;
+
+                // Power the ports before looking at connect status: an
+                // unpowered port reports CCS=0 forever.  A ganged root hub has
+                // one global switch (LPSC); a per-port hub is powered in
+                // reset_port() when a port is first used.
+                if ((rh_descriptor_a_ & rh_a_nps) == 0) {
+                    if ((rh_descriptor_a_ & rh_a_psm) == 0)
+                        reg32(base_, hc_rh_status) = rh_status_lpsc;
+
+                    delay_ms(power_good_ms_);
+                }
 
                 for (unsigned port = 1; port <= ports_; ++port) {
                     const uint32_t status = port_status(port);
@@ -441,6 +447,13 @@ namespace astia::usb::ohci {
                 control |= control_cle | control_ble;
                 reg32(base_, hc_control) = control;
 
+                // Only now is it safe to run: HcHCCA and the frame timing are
+                // programmed, so the controller cannot write its frame number
+                // through a null HCCA.
+                control &= ~control_hcfs_mask;
+                control |= control_hcfs_operational;
+                reg32(base_, hc_control) = control;
+
                 return true;
             }
 
@@ -455,15 +468,22 @@ namespace astia::usb::ohci {
             bool reset_port(unsigned port, uint8_t& speed) {
                 uint32_t status = port_status(port);
 
+                // Power the port before sampling connect status: an unpowered
+                // port reports CCS=0 forever.  A ganged hub was powered once
+                // in initialize(); a per-port hub is switched here.
+                if ((rh_descriptor_a_ & rh_a_nps) == 0 &&
+                    (rh_descriptor_a_ & rh_a_psm) != 0 && (status & rh_port_pps) == 0) {
+                    port_status(port, rh_port_pps);
+                    delay_ms(power_good_ms_);
+
+                    status = port_status(port);
+                }
+
                 if ((status & rh_port_ccs) == 0)
                     return false;
 
                 if ((status & rh_port_write_to_clear) != 0)
                     port_status(port, status & rh_port_write_to_clear);
-
-                // Power the port if the root hub implements per-port power.
-                if ((rh_descriptor_a_ & rh_a_nps) == 0 && (status & rh_port_pps) == 0)
-                    port_status(port, rh_port_pps);
 
                 // Hold the reset for the USB 2.0 10 ms minimum; a controller
                 // may keep PRS set longer, so wait for it to clear.
@@ -532,8 +552,12 @@ namespace astia::usb::ohci {
                     break;
                 }
 
+                // The timer may not run in every bring-up context: fall back
+                // to a spin budget so a NAKing device cannot hang the boot.
                 const astia::u32 hz       = astia::arch::timer_hz();
-                const astia::u64 deadline = astia::arch::timer_ticks() + hz; // 1 s
+                const astia::u64 deadline = astia::arch::timer_ticks() + hz;
+
+                unsigned spins = 0;
 
                 while (true) {
                     dma_invalidate(&last.control, sizeof last.control);
@@ -552,7 +576,9 @@ namespace astia::usb::ohci {
                         break;
                     }
 
-                    if (astia::arch::timer_ticks() > deadline) {
+                    const bool expired = hz == 0 ? ++spins > timeout_spins
+                                                 : astia::arch::timer_ticks() > deadline;
+                    if (expired) {
                         ohci_logs::error("transfer timed out");
 
                         break;
@@ -562,26 +588,36 @@ namespace astia::usb::ohci {
                 }
 
                 // The controller may still hold the endpoint: skip it, let a
-                // frame pass, and only then recycle it.
+                // frame pass, and unlink it before the descriptors are reused.
                 head.control |= ed_skip;
 
                 dma_clean(&head.control, sizeof head.control);
                 delay_ms(1);
 
+                bool unlinked = true;
+
                 switch (target) {
                 case schedule::control:
                     reg32(base_, hc_control_head_ed) = 0;
+                    unlinked = wait_unlinked(hc_control_current_ed, head);
 
                     break;
                 case schedule::bulk:
                     reg32(base_, hc_bulk_head_ed) = 0;
+                    unlinked = wait_unlinked(hc_bulk_current_ed, head);
 
                     break;
                 case schedule::periodic:
                     disarm_periodic();
 
+                    unlinked = wait_unlinked(hc_period_current_ed, head);
+
                     break;
                 }
+
+                // Consume whatever the controller published in the done
+                // queue before the descriptors go back to the pool.
+                (void) take_done_head();
 
                 head.head = 0;
                 head.tail = 0;
@@ -589,12 +625,62 @@ namespace astia::usb::ohci {
 
                 dma_clean(&head, sizeof head);
 
-                reg32(base_, hc_interrupt_status) = interrupt_wd;
-                hcca_->done                       = 0;
+                if (!unlinked) {
+                    result.failed = true;
+
+                    recover();
+                }
+
+                return result;
+            }
+
+            /// Wait until the controller no longer points at `head` from the
+            /// given current-ED register.
+            bool wait_unlinked(unsigned current_register, const ed& head) {
+                const uint32_t self = physical_address(&head) & ed_pointer_mask;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(base_, current_register) & ed_pointer_mask) != self)
+                        return true;
+
+                    astia::arch::cpu::relax();
+                }
+
+                return false;
+            }
+
+            /// Read and acknowledge the done queue.  The descriptors were
+            /// inspected by address; clearing the head releases the list.
+            uint32_t take_done_head() {
+                dma_invalidate(&hcca_->done, sizeof hcca_->done);
+
+                const uint32_t done = hcca_->done;
+
+                hcca_->done = 0;
 
                 dma_clean(&hcca_->done, sizeof hcca_->done);
 
-                return result;
+                reg32(base_, hc_interrupt_status) = interrupt_wd;
+
+                return done;
+            }
+
+            /// A stalled endpoint survived the unlink: reset the controller
+            /// so no descriptor memory is reused while the controller still
+            /// references it.
+            void recover() {
+                ohci_logs::error("controller reset after a stalled endpoint");
+
+                reg32(base_, hc_command_status) = command_hcr;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(base_, hc_command_status) & command_hcr) == 0)
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+
+                (void) initialize();
             }
 
             void arm_control(ed& head) {
@@ -632,23 +718,22 @@ namespace astia::usb::ohci {
 
                 dma_clean(hcca_->interrupt, sizeof hcca_->interrupt);
 
+                // Disable the periodic list once its table is empty: leaving
+                // PLE set would keep the controller walking a dead schedule.
+                uint32_t control = reg32(base_, hc_control);
+
+                control &= ~control_ple;
+                reg32(base_, hc_control) = control;
+
                 // Let the controller observe the empty table before the ED
                 // is recycled.
                 delay_ms(1);
             }
 
-            /// Bytes a retired TD moved: the controller advanced the current
-            /// buffer pointer towards the end pointer.
-            static uint32_t transferred(const td& entry, uint32_t length) {
-                if (entry.buffer == 0)
-                    return length;
-
-                if (entry.buffer_end < entry.buffer)
-                    return 0;
-
-                const uint32_t remaining = entry.buffer_end - entry.buffer + 1;
-
-                return length >= remaining ? length - remaining : 0;
+            /// Bytes a retired TD moved, using the descriptor's advanced
+            /// buffer pointer.
+            static uint32_t td_bytes(const td& entry, uint32_t length) {
+                return td_transferred(entry.buffer, entry.buffer_end, length);
             }
 
             transfer_result control(uint8_t address, uint8_t max_packet,
@@ -763,7 +848,7 @@ namespace astia::usb::ohci {
 
                 if (data_td != nullptr) {
                     result.failed      = result.failed || td_failed(data_td->control);
-                    result.transferred = transferred(*data_td, length);
+                    result.transferred = td_bytes(*data_td, length);
                 }
 
                 if (result.failed)
@@ -792,7 +877,8 @@ namespace astia::usb::ohci {
                 const uint32_t buffer = physical_address(data);
 
                 fill_td(*entry, 0,
-                        make_td_control(data_in ? td_dp_in : td_dp_out, td_t_toggle),
+                        make_td_control(data_in ? td_dp_in : td_dp_out, td_t_toggle, 3, 0,
+                                        data_in),
                         buffer, length != 0 ? buffer + length - 1 : 0);
 
                 ed* head = endpoint_descriptor(ed_bulk_slot);
@@ -823,7 +909,7 @@ namespace astia::usb::ohci {
 
                 if (result.completed) {
                     result.failed      = result.failed || td_failed(entry->control);
-                    result.transferred = transferred(*entry, length);
+                    result.transferred = td_bytes(*entry, length);
 
                     if (!result.failed)
                         toggle = advance_toggle(toggle, result.transferred, max_packet);
@@ -848,8 +934,8 @@ namespace astia::usb::ohci {
 
                 const uint32_t buffer = physical_address(data);
 
-                fill_td(*entry, 0, make_td_control(td_dp_in, td_t_toggle), buffer,
-                        length != 0 ? buffer + length - 1 : 0);
+                fill_td(*entry, 0, make_td_control(td_dp_in, td_t_toggle, 3, 0, true),
+                        buffer, length != 0 ? buffer + length - 1 : 0);
 
                 ed* head = endpoint_descriptor(ed_interrupt_slot);
 
@@ -874,8 +960,8 @@ namespace astia::usb::ohci {
                 if (!result.completed || result.failed || td_failed(entry->control))
                     return false;
 
-                interrupt_toggle_ = advance_toggle(
-                    interrupt_toggle_, transferred(*entry, length), max_packet);
+                interrupt_toggle_ = advance_toggle(interrupt_toggle_,
+                                                   td_bytes(*entry, length), max_packet);
 
                 return true;
             }
@@ -952,8 +1038,14 @@ namespace astia::usb::ohci {
 
                 zero_bytes(status, 13);
 
+                // The CSW is always DATA1, independent of where the data stage
+                // left the toggle: a data stage that is a multiple of the
+                // endpoint packet size advances DATA1 back to DATA0, but the
+                // BOT status stage still starts at DATA1.
+                bool toggle_status = true;
+
                 step = bulk(address, bulk_in.number, bulk_in.max_packet_size, status, 13,
-                            true, toggle_in);
+                            true, toggle_status);
 
                 if (!step.completed || step.failed || step.transferred != 13) {
                     ohci_logs::error("bulk CSW failed");
@@ -1093,7 +1185,7 @@ namespace astia::usb::ohci {
                      ++index) {
                     const interface_model& item = configuration.interfaces[index];
 
-                    if (item.interface_class != hid::class_hid)
+                    if (!hid::is_boot_keyboard(item))
                         continue;
 
                     active_interface_ = item;
@@ -1101,13 +1193,13 @@ namespace astia::usb::ohci {
                     if (!publish_hid_function(port, item)) {
                         ohci_logs::error("HID function publish failed");
 
-                        return true;
+                        return false;
                     }
 
                     if (!bind_function()) {
                         ohci_logs::error("HID class bind failed");
 
-                        return true;
+                        return false;
                     }
 
                     ohci_logs::info("HID class bound interface=%u", item.number);
@@ -1179,7 +1271,10 @@ namespace astia::usb::ohci {
             bool publish_hid_function(uint8_t port, const interface_model& item) {
                 detach_function();
 
-                usb_node_ = astia::hw::make_usb_device("usb:ohci", next_usb_identity_++);
+                const char* device_name   = index_ == 0 ? "usb:ohci0" : "usb:ohci1";
+                const char* function_name = index_ == 0 ? "usb:ohci0:f0" : "usb:ohci1:f0";
+
+                usb_node_ = astia::hw::make_usb_device(device_name, next_usb_identity_++);
 
                 if (!usb_node_ || !usb_bus().add_child(usb_node_)) {
                     usb_node_ = {};
@@ -1188,7 +1283,7 @@ namespace astia::usb::ohci {
                 }
 
                 function_node_ =
-                    astia::hw::make_usb_function("usb:ohci:f0", usb_node_->identity(),
+                    astia::hw::make_usb_function(function_name, usb_node_->identity(),
                                                  astia::hw::usb_function_kind::hid);
                 if (!function_node_) {
                     detach_function();
@@ -1265,6 +1360,8 @@ namespace astia::usb::ohci {
             interface_model                           active_interface_{};
             uint32_t                                  rh_descriptor_a_   = 0;
             unsigned                                  ports_             = 0;
+            unsigned                                  power_good_ms_     = 100;
+            unsigned                                  index_             = 0;
             unsigned                                  td_index_          = 0;
             uint8_t                                   next_address_      = 1;
             uint8_t                                   port_speed_        = ed_speed_full;
@@ -1279,38 +1376,31 @@ namespace astia::usb::ohci {
 
     int probe_sun4i() {
         // The class binding stores a function_host pointer in the USB topology,
-        // which outlives this call: the controllers must live in module BSS,
+        // which outlives this call: the controller must live in module BSS,
         // not on the stack of the probe.
         //
         // Lifetime rule: module_main() marks the image resident, so this
         // storage cannot be unloaded while a binding exists.  Any future
         // unload path must detach the function first - host_stop_function()
         // runs detach_function() - before the image is released.
-        alignas(controller) static unsigned char storage[2][sizeof(controller)];
-        static controller*                       instances[2] = {nullptr, nullptr};
+        alignas(controller) static unsigned char storage[sizeof(controller)];
+        static controller*                       instance = nullptr;
 
-        constexpr uint32_t    bases[] = {sun4i_ohci0_base, sun4i_ohci1_base};
-        constexpr const char* names[] = {"OHCI0", "OHCI1"};
+        // OHCI0 (0x01c14400) is the companion of EHCI0, and the EHCI driver
+        // claims that pair's ports with CONFIGFLAG=1.  Until a port-ownership
+        // handoff exists, only OHCI1 (0x01c1c400) can carry devices.
+        if (instance == nullptr)
+            instance = new (storage) controller;
 
-        int found = 0;
+        if (!instance->start(sun4i_ohci1_base, 1)) {
+            ohci_logs::error("OHCI1 unavailable");
 
-        for (unsigned index = 0; index < 2; ++index) {
-            if (instances[index] == nullptr)
-                instances[index] = new (storage[index]) controller;
-
-            if (!instances[index]->start(bases[index])) {
-                ohci_logs::error("%s unavailable", names[index]);
-
-                continue;
-            }
-
-            const int devices = instances[index]->enumerate_ports();
-
-            ohci_logs::info("%s enumeration finished devices=%d", names[index], devices);
-
-            if (devices > 0)
-                found += devices;
+            return -1;
         }
+
+        const int found = instance->enumerate_ports();
+
+        ohci_logs::info("OHCI1 enumeration finished devices=%d", found);
 
         return found;
     }

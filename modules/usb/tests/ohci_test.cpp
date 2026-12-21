@@ -107,17 +107,34 @@ namespace {
         assert(ed_pointer_mask == 0xfffffff0u);
         assert(ed_head_halted == 1u);
         assert(ed_head_toggle == 2u);
+        // Ownership change status lives in bits 17:16, not next to OCR.
+        assert(command_soc == 0x00030000u);
+    }
+
+    void test_bytes_transferred() {
+        // The controller cleared the buffer pointer: everything moved.
+        assert(td_transferred(0, 0, 36) == 36);
+        // No movement: the whole range is still outstanding.
+        assert(td_transferred(0x1000, 0x100f, 16) == 0);
+        // Eight bytes moved on a sixteen-byte transfer.
+        assert(td_transferred(0x1008, 0x100f, 16) == 8);
+        // A bogus end pointer cannot invent a transfer.
+        assert(td_transferred(0x1010, 0x100f, 16) == 0);
     }
 
     void test_data_toggle_advance() {
         // A short packet ends the sequence and keeps the toggle.
         assert(advance_toggle(false, 31, 64) == false);
         assert(advance_toggle(true, 36, 64) == true);
+        // Complete packets before the short one still flip the toggle.
+        assert(advance_toggle(false, 100, 64) == true);
+        assert(advance_toggle(true, 100, 64) == false);
         // A full packet flips it, and so does every complete packet run.
         assert(advance_toggle(false, 64, 64) == true);
         assert(advance_toggle(true, 64, 64) == false);
         assert(advance_toggle(false, 128, 64) == false);
         assert(advance_toggle(true, 128, 64) == true);
+        assert(advance_toggle(false, 129, 64) == false);
         // Nothing moved, or no packet size: the toggle is unchanged.
         assert(advance_toggle(false, 0, 64) == false);
         assert(advance_toggle(true, 0, 64) == true);
@@ -131,6 +148,7 @@ int main() {
     test_td_encoding();
     test_td_fill();
     test_pointer_encoding();
+    test_bytes_transferred();
     test_data_toggle_advance();
 
     return 0;

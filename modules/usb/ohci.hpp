@@ -54,7 +54,7 @@ namespace astia::usb::ohci {
     constexpr uint32_t command_clf = 1u << 1; // control list filled
     constexpr uint32_t command_blf = 1u << 2; // bulk list filled
     constexpr uint32_t command_ocr = 1u << 3; // ownership change request
-    constexpr uint32_t command_soc = 0x3u << 6;
+    constexpr uint32_t command_soc = 0x3u << 16;
 
     // ---- HcInterruptStatus / HcInterruptEnable / HcInterruptDisable ----
     constexpr uint32_t interrupt_so   = 1u << 0;  // scheduling overrun
@@ -258,15 +258,30 @@ namespace astia::usb::ohci {
     /// The endpoint's data toggle after `transferred` bytes moved.
     ///
     /// USB 2.0 section 8.6.1: every max-sized packet flips DATA0/DATA1 while
-    /// a short packet ends the sequence, so the receiver keeps the toggle it
-    /// expected for the next phase.
+    /// the final short packet ends the sequence without a flip.  Complete
+    /// packets before the short one still count, so a 100-byte run on a
+    /// 64-byte endpoint flips once and then stops on the short packet.
     constexpr bool advance_toggle(bool toggle, uint32_t transferred,
                                   uint16_t max_packet) {
-        if (transferred == 0 || max_packet == 0 || transferred % max_packet != 0)
+        if (max_packet == 0)
             return toggle;
 
-        // One flip per complete packet; an even count lands on the same bit.
         return ((transferred / max_packet) & 1u) != 0 ? !toggle : toggle;
+    }
+
+    /// Bytes a retired TD moved: the controller advanced the current buffer
+    /// pointer towards the end pointer.
+    constexpr uint32_t td_transferred(uint32_t buffer, uint32_t buffer_end,
+                                      uint32_t length) {
+        if (buffer == 0)
+            return length;
+
+        if (buffer_end < buffer)
+            return 0;
+
+        const uint32_t remaining = buffer_end - buffer + 1;
+
+        return length >= remaining ? length - remaining : 0;
     }
 
     /// Probe the Allwinner A10 OHCI controllers and enumerate the devices
