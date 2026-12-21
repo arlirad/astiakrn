@@ -132,8 +132,11 @@ skips exactly the hardware register programming - pin mux, PLL/CCU, TCON0 and
 DE-BE0 - while still reserving the frame and publishing it as the boot
 framebuffer, so the framebuffer console can be exercised against the reserved
 RAM buffer in QEMU. The register writes themselves are still untested on
-hardware, the panel's sync polarity is unverified, and the backlight control
-is unknown.
+hardware and the panel's sync polarity is unverified. The panel's power
+enable is PH8, the backlight enable is PH7 and its brightness PWM is PB2;
+the driver sequences them with settle delays (power, raster, backlight) and
+turns the backlight off before tearing the raster down. The PWM period and
+polarity still need verification against the real panel.
 
 ## USB host (EHCI and OHCI)
 

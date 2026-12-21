@@ -10,7 +10,10 @@ namespace astia::plat::sun4i::panel {
     /// Enable PWM/backlight after the raster is running.
     void enable();
 
-    /// Backlight off and panel unpowered; safe before disabling the raster.
+    /// Backlight off and settle; call before stopping the raster.
+    void backlight_off();
+
+    /// Panel unpowered after the raster is gone.
     void disable();
 
     /// Brightness in percent (0..100).
