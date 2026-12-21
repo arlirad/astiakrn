@@ -158,9 +158,6 @@ namespace astia::gfx {
 
                     auto* base = static_cast<volatile u32*>(_de_registers.base());
 
-                    _de_iir     = base + de_iir_delta / 4;
-                    _de_ier     = base + de_ier_delta / 4;
-                    _de_imr     = base + de_imr_delta / 4;
                     _master_irq = base + (master_irq_register - display_engine_base) / 4;
 
                     const u32 pipe_base = pipe_irq_base + _pipe_index * pipe_irq_delta;
@@ -427,7 +424,7 @@ namespace astia::gfx {
                 _vblank_context = context;
 
                 *_pipe_imr  = *_pipe_imr & ~gen8_pipe_vblank;
-                *_pipe_ier  = *_pipe_ier | gen8_pipe_vblank;
+                *_pipe_ier  = gen8_pipe_vblank;
                 *_pipe_stat = (*_pipe_stat & pipestat_enable_mask) | pipe_vblank_enable |
                               pipe_vblank_status;
                 *_master_irq = master_irq_control;
@@ -445,9 +442,22 @@ namespace astia::gfx {
                     _master_irq == nullptr)
                     return;
 
-                *_pipe_ier   = *_pipe_ier & ~gen8_pipe_vblank;
+                *_pipe_ier   = 0;
                 *_pipe_stat  = (*_pipe_stat & pipestat_enable_mask) & ~pipe_vblank_enable;
                 *_master_irq = 0;
+
+                // Hand the plane back to the console: the ring at
+                // _scanout_base is still mapped, so point SURF there and
+                // reset the pan before the console redraws.
+                if (_flipped && _surf_register != nullptr &&
+                    _offset_register != nullptr) {
+                    const u32 current = *_surf_register;
+
+                    *_surf_register = (_scanout_base & pte_address_mask) |
+                                      (current & ~pte_address_mask);
+                    *_offset_register = 0;
+                    _flipped          = false;
+                }
 
                 astia::arch::cpu::full_fence();
             }
@@ -495,6 +505,27 @@ namespace astia::gfx {
                 if (slot == nullptr)
                     return;
 
+                // If this buffer is on the plane, hand the plane back to the
+                // console ring before its GTT entries go away.
+                if (_flipped && slot->gtt_mapped && _surf_register != nullptr) {
+                    const u32 current = *_surf_register;
+
+                    if ((current & pte_address_mask) ==
+                        (slot->info.gpu_address & pte_address_mask)) {
+                        *_surf_register = (_scanout_base & pte_address_mask) |
+                                          (current & ~pte_address_mask);
+
+                        if (_offset_register != nullptr)
+                            *_offset_register = 0;
+
+                        _flipped = false;
+
+                        astia::arch::cpu::full_fence();
+                    }
+                }
+
+                release_gtt(*slot);
+
                 if (slot->region != nullptr) {
                     slot->region->release();
 
@@ -525,6 +556,7 @@ namespace astia::gfx {
                 u64              frame      = 0;
                 usz              pages      = 0;
                 bool             gtt_mapped = false;
+                bool             gtt_owned  = false;
                 u32              gtt_page   = 0;
                 mm::phys_region* region     = nullptr;
                 hw::mmio_mapping mapping{};
@@ -742,33 +774,90 @@ namespace astia::gfx {
 
                 auto* ptes = static_cast<volatile u64*>(_gtt_window.base());
 
-                if (ptes == nullptr || _gtt_cursor == 0 ||
-                    _gtt_cursor + slot.pages > aperture_limit / page_bytes)
+                if (ptes == nullptr || _gtt_cursor == 0)
                     return false;
 
+                u32 first = 0;
+
+                for (u32 index = 0; index < _gtt_free_count; ++index) {
+                    if (_gtt_free[index].pages < slot.pages)
+                        continue;
+
+                    first = _gtt_free[index].first;
+
+                    _gtt_free[index].first += static_cast<u32>(slot.pages);
+                    _gtt_free[index].pages -= static_cast<u32>(slot.pages);
+
+                    if (_gtt_free[index].pages == 0)
+                        _gtt_free[index] = _gtt_free[--_gtt_free_count];
+
+                    break;
+                }
+
+                if (first == 0) {
+                    if (_gtt_cursor + slot.pages > aperture_limit / page_bytes)
+                        return false;
+
+                    first = _gtt_cursor;
+                    _gtt_cursor += static_cast<u32>(slot.pages);
+                }
+
                 for (usz index = 0; index < slot.pages; ++index) {
-                    ptes[_gtt_cursor + index] =
+                    ptes[first + index] =
                         ((slot.frame + static_cast<u64>(index) * page_bytes) &
                          pte_address_mask) |
                         pte_present;
                 }
 
-                slot.gtt_page   = _gtt_cursor;
+                slot.gtt_page   = first;
                 slot.gtt_mapped = true;
+                slot.gtt_owned  = true;
                 slot.info.gpu_address =
-                    _aperture_base + static_cast<u64>(_gtt_cursor) * page_bytes;
-                _gtt_cursor += static_cast<u32>(slot.pages);
+                    _aperture_base + static_cast<u64>(first) * page_bytes;
+
+                astia::arch::cpu::full_fence();
+                (void) flush_gtt();
+
+                return true;
+            }
+
+            bool flush_gtt() {
+                auto flush = hw::mmio_mapping::map(_gttmmio + 0x101008, 4);
+                if (!flush)
+                    return false;
+
+                *static_cast<volatile u32*>(flush.value.base()) = 1;
 
                 astia::arch::cpu::full_fence();
 
-                auto flush = hw::mmio_mapping::map(_gttmmio + 0x101008, 4);
-                if (flush) {
-                    *static_cast<volatile u32*>(flush.value.base()) = 1;
+                return true;
+            }
+
+            void release_gtt(record& slot) {
+                if (!slot.gtt_owned)
+                    return;
+
+                auto* ptes = static_cast<volatile u64*>(_gtt_window.base());
+                if (ptes != nullptr) {
+                    for (usz index = 0; index < slot.pages; ++index) {
+                        ptes[slot.gtt_page + index] = 0;
+                    }
 
                     astia::arch::cpu::full_fence();
+                    (void) flush_gtt();
                 }
 
-                return true;
+                if (_gtt_free_count < max_gtt_ranges) {
+                    _gtt_free[_gtt_free_count].first = slot.gtt_page;
+                    _gtt_free[_gtt_free_count].pages = static_cast<u32>(slot.pages);
+
+                    ++_gtt_free_count;
+                }
+
+                slot.gtt_owned        = false;
+                slot.gtt_mapped       = false;
+                slot.gtt_page         = 0;
+                slot.info.gpu_address = 0;
             }
 
             record* free_record() {
@@ -816,10 +905,17 @@ namespace astia::gfx {
             u32              _gtt_cursor = 0;
             bool             _flipped    = false;
 
+            struct gtt_range {
+                u32 first = 0;
+                u32 pages = 0;
+            };
+
+            static constexpr u32 max_gtt_ranges = 8;
+
+            gtt_range _gtt_free[max_gtt_ranges]{};
+            u32       _gtt_free_count = 0;
+
             hw::mmio_mapping _de_registers{};
-            volatile u32*    _de_iir         = nullptr;
-            volatile u32*    _de_ier         = nullptr;
-            volatile u32*    _de_imr         = nullptr;
             volatile u32*    _master_irq     = nullptr;
             volatile u32*    _pipe_iir       = nullptr;
             volatile u32*    _pipe_ier       = nullptr;

@@ -148,9 +148,11 @@ namespace astia::gfx {
 
                 _master         = nullptr;
                 _service_needed = false;
+                _flip_armed     = false;
 
                 pending         = static_cast<pending_flip&&>(_pending);
                 _pending        = {};
+                _armed_owner    = {};
                 completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
 
                 if (_scanout_active) {
@@ -219,7 +221,9 @@ namespace astia::gfx {
                     return;
 
                 // Never dereference `file` here: it may be mid-destruction.
-                _master = nullptr;
+                _master      = nullptr;
+                _flip_armed  = false;
+                _armed_owner = {};
 
                 if (_latching) {
                     _release_deferred = true;
@@ -407,7 +411,8 @@ namespace astia::gfx {
             if (_master != &file)
                 return -ENODEV;
 
-            if (_completed_ticket >= ticket) {
+            if (_completed_ticket >= ticket &&
+                (!_flip_armed || _armed_ticket != ticket)) {
                 sequence = _completed_sequence;
 
                 return 0;
@@ -449,8 +454,13 @@ namespace astia::gfx {
 
             const u64 sequence = ++_vblank_sequence;
 
+            // A hardware flip armed on the previous vblank has now latched:
+            // service() delivers its completion.
+            if (_flip_armed && sequence > _armed_sequence)
+                _service_needed = true;
+
             if (!_pending.active || _latching)
-                return false;
+                return _service_needed;
 
             _completed_ticket    = _pending.ticket;
             _completed_sequence  = sequence;
@@ -501,12 +511,17 @@ namespace astia::gfx {
     void display::service() {
         mm::shptr<gfx_buffer> target{};
         mm::shweak<gfx_file>  owner{};
+        mm::shweak<gfx_file>  armed_owner{};
 
-        u64  user_data = 0;
-        u64  sequence  = 0;
-        bool event     = false;
-        bool latch     = false;
-        u32  height    = 0;
+        u64  user_data   = 0;
+        u64  sequence    = 0;
+        u64  armed_user  = 0;
+        u64  armed_seq   = 0;
+        bool event       = false;
+        bool armed_event = false;
+        bool latch       = false;
+        bool presented   = false;
+        u32  height      = 0;
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
@@ -514,7 +529,17 @@ namespace astia::gfx {
             if (!_service_needed)
                 return;
 
-            _service_needed  = false;
+            _service_needed = false;
+
+            if (_flip_armed && _vblank_sequence > _armed_sequence) {
+                _flip_armed         = false;
+                armed_owner         = static_cast<mm::shweak<gfx_file>&&>(_armed_owner);
+                armed_user          = _armed_user_data;
+                armed_seq           = _vblank_sequence;
+                armed_event         = _armed_event;
+                _completed_sequence = armed_seq;
+            }
+
             target           = _latch_buffer;
             owner            = _completed_owner;
             _completed_owner = {};
@@ -534,7 +559,9 @@ namespace astia::gfx {
 
             // A hardware plane flip is preferred: it can scan the buffer
             // directly.  Otherwise fall back to a CPU copy into the scanout.
-            if (!_hardware.present_surface(target->memory())) {
+            presented = _hardware.present_surface(target->memory());
+
+            if (!presented) {
                 (void) _hardware.blit(_scanout.target(), target->memory(), damage,
                                       damage);
                 (void) _scanout.present(damage);
@@ -566,9 +593,27 @@ namespace astia::gfx {
         if (console != nullptr)
             console->resume_graphics();
 
-        if (event) {
-            // The weak owner keeps the file alive across the event push; a
-            // file that died during the latch simply gets no event.
+        if (armed_event) {
+            mm::shptr<gfx_file> file = armed_owner.lock();
+            if (file)
+                file->push_event(GFX_EVENT_FLIP_COMPLETE, armed_seq, armed_user);
+        }
+
+        if (presented) {
+            // The plane latches SURF at the next vblank: complete the flip
+            // then, not now (the blocking waiter waits for the same latch).
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _flip_armed      = true;
+            _armed_sequence  = sequence;
+            _armed_ticket    = _completed_ticket;
+            _armed_owner     = owner;
+            _armed_user_data = user_data;
+            _armed_event     = event;
+        }
+        else if (event) {
+            // The weak owner keeps the file alive across the event push;
+            // a file that died during the latch simply gets no event.
             mm::shptr<gfx_file> file = owner.lock();
             if (file)
                 file->push_event(GFX_EVENT_FLIP_COMPLETE, sequence, user_data);

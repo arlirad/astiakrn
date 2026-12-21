@@ -155,6 +155,12 @@ namespace {
                 registered(registered_context);
         }
 
+        bool present_surface(astia::gfx::surface&) override {
+            ++presents;
+
+            return present_supported;
+        }
+
         bool blit(astia::gfx::surface& destination, const astia::gfx::surface& source,
                   const astia::gfx::rect& source_rect,
                   const astia::gfx::rect& destination_rect) override {
@@ -211,6 +217,8 @@ namespace {
         u32            flushes            = 0;
         u32            set_calls          = 0;
         u32            clear_calls        = 0;
+        u32            presents           = 0;
+        bool           present_supported  = false;
         vblank_handler registered         = nullptr;
         void*          registered_context = nullptr;
 
@@ -1060,6 +1068,45 @@ ASTIA_TEST(gfx_master_registers_the_vblank_handler) {
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
     ASTIA_CHECK(f.device.clear_calls == 1);
     ASTIA_CHECK(f.device.registered == nullptr);
+}
+
+ASTIA_TEST(gfx_hardware_flip_completes_on_the_next_vblank) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+    const gfx_buffer_info third  = alloc(f);
+
+    f.device.present_supported = true;
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT, 6) == 0);
+
+    // The plane is programmed on this vblank but latches on the next, so the
+    // completion must not be reported yet.
+    f.display.vblank();
+    ASTIA_CHECK(f.device.presents == 1);
+
+    gfx_event events[2]{};
+
+    ASTIA_CHECK(read_events(f, events, 2) == -EAGAIN);
+
+    f.display.vblank();
+    ASTIA_CHECK(read_events(f, events, 2) == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[0].user_data == 6);
+    ASTIA_CHECK(events[0].sequence == 2);
+
+    // A blocking flip waits for the latch too, and reports its sequence.
+    u64 sequence = 0;
+
+    ASTIA_CHECK(flip(f, third.handle, GFX_FLIP_BLOCK, 0, &sequence) == 0);
+    ASTIA_CHECK(sequence == 4);
+    ASTIA_CHECK(f.device.presents == 2);
 }
 
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
