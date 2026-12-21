@@ -32,6 +32,21 @@ typedef struct astia_riscv32_signal_context {
     uint32_t fault_sepc;
 } astia_riscv32_signal_context_t;
 
+/* The layout is the kernel <-> libc ABI: the syscall-return prefix ends at
+ * `blocked` and the whole context is one fixed size.  Pin both so a field
+ * cannot move silently (astiakrn#868). */
+#if defined(__cplusplus)
+static_assert(sizeof(astia_riscv32_signal_context_t) == 37 * sizeof(uint32_t),
+              "signal context ABI");
+static_assert(offsetof(astia_riscv32_signal_context_t, blocked) == 34 * sizeof(uint32_t),
+              "syscall prefix ABI");
+#else
+_Static_assert(sizeof(astia_riscv32_signal_context_t) == 37 * sizeof(uint32_t),
+               "signal context ABI");
+_Static_assert(offsetof(astia_riscv32_signal_context_t, blocked) == 34 * sizeof(uint32_t),
+               "syscall prefix ABI");
+#endif
+
 #if defined(__cplusplus)
 #define ASTIA_RISCV32_SIGNAL_ASSERT(condition, message) static_assert(condition, message)
 #else
