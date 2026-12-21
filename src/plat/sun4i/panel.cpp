@@ -1,3 +1,6 @@
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/timer.hpp>
+
 #include "board.hpp"
 #include "sun4i_ccu.hpp"
 #include "sun4i_panel.hpp"
@@ -29,6 +32,25 @@ namespace astia::plat::sun4i::panel {
         // 24 MHz / 120 (prescaler 0) / 17 = 11.76 kHz, close to the FEX's
         // 12 kHz and the coarsest but simplest backlight setting.
         constexpr u32 pwm_period = 17;
+
+        /// Panel sequencing needs real milliseconds between rails, signals
+        /// and the backlight; the arch timer is already running this early.
+        void delay_ms(u32 milliseconds) {
+            const u64 wait  = static_cast<u64>(milliseconds) * 1000000u;
+            const u64 start = astia::arch::timer_ns();
+
+            while (astia::arch::timer_ns() - start < wait) {
+                astia::arch::cpu::relax();
+            }
+        }
+
+        // Panel datasheets want the rails settled before any signal, the
+        // raster stable before the backlight, and the light off before either
+        // is removed.
+        constexpr u32 power_settle_ms     = 20;
+        constexpr u32 raster_settle_ms    = 20;
+        constexpr u32 backlight_settle_ms = 10;
+        constexpr u32 power_off_settle_ms = 20;
 
         volatile u32* reg(u64 base, u32 offset) {
             return reinterpret_cast<volatile u32*>(base + offset);
@@ -111,6 +133,8 @@ namespace astia::plat::sun4i::panel {
 
         pwm_set_duty(0);
         pwm_enable(false);
+
+        delay_ms(power_settle_ms);
     }
 
     void set_backlight(u32 percent) {
@@ -126,11 +150,20 @@ namespace astia::plat::sun4i::panel {
     }
 
     void enable() {
+        delay_ms(raster_settle_ms);
+
         set_backlight(100);
     }
 
-    void disable() {
+    void backlight_off() {
         set_backlight(0);
+
+        delay_ms(backlight_settle_ms);
+    }
+
+    void disable() {
         set_data(pio_bank_h, power_pin, false);
+
+        delay_ms(power_off_settle_ms);
     }
 } // namespace astia::plat::sun4i::panel
