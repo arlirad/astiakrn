@@ -22,11 +22,18 @@ namespace astia::arch::i686 {
     namespace {
         constexpr u64 block_2m = 2ull << 20;
 
-        page_map kernel_map;
+        // Function-local so the kernel keeps no .init_array entry for the
+        // destructor registration: the kernel page map lives for the whole
+        // kernel.
+        page_map& kernel_map() {
+            static page_map value;
+
+            return value;
+        }
 
         bool map_heap_page(u64 virt, u64 phys) {
-            return kernel_map.map_4k(virt, phys,
-                                     page_flags::present | page_flags::writable);
+            return kernel_map().map_4k(virt, phys,
+                                       page_flags::present | page_flags::writable);
         }
 
         u64 align_down_2m(u64 value) {
@@ -57,11 +64,11 @@ namespace astia::arch::i686 {
             u64 page = first;
 
             for (; page < last; page += mm::page_size) {
-                if (kernel_map.map_4k(page, page, flags))
+                if (kernel_map().map_4k(page, page, flags))
                     continue;
 
                 for (u64 undo = first; undo < page; undo += mm::page_size) {
-                    (void) kernel_map.unmap(undo);
+                    (void) kernel_map().unmap(undo);
                 }
 
                 return false;
@@ -81,7 +88,7 @@ namespace astia::arch::i686 {
                              ~static_cast<u64>(mm::page_mask);
 
             for (u64 page = first; page < last; page += mm::page_size) {
-                (void) kernel_map.unmap(page);
+                (void) kernel_map().unmap(page);
             }
         }
 
@@ -139,9 +146,9 @@ namespace astia::arch::i686 {
                                 mm::heap::region_bytes, map_heap_page,
                                 mm::heap::unmap_kernel_page);
 
-            kernel_map = static_cast<page_map&&>(map);
+            kernel_map() = static_cast<page_map&&>(map);
 
-            kernel_map.activate();
+            kernel_map().activate();
 
             hw::pci_set_mmio_mapper(map_pci_mmio, unmap_pci_mmio);
 

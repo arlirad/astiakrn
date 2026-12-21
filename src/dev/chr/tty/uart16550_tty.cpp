@@ -107,7 +107,14 @@ namespace astia::dev {
 #ifndef ASTIA_UART16550_HOST_TEST
         constinit uart16550_tty com1{"tts0", uart16550_platform_pio,
                                      uart16550_platform_irq, uart16550_base};
-        constinit device_file   com1_file{&com1};
+
+        // Function-local so the kernel keeps no .init_array entry for the
+        // destructor registration: the object lives for the whole kernel.
+        device_file& com1_file() {
+            static device_file value{&com1};
+
+            return value;
+        }
 
         void uart16550_irq_handler() {
             com1.irq();
@@ -744,7 +751,7 @@ namespace astia::dev {
             fs::device_node_descriptor descriptor{};
 
             descriptor.name        = name;
-            descriptor.node        = mm::shptr<fs::file>::borrowed(&com1_file);
+            descriptor.node        = mm::shptr<fs::file>::borrowed(&com1_file());
             descriptor.type        = fs::file_type::character;
             descriptor.permissions = fs::default_character_device_permissions;
             descriptor.capabilities =
@@ -770,7 +777,7 @@ namespace astia::dev {
         if (!register_uart_node("tts0") || !register_uart_node("console"))
             return false;
 
-        _ready_file = &com1_file;
+        _ready_file = &com1_file();
 
         if (!register_console(console_path, &com1))
             return false;

@@ -64,8 +64,15 @@ namespace astia::proc {
             }
         };
 
-        futex_bucket buckets[futex_bucket_count]{};
-        u32          waiter_count  = 0;
+        // Function-local so the kernel keeps no .init_array entry for the
+        // destructor registration: the bucket table lives for the whole kernel.
+        auto& buckets() {
+            static futex_bucket value[futex_bucket_count]{};
+
+            return value;
+        }
+
+        u32 waiter_count           = 0;
         alignas(8) u64 next_ticket = 0;
 
         bool publish_waiter(futex_bucket& bucket, futex_waiter&& value,
@@ -123,7 +130,7 @@ namespace astia::proc {
         futex_bucket& bucket_for_private(u64 address) {
             const u32 hash = static_cast<u32>((address >> 2) % futex_bucket_count);
 
-            return buckets[hash];
+            return buckets()[hash];
         }
 
         futex_bucket&
@@ -132,7 +139,7 @@ namespace astia::proc {
             const u64 value = reinterpret_cast<u64>(identity.get()) +
                               static_cast<u64>(page) * 1315423911ull + offset;
 
-            return buckets[static_cast<u32>((value >> 2) % futex_bucket_count)];
+            return buckets()[static_cast<u32>((value >> 2) % futex_bucket_count)];
         }
 
         bool shared_match(const futex_waiter&                        waiter,
@@ -231,7 +238,7 @@ namespace astia::proc {
 
                 for (u32 bucket_index = 0; bucket_index < futex_bucket_count;
                      ++bucket_index) {
-                    auto& bucket = buckets[bucket_index];
+                    auto& bucket = buckets()[bucket_index];
 
                     core::spinlock_guard lock(bucket.lock);
 
@@ -286,7 +293,7 @@ namespace astia::proc {
 
             for (u32 bucket_index = 0; bucket_index < futex_bucket_count;
                  ++bucket_index) {
-                auto& bucket = buckets[bucket_index];
+                auto& bucket = buckets()[bucket_index];
 
                 core::spinlock_guard lock(bucket.lock);
 
@@ -629,7 +636,7 @@ namespace astia::proc {
         arch::interrupt_guard gate;
 
         for (u32 bucket_index = 0; bucket_index < futex_bucket_count; ++bucket_index) {
-            auto& bucket = buckets[bucket_index];
+            auto& bucket = buckets()[bucket_index];
 
             core::spinlock_guard lock(bucket.lock);
 
@@ -656,7 +663,7 @@ namespace astia::proc {
 
                 u32 wake_count = 0;
 
-                auto& bucket = buckets[bucket_index];
+                auto& bucket = buckets()[bucket_index];
 
                 {
                     core::spinlock_guard lock(bucket.lock);
@@ -814,7 +821,7 @@ namespace astia::proc::detail {
 
         arch::interrupt_guard gate;
 
-        for (auto& bucket : buckets) {
+        for (auto& bucket : buckets()) {
             core::spinlock_guard lock(bucket.lock);
 
             for (auto& waiter : bucket.waiters) {
