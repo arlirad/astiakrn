@@ -689,6 +689,17 @@ else ()
 endif ()
 astia_add_test_label(astia_ppc_signal_image_test "ppc;signal;host;deterministic")
 
+# ppc32 kernel-entry stack contract: the bootstrap calls the C start hook, so
+# the initial SP must leave the ABI linkage area below the stack top instead of
+# letting the callee's LR save land in the next heap block's header.
+astia_add_host_test(astia_ppc_context_entry_test ppc_context_entry_test.cpp)
+# The ppc arch include dirs apply to the test source only: the shared host-test
+# sources (fs/file.cpp) must keep resolving the generic raw_syscall header, or
+# the ppc inline asm gets compiled for the host target.
+set_source_files_properties(ppc_context_entry_test.cpp PROPERTIES INCLUDE_DIRECTORIES
+        "${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc;${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc")
+astia_add_test_label(astia_ppc_context_entry_test "ppc;heap;host;deterministic")
+
 # ppc64 context pool: concurrent claim/release of the shipping header.  A host
 # build is required (the tests are the system toolchain's), and TSAN is only
 # added when the suite itself carries no other sanitizer: ASAN and TSAN

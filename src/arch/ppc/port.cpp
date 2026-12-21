@@ -194,14 +194,27 @@ namespace astia::arch {
 
     bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
                                       u64 argument) {
-        if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 15u) != 0)
+        // The bootstrap calls the C start hook, so it is a caller and the
+        // callee's prologue owns [sp, sp + kernel_linkage_bytes): enter below
+        // the top, never at it.
+        if (value == nullptr || stack_top < kernel_linkage_bytes || entry == 0 ||
+            (stack_top & 15u) != 0)
             return false;
 
         *value = context{};
 
+        const u32 entry_sp = kernel_entry_stack_pointer(static_cast<u32>(stack_top));
+
+        auto* linkage = reinterpret_cast<u32*>(static_cast<usz>(entry_sp));
+
+        linkage[0] = 0; // Terminate the back chain.
+        linkage[1] = 0;
+        linkage[2] = 0;
+        linkage[3] = 0;
+
         value->gpr[0] = static_cast<u32>(entry);
         value->gpr[1] = static_cast<u32>(argument);
-        value->sp     = static_cast<u32>(stack_top);
+        value->sp     = entry_sp;
         value->lr     = reinterpret_cast<u32>(&astia_ppc_context_bootstrap);
         value->msr    = ppc::read_msr() & ~ppc::msr_external_interrupt;
 
