@@ -5,9 +5,11 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/x86/io.hpp>
+#include <astia/dev/polled_irq.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/usb.hpp>
+#include <astia/input/device.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
@@ -34,12 +36,16 @@ namespace astia::usb::uhci {
 
         // One contiguous DMA allocation split into fixed roles.  The frame
         // list must be 4 KiB aligned, which a page boundary gives for free.
-        constexpr unsigned frame_page   = 0;
-        constexpr unsigned queue_page   = 1;
-        constexpr unsigned td_page      = 2;
-        constexpr unsigned setup_page   = 3;
-        constexpr unsigned data_page    = 4;
-        constexpr unsigned memory_pages = 5;
+        // The interrupt page holds the persistent interrupt IN TD and its
+        // report buffer: unlike the control/bulk pool it is never recycled,
+        // because the controller owns it until the device answers.
+        constexpr unsigned frame_page     = 0;
+        constexpr unsigned queue_page     = 1;
+        constexpr unsigned td_page        = 2;
+        constexpr unsigned setup_page     = 3;
+        constexpr unsigned data_page      = 4;
+        constexpr unsigned interrupt_page = 5;
+        constexpr unsigned memory_pages   = 6;
 
         // Queue slots inside queue_page, 16-byte aligned as the controller
         // requires.  The terminator TD shares the page after the queue heads.
@@ -49,6 +55,10 @@ namespace astia::usb::uhci {
         constexpr unsigned queue_stride      = 16;
         constexpr unsigned terminator_offset = 0x30;
 
+        constexpr unsigned interrupt_td_offset     = 0;
+        constexpr unsigned interrupt_report_offset = 16;
+        constexpr unsigned interrupt_report_bytes  = 8;
+
         constexpr unsigned data_bytes          = astia::mm::page_size;
         constexpr unsigned max_transfer_tds    = 96;
         constexpr unsigned packets_per_td      = 16;
@@ -56,8 +66,11 @@ namespace astia::usb::uhci {
         constexpr unsigned controller_capacity = 4;
 
         // UHCI root ports have no software power switch; power is always on.
-        // The reset timing follows the USB 2.0 root-port rules: drive reset
-        // for at least 10 ms, then let the device recover (TRSTRCY).
+        // The reset timing follows the USB 2.0 root-port rules: a connection
+        // must be stable for the 100 ms debounce interval before reset, reset
+        // is driven for at least 10 ms, and the device gets its recovery time
+        // (TRSTRCY) after reset is dropped.
+        constexpr unsigned connect_debounce_milliseconds     = 100;
         constexpr unsigned reset_milliseconds                = 20;
         constexpr unsigned reset_recovery_milliseconds       = 10;
         constexpr unsigned set_address_recovery_milliseconds = 2;
@@ -216,6 +229,7 @@ namespace astia::usb::uhci {
                     return;
 
                 detach_function();
+                stop_keyboard();
 
                 // Halt the schedule before the DMA memory behind it goes away.
                 write16(reg_command,
@@ -326,14 +340,30 @@ namespace astia::usb::uhci {
                                     decoded.keys[5]);
                 }
 
-                // The steady-state interrupt endpoint poll is the follow-up
-                // slice; this one control report proves the HID path.
+                // The interrupt endpoint is the steady-state path: register
+                // the keyboard with the input core and let the timer-driven
+                // poll deliver reports.
+                const endpoint_model* interrupt =
+                    hid::interrupt_in_endpoint(active_interface_);
+
+                if (interrupt == nullptr ||
+                    interrupt->max_packet_size < interrupt_report_bytes ||
+                    interrupt->interval == 0) {
+                    uhci_logs::info("interrupt endpoint unavailable");
+
+                    return 0;
+                }
+
+                if (!start_keyboard(*interrupt))
+                    return -110;
+
                 return 0;
             }
 
             void host_stop_function(int protocol) override {
                 (void) protocol;
 
+                stop_keyboard();
                 detach_function();
             }
 
@@ -458,6 +488,72 @@ namespace astia::usb::uhci {
                 volatile const uint32_t* status = &td(index)->status;
 
                 return *status;
+            }
+
+            // ---- Persistent interrupt IN TD ----
+            // The interrupt queue keeps one TD published for as long as the
+            // endpoint is active.  The controller retries a NAKed transfer
+            // every frame, so the poll callback only observes retirement and
+            // re-publishes; it never waits for the device.
+            transfer_descriptor* interrupt_td() {
+                return reinterpret_cast<transfer_descriptor*>(
+                    static_cast<uint8_t*>(page(interrupt_page)) + interrupt_td_offset);
+            }
+
+            uint32_t interrupt_td_physical() {
+                return page_physical(interrupt_page) + interrupt_td_offset;
+            }
+
+            uint8_t* interrupt_report() {
+                return static_cast<uint8_t*>(page(interrupt_page)) +
+                       interrupt_report_offset;
+            }
+
+            uint32_t interrupt_report_physical() {
+                return page_physical(interrupt_page) + interrupt_report_offset;
+            }
+
+            uint32_t interrupt_td_status() {
+                volatile const uint32_t* status = &interrupt_td()->status;
+
+                return *status;
+            }
+
+            void publish_interrupt() {
+                fill_transfer_descriptor(
+                    *interrupt_td(), link_terminate,
+                    make_td_status(interrupt_low_speed_, false, true),
+                    make_token(pid_in, interrupt_address_, interrupt_endpoint_,
+                               interrupt_toggle_, interrupt_report_bytes),
+                    interrupt_report_physical());
+
+                astia::arch::cpu::full_fence();
+
+                queue_element(*queue(queue_interrupt)) = interrupt_td_physical();
+            }
+
+            /// De-publish the interrupt TD and wait until the controller's own
+            /// element update cannot overwrite the termination.
+            void unpublish_interrupt() {
+                if (!terminate_queue(*queue(queue_interrupt)))
+                    uhci_logs::warning("interrupt queue did not terminate");
+            }
+
+            /// Terminate a queue's TD chain and wait for the write to stick.
+            /// The controller retires a TD before it updates the element
+            /// pointer, so a late element write would otherwise re-publish an
+            /// old chain after software already cleared it.
+            bool terminate_queue(queue_head& head) {
+                queue_element(head) = link_terminate;
+
+                for (unsigned spin = 0; spin < 1000; ++spin) {
+                    if (queue_element(head) == link_terminate)
+                        return true;
+
+                    queue_element(head) = link_terminate;
+                }
+
+                return false;
             }
 
             volatile uint32_t& queue_element(queue_head& head) {
@@ -621,7 +717,8 @@ namespace astia::usb::uhci {
 
                     fill_transfer_descriptor(
                         *td(index), link,
-                        make_td_status(low_speed, false, steps[i].short_packet),
+                        make_td_status(low_speed, false,
+                                       steps[i].short_packet || steps[i].pid == pid_in),
                         make_token(steps[i].pid, address, endpoint, steps[i].toggle,
                                    steps[i].length),
                         steps[i].buffer);
@@ -668,13 +765,7 @@ namespace astia::usb::uhci {
 
                 astia::arch::cpu::full_fence();
 
-                queue_element(head) = link_terminate;
-
-                // The controller retires a TD before it updates the queue
-                // element.  A late element write would re-publish an old
-                // chain, so re-terminate until the write sticks.
-                if (queue_element(head) != link_terminate)
-                    queue_element(head) = link_terminate;
+                (void) terminate_queue(head);
 
                 if (!complete) {
                     // The controller may still own the TDs: stop it, wait
@@ -808,6 +899,15 @@ namespace astia::usb::uhci {
                 if ((status & port_connected) == 0)
                     return false;
 
+                // USB 2.0 7.1.7.3: a connection is only trusted after it has
+                // been stable for the debounce interval.
+                delay_ms(connect_debounce_milliseconds);
+
+                status = read_port(port);
+
+                if ((status & port_connected) == 0)
+                    return false;
+
                 low_speed = (status & port_low_speed) != 0;
 
                 // There is no port power switch to sequence on UHCI: the
@@ -831,6 +931,10 @@ namespace astia::usb::uhci {
                 // before the port is enabled.
                 clear_port_changes(port, port_write_to_clear);
 
+                // The device needs its recovery interval before it is
+                // addressed, and the port is only enabled afterwards.
+                delay_ms(reset_recovery_milliseconds);
+
                 status = read_port(port);
 
                 write_port(port, static_cast<uint16_t>(
@@ -839,12 +943,7 @@ namespace astia::usb::uhci {
 
                 status = read_port(port);
 
-                if ((status & port_enabled) == 0)
-                    return false;
-
-                delay_ms(reset_recovery_milliseconds);
-
-                return true;
+                return (status & port_enabled) != 0;
             }
 
             // ---- Enumeration ----
@@ -1101,6 +1200,155 @@ namespace astia::usb::uhci {
                 return true;
             }
 
+            // ---- Steady-state HID interrupt polling ----
+            static bool keyboard_input_put(void* context, astia::input::key_event event) {
+                auto* self = static_cast<controller*>(context);
+
+                return astia::input::submit(self->keyboard_input_, event);
+            }
+
+            static void keyboard_input_reset(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                astia::input::reset_device(self->keyboard_input_);
+            }
+
+            static void interrupt_poll_entry(void* context) {
+                static_cast<controller*>(context)->poll_interrupt();
+            }
+
+            /// Runs from the timer tick, so it only touches DMA memory and the
+            /// input sink: no port I/O and no waiting.
+            void poll_interrupt() {
+                if (!interrupt_active_)
+                    return;
+
+                const uint32_t status = interrupt_td_status();
+
+                if (td_active(status))
+                    return; // NAK: the controller retries next frame
+
+                if (td_failed(status)) {
+                    uhci_logs::warning("interrupt transfer failed status=%x",
+                                       static_cast<unsigned>(status));
+
+                    interrupt_active_ = false;
+
+                    unpublish_interrupt();
+
+                    return;
+                }
+
+                astia::arch::cpu::full_fence();
+
+                unsigned actual = actual_length(status);
+                if (actual > interrupt_report_bytes)
+                    actual = interrupt_report_bytes;
+
+                // A short packet ends the data sequence; a full one flips the
+                // toggle for the next transfer.
+                interrupt_toggle_ =
+                    advance_toggle(interrupt_toggle_, actual, interrupt_max_packet_);
+
+                hid::boot_report decoded{};
+
+                const bool accepted =
+                    hid::decode_boot_report(interrupt_report(), actual, decoded) ==
+                    hid::report_status::accepted;
+                bool pressed = decoded.modifiers != 0;
+
+                for (uint8_t usage : decoded.keys) {
+                    pressed = pressed || usage != 0;
+                }
+
+                // Idle reports repeat the empty state every interval; only a
+                // real key state is worth a log line.
+                if (accepted && pressed)
+                    uhci_logs::info(
+                        "interrupt report modifiers=%x keys=%x %x %x %x %x %x",
+                        decoded.modifiers, decoded.keys[0], decoded.keys[1],
+                        decoded.keys[2], decoded.keys[3], decoded.keys[4],
+                        decoded.keys[5]);
+
+                (void) keyboard_.receive(interrupt_report(), actual, keyboard_sink_);
+
+                unpublish_interrupt();
+                publish_interrupt();
+            }
+
+            bool start_keyboard(const endpoint_model& endpoint) {
+                stop_keyboard();
+
+                if (!keyboard_input_.valid())
+                    keyboard_input_ = astia::input::open_device();
+                else
+                    astia::input::reset_device(keyboard_input_);
+
+                if (!keyboard_input_.valid()) {
+                    uhci_logs::info("input device unavailable");
+
+                    return false;
+                }
+
+                keyboard_             = {};
+                interrupt_address_    = active_address_;
+                interrupt_endpoint_   = endpoint.number;
+                interrupt_max_packet_ = endpoint.max_packet_size;
+                interrupt_low_speed_  = low_speed_;
+                interrupt_toggle_     = false;
+                interrupt_active_     = true;
+
+                publish_interrupt();
+
+                polled_.configure(interrupt_poll_entry, this);
+
+                const unsigned interval = endpoint.interval == 0 ? 10 : endpoint.interval;
+
+                if (!polled_.start(interval)) {
+                    uhci_logs::info("interrupt polling unavailable");
+
+                    interrupt_active_ = false;
+
+                    unpublish_interrupt();
+                    astia::input::close_device(keyboard_input_);
+
+                    keyboard_input_ = {};
+
+                    return false;
+                }
+
+                uhci_logs::info("interrupt polling started interval=%u", interval);
+
+#ifdef ASTIA_UHCI_QEMU_TEST
+                // The QEMU runtime fixture exits as soon as the probe returns,
+                // so a test build keeps the boot thread here long enough for
+                // the timer-driven poll to run against an injected key.
+                delay_ms(500);
+#endif
+
+                return true;
+            }
+
+            /// Quiesces the poll callback before releasing anything it uses;
+            /// safe to call when polling never started.
+            void stop_keyboard() {
+                polled_.stop();
+
+                if (interrupt_active_) {
+                    unpublish_interrupt();
+
+                    interrupt_active_ = false;
+                }
+
+                if (keyboard_input_.valid()) {
+                    astia::input::close_device(keyboard_input_);
+
+                    keyboard_input_ = {};
+                }
+
+                keyboard_ = {};
+            }
+
             astia::hw::pci_device*                    pci_ = nullptr;
             astia::hw::pci_bdf                        bdf_{};
             uint16_t                                  port_base_          = 0;
@@ -1121,6 +1369,17 @@ namespace astia::usb::uhci {
             uint16_t                                  active_max_packet_ = 8;
             bool                                      low_speed_         = false;
             astia::u32                                next_usb_identity_ = 0;
+            astia::dev::polled_irq                    polled_{};
+            astia::input::device_handle               keyboard_input_{};
+            astia::input::event_sink keyboard_sink_{this, keyboard_input_put,
+                                                    keyboard_input_reset};
+            hid::boot_keyboard       keyboard_{};
+            uint8_t                  interrupt_address_    = 0;
+            uint8_t                  interrupt_endpoint_   = 0;
+            uint16_t                 interrupt_max_packet_ = 0;
+            bool                     interrupt_low_speed_  = false;
+            bool                     interrupt_toggle_     = false;
+            bool                     interrupt_active_     = false;
         };
 
         bool pci_match(const astia::hw::pci_device* device) {
