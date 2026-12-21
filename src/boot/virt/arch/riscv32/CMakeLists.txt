@@ -1,6 +1,7 @@
 # RISC-V 32-bit bring-up stage.  The image is deliberately self-contained: it
 # links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_riscv32_bringup
+        bringup_runtime.cpp
         early_main.cpp
         exception.cpp
         fdt.cpp
