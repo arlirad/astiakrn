@@ -2,16 +2,16 @@
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
 
+#include "arch/armv7/psci.hpp"
+#include "arch/armv7/timer_source.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
 #include "gicv2.hpp"
 #include "irq.hpp"
 #include "mmu.hpp"
 #include "pl011.hpp"
-#include "psci.hpp"
 #include "scheduler.hpp"
 #include "timer.hpp"
-#include "timer_source.hpp"
 #include "user.hpp"
 #include "vfp.hpp"
 

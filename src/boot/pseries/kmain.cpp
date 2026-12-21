@@ -3,7 +3,7 @@
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/common.hpp>
 
-#include "console.hpp"
+#include "arch/ppc64/console.hpp"
 #include "fdt.hpp"
 #include "handoff.hpp"
 

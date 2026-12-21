@@ -4,7 +4,7 @@
 #include <astia/gfx/device.hpp>
 #include <astia/plat/firmware.hpp>
 
-#include "../../arch/riscv64/plic.hpp"
+#include "../../../../arch/riscv64/plic.hpp"
 #include "board.hpp"
 
 // QEMU virt exposes the console as an NS16550A MMIO block.  The generic 16550

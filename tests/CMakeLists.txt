@@ -360,14 +360,16 @@ astia_add_host_test(astia_armv7_fdt_test armv7_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_armv7_fdt_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/armv7-virt
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt/arch/armv7)
 astia_add_test_label(astia_armv7_fdt_test "boot;fdt;armv7;host;deterministic")
 astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_sun4i_handoff_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i/arch/armv7)
 astia_add_test_label(astia_sun4i_handoff_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_pl011_test pl011_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
@@ -411,9 +413,10 @@ astia_add_test_label(astia_riscv64_page_map_publish_test
         "riscv64;page_map;host;deterministic")
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/arch/sparc/timer.cpp)
 target_include_directories(astia_sparc_timer_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/arch/sparc)
 astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_test.cpp)
 target_include_directories(astia_sparc_context_registry_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)

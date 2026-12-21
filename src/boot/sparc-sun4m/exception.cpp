@@ -4,9 +4,9 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
+#include "arch/sparc/power.hpp"
 #include "emergency_console.hpp"
 #include "irq.hpp"
-#include "power.hpp"
 
 // The bring-up stage links neither the generic syscall machinery nor the arch
 // contract around it, so every entry point is a weak reference and the trap

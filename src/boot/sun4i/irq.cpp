@@ -1,9 +1,9 @@
 #include "irq.hpp"
 
+#include "arch/armv7/sun4i_intc.hpp"
+#include "arch/armv7/sun4i_timer.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
-#include "sun4i_intc.hpp"
-#include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
 
 namespace astia::boot::armv7::sun4i::irq {

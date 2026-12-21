@@ -4,8 +4,8 @@
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/common.hpp>
 
+#include "arch/ppc64/console.hpp"
 #include "boot_handoff.hpp"
-#include "console.hpp"
 #include "fdt.hpp"
 #include "handoff.hpp"
 
