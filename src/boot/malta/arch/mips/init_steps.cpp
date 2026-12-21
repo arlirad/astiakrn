@@ -13,8 +13,8 @@
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
-#include "arch/mips/malta_console.hpp"
-#include "arch/mips/malta_intx.hpp"
+#include "malta_console.hpp"
+#include "malta_intx.hpp"
 #include "console.hpp"
 #include "cpu.hpp"
 #include "generic_boot.hpp"

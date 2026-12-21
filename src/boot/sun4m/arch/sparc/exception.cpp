@@ -4,7 +4,7 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
-#include "arch/sparc/power.hpp"
+#include "power.hpp"
 #include "emergency_console.hpp"
 #include "irq.hpp"
 

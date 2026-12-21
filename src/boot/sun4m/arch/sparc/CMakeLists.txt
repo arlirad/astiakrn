@@ -3,17 +3,16 @@
 # generic-kernel boot layer both link them.
 add_library(sparc_sun4m_stage STATIC
         console.cpp
-        arch/sparc/exception.cpp
+        exception.cpp
         handoff.cpp
-        arch/sparc/irq.cpp
+        irq.cpp
 )
 
 target_include_directories(sparc_sun4m_stage PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/sparc
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc
 )
 
 target_link_libraries(sparc_sun4m_stage PUBLIC arch_sparc plat_sparc_sun4m libcore)
@@ -27,7 +26,7 @@ add_executable(astia_sparc_bringup
 target_include_directories(astia_sparc_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc
 )
 
 target_link_libraries(astia_sparc_bringup PRIVATE sparc_sun4m_stage)
@@ -57,14 +56,14 @@ add_library(boot_sparc_sun4m STATIC
         early_boot.cpp
         init_steps.cpp
         smp.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../init.cpp
 )
 
 target_include_directories(boot_sparc_sun4m PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc
 )
 
 target_link_libraries(boot_sparc_sun4m PUBLIC sparc_sun4m_stage)

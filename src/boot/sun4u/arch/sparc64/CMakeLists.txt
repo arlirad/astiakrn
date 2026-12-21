@@ -5,7 +5,7 @@ add_executable(astia_sparc64_bringup
 target_include_directories(astia_sparc64_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc64
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc64-sun4u
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4u/arch/sparc64
 )
 
 target_link_libraries(astia_sparc64_bringup PRIVATE

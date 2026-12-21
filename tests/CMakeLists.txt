@@ -352,7 +352,7 @@ astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_ppc_fdt_test ppc_fdt_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/ppc-virt/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/ppc/fdt.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_ppc_fdt_test "boot;fdt;ppc;host;deterministic")
 astia_add_host_test(astia_armv7_fdt_test armv7_fdt_test.cpp

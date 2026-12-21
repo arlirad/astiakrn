@@ -38,7 +38,7 @@ extern "C" volatile astia::u32 astia_mips_switch_target[3];
 
 #include <astia/arch/mips/cp0.hpp>
 
-#include "arch/mips/malta_console.hpp"
+#include "malta_console.hpp"
 #include "board.hpp"
 #include "console.hpp"
 #include "cpu.hpp"

@@ -12,7 +12,7 @@ add_executable(astia_ppc_bringup
 # Synthetic vector-entry probes for the return-pair tests.  The bring-up
 # image compiles those tests in every configuration (it does not receive
 # ASTIA_PPC_GENERIC), but only the standalone image is ever booted.
-target_sources(astia_ppc_bringup PRIVATE arch/ppc/vector_probe.S)
+target_sources(astia_ppc_bringup PRIVATE vector_probe.S)
 
 if (NOT ASTIA_PPC_GENERIC)
     # The standalone bring-up links the arch page_map so the kernel-half proof
@@ -25,7 +25,6 @@ endif ()
 
 target_include_directories(astia_ppc_bringup PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/ppc
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/ppc-e500
@@ -58,7 +57,7 @@ if (ASTIA_PPC_GENERIC)
             fdt.cpp
             init_steps.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../init.cpp
     )
 
     target_include_directories(boot_ppc_virt PUBLIC

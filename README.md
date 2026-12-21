@@ -116,7 +116,7 @@ The i686 target is the QEMU `pc` early-boot stage
 (`ARCH=i686 PLATFORM=pc BOOT=pc`), configured with
 `cmake/toolchain-i686-pc.cmake` (Clang targeting `i686-unknown-elf`, LLD). It
 builds the self-contained `astia_i686_bringup` image from `src/arch/i686`,
-`src/plat/i686-pc`, and `src/boot/i686-pc`, then returns before the generic
+`src/plat/pc/arch/i686`, and `src/boot/pc/arch/i686`, then returns before the generic
 kernel graph. See [`docs/i686-pc-boot.md`](../docs/i686-pc-boot.md) for the
 Multiboot1 boot-path decision, the stage scope, and remaining gaps.
 

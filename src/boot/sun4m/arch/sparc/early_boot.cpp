@@ -3,7 +3,7 @@
 #include <astia/arch/page_map.hpp>
 
 #include "../../dev/console.hpp"
-#include "arch/sparc/timer.hpp"
+#include "timer.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"

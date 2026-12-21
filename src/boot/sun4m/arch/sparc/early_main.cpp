@@ -2,9 +2,9 @@
 #include <astia/common.hpp>
 #include <astia/core/endian.hpp>
 
-#include "arch/sparc/intc.hpp"
-#include "arch/sparc/power.hpp"
-#include "arch/sparc/timer.hpp"
+#include "intc.hpp"
+#include "power.hpp"
+#include "timer.hpp"
 #include "board.hpp"
 #include "console.hpp"
 #include "cpu.hpp"

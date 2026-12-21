@@ -2,15 +2,14 @@
 # generic kernel graph (ASTIA_I686_GENERIC) links boot_i686_pc instead.
 add_executable(astia_i686_bringup
         early_main.cpp
-        arch/i686/irq.cpp
+        irq.cpp
 )
 
 target_include_directories(astia_i686_bringup PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/i686
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/i686-pc
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/pc/arch/i686
 )
 
 # `gcc` is the compiler runtime: 32-bit code needs its libgcc helpers for
@@ -42,7 +41,7 @@ if (ASTIA_I686_GENERIC)
             generic_init.cpp
             generic_irq.cpp
             multiboot.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../init.cpp
     )
 
     target_include_directories(boot_i686_pc PUBLIC

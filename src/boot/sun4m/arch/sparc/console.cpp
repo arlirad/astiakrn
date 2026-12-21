@@ -1,6 +1,6 @@
 #include "console.hpp"
 
-#include "arch/sparc/escc.hpp"
+#include "escc.hpp"
 
 namespace astia::boot::sparc::sun4m::console {
     namespace {
