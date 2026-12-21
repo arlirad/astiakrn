@@ -2,6 +2,7 @@
 #include "board.hpp"
 #include "sun4i_ccu.hpp"
 #include "sun4i_display.hpp"
+#include "sun4i_panel.hpp"
 
 namespace astia::plat::sun4i::display {
     namespace {
@@ -104,6 +105,9 @@ namespace astia::plat::sun4i::display {
 
         scanout_base = framebuffer;
 
+        // Panel rails first: power on, backlight off, PWM idle.
+        panel::prepare();
+
         // 0. Route the LCD0 pins to the display controller.
         program_pin_mux();
 
@@ -175,6 +179,9 @@ namespace astia::plat::sun4i::display {
         *tcon(tcon0_ctl) |= tcon0_ctl_enable;
         *tcon(gctl) = gctl_enable;
 
+        // Raster is running: only now turn the backlight on.
+        panel::enable();
+
         return true;
     }
 
@@ -193,5 +200,7 @@ namespace astia::plat::sun4i::display {
         *debe(modctl)    = 0;
         *tcon(tcon0_ctl) = 0;
         *tcon(gctl)      = 0;
+
+        panel::disable();
     }
 } // namespace astia::plat::sun4i::display
