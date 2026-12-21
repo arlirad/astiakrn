@@ -43,6 +43,7 @@ endif ()
 
 add_executable(astia_ppc64_bringup
         kmain.cpp
+        bringup_runtime.cpp
 )
 
 target_include_directories(astia_ppc64_bringup PRIVATE

@@ -10,6 +10,7 @@
 #include <astia/core/task.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/registry.hpp>
@@ -20,6 +21,8 @@
 #include "boot_handoff.hpp"
 #include "context.hpp"
 #include "generic_console.hpp"
+
+#include <new>
 
 namespace astia::boot::pseries::early {
     namespace {
@@ -190,6 +193,48 @@ namespace astia::boot::pseries::early {
         astia::arch::ppc64::decrementer_start(static_cast<astia::u32>(interval),
                                               0xffffffffu);
         astia::arch::ppc64::interrupts_enable();
+
+        co_return astia::error_t::enone;
+    }
+
+    /// The arch library used to carry inert global operator delete stubs for
+    /// the heap-less bring-up image.  Both those stubs and the real allocator
+    /// in mm/new.cpp are weak, so link order decided which one the generic
+    /// kernel got: when the stubs won, every deallocation was dropped and the
+    /// heap grew without bound.  Probe the linked definitions instead of
+    /// trusting the link: both the sized and the unsized form must return the
+    /// heap to where it started.
+    core::task<void> step_heap_linkage(init::context&) {
+        astia::plat::pseries::console{0}.write_line("ppc64-init: step heap_linkage");
+
+        const usz baseline = astia::mm::heap::used();
+
+        void* unsized_probe = ::operator new(512);
+        void* sized_probe   = ::operator new(512);
+
+        if (unsized_probe == nullptr || sized_probe == nullptr)
+            co_return astia::error_t::enomem;
+
+        const usz allocated = astia::mm::heap::used();
+
+        ::operator delete(unsized_probe);
+
+        const usz after_unsized = astia::mm::heap::used();
+
+        ::operator delete(sized_probe, 512);
+
+        const usz after_sized = astia::mm::heap::used();
+
+        if (allocated <= baseline || after_unsized >= allocated ||
+            after_sized != baseline) {
+            astia::log::context<"mm">::error(
+                "global delete does not release heap memory: baseline=%u allocated=%u "
+                "unsized=%u sized=%u",
+                static_cast<unsigned>(baseline), static_cast<unsigned>(allocated),
+                static_cast<unsigned>(after_unsized), static_cast<unsigned>(after_sized));
+
+            co_return astia::error_t::eio;
+        }
 
         co_return astia::error_t::enone;
     }
@@ -620,6 +665,8 @@ namespace astia::boot::pseries::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::pseries::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::pseries::early::step_paging, "frames")
+ASTIA_INIT_STEP(memory, heap_linkage, astia::boot::pseries::early::step_heap_linkage,
+                "paging")
 ASTIA_INIT_STEP(devices, pci_rtas, astia::boot::pseries::early::step_pci_rtas,
                 "boot_info", "paging")
 ASTIA_INIT_STEP(devices, pci_mmio, astia::boot::pseries::early::step_pci_mmio, "paging")
