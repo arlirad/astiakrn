@@ -475,6 +475,7 @@ namespace astia::proc {
         }
 
         state(thread_state::blocked);
+
         _parked = true;
 
         return true;
@@ -533,6 +534,7 @@ namespace astia::proc {
             return false;
 
         state(thread_state::blocked);
+
         _parked = true;
 
         return true;
