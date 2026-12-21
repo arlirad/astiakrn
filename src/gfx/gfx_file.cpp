@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/init.hpp>
 #include <astia/mm/share.hpp>
 
 namespace astia::gfx {
@@ -915,4 +916,41 @@ namespace astia::gfx {
             co_return -ENOTTY;
         }
     }
+
+    core::task<void> gfx_register_node(init::context&) {
+        device* hardware = primary();
+        if (hardware == nullptr)
+            co_return error_t::enone;
+
+        static display  display_instance(*hardware);
+        static gfx_file file_instance(display_instance);
+
+        co_return register_gfx_node(file_instance, "gfx") == 0 ? error_t::enone
+                                                               : error_t::eio;
+    }
+
+    long register_gfx_node(gfx_file& file, const char* name,
+                           fs::device_node_handle* handle) {
+        fs::device_node_descriptor descriptor{};
+
+        descriptor.name         = name;
+        descriptor.node         = mm::shptr<fs::file>::borrowed(&file);
+        descriptor.type         = fs::file_type::character;
+        descriptor.permissions  = fs::file_permissions{0600};
+        descriptor.capabilities = static_cast<u32>(fs::device_node_capability::readable) |
+                                  static_cast<u32>(fs::device_node_capability::pollable) |
+                                  static_cast<u32>(fs::device_node_capability::ioctlable);
+
+        fs::device_node_handle registered{};
+
+        if (fs::register_device_node(descriptor, registered) < 0)
+            return -EIO;
+
+        if (handle != nullptr)
+            *handle = registered;
+
+        return 0;
+    }
 } // namespace astia::gfx
+
+ASTIA_INIT_STEP(devices, gfx_node, astia::gfx::gfx_register_node, "fs", "framebuffer")
