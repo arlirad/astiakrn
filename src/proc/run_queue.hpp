@@ -158,6 +158,17 @@ namespace astia::proc {
             --_count;
         }
 
+        /// The entry the heap considers first, ignoring eligibility: the
+        /// minimum under the queue's ordering.  Used to clamp a waking or
+        /// requeueing thread up to the current epoch so it cannot undercut
+        /// everything already waiting.
+        Value* lowest() const {
+            if (_heap_count == 0)
+                return nullptr;
+
+            return _slots[_heap[0]].value;
+        }
+
         template <typename Eligible>
         Value* pick(Eligible&& eligible) {
             if (Value* value = pick_realtime(eligible))

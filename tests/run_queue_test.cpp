@@ -82,6 +82,24 @@ ASTIA_TEST(run_queue_normal_orders_by_vruntime_then_sequence) {
     ASTIA_CHECK(values.empty());
 }
 
+ASTIA_TEST(run_queue_lowest_reports_the_pick_order_minimum) {
+    queue values;
+    item  items[3];
+
+    ASTIA_CHECK(values.lowest() == nullptr);
+
+    const u64 vruntimes[32]{30, 10, 20};
+
+    fill_normal(values, items, 3, vruntimes);
+
+    ASTIA_CHECK(values.lowest() == &items[1]);
+
+    const eligible ready{};
+
+    ASTIA_CHECK(values.pick(ready) == &items[1]);
+    ASTIA_CHECK(values.lowest() == &items[2]);
+}
+
 ASTIA_TEST(run_queue_zero_initialized_realtime_starts_empty) {
     queue values{};
     item  first;

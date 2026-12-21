@@ -42,6 +42,11 @@ namespace astia::proc {
             return _queue.contains(slot);
         }
 
+        /// The entry the pick order considers first, ignoring eligibility.
+        Value* lowest() const {
+            return _queue.lowest();
+        }
+
         Value* value_at(u32 slot) const {
             return _queue.value_at(slot);
         }
