@@ -18,6 +18,7 @@ add_library(dev STATIC
         chr/pseudo_register.cpp
         chr/tty/uart16550_tty.cpp
         gfx_descriptor.cpp
+        gfx_irq.cpp
         debug_exit.cpp
         init.cpp
         pci_irq.cpp
