@@ -14,6 +14,10 @@ ENTRY(_start)
 KERNEL_BASE = 0x00100000;
 STACK_SIZE = 0x10000;
 
+/* The i686 entry runs no C++ static constructors, and the image has no
+   dynamic initializers left: fail the link if one reappears (astiakrn#419). */
+ASTIA_ASSERT_NO_INIT_ARRAY = 1;
+
 /* x86 keeps no vector table in the image (the IDT lives in .bss and is
    loaded with lidt), so this only groups the text layout. */
 VECTOR_ALIGN = 16;

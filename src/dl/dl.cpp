@@ -32,8 +32,15 @@ namespace astia::dl {
             proc::user_dynamic_image_last - proc::user_dynamic_image_first;
         constexpr u64 alignment = dynamic_image_gap >= 8_mib ? 2_mib : 64_kib;
 
-        mm::shptr<image> g_images[max_images]{};
-        u32              g_image_count = 0;
+        // Function-local so the kernel keeps no .init_array entry for the
+        // destructor registration: the image table lives for the whole kernel.
+        auto& g_images() {
+            static mm::shptr<image> value[max_images]{};
+
+            return value;
+        }
+
+        u32 g_image_count = 0;
 
         /// One allocator owns the whole dynamic-image gap.  Holes left by a
         /// non-LIFO unload are reused before the high-water mark advances, so
@@ -83,7 +90,7 @@ namespace astia::dl {
 
         mm::shptr<image> find_image(u64 mount, u64 inode, u64 size) {
             for (u32 i = 0; i < g_image_count; ++i) {
-                auto& value = g_images[i];
+                auto& value = g_images()[i];
 
                 if (value && value->ident_mount == mount && value->ident_inode == inode &&
                     value->ident_size == size)
@@ -123,11 +130,11 @@ namespace astia::dl {
         /// alive until it goes out of scope.
         void unlink_image(image* value) {
             for (u32 i = 0; i < g_image_count; ++i) {
-                if (g_images[i].get() != value)
+                if (g_images()[i].get() != value)
                     continue;
 
-                g_images[i]                 = g_images[g_image_count - 1];
-                g_images[g_image_count - 1] = {};
+                g_images()[i]                 = g_images()[g_image_count - 1];
+                g_images()[g_image_count - 1] = {};
 
                 --g_image_count;
                 (void) g_address_space.release({value->base, value->reserved});
@@ -613,9 +620,9 @@ namespace astia::dl {
                     rejected = value->region;
                 }
                 else {
-                    value->map_count          = 1;
-                    value->loading            = false;
-                    g_images[g_image_count++] = value;
+                    value->map_count            = 1;
+                    value->loading              = false;
+                    g_images()[g_image_count++] = value;
                 }
             }
 

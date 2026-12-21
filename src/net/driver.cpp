@@ -32,8 +32,20 @@ namespace astia::net {
             bool         retired  = false;
         };
 
-        driver_slot           drivers[max_drivers]{};
-        binding               bindings[max_bindings]{};
+        // Function-local so the kernel keeps no .init_array entry for the
+        // destructor registration: the tables live for the whole kernel.
+        auto& drivers() {
+            static driver_slot value[max_drivers]{};
+
+            return value;
+        }
+
+        auto& bindings() {
+            static binding value[max_bindings]{};
+
+            return value;
+        }
+
         core::spinlock        bus_lock;
         driver_lifetime_hooks lifetime_hooks{};
 
@@ -50,7 +62,7 @@ namespace astia::net {
         }
 
         driver_slot* find_slot_locked(driver& value) {
-            for (driver_slot& slot : drivers) {
+            for (driver_slot& slot : drivers()) {
                 if (slot.value == &value)
                     return &slot;
             }
@@ -59,11 +71,11 @@ namespace astia::net {
         }
 
         u32 slot_index(const driver_slot* slot) {
-            return static_cast<u32>(slot - drivers);
+            return static_cast<u32>(slot - drivers());
         }
 
         binding* find_binding_locked(netdev& device) {
-            for (binding& value : bindings) {
+            for (binding& value : bindings()) {
                 if (value.device.get() == &device)
                     return &value;
             }
@@ -95,7 +107,7 @@ namespace astia::net {
         }
 
         void retire_bindings_locked(driver* value, u32 index, retirement& out) {
-            for (binding& entry : bindings) {
+            for (binding& entry : bindings()) {
                 if (entry.owner != value || entry.driver_index != index)
                     continue;
 
@@ -147,7 +159,7 @@ namespace astia::net {
                 {
                     core::spinlock_guard guard(bus_lock);
 
-                    const driver_slot& slot = drivers[index];
+                    const driver_slot& slot = drivers()[index];
 
                     if (slot.value != expected || slot.retired)
                         return false;
@@ -161,7 +173,7 @@ namespace astia::net {
                 {
                     core::spinlock_guard guard(bus_lock);
 
-                    driver_slot& slot = drivers[index];
+                    driver_slot& slot = drivers()[index];
 
                     if (slot.value == expected && !slot.retired) {
                         ++slot.inflight;
@@ -204,7 +216,7 @@ namespace astia::net {
                 {
                     core::spinlock_guard guard(bus_lock);
 
-                    driver_slot& slot = drivers[_index];
+                    driver_slot& slot = drivers()[_index];
 
                     if (slot.value == _driver) {
                         if (slot.inflight > 0)
@@ -259,11 +271,11 @@ namespace astia::net {
                     co_return true;
 
                 for (u32 i = 0; i < max_drivers; ++i) {
-                    if (drivers[i].value == nullptr || drivers[i].retired || tried[i])
+                    if (drivers()[i].value == nullptr || drivers()[i].retired || tried[i])
                         continue;
 
                     tried[i] = true;
-                    selected = drivers[i].value;
+                    selected = drivers()[i].value;
                     index    = i;
 
                     break;
@@ -300,7 +312,7 @@ namespace astia::net {
             {
                 core::spinlock_guard guard(bus_lock);
 
-                driver_slot& slot = drivers[lease.index()];
+                driver_slot& slot = drivers()[lease.index()];
 
                 // Another bind may have won while this driver was creating
                 // its link, or the driver may have been unregistered.  In
@@ -309,7 +321,7 @@ namespace astia::net {
                     find_binding_locked(device) == nullptr &&
                     device.attached() == nullptr && created->reidentify() &&
                     device.attach(created)) {
-                    for (binding& value : bindings) {
+                    for (binding& value : bindings()) {
                         if (value.device)
                             continue;
 
@@ -362,7 +374,7 @@ namespace astia::net {
                 co_return error_t::enoent;
 
             removed = *value;
-            owner   = drivers[value->driver_index].owner;
+            owner   = drivers()[value->driver_index].owner;
             index   = value->driver_index;
         }
 
@@ -381,7 +393,7 @@ namespace astia::net {
             if (value != nullptr && value->owner == removed.owner &&
                 value->driver_index == index &&
                 value->value.get() == removed.value.get()) {
-                driver_slot& slot = drivers[index];
+                driver_slot& slot = drivers()[index];
 
                 if (slot.value == removed.owner) {
                     unbound = detach_locked(*value);
@@ -440,7 +452,7 @@ namespace astia::net {
 
             bool stored = false;
 
-            for (driver_slot& slot : drivers) {
+            for (driver_slot& slot : drivers()) {
                 if (slot.value != nullptr)
                     continue;
 
