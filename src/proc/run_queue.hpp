@@ -113,7 +113,7 @@ namespace astia::proc {
             return _deferred_count;
         }
 
-        u32 insert(Value* value, const policy& bounds) {
+        u32 insert(Value* value, const policy& bounds, bool clamp = true) {
             if (value == nullptr)
                 return none;
 
@@ -124,7 +124,7 @@ namespace astia::proc {
             auto& entry = _slots[slot];
 
             entry.value      = value;
-            entry.vruntime   = place(bounds.vruntime, true);
+            entry.vruntime   = place(bounds.vruntime, clamp);
             entry.priority   = bounds.priority;
             entry.realtime   = bounds.realtime;
             entry.sequence   = ++_sequence;
@@ -196,14 +196,14 @@ namespace astia::proc {
         /// a turn instead of dropping one.
         template <typename Eligible>
         admission insert_or_handoff(Value* value, const policy& bounds,
-                                    Eligible&& eligible) {
+                                    Eligible&& eligible, bool clamp = true) {
             admission result;
 
             if (value == nullptr)
                 return result;
 
             if (_count < Capacity) {
-                result.slot   = insert(value, bounds);
+                result.slot   = insert(value, bounds, clamp);
                 result.queued = result.slot != none;
 
                 return result;
@@ -215,7 +215,7 @@ namespace astia::proc {
                 return result;
 
             // pick() released a slot, so this insert always succeeds.
-            result.slot   = insert(value, bounds);
+            result.slot   = insert(value, bounds, clamp);
             result.queued = result.slot != none;
 
             return result;
@@ -563,7 +563,7 @@ namespace astia::proc {
         u32    _free           = none;
         u64    _sequence       = 0;
         u64    _probes         = 0;
-        u64    _virtual_clock   = 0;
+        u64    _virtual_clock  = 0;
         Value* _deferred_head  = nullptr;
         Value* _deferred_tail  = nullptr;
         u32    _deferred_count = 0;

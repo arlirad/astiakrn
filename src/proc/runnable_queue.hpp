@@ -110,11 +110,11 @@ namespace astia::proc {
             return _queue.reactivate(slot, bounds, clamp);
         }
 
-        bool insert(Value* value, const policy& bounds) {
+        bool insert(Value* value, const policy& bounds, bool clamp = true) {
             if (value == nullptr)
                 return false;
 
-            const u32 slot = _queue.insert(value, bounds);
+            const u32 slot = _queue.insert(value, bounds, clamp);
             if (slot == none)
                 return false;
 
@@ -231,13 +231,13 @@ namespace astia::proc {
                 if (next == nullptr)
                     return {.next = previous, .queued = false};
 
-                (void) insert(previous, bounds);
+                (void) insert(previous, bounds, false);
 
                 return {.next = next, .queued = true};
             }
 
             const admission admitted =
-                _queue.insert_or_handoff(previous, bounds, eligible);
+                _queue.insert_or_handoff(previous, bounds, eligible, false);
 
             if (admitted.slot == none)
                 return {};
@@ -270,7 +270,7 @@ namespace astia::proc {
             if (next == nullptr)
                 return {.next = previous, .queued = false};
 
-            (void) insert(previous, bounds);
+            (void) insert(previous, bounds, false);
 
             return {.next = next, .queued = true};
         }

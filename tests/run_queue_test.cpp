@@ -495,37 +495,40 @@ ASTIA_TEST(run_queue_placement_keeps_a_stale_wakeup_behind_the_epoch) {
     ASTIA_CHECK(values.pick(ready) == nullptr);
 }
 
-ASTIA_TEST(run_queue_preempt_requeue_keeps_credit_while_wake_clamps) {
+ASTIA_TEST(run_queue_preempt_handoff_keeps_credit_while_wake_clamps) {
     queue values;
-    item  running;
+    item  runner;
     item  competitor;
     item  sleeper;
 
-    running.vruntime = 500;
+    runner.vruntime     = 500;
+    competitor.vruntime = 600;
 
-    u32       inserted     = 0;
-    const u32 running_slot = insert(values, running, inserted);
-
-    // The queue clock moves far ahead while `running` is on the CPU.
-    values.advance_virtual_clock(100000);
-
-    // A preemption requeue keeps the earned nice-weighted credit: clamping
-    // here would erase it and collapse weighted fairness toward round robin.
-    ASTIA_CHECK(values.reactivate(running_slot, policy_for(running), false));
-
-    competitor.vruntime = 1000;
+    u32 inserted = 0;
+    insert(values, runner, inserted);
     insert(values, competitor, inserted);
-
-    // A wake is bounded by the clock, so a stale sleeper cannot outrank the
-    // live queue...
-    sleeper.vruntime = 700;
-    insert(values, sleeper, inserted);
 
     const eligible ready{};
 
-    ASTIA_CHECK(values.pick(ready) == &running);   // 500: credit preserved
-    ASTIA_CHECK(values.pick(ready) == &competitor); // 1000
-    ASTIA_CHECK(values.pick(ready) == &sleeper);    // clamped to the clock
+    // The runner is on the CPU: the queue clock advances far past every
+    // queued thread and pick() detaches the runner.
+    values.advance_virtual_clock(100000);
+    ASTIA_CHECK(values.pick(ready) == &runner);
+
+    // A preemption requeue goes through the handoff path and must not apply
+    // the wake clamp: the runner keeps 500 and still outranks the 600
+    // competitor.  With the clamp forced on it would be lifted to 100000
+    // and the competitor would win - this assertion is what pins the fix.
+    const auto admitted =
+        values.insert_or_handoff(&runner, policy_for(runner), ready, false);
+    ASTIA_CHECK(admitted.slot != queue::none);
+    ASTIA_CHECK(values.pick(ready) == &runner);
+
+    // A wake, by contrast, is bounded by the clock: a stale 700 sleeper is
+    // placed behind the live queue instead of outranking it.
+    sleeper.vruntime = 700;
+    insert(values, sleeper, inserted);
+    ASTIA_CHECK(values.pick(ready) == &competitor);
 }
 
 ASTIA_TEST(run_queue_virtual_clock_never_rewinds) {
