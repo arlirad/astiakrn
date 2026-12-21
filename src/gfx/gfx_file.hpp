@@ -106,13 +106,25 @@ namespace astia::gfx {
         /// IRQ-safe half of vblank(): only advances the counter and retires
         /// a pending flip into the latch.  No blit, console callback or
         /// event delivery runs here, so a display interrupt may call it.
-        /// service() finishes the work in task context.
+        /// It wakes the service coroutine for the task-context half.
         void vblank_interrupt();
 
         /// Task-context half: finish a latch retired by vblank_interrupt(),
         /// deliver the completion event and perform a deferred release.
         void service();
 
+        private:
+        /// IRQ-safe state update shared by vblank() and vblank_interrupt().
+        /// Returns true when a flip was retired and needs servicing.
+        bool retire_vblank();
+
+        /// Coroutine that runs service() whenever the interrupt half wakes
+        /// it.  Owned by the display; started when master ownership begins.
+        core::task<void> service_loop();
+
+        void start_service();
+
+        public:
         private:
         struct pending_flip {
             bool                  active = false;
@@ -154,6 +166,12 @@ namespace astia::gfx {
         u64                  _completed_user_data = 0;
         bool                 _completed_event     = false;
         bool                 _service_needed      = false;
+
+        // Declared before _service_task so the task frame is destroyed
+        // first (it unlinks from this queue on destruction).
+        core::wait_queue _service_waiters;
+        core::task<void> _service_task{};
+        bool             _service_started = false;
 
         mutable core::spinlock _lock;
     };
