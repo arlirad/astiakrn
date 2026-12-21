@@ -6,6 +6,7 @@ add_library(plat_sun4i STATIC
         rtc.cpp
         arch/armv7/timer.cpp
         uart.cpp
+        panel.cpp
 )
 
 target_include_directories(plat_sun4i PUBLIC
