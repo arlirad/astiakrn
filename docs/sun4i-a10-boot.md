@@ -135,14 +135,16 @@ RAM buffer in QEMU. The register writes themselves are still untested on
 hardware, the panel's sync polarity is unverified, and the backlight control
 is unknown.
 
-## USB host (EHCI)
+## USB host (EHCI and OHCI)
 
 The A10 carries two EHCI/OHCI pairs. `usb.km` includes an EHCI 1.0 host
 driver (`modules/usb/ehci.cpp`) that runs the asynchronous schedule for
 control and bulk transfers and the periodic schedule for interrupt
-transfers. `usb_protocol.hpp` does the descriptor parsing, and the HID class
+transfers, and an OHCI 1.0 companion driver (`modules/usb/ohci.cpp`) that
+drives full/low-speed devices through ED/TD lists and the HCCA periodic
+table. `usb_protocol.hpp` does the descriptor parsing, and the HID class
 driver binds through the shared `function_host` interface, so the same class
-driver runs on xHCI and EHCI hosts.
+driver runs on xHCI, EHCI and OHCI hosts.
 
 | Block         | Base          | IRQ |
 | ------------- | ------------- | --- |
@@ -169,6 +171,19 @@ ATAGS for Linux-format images), boots it with a `usb-kbd` on EHCI, requires
 enumeration, HID binding and completed control and interrupt transfers, then
 boots again with a `usb-storage` device and requires a bulk-only INQUIRY
 round trip.
+
+`modules/usb/run-ohci-qemu.sh` drives the companion path with
+`usb-ohci-test.km`, a module build with `ASTIA_USB_OHCI_TEST` that skips the
+EHCI probe. The EHCI driver claims all of its ports with `CONFIGFLAG=1` and the
+handoff back to the companion is not implemented yet, so this harness is how
+OHCI runs alongside it. Devices are attached to the second pair
+(`usb-bus.1`), whose ports stay owned by OHCI1, and the harness requires the
+same HID binding, control/interrupt transfers and bulk INQUIRY round trip:
+
+```sh
+modules/usb/run-ohci-qemu.sh build/sun4i-a10-generic/src/astiakrn \
+    build/sun4i-a10-generic/modules/usb/usb.km
+```
 
 QEMU does not model the A10 USB PHY, so the hardware glue is only compiled in
 with `-DASTIA_SUN4I_USB=ON`: an init step opens the EHCI AHB gates plus the

@@ -13,14 +13,15 @@ set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
-set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp)
+set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp ohci.cpp)
 set(ASTIA_USB_OBJECTS)
 
-# The EHCI probe targets the A10's controller window, which only the sun4i
-# port maps; the other ARMv7 platforms must not touch 0x01c14000.
+# The EHCI/OHCI probes target the A10's controller window, which only the
+# sun4i port maps; the other ARMv7 platforms must not touch 0x01c14000.
 set(ASTIA_USB_PLATFORM_FLAGS)
 if(ARCH STREQUAL "armv7" AND PLATFORM STREQUAL "sun4i")
-    list(APPEND ASTIA_USB_PLATFORM_FLAGS -DASTIA_USB_EHCI_SUN4I=1)
+    list(APPEND ASTIA_USB_PLATFORM_FLAGS -DASTIA_USB_EHCI_SUN4I=1
+            -DASTIA_USB_OHCI_SUN4I=1)
 endif()
 
 foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
@@ -45,6 +46,7 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
                     ${CMAKE_CURRENT_SOURCE_DIR}/ecm.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
@@ -52,6 +54,14 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
             COMMENT "Compiling USB module ${_astia_usb_source}")
 
     list(APPEND ASTIA_USB_OBJECTS ${_astia_usb_part})
+
+    if(_astia_usb_name STREQUAL "xhci")
+        set(ASTIA_USB_XHCI_OBJECT ${_astia_usb_part})
+    elseif(_astia_usb_name STREQUAL "ehci")
+        set(ASTIA_USB_EHCI_OBJECT ${_astia_usb_part})
+    elseif(_astia_usb_name STREQUAL "ohci")
+        set(ASTIA_USB_OHCI_OBJECT ${_astia_usb_part})
+    endif()
 endforeach()
 
 add_custom_command(
@@ -62,6 +72,48 @@ add_custom_command(
         VERBATIM)
 
 add_custom_target(usb_module ALL DEPENDS ${ASTIA_USB_OBJECT})
+
+# OHCI QEMU harness module: identical drivers, but module_main skips the EHCI
+# probe so the companion ports stay routed to OHCI.  The EHCI driver claims
+# every port it starts with CONFIGFLAG=1, so a shared module would leave OHCI
+# without devices.
+set(ASTIA_USB_OHCI_TEST_XHCI_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/xhci.ohci-test.o)
+astia_add_module_object(
+        OUTPUT ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
+        COMPILE_OPTIONS
+                -DASTIA_USB_OHCI_TEST=1
+                -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
+                -fno-exceptions -fno-rtti -fno-threadsafe-statics
+                -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
+                -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
+                -DASTIA_MODULE_ET_REL=1 ${ASTIA_USB_PLATFORM_FLAGS}
+                -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
+                ${ASTIA_USB_ABI_HEADERS}
+        COMMENT "Compiling USB OHCI harness entry")
+
+set(ASTIA_USB_OHCI_TEST_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb-ohci-test.km)
+add_custom_command(
+        OUTPUT ${ASTIA_USB_OHCI_TEST_OBJECT}
+        COMMAND ${CMAKE_LINKER} -r
+                ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
+                ${ASTIA_USB_EHCI_OBJECT}
+                ${ASTIA_USB_OHCI_OBJECT}
+                -o ${ASTIA_USB_OHCI_TEST_OBJECT}
+        DEPENDS ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
+                ${ASTIA_USB_EHCI_OBJECT}
+                ${ASTIA_USB_OHCI_OBJECT}
+        COMMENT "Linking USB OHCI harness module"
+        VERBATIM)
+
+add_custom_target(usb_ohci_test_module DEPENDS ${ASTIA_USB_OHCI_TEST_OBJECT})
+
 
 set(ASTIA_USB_FAILURE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km)
 astia_add_module_object(
@@ -171,6 +223,18 @@ astia_add_host_unit(
 
 add_custom_target(usb_ehci_unit_target ALL DEPENDS ${ASTIA_USB_EHCI_UNIT})
 
+set(ASTIA_USB_OHCI_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_ohci_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_USB_OHCI_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ohci_test.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp)
+
+add_custom_target(usb_ohci_unit_target ALL DEPENDS ${ASTIA_USB_OHCI_UNIT})
+
 find_program(ASTIA_USB_QEMU qemu-system-x86_64)
 find_program(ASTIA_USB_CPIO cpio)
 find_program(ASTIA_USB_GRUB_FILE grub-file)
@@ -222,6 +286,9 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME usb_ehci_unit COMMAND ${ASTIA_USB_EHCI_UNIT})
     astia_add_test_label(usb_ehci_unit "module;usb;ehci;host;deterministic")
     astia_add_test_label(usb_ehci_unit "sanitizer-host")
+    add_test(NAME usb_ohci_unit COMMAND ${ASTIA_USB_OHCI_UNIT})
+    astia_add_test_label(usb_ohci_unit "module;usb;ohci;host;deterministic")
+    astia_add_test_label(usb_ohci_unit "sanitizer-host")
     add_test(NAME usb_xhci_probe_stack_usage
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/probe_stack_usage.py
