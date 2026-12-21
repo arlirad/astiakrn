@@ -96,9 +96,10 @@ namespace astia::arch::sparc64 {
                 if (!bridge_secondary_bus(bridge, secondary) || secondary != bus)
                     continue;
 
-                // pci_simbaA/B_map_irq: A starts at 0, B at 0x10; the slot is
-                // the device number on the secondary bus.
-                const u32 base = bridge == 0 ? 0 : 0x10;
+                // QEMU wires Simba B to function 0 and Simba A to function 1
+                // (hw/pci-host/sabre.c): A starts at INO 0, B at 0x10.  The
+                // slot is the device number on the secondary bus.
+                const u32 base = bridge == 0 ? 0x10 : 0;
                 const u32 ino  = (base + (static_cast<u32>(device) << 2) + irq) & 0x1f;
 
                 line    = static_cast<u8>(ino);
