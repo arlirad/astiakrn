@@ -21,20 +21,21 @@ namespace astia::proc {
         }
 
         /// Monotonic virtual clock of this run queue: the furthest vruntime
-        /// a thread has reached while running here.  A woken thread is placed
-        /// just below it instead of keeping the (possibly ancient) vruntime it
+        /// a thread has reached while running here (a high-water mark, not
+        /// the heap minimum).  A woken thread is placed no lower than it
+        /// instead of keeping the (possibly ancient) vruntime it
         /// had when it slept, so it cannot monopolise the CPU until it has
         /// caught up with the current epoch.
-        u64 min_vruntime() const {
-            return _min_vruntime;
+        u64 virtual_clock() const {
+            return _virtual_clock;
         }
 
         /// Advance the clock with the running thread's vruntime.  The
         /// scheduler calls this whenever it charges the current thread (a
         /// timer tick or a yield), which is exactly when the epoch moves.
-        void advance_min_vruntime(u64 running_vruntime) {
-            if (running_vruntime > _min_vruntime)
-                _min_vruntime = running_vruntime;
+        void advance_virtual_clock(u64 running_vruntime) {
+            if (running_vruntime > _virtual_clock)
+                _virtual_clock = running_vruntime;
         }
 
         bool empty() const {
@@ -123,7 +124,7 @@ namespace astia::proc {
             auto& entry = _slots[slot];
 
             entry.value      = value;
-            entry.vruntime   = place(bounds.vruntime);
+            entry.vruntime   = place(bounds.vruntime, true);
             entry.priority   = bounds.priority;
             entry.realtime   = bounds.realtime;
             entry.sequence   = ++_sequence;
@@ -137,7 +138,7 @@ namespace astia::proc {
             return slot;
         }
 
-        bool reactivate(u32 slot, const policy& bounds) {
+        bool reactivate(u32 slot, const policy& bounds, bool clamp) {
             if (!contains(slot))
                 return false;
 
@@ -150,7 +151,7 @@ namespace astia::proc {
                     return true;
             }
 
-            entry.vruntime = place(bounds.vruntime);
+            entry.vruntime = place(bounds.vruntime, clamp);
             entry.priority = bounds.priority;
             entry.realtime = bounds.realtime;
 
@@ -289,8 +290,8 @@ namespace astia::proc {
         /// the epoch; a thread already at or above it is kept.  Ties are
         /// broken by insertion order, so a thread that merely yielded goes
         /// behind one that has been waiting at the same vruntime.
-        u64 place(u64 vruntime) const {
-            return vruntime < _min_vruntime ? _min_vruntime : vruntime;
+        u64 place(u64 vruntime, bool clamp) const {
+            return clamp && vruntime < _virtual_clock ? _virtual_clock : vruntime;
         }
 
         void link(u32 slot) {
@@ -562,7 +563,7 @@ namespace astia::proc {
         u32    _free           = none;
         u64    _sequence       = 0;
         u64    _probes         = 0;
-        u64    _min_vruntime   = 0;
+        u64    _virtual_clock   = 0;
         Value* _deferred_head  = nullptr;
         Value* _deferred_tail  = nullptr;
         u32    _deferred_count = 0;

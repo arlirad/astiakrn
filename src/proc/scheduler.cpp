@@ -512,7 +512,7 @@ namespace astia::proc::scheduler {
                 cpus[index].status == cpu_state::lifecycle::online) {
                 arch::interrupt_spinlock_guard guard(cpus[index].lock);
 
-                cpus[index].queue.advance_min_vruntime(current->vruntime());
+                cpus[index].queue.advance_virtual_clock(current->vruntime());
             }
         }
 
@@ -543,7 +543,7 @@ namespace astia::proc::scheduler {
         if (!previous->idle()) {
             arch::interrupt_spinlock_guard guard(cpus[cpu_index].lock);
 
-            cpus[cpu_index].queue.advance_min_vruntime(previous->vruntime());
+            cpus[cpu_index].queue.advance_virtual_clock(previous->vruntime());
         }
 
         sys::io_process_deferred_ready();

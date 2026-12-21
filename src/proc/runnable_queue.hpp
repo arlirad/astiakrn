@@ -30,15 +30,15 @@ namespace astia::proc {
             return _queue.size();
         }
 
-        u64 min_vruntime() const {
-            return _queue.min_vruntime();
+        u64 virtual_clock() const {
+            return _queue.virtual_clock();
         }
 
         /// Move this CPU's virtual clock to the running thread's vruntime.
         /// Called by the scheduler after charging the current thread, so a
         /// later wakeup is placed in the epoch that is actually executing.
-        void advance_min_vruntime(u64 running_vruntime) {
-            _queue.advance_min_vruntime(running_vruntime);
+        void advance_virtual_clock(u64 running_vruntime) {
+            _queue.advance_virtual_clock(running_vruntime);
         }
 
         bool empty() const {
@@ -95,7 +95,10 @@ namespace astia::proc {
             return _queue.defer_wake(value);
         }
 
-        bool reactivate(Value* value, const policy& bounds) {
+        /// Re-admit `value`.  `clamp` bounds a woken thread's stale credit
+        /// against the queue clock; a preemption requeue passes false so the
+        /// running thread keeps its nice-weighted position.
+        bool reactivate(Value* value, const policy& bounds, bool clamp = true) {
             if (value == nullptr)
                 return false;
 
@@ -104,7 +107,7 @@ namespace astia::proc {
             if (!value->queued() || _queue.value_at(slot) != value)
                 return false;
 
-            return _queue.reactivate(slot, bounds);
+            return _queue.reactivate(slot, bounds, clamp);
         }
 
         bool insert(Value* value, const policy& bounds) {
@@ -218,7 +221,7 @@ namespace astia::proc {
             if (previous == nullptr)
                 return {};
 
-            if (reactivate(previous, bounds)) {
+            if (reactivate(previous, bounds, false)) {
                 Value* next = pick(eligible, policy_for);
 
                 if (!voluntary || next != previous)
