@@ -5,8 +5,8 @@
 # astia_armv7_bringup is the self-contained early-boot proof image.
 add_library(boot_armv7_virt STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
-        arch/armv7/exception.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp
+        exception.cpp
         fdt.cpp
         generic_boot.cpp
         runtime.cpp
@@ -14,9 +14,8 @@ add_library(boot_armv7_virt STATIC
 
 target_include_directories(boot_armv7_virt PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
         ${ASTIA_KERNEL_SOURCE_DIR}/include
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/armv7
 )
 
 target_include_directories(boot_armv7_virt PRIVATE
@@ -31,16 +30,15 @@ if (ASTIA_ARMV7_GENERIC)
     add_library(boot_armv7_init STATIC
             generic_irq.cpp
             init_steps.cpp
-            arch/armv7/smp.cpp
-            arch/armv7/smp_entry.S
+            smp.cpp
+            smp_entry.S
     )
 
     target_include_directories(boot_armv7_init PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
-            ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
             ${ASTIA_KERNEL_SOURCE_DIR}/include
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/armv7
     )
 
     target_link_libraries(boot_armv7_init PUBLIC libcore)
@@ -49,18 +47,17 @@ endif ()
 add_executable(astia_armv7_bringup
         bringup_heap_stub.cpp
         early_main.cpp
-        arch/armv7/irq.cpp
+        irq.cpp
         scheduler.cpp
-        arch/armv7/user.cpp
-        arch/armv7/vfp.cpp
+        user.cpp
+        vfp.cpp
 )
 
 target_include_directories(astia_armv7_bringup PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/armv7
 )
 
 target_link_libraries(astia_armv7_bringup PRIVATE

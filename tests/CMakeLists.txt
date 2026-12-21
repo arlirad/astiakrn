@@ -180,7 +180,7 @@ endif ()
         ${ASTIA_KERNEL_SOURCE_DIR}/src
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/x86_64
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/boot
@@ -326,13 +326,13 @@ target_compile_definitions(astia_shutdown_host_test PRIVATE ASTIA_HOST_TEST=1)
 target_link_libraries(astia_shutdown_host_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_shutdown_host_test "core;shutdown;host;deterministic")
 astia_add_host_test(astia_memory_map_test memory_map_test.cpp)
-astia_add_host_test(astia_pvh_test pvh_test.cpp ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/pvh.cpp)
+astia_add_host_test(astia_pvh_test pvh_test.cpp ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/x86_64/pvh.cpp)
 astia_add_host_test(astia_multiboot2_test multiboot2_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/multiboot2.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/x86_64/multiboot2.cpp)
 astia_add_host_test(astia_boot_init_test boot_init_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp)
 astia_add_host_test(astia_efi_handoff_test efi_handoff_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/efi.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/x86_64/efi.cpp)
 astia_add_host_test(astia_uki_pe_test uki_pe_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/efi/uki/pe.cpp)
 astia_add_test_label(astia_uki_pe_test "efi;uki;host;deterministic")
@@ -343,11 +343,11 @@ astia_add_host_test(astia_uki_kernel_image_test uki_kernel_image_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/efi/uki/kernel_image.cpp)
 astia_add_test_label(astia_uki_kernel_image_test "efi;uki;host;deterministic")
 astia_add_host_test(astia_aarch64_fdt_test aarch64_fdt_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/fdt.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/boot_handoff.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/aarch64/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/aarch64/boot_handoff.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_aarch64_fdt_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/aarch64)
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
@@ -356,12 +356,12 @@ astia_add_host_test(astia_ppc_fdt_test ppc_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_ppc_fdt_test "boot;fdt;ppc;host;deterministic")
 astia_add_host_test(astia_armv7_fdt_test armv7_fdt_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/armv7-virt/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/armv7/fdt.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_armv7_fdt_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/armv7-virt
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt/arch/armv7)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/armv7
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/armv7
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/armv7)
 astia_add_test_label(astia_armv7_fdt_test "boot;fdt;armv7;host;deterministic")
 astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
@@ -756,7 +756,7 @@ target_include_directories(astia_aarch64_irq_test PRIVATE
 astia_add_test_label(astia_aarch64_irq_test "aarch64;host;deterministic")
 astia_add_host_test(astia_aarch64_scheduler_test aarch64_scheduler_test.cpp)
 target_include_directories(astia_aarch64_scheduler_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/aarch64)
 astia_add_test_label(astia_aarch64_scheduler_test "aarch64;host;deterministic")
 astia_add_host_test(astia_run_queue_test run_queue_test.cpp)
 astia_add_test_label(astia_run_queue_test "host;deterministic")

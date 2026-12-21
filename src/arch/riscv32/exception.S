@@ -208,7 +208,7 @@ __trap_vector:
 
     /* Polled UART output without touching the stack.  The console base is
        published as data by the platform (riscv32_diagnostic_uart_base, see
-       src/plat/riscv32-virt/platform.cpp); a platform with no console sets it
+       src/plat/virt/arch/riscv32/platform.cpp); a platform with no console sets it
        to zero and the diagnostic is skipped instead of writing to a guessed
        address.  The reference is strong so the archive member is linked. */
     la t0, riscv32_diagnostic_uart_base

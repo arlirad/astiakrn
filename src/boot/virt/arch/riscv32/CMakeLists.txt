@@ -2,18 +2,17 @@
 # links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_riscv32_bringup
         early_main.cpp
-        arch/riscv32/exception.cpp
+        exception.cpp
         fdt.cpp
-        arch/riscv32/irq.cpp
+        irq.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
 )
 
 target_include_directories(astia_riscv32_bringup PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/riscv32
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv32-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/riscv32
 )
 
 target_link_libraries(astia_riscv32_bringup PRIVATE arch_riscv32 plat_riscv32_virt
@@ -49,7 +48,7 @@ if (ASTIA_RISCV32_GENERIC)
     target_include_directories(boot_riscv32_virt PUBLIC
             ${ASTIA_KERNEL_SOURCE_DIR}/include
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv32-virt
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/riscv32
     )
 
     target_link_libraries(boot_riscv32_virt PUBLIC arch_riscv32 plat_riscv32_virt

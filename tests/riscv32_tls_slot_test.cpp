@@ -2,7 +2,7 @@
 #include <astia/resource_limits.hpp>
 
 #include "../include/arch/riscv32/astia/arch/user_layout.hpp"
-#include "../src/plat/riscv32-virt/board.hpp"
+#include "../src/plat/virt/arch/riscv32/board.hpp"
 #include "../src/proc/tls_slot.hpp"
 #include "support/test.hpp"
 
