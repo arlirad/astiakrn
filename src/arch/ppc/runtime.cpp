@@ -161,14 +161,16 @@ long long __moddi3(long long numerator, long long denominator) {
 // interrupts masked) makes them correct on one CPU; an interrupt handler that
 // takes a 64-bit atomic while the interrupted context holds the lock would
 // still deadlock, which is the documented cost of non-lock-free atomics until
-// a TLB-free SMP-safe fallback exists.
+// a TLB-free SMP-safe fallback exists.  Every software-maskable class is
+// closed, not just EE: a critical input or debug interrupt is not gated by
+// MSR[EE] and would otherwise observe a half-updated value.
 namespace {
     astia::u8 atomic_lock = 0;
 
     class atomic_guard {
         public:
         atomic_guard() : _msr(astia::arch::ppc::read_msr()) {
-            astia::arch::ppc::write_msr(_msr & ~astia::arch::ppc::msr_external_interrupt);
+            astia::arch::ppc::write_msr(_msr & ~astia::arch::ppc::msr_software_maskable);
             asm volatile("isync" : : : "memory");
 
             while (__atomic_exchange_n(&atomic_lock, astia::u8{1}, __ATOMIC_ACQUIRE) !=
