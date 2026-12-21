@@ -169,6 +169,9 @@ if (ARCH STREQUAL "armv7")
     option(ASTIA_SUN4I_LCD_RAM
             "With ASTIA_SUN4I_LCD: skip the DE/TCON registers and render into the reserved RAM buffer, so QEMU can test the console path"
             OFF)
+    option(ASTIA_SUN4I_USB
+            "Bring up the A10 USB PHY and the EHCI/OHCI host clocks (QEMU's cubieboard does not model the PHY)"
+            OFF)
 
     # The shared arch contract (real page map from the allocator instead of
     # the boot arena) is keyed off ASTIA_ARMV7_GENERIC; the sun4i graph opts
