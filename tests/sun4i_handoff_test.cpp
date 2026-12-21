@@ -57,13 +57,17 @@ namespace {
 
     class atags_builder {
         public:
+        // ATAG sizes count 32-bit words, including the size and tag words.
         void core() {
-            put32(8);
+            put32(5);
             put32(0x54410001);
+            put32(1);
+            put32(0x1000);
+            put32(0);
         }
 
         void mem(u32 size, u32 start) {
-            put32(16);
+            put32(4);
             put32(0x54410002);
             put32(size);
             put32(start);
@@ -77,9 +81,9 @@ namespace {
             }
 
             const u32 payload = length + 1;
-            const u32 size    = 8 + ((payload + 3) & ~3u);
+            const u32 words   = 2 + (payload + 3) / 4;
 
-            put32(size);
+            put32(words);
             put32(0x54410009);
 
             for (u32 index = 0; index < payload; ++index) {
@@ -92,14 +96,14 @@ namespace {
         }
 
         void initrd2(u32 start, u32 size) {
-            put32(16);
+            put32(4);
             put32(0x54420005);
             put32(start);
             put32(size);
         }
 
         void none() {
-            put32(8);
+            put32(0);
             put32(0);
         }
 
