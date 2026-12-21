@@ -9,6 +9,8 @@ namespace astia::gfx {
         constexpr u32 poll_in  = 0x001;
         constexpr u32 poll_err = 0x008;
 
+        constexpr u32 vblank_service_event = 1u << 0;
+
         /// The ABI names formats by value order; the boot framebuffer names
         /// them by memory order.  XRGB8888 is B,G,R,X in little-endian
         /// memory and X,R,G,B in big-endian memory.
@@ -68,6 +70,8 @@ namespace astia::gfx {
 
             return -EBUSY;
         }
+
+        start_service();
 
         return 0;
     }
@@ -351,11 +355,16 @@ namespace astia::gfx {
     }
 
     void display::vblank() {
-        vblank_interrupt();
+        (void) retire_vblank();
         service();
     }
 
     void display::vblank_interrupt() {
+        if (retire_vblank())
+            _service_waiters.wake(vblank_service_event);
+    }
+
+    bool display::retire_vblank() {
         pending_flip retired{};
 
         {
@@ -364,7 +373,7 @@ namespace astia::gfx {
             const u64 sequence = ++_vblank_sequence;
 
             if (!_pending.active || _latching)
-                return;
+                return false;
 
             _completed_ticket    = _pending.ticket;
             _completed_sequence  = sequence;
@@ -381,6 +390,29 @@ namespace astia::gfx {
             retired  = static_cast<pending_flip&&>(_pending);
             _pending = {};
         }
+
+        return true;
+    }
+
+    core::task<void> display::service_loop() {
+        while (true) {
+            const u64 generation = _service_waiters.generation();
+
+            service();
+
+            (void) co_await _service_waiters.wait(vblank_service_event, generation);
+        }
+    }
+
+    void display::start_service() {
+        if (_service_started)
+            return;
+
+        _service_task = service_loop();
+
+        _service_task.resume();
+
+        _service_started = true;
     }
 
     void display::service() {

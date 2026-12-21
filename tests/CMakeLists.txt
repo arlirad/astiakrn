@@ -1248,7 +1248,8 @@ astia_add_arena_test(astia_gfx_file_test
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/arena.cpp
-        support/interrupts_host.cpp)
+        support/interrupts_host.cpp
+        support/resume_queue_host.cpp)
 target_link_libraries(astia_gfx_file_test PRIVATE fs)
 target_include_directories(astia_gfx_file_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx)
