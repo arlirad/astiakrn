@@ -7,6 +7,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/heap.hpp>
 #include <astia/resource_limits.hpp>
 
 #include "../proc/proc.hpp"
@@ -39,7 +40,7 @@ namespace astia::proc {
             /// Control-block address recorded when the waiter was published;
             /// a mismatch at expiry means something wrote the shptr after it
             /// was installed (diagnostic for the corrupt-shptr panic).
-            u64                                 published_control = 0;
+            u64 published_control = 0;
 
             void release_shared_mapping() {
                 mm::phys_region* region = backing;
@@ -103,6 +104,24 @@ namespace astia::proc {
             bucket.waiters[slot] = static_cast<futex_waiter&&>(value);
             bucket.waiters[slot].published_control =
                 reinterpret_cast<u64>(bucket.waiters[slot].value.control());
+
+            // A control block always comes from the kernel heap: anything
+            // else means the shptr was already garbage before it was
+            // installed, which the post-publish comparison cannot see.
+            if (!mm::heap::contains(bucket.waiters[slot].value.control())) {
+                static bool reported = false;
+                if (!reported) {
+                    reported = true;
+
+                    log::print(
+                        log::level::error,
+                        "futex: waiter published with non-heap control "
+                        "slot=%u control=%llx owner=%llx address=%llx",
+                        slot, reinterpret_cast<u64>(bucket.waiters[slot].value.control()),
+                        reinterpret_cast<u64>(bucket.waiters[slot].owner),
+                        bucket.waiters[slot].address);
+                }
+            }
 
             registration = {ticket, slot};
 
@@ -682,12 +701,10 @@ namespace astia::proc {
                         // the shptr was overwritten in place; dereferencing
                         // it is exactly the corrupt-shptr panic.  Report the
                         // slot once and skip it instead.
-                        const u64 control =
-                            reinterpret_cast<u64>(waiter.value.control());
+                        const u64 control = reinterpret_cast<u64>(waiter.value.control());
 
                         if (control != waiter.published_control) {
                             static bool reported = false;
-
                             if (!reported) {
                                 reported = true;
 
@@ -696,8 +713,7 @@ namespace astia::proc {
                                            "slot=%u published=%llx now=%llx owner=%llx "
                                            "address=%llx ticket=%llu",
                                            bucket_index, i, waiter.published_control,
-                                           control,
-                                           reinterpret_cast<u64>(waiter.owner),
+                                           control, reinterpret_cast<u64>(waiter.owner),
                                            waiter.address, waiter.ticket);
                             }
 
