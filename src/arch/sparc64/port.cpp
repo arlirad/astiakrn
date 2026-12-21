@@ -10,6 +10,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/timer_source.hpp>
 #include <astia/arch/tls.hpp>
@@ -66,6 +67,12 @@ namespace astia::arch {
         constexpr usz    max_mmio_reservations = 32;
         mmio_reservation mmio_reservations[max_mmio_reservations]{};
 
+        // One lock for the reservation table.  Callers used to serialise it
+        // with two different outer locks (the generic mmio lock and the PCI
+        // registry lock), so the same array had no single discipline
+        // (astiakrn#850).  Always taken after those outer locks.
+        core::spinlock mmio_table_lock;
+
         u64 page_align_up(u64 value) {
             return (value + mm::page_mask) & ~static_cast<u64>(mm::page_mask);
         }
@@ -75,7 +82,8 @@ namespace astia::arch {
         }
 
         /// First free virtual extent of `bytes` in the MMIO window, or 0.
-        u64 mmio_find_free(u64 bytes) {
+        /// The caller holds mmio_table_lock.
+        u64 mmio_find_free_locked(u64 bytes) {
             const u64 limit  = mmio_window_base + mmio_window_size;
             u64       cursor = mmio_window_base;
 
@@ -289,6 +297,8 @@ namespace astia::arch {
     }
 
     mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        interrupt_spinlock_guard guard(mmio_table_lock);
+
         if (mapped_bytes == 0)
             return mmio_conflict_status::absent;
 
@@ -306,42 +316,57 @@ namespace astia::arch {
         return mmio_conflict_status::absent;
     }
 
+    namespace {
+        mmio_reserve_result mmio_reserve_locked(u64 base, u64 mapped_bytes,
+                                                u64 virtual_address) {
+            if (mapped_bytes == 0 || (base & mm::page_mask) != 0 ||
+                (mapped_bytes & mm::page_mask) != 0 ||
+                virtual_address < mmio_window_base || mapped_bytes > mmio_window_size ||
+                virtual_address - mmio_window_base > mmio_window_size - mapped_bytes)
+                return mmio_reserve_result::invalid;
+
+            for (const mmio_reservation& entry : mmio_reservations) {
+                if (entry.used && overlaps(virtual_address, mapped_bytes,
+                                           entry.virtual_address, entry.size))
+                    return mmio_reserve_result::busy;
+            }
+
+            for (mmio_reservation& entry : mmio_reservations) {
+                if (!entry.used) {
+                    entry = {base, virtual_address, mapped_bytes, true};
+
+                    return mmio_reserve_result::ok;
+                }
+            }
+
+            return mmio_reserve_result::full;
+        }
+
+        bool mmio_release_locked(u64 virtual_address, u64 mapped_bytes) {
+            for (mmio_reservation& entry : mmio_reservations) {
+                if (entry.used && entry.virtual_address == virtual_address &&
+                    entry.size == mapped_bytes) {
+                    entry.used = false;
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    } // namespace
+
     mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
                                              u64 virtual_address) {
-        if (mapped_bytes == 0 || (base & mm::page_mask) != 0 ||
-            (mapped_bytes & mm::page_mask) != 0 || virtual_address < mmio_window_base ||
-            mapped_bytes > mmio_window_size ||
-            virtual_address - mmio_window_base > mmio_window_size - mapped_bytes)
-            return mmio_reserve_result::invalid;
+        interrupt_spinlock_guard guard(mmio_table_lock);
 
-        for (const mmio_reservation& entry : mmio_reservations) {
-            if (entry.used && overlaps(virtual_address, mapped_bytes,
-                                       entry.virtual_address, entry.size))
-                return mmio_reserve_result::busy;
-        }
-
-        for (mmio_reservation& entry : mmio_reservations) {
-            if (!entry.used) {
-                entry = {base, virtual_address, mapped_bytes, true};
-
-                return mmio_reserve_result::ok;
-            }
-        }
-
-        return mmio_reserve_result::full;
+        return mmio_reserve_locked(base, mapped_bytes, virtual_address);
     }
 
     bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
-        for (mmio_reservation& entry : mmio_reservations) {
-            if (entry.used && entry.virtual_address == virtual_address &&
-                entry.size == mapped_bytes) {
-                entry.used = false;
+        interrupt_spinlock_guard guard(mmio_table_lock);
 
-                return true;
-            }
-        }
-
-        return false;
+        return mmio_release_locked(virtual_address, mapped_bytes);
     }
 
     bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
@@ -351,6 +376,10 @@ namespace astia::arch {
         if (size == 0 || physical >= mmio_physical_limit ||
             size > mmio_physical_limit - physical)
             return false;
+
+        // Hold the table across find + reserve so two mappers cannot pick the
+        // same virtual extent.
+        interrupt_spinlock_guard guard(mmio_table_lock);
 
         page_map* map = kernel_page_map();
         if (map == nullptr)
@@ -370,11 +399,11 @@ namespace astia::arch {
         // address while the reservation stays keyed by the PCI address.
         const u64 cpu_base = astia::plat::sparc64_sun4u::pci_mem_base + base;
 
-        u64 virtual_base = mmio_find_free(mapped_bytes);
+        u64 virtual_base = mmio_find_free_locked(mapped_bytes);
         if (virtual_base == 0)
             return false;
 
-        if (mmio_reserve_generic(base, mapped_bytes, virtual_base) !=
+        if (mmio_reserve_locked(base, mapped_bytes, virtual_base) !=
             mmio_reserve_result::ok)
             return false;
 
@@ -384,7 +413,7 @@ namespace astia::arch {
                 for (u64 done = 0; done < page; done += mm::page_size)
                     (void) map->unmap(virtual_base + done);
 
-                (void) mmio_release_generic(virtual_base, mapped_bytes);
+                (void) mmio_release_locked(virtual_base, mapped_bytes);
 
                 return false;
             }
@@ -396,6 +425,8 @@ namespace astia::arch {
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        interrupt_spinlock_guard guard(mmio_table_lock);
+
         page_map* map  = kernel_page_map();
         const u64 base = virtual_address & ~static_cast<u64>(mm::page_mask);
 
@@ -414,7 +445,7 @@ namespace astia::arch {
                 (void) map->unmap(base + page);
         }
 
-        (void) mmio_release_generic(base, size);
+        (void) mmio_release_locked(base, size);
     }
 
     u64 cycle_counter() {

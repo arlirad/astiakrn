@@ -12,6 +12,8 @@
 // parent semantics of the other ports.
 
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
 
 #include "board.hpp"
 #include "mmu.hpp"
@@ -51,6 +53,11 @@ namespace astia::arch {
 
         map_state states[map_capacity];
         page_map* kernel_map_instance = nullptr;
+
+        // The map registry is touched from process context and from the
+        // IRQ-reachable user-fault resolver, so every access takes this with
+        // interrupts masked (astiakrn#850).
+        core::spinlock state_lock;
 
         map_state* state_of(paddr_t root) {
             if (root == 0 || root > map_capacity)
@@ -129,6 +136,8 @@ namespace astia::arch {
     }
 
     page_map& page_map::operator=(page_map&& other) noexcept {
+        interrupt_spinlock_guard guard(state_lock);
+
         if (this == &other)
             return *this;
 
@@ -149,11 +158,15 @@ namespace astia::arch {
     }
 
     page_map::~page_map() {
+        interrupt_spinlock_guard guard(state_lock);
+
         if (map_state* state = state_of(_root))
             state->used = false;
     }
 
     page_map page_map::create(const page_map* parent) {
+        interrupt_spinlock_guard guard(state_lock);
+
         for (u32 index = 0; index < map_capacity; ++index) {
             if (states[index].used)
                 continue;
@@ -183,7 +196,8 @@ namespace astia::arch {
     }
 
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
-        map_state* state = state_of(_root);
+        map_state*               state = state_of(_root);
+        interrupt_spinlock_guard guard(state_lock);
         if (state == nullptr)
             return false;
 
@@ -215,7 +229,8 @@ namespace astia::arch {
     }
 
     bool page_map::unmap(vaddr_t virt) {
-        map_state* state = state_of(_root);
+        map_state*               state = state_of(_root);
+        interrupt_spinlock_guard guard(state_lock);
         if (state == nullptr)
             return false;
 
@@ -237,7 +252,8 @@ namespace astia::arch {
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        map_state* state = state_of(_root);
+        map_state*               state = state_of(_root);
+        interrupt_spinlock_guard guard(state_lock);
         if (state == nullptr)
             return false;
 
@@ -258,6 +274,7 @@ namespace astia::arch {
 
     paddr_t page_map::translate(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
+            interrupt_spinlock_guard guard(state_lock);
             if (const entry* found = find_entry(*state, virt))
                 return found->phys + (virt - found->virt);
         }
@@ -270,6 +287,7 @@ namespace astia::arch {
 
     bool page_map::writable(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
+            interrupt_spinlock_guard guard(state_lock);
             if (const entry* found = find_entry(*state, virt))
                 return has_flag(found->flags, page_flags::writable);
         }
@@ -279,6 +297,7 @@ namespace astia::arch {
 
     bool page_map::user_accessible(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
+            interrupt_spinlock_guard guard(state_lock);
             if (const entry* found = find_entry(*state, virt))
                 return has_flag(found->flags, page_flags::user);
         }
@@ -288,6 +307,7 @@ namespace astia::arch {
 
     bool page_map::executable(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
+            interrupt_spinlock_guard guard(state_lock);
             if (const entry* found = find_entry(*state, virt))
                 return !has_flag(found->flags, page_flags::no_execute);
         }
@@ -296,7 +316,8 @@ namespace astia::arch {
     }
 
     void page_map::activate() const {
-        map_state* state = state_of(_root);
+        map_state*               state = state_of(_root);
+        interrupt_spinlock_guard guard(state_lock);
         if (state == nullptr)
             return;
 
