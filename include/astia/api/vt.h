@@ -3,7 +3,7 @@
 /*
  * astia/api/vt.h - virtual terminal control.
  *
- * The ioctls a program issues on /dev/tty0 to inspect or switch the active
+ * The ioctls a program issues on /dev/ttvN to inspect or switch the active
  * virtual terminal.  Values follow Linux <linux/vt.h> so portable console
  * tools keep working; terminal numbers are 1-based there (VT 1 is ttv0).
  */
