@@ -1,6 +1,5 @@
 #include "framebuffer_console.hpp"
 
-#include <astia/arch/layout.hpp>
 #include <astia/gfx/device.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
@@ -111,7 +110,9 @@ namespace astia::dev {
 
         if (!create_scanout()) {
             // Nothing to return to; clear the gate so the console is not
-            // wedged.  Renderers keep parsing into the scratch canvas.
+            // wedged.  Renderers keep parsing into the scratch canvas, so
+            // the grid survives, but the console stays dark until a later
+            // successful handoff.
             console_handoff_resume(nullptr, nullptr);
 
             return;
@@ -141,7 +142,7 @@ namespace astia::dev {
         _scratch_pages  = pages;
         _scratch_canvas = {};
         _scratch_canvas.pixels =
-            reinterpret_cast<volatile void*>(astia::arch::kernel_base + frame);
+            static_cast<volatile void*>(mm::kernel_frames().to_virt(frame));
         _scratch_canvas.width  = _info.width;
         _scratch_canvas.height = _info.height;
         _scratch_canvas.pitch  = _info.pitch;
