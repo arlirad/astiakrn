@@ -120,6 +120,7 @@ ASTIA_TEST(run_queue_epoch_is_a_monotonic_high_water_of_the_minimum) {
     const eligible ready{};
 
     ASTIA_CHECK(values.pick(ready) == &items[2]);
+
     /* The next minimum raises it to 30... */
     epoch = values.advance_epoch(epoch, policy);
 
@@ -129,6 +130,7 @@ ASTIA_TEST(run_queue_epoch_is_a_monotonic_high_water_of_the_minimum) {
     item late{};
 
     late.vruntime = 5;
+
     (void) values.insert(&late, policy_for(late));
     ASTIA_CHECK(values.advance_epoch(epoch, policy) == 30);
 }
@@ -177,10 +179,12 @@ ASTIA_TEST(run_queue_epoch_floor_preserves_nice_weighting) {
 
         if (picked == &fast) {
             ++fast_picks;
+
             picked->vruntime += charge(-20);
         }
         else {
             ++slow_picks;
+
             picked->vruntime += charge(19);
         }
 
@@ -216,6 +220,7 @@ ASTIA_TEST(run_queue_epoch_floor_keeps_a_charged_thread_pickable) {
     ASTIA_CHECK(epoch == 1000);
 
     stale.vruntime = queue::clamped_vruntime(stale.vruntime, epoch);
+
     (void) values.insert(&stale, policy_for(stale));
 
     ASTIA_CHECK(values.pick(ready) == &charged);
