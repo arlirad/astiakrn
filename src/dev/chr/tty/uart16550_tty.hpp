@@ -41,9 +41,9 @@ namespace astia::dev {
     /// One 16550 UART as a terminal device.  Static storage only —
     /// constant-initialized and never destroyed, hence no virtual
     /// destructor.
-    class uart16550 : public tty, public console_backend {
+    class uart16550_tty : public tty, public console_backend {
         public:
-        constexpr uart16550(const char* name, pio_bus& pio, irq_line& irq, u16 base)
+        constexpr uart16550_tty(const char* name, pio_bus& pio, irq_line& irq, u16 base)
             : tty(name, dv_char | dv_sync), _ports(pio, base), _irq(irq) {}
 
         /// Polled console face: bounded THRE wait, then THR write;

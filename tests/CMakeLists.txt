@@ -1204,7 +1204,7 @@ target_include_directories(astia_tty_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src
 astia_add_host_test(astia_uart_hw_test uart_hw_test.cpp)
 astia_add_host_test(astia_uart16550_test
         uart16550_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/uart16550.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/uart16550_tty.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
 )

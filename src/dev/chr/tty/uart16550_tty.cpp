@@ -1,4 +1,4 @@
-#include "uart16550.hpp"
+#include "uart16550_tty.hpp"
 
 #include <astia/api/aio.h>
 #include <astia/api/errno.h>
@@ -105,9 +105,9 @@ namespace astia::dev {
         // .init_array needs.  constinit enforces static initialization
         // while retaining writable RX state and cursors.
 #ifndef ASTIA_UART16550_HOST_TEST
-        constinit uart16550   com1{"tts0", uart16550_platform_pio, uart16550_platform_irq,
-                                 uart16550_base};
-        constinit device_file com1_file{&com1};
+        constinit uart16550_tty com1{"tts0", uart16550_platform_pio,
+                                     uart16550_platform_irq, uart16550_base};
+        constinit device_file   com1_file{&com1};
 
         void uart16550_irq_handler() {
             com1.irq();
@@ -501,7 +501,7 @@ namespace astia::dev {
 #endif
     } // namespace
 
-    bool uart16550::tx_byte(u8 c) {
+    bool uart16550_tty::tx_byte(u8 c) {
         for (u32 i = 0; i < transmitter_ready_spin_limit; ++i) {
             const auto status = _ports.read8(reg_lsr);
             if (!status)
@@ -523,11 +523,11 @@ namespace astia::dev {
         return false;
     }
 
-    void uart16550::polled_putc(char c) {
+    void uart16550_tty::polled_putc(char c) {
         (void) tx_byte(static_cast<u8>(c));
     }
 
-    void uart16550::rx_drain() {
+    void uart16550_tty::rx_drain() {
         arch::interrupt_guard gate;
         core::spinlock_guard  lock(_rx_lock);
 
@@ -553,11 +553,11 @@ namespace astia::dev {
             tty_input_ready();
     }
 
-    void uart16550::drain_rx() {
+    void uart16550_tty::drain_rx() {
         (void) tty_discard_input();
     }
 
-    long uart16550::tty_discard_input() {
+    long uart16550_tty::tty_discard_input() {
         arch::interrupt_guard gate;
         core::spinlock_guard  lock(_rx_lock);
 
@@ -576,7 +576,7 @@ namespace astia::dev {
         return tty::tty_discard_input();
     }
 
-    long uart16550::tty_drain_output() {
+    long uart16550_tty::tty_drain_output() {
         for (u32 i = 0; i < transmitter_ready_spin_limit; ++i) {
             const auto status = _ports.read8(reg_lsr);
             if (!status)
@@ -589,7 +589,7 @@ namespace astia::dev {
         return -EIO;
     }
 
-    long uart16550::tty_send_break(int duration) {
+    long uart16550_tty::tty_send_break(int duration) {
         (void) duration;
 
         const auto lcr = _ports.read8(reg_lcr);
@@ -616,7 +616,7 @@ namespace astia::dev {
 
     // Read and write are implemented by tty; this class only owns the UART.
 
-    void uart16550::irq() {
+    void uart16550_tty::irq() {
         const auto ier = _ports.read8(reg_ier);
         const auto lsr = _ports.read8(reg_lsr);
 
@@ -629,17 +629,17 @@ namespace astia::dev {
             sys::io_device_ready_context(_ready_file);
     }
 
-    bool uart16550::loopback(bool on) {
+    bool uart16550_tty::loopback(bool on) {
         const u8 mcr = mcr_dtr | mcr_rts | mcr_out2;
 
         return _ports.write8(reg_mcr, on ? static_cast<u8>(mcr | mcr_loopback) : mcr);
     }
 
-    bool uart16550::tty_putc(u8 byte) {
+    bool uart16550_tty::tty_putc(u8 byte) {
         return tx_byte(byte);
     }
 
-    bool uart16550::tty_output_ready() const {
+    bool uart16550_tty::tty_output_ready() const {
         const auto status = _ports.read8(reg_lsr);
         if (!status)
             return false;
@@ -652,16 +652,16 @@ namespace astia::dev {
         return false;
     }
 
-    bool uart16550::write_byte(u8 byte) {
+    bool uart16550_tty::write_byte(u8 byte) {
         return tx_byte(byte);
     }
 
-    void uart16550::tty_ready() {
+    void uart16550_tty::tty_ready() {
         if (_ready_file != nullptr)
             sys::io_device_ready_context(_ready_file);
     }
 
-    long uart16550::tty_speed(speed_t speed) {
+    long uart16550_tty::tty_speed(speed_t speed) {
         // POSIX speed index -> 16550 divisor at the 1.8432 MHz clock
         // (baud = 115200 / divisor).  The line runs at exactly the
         // rates the table names; anything else is refused rather than
@@ -728,7 +728,7 @@ namespace astia::dev {
         return 0;
     }
 
-    bool uart16550::init_uart() {
+    bool uart16550_tty::init_uart() {
         return _ports.write8(reg_ier, 0x00) &&     // interrupts off during bring-up
                _ports.write8(reg_lcr, lcr_dlab) && // divisor latch on
                _ports.write8(reg_data, 0x01) &&    // divisor low byte: 1 -> 115200
@@ -759,7 +759,7 @@ namespace astia::dev {
         }
     } // namespace
 
-    bool uart16550::init_irq() {
+    bool uart16550_tty::init_irq() {
         // A polled-only port still publishes its device nodes and becomes the
         // diagnostic console; only the receive interrupt is skipped.
         const bool interrupt_line = _irq.valid();

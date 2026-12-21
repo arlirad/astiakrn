@@ -16,7 +16,7 @@ add_library(dev STATIC
         chr/tty/framebuffer_console.cpp
         chr/pseudo.cpp
         chr/pseudo_register.cpp
-        chr/tty/uart16550.cpp
+        chr/tty/uart16550_tty.cpp
         debug_exit.cpp
         init.cpp
         pci_irq.cpp

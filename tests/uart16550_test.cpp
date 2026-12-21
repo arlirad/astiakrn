@@ -2,7 +2,7 @@
 #include <astia/arch/cpu.hpp>
 
 #include "../src/sys/aio.hpp"
-#include "chr/tty/uart16550.hpp"
+#include "chr/tty/uart16550_tty.hpp"
 #include "support/test.hpp"
 
 #include <cstring>
@@ -191,7 +191,7 @@ namespace {
                                    fake_write8, fake_write16, fake_write32};
     }
 
-    void raw_mode(astia::dev::uart16550& uart) {
+    void raw_mode(astia::dev::uart16550_tty& uart) {
         struct termios value {};
 
         ASTIA_CHECK(uart.ioctl(TCGETS, &value, sizeof(value)) == 0);
@@ -207,10 +207,10 @@ namespace {
 } // namespace
 
 ASTIA_TEST(uart16550_tcflsh_drains_receive_fifo_before_software_input) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -234,10 +234,10 @@ ASTIA_TEST(uart16550_tcflsh_drains_receive_fifo_before_software_input) {
 }
 
 ASTIA_TEST(uart16550_tcflsh_discards_delivered_input_then_accepts_new_input) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -266,10 +266,10 @@ ASTIA_TEST(uart16550_tcflsh_discards_delivered_input_then_accepts_new_input) {
 }
 
 ASTIA_TEST(uart16550_tcsetsf_drains_receive_fifo) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -297,10 +297,10 @@ ASTIA_TEST(uart16550_tcsetsf_drains_receive_fifo) {
 }
 
 ASTIA_TEST(uart16550_termios_round_trip_preserves_state) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
 
@@ -349,10 +349,10 @@ ASTIA_TEST(uart16550_termios_round_trip_preserves_state) {
 }
 
 ASTIA_TEST(uart16550_fifo_preserves_byte_order) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -377,10 +377,10 @@ ASTIA_TEST(uart16550_fifo_preserves_byte_order) {
 }
 
 ASTIA_TEST(uart16550_overflow_drops_excess_and_recovers_after_flush) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -424,10 +424,10 @@ ASTIA_TEST(uart16550_overflow_drops_excess_and_recovers_after_flush) {
 }
 
 ASTIA_TEST(uart16550_tcflsh_accepts_output_flush_and_rejects_invalid_requests) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
 
@@ -451,10 +451,10 @@ ASTIA_TEST(uart16550_tcflsh_accepts_output_flush_and_rejects_invalid_requests) {
 }
 
 ASTIA_TEST(uart16550_tcflsh_selects_input_and_output) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -482,10 +482,10 @@ ASTIA_TEST(uart16550_tcflsh_selects_input_and_output) {
 }
 
 ASTIA_TEST(uart16550_poll_tracks_transmitter_ready) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
 
@@ -500,9 +500,9 @@ ASTIA_TEST(uart16550_poll_tracks_transmitter_ready) {
 }
 
 ASTIA_TEST(uart16550_tcflsh_reports_port_failure) {
-    astia::dev::pio_bus   bus;
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    astia::dev::pio_bus       bus;
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     int selector = TCIFLUSH;
 
@@ -510,10 +510,10 @@ ASTIA_TEST(uart16550_tcflsh_reports_port_failure) {
 }
 
 ASTIA_TEST(uart16550_tcdrain_waits_for_the_transmitter) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -534,10 +534,10 @@ ASTIA_TEST(uart16550_tcdrain_waits_for_the_transmitter) {
 }
 
 ASTIA_TEST(uart16550_tcsendbreak_asserts_and_releases_the_line) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);
@@ -556,10 +556,10 @@ ASTIA_TEST(uart16550_tcsendbreak_asserts_and_releases_the_line) {
 }
 
 ASTIA_TEST(uart16550_tcflow_stops_and_resumes_output) {
-    fake_uart             fake;
-    astia::dev::pio_bus   bus = fake_bus(fake);
-    astia::dev::irq_line  irq;
-    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
 
     ASTIA_CHECK(uart.init_uart());
     raw_mode(uart);

@@ -6,7 +6,7 @@ using logs = astia::log::context<"dev">::child<"framebuffer">;
 
 #include "chr/pseudo.hpp"
 #include "chr/tty/framebuffer_console.hpp"
-#include "chr/tty/uart16550.hpp"
+#include "chr/tty/uart16550_tty.hpp"
 #include "chr/tty/virtual_tty.hpp"
 
 namespace astia::dev {
