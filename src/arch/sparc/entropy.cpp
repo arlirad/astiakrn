@@ -2,8 +2,8 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 
+#include "arch/sparc/timer.hpp"
 #include "board.hpp"
-#include "timer.hpp"
 
 // sun4m has no hardware random source.  The Slavio system counter is exposed
 // as the cycle counter, which the CSPRNG only mixes as weak material.  The

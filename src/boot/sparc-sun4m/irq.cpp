@@ -1,11 +1,11 @@
 #include "irq.hpp"
 
+#include "arch/sparc/intc.hpp"
+#include "arch/sparc/power.hpp"
+#include "arch/sparc/timer.hpp"
 #include "board.hpp"
 #include "emergency_console.hpp"
-#include "intc.hpp"
 #include "lance.hpp"
-#include "power.hpp"
-#include "timer.hpp"
 
 // Implemented by the generic arch timer (arch/sparc/port.cpp) when the
 // generic kernel graph is linked; the bring-up stage has no timer source.

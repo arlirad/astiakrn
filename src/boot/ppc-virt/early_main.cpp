@@ -5,12 +5,12 @@
 #include <astia/core/endian.hpp>
 #include <astia/hw/uart16550.hpp>
 
+#include "arch/ppc/platform.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
 #include "early_boot.hpp"
 #include "exception.hpp"
 #include "mpic.hpp"
-#include "platform.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
 

@@ -2,16 +2,16 @@
 #include <astia/common.hpp>
 #include <astia/core/endian.hpp>
 
+#include "arch/sparc/intc.hpp"
+#include "arch/sparc/power.hpp"
+#include "arch/sparc/timer.hpp"
 #include "board.hpp"
 #include "console.hpp"
 #include "cpu.hpp"
 #include "exception.hpp"
 #include "handoff.hpp"
-#include "intc.hpp"
 #include "irq.hpp"
 #include "mmu.hpp"
-#include "power.hpp"
-#include "timer.hpp"
 
 namespace {
     using namespace astia::boot::sparc::sun4m;

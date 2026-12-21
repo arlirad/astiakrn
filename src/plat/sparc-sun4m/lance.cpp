@@ -15,8 +15,8 @@
 #include <astia/net/netdev.hpp>
 #include <astia/net/registry.hpp>
 
+#include "arch/sparc/intc.hpp"
 #include "board.hpp"
-#include "intc.hpp"
 
 // SS-5 Lance driver.
 //

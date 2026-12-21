@@ -1,4 +1,4 @@
-#include "../../arch/armv7/cache.hpp"
+#include "../../../../arch/armv7/cache.hpp"
 #include "board.hpp"
 #include "sun4i_ccu.hpp"
 #include "sun4i_display.hpp"

@@ -16,8 +16,8 @@
 
 #include "../../proc/proc.hpp"
 #include "../../proc/scheduler.hpp"
+#include "arch/ppc64/console.hpp"
 #include "boot_handoff.hpp"
-#include "console.hpp"
 #include "context.hpp"
 #include "generic_console.hpp"
 

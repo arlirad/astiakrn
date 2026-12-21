@@ -1,6 +1,6 @@
 # The early-boot bring-up image only needs the low-level arch core.  The
 # generic-kernel contract (context switch, TLB page_map, IRQ routing, TLS and
-# signal stubs) plus the shared mips-common page table are built only for the
+# signal stubs) plus the shared common/mips page table are built only for the
 # generic graph, so a bring-up image never pulls in the frame allocator.
 add_library(arch_mips STATIC
         start.S
@@ -21,9 +21,9 @@ if (ASTIA_MIPS_GENERIC)
             interrupts.cpp
             tls.cpp
             signal.cpp
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/page_table.cpp
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/asid.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips/page_table.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips/asid.cpp
     )
     target_include_directories(arch_mips PRIVATE
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common)
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips)
 endif ()

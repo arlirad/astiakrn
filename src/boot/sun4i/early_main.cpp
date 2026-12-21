@@ -1,11 +1,11 @@
 #include <astia/common.hpp>
 
+#include "arch/armv7/sun4i_ccu.hpp"
+#include "arch/armv7/sun4i_intc.hpp"
+#include "arch/armv7/sun4i_timer.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
-#include "sun4i_ccu.hpp"
-#include "sun4i_intc.hpp"
-#include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
 
 extern "C" char __vector_table[];

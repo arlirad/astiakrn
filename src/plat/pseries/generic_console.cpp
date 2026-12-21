@@ -1,6 +1,6 @@
 #include "generic_console.hpp"
 
-#include "console.hpp"
+#include "arch/ppc64/console.hpp"
 
 namespace astia::plat::pseries {
     namespace {

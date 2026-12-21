@@ -7,11 +7,11 @@
 #include <astia/log.hpp>
 
 #include "../../proc/scheduler.hpp"
+#include "arch/armv7/psci.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
 #include "gicv2.hpp"
 #include "local_interrupts.hpp"
-#include "psci.hpp"
 
 extern "C" char __vector_table[];
 

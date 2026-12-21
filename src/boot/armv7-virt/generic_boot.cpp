@@ -10,13 +10,13 @@
 
 #include "../../arch/armv7/module_layout.hpp"
 #include "../../dev/console.hpp"
+#include "arch/armv7/timer_source.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
 #include "gicv2.hpp"
 #include "mmu.hpp"
 #include "pl011.hpp"
 #include "timer.hpp"
-#include "timer_source.hpp"
 
 extern "C" char __vector_table[];
 extern "C" char __image_start[];

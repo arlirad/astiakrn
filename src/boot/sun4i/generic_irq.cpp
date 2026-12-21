@@ -2,10 +2,10 @@
 #include <astia/common.hpp>
 
 #include "../../proc/proc.hpp"
+#include "arch/armv7/sun4i_intc.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "irq_dispatch.hpp"
-#include "sun4i_intc.hpp"
 #include "timer.hpp"
 
 // The scheduler's IRQ-exit handoff: only linked when the process layer is.
