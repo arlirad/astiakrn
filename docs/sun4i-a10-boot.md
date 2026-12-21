@@ -172,9 +172,12 @@ enumeration, HID binding and completed control and interrupt transfers, then
 boots again with a `usb-storage` device and requires a bulk-only INQUIRY
 round trip.
 
-`modules/usb/run-ohci-qemu.sh` drives the companion path. The EHCI driver
-claims the first pair's ports (`CONFIGFLAG=1`), so the OHCI bring-up uses the
-second pair (`usb-bus.1`), whose ports stay owned by OHCI1, and requires the
+`modules/usb/run-ohci-qemu.sh` drives the companion path with
+`usb-ohci-test.km`, a module build with `ASTIA_USB_OHCI_TEST` that skips the
+EHCI probe. The EHCI driver claims all of its ports with `CONFIGFLAG=1` and the
+handoff back to the companion is not implemented yet, so this harness is how
+OHCI runs alongside it. Devices are attached to the second pair
+(`usb-bus.1`), whose ports stay owned by OHCI1, and the harness requires the
 same HID binding, control/interrupt transfers and bulk INQUIRY round trip:
 
 ```sh

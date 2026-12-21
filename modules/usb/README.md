@@ -82,13 +82,14 @@ shared `function_host` interface. Completion is polled through the done queue
 and each descriptor's condition code, and the Cortex-A8 cache maintenance
 matches the EHCI driver.
 
-The driver brings up OHCI1. OHCI0 is the companion of EHCI0, and the EHCI
-driver claims that pair's ports with `CONFIGFLAG=1`, so OHCI0 stays idle until
-a port-ownership handoff is implemented. `run-ohci-qemu.sh` attaches a
-full-speed keyboard and a mass-storage device to the second USB pair
-(`usb-bus.1`), whose ports no EHCI driver claims, and requires the same HID
-binding, control/interrupt transfers and bulk-only INQUIRY round trip as the
-EHCI harness:
+The driver brings up OHCI1. The EHCI driver claims the ports of every
+controller it starts with `CONFIGFLAG=1`, so a shared boot leaves the companion
+without devices until a port-ownership handoff is implemented. The QEMU harness
+therefore uses `usb-ohci-test.km`, a module build with `ASTIA_USB_OHCI_TEST`
+that skips the EHCI probe: `run-ohci-qemu.sh` attaches a full-speed keyboard
+and a mass-storage device to the second USB pair (`usb-bus.1`) and requires the
+same HID binding, control/interrupt transfers and bulk-only INQUIRY round trip
+as the EHCI harness:
 
 ```sh
 modules/usb/run-ohci-qemu.sh build/sun4i-a10-generic/src/astiakrn \

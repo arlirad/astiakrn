@@ -9,13 +9,15 @@
 #     interrupt and HID class-driver binding;
 #   * a mass-storage device exercises bulk transfers (bulk-only INQUIRY).
 #
-# The device is attached to usb-bus.1: the second EHCI/OHCI pair is left to
-# its companion controller, while the EHCI driver owns the first pair.
+# The device is attached to usb-bus.1 and the module must be the OHCI harness
+# build (usb-ohci-test.km, compiled with ASTIA_USB_OHCI_TEST): the EHCI driver
+# claims every port of the controllers it starts, so it has to stay out of the
+# way until the companion handoff exists.
 #
 # The kernel is handed to QEMU as a legacy uImage: QEMU's Linux-image path
 # loads the initrd and passes ATAGS, while a bare-metal ELF gets neither.
 #
-# usage: run-ohci-qemu.sh <astiakrn> <usb.km>
+# usage: run-ohci-qemu.sh <astiakrn> <usb-ohci-test.km>
 # env:   QEMU, OBJCOPY, ASTIA_OHCI_TIMEOUT
 
 set -Eeuo pipefail

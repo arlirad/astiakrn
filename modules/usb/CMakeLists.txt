@@ -54,6 +54,14 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
             COMMENT "Compiling USB module ${_astia_usb_source}")
 
     list(APPEND ASTIA_USB_OBJECTS ${_astia_usb_part})
+
+    if(_astia_usb_name STREQUAL "xhci")
+        set(ASTIA_USB_XHCI_OBJECT ${_astia_usb_part})
+    elseif(_astia_usb_name STREQUAL "ehci")
+        set(ASTIA_USB_EHCI_OBJECT ${_astia_usb_part})
+    elseif(_astia_usb_name STREQUAL "ohci")
+        set(ASTIA_USB_OHCI_OBJECT ${_astia_usb_part})
+    endif()
 endforeach()
 
 add_custom_command(
@@ -64,6 +72,48 @@ add_custom_command(
         VERBATIM)
 
 add_custom_target(usb_module ALL DEPENDS ${ASTIA_USB_OBJECT})
+
+# OHCI QEMU harness module: identical drivers, but module_main skips the EHCI
+# probe so the companion ports stay routed to OHCI.  The EHCI driver claims
+# every port it starts with CONFIGFLAG=1, so a shared module would leave OHCI
+# without devices.
+set(ASTIA_USB_OHCI_TEST_XHCI_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/xhci.ohci-test.o)
+astia_add_module_object(
+        OUTPUT ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
+        COMPILE_OPTIONS
+                -DASTIA_USB_OHCI_TEST=1
+                -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
+                -fno-exceptions -fno-rtti -fno-threadsafe-statics
+                -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
+                -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
+                -DASTIA_MODULE_ET_REL=1 ${ASTIA_USB_PLATFORM_FLAGS}
+                -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
+                ${ASTIA_USB_ABI_HEADERS}
+        COMMENT "Compiling USB OHCI harness entry")
+
+set(ASTIA_USB_OHCI_TEST_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb-ohci-test.km)
+add_custom_command(
+        OUTPUT ${ASTIA_USB_OHCI_TEST_OBJECT}
+        COMMAND ${CMAKE_LINKER} -r
+                ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
+                ${ASTIA_USB_EHCI_OBJECT}
+                ${ASTIA_USB_OHCI_OBJECT}
+                -o ${ASTIA_USB_OHCI_TEST_OBJECT}
+        DEPENDS ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
+                ${ASTIA_USB_EHCI_OBJECT}
+                ${ASTIA_USB_OHCI_OBJECT}
+        COMMENT "Linking USB OHCI harness module"
+        VERBATIM)
+
+add_custom_target(usb_ohci_test_module DEPENDS ${ASTIA_USB_OHCI_TEST_OBJECT})
+
 
 set(ASTIA_USB_FAILURE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km)
 astia_add_module_object(
