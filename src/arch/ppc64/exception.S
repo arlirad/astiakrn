@@ -389,6 +389,12 @@ __ppc64_dec_state:
     .globl __ppc64_syscall_entry
     .type __ppc64_syscall_entry, @function
 __ppc64_syscall_entry:
+    /* Park the scratch registers before first use: the frame that saves
+       them does not exist yet.  EE is clear on entry, so no interrupt
+       handler can run and reuse SPRG1-3 before they are consumed below. */
+    mtsprg 1, 10
+    mtsprg 2, 11
+    mtsprg 3, 12
     mr 12, 1
     /* The sc exception leaves MSR[IR|DR] clear, but the running thread's
        kernel stack is a translated heap address.  The entry code itself is
@@ -422,9 +428,12 @@ __ppc64_syscall_entry:
     std 7, 568(1)
     std 8, 576(1)
     std 9, 584(1)
-    std 10, 592(1)
-    std 11, 600(1)
-    std 12, 608(1)
+    mfsprg 0, 1
+    std 0, 592(1)         /* user r10, parked before the stack lookup */
+    mfsprg 0, 2
+    std 0, 600(1)         /* user r11, parked before the MSR edit */
+    mfsprg 0, 3
+    std 0, 608(1)         /* user r12, parked before mr 12,1 */
     mfcr 0
     std 0, 616(1)
     mflr 0
