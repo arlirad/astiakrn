@@ -131,8 +131,9 @@ namespace {
     malta_console early_console;
 
     void uart_line(const char* text) {
-        while (*text != '\0')
+        while (*text != '\0') {
             (void) early_console.write_byte(static_cast<u8>(*text++));
+        }
 
         (void) early_console.write_byte('\n');
     }
