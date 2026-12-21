@@ -11,6 +11,8 @@
 #include "usb_bus.hpp"
 #include "usb_protocol.hpp"
 
+#include <new>
+
 // EHCI host controller driver for the Allwinner A10 bring-up.
 //
 // The A10 exposes two EHCI/OHCI pairs.  The device window is identity-mapped
@@ -86,7 +88,12 @@ namespace astia::usb::ehci {
 #endif
         }
 
-        void dma_invalidate(void* address, unsigned bytes) {
+        /// Write back and discard the lines covering a buffer the controller
+        /// is about to fill.  The CPU may have touched the buffer (zeroing it,
+        /// for example), so its dirty lines must reach memory before they are
+        /// dropped - otherwise the later invalidate would discard them and the
+        /// device's data with them.
+        void dma_clean_invalidate(void* address, unsigned bytes) {
 #if defined(__arm__)
             uint32_t ctr = 0;
 
@@ -98,6 +105,29 @@ namespace astia::usb::ehci {
 
             for (uint32_t at = begin; at < end; at += line) {
                 __asm__ volatile("mcr p15, 0, %0, c7, c14, 1" : : "r"(at) : "memory");
+            }
+
+            __asm__ volatile("dsb" ::: "memory");
+#else
+            (void) address;
+            (void) bytes;
+#endif
+        }
+
+        /// Discard the lines covering a buffer the controller has written.
+        /// Never use this on data the CPU still owns: dirty lines are lost.
+        void dma_invalidate(void* address, unsigned bytes) {
+#if defined(__arm__)
+            uint32_t ctr = 0;
+
+            __asm__ volatile("mrc p15, 0, %0, c0, c0, 1" : "=r"(ctr));
+
+            const uint32_t line  = 4u << ((ctr >> 16) & 0xfu);
+            const uint32_t begin = reinterpret_cast<uint32_t>(address) & ~(line - 1);
+            const uint32_t end   = reinterpret_cast<uint32_t>(address) + bytes;
+
+            for (uint32_t at = begin; at < end; at += line) {
+                __asm__ volatile("mcr p15, 0, %0, c7, c6, 1" : : "r"(at) : "memory");
             }
 
             __asm__ volatile("dsb" ::: "memory");
@@ -142,7 +172,9 @@ namespace astia::usb::ehci {
             bool start(uint32_t base) {
                 base_ = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
 
-                if (!memory_.allocate(memory_pages, true)) {
+                // The A10 has no IOMMU and the descriptors store 32-bit
+                // addresses: keep every DMA buffer below 4 GiB.
+                if (!memory_.allocate(memory_pages, true, uint64_t{1} << 32)) {
                     ehci_logs::error("DMA memory unavailable");
 
                     return false;
@@ -236,11 +268,41 @@ namespace astia::usb::ehci {
             }
 
             bool reset() {
-                // The controller may already be running (firmware or a warm
-                // reboot): halt it before the reset write is accepted.
+                // HCRESET is only defined while the controller is halted.  It
+                // may already be halted (cold boot) or still running from
+                // firmware, in which case ask it to stop first.
+                bool halted = false;
+
                 for (unsigned spin = 0; spin < timeout_spins; ++spin) {
-                    if (reg32(op_, op_usbsts) & sts_halted)
+                    if (reg32(op_, op_usbsts) & sts_halted) {
+                        halted = true;
+
                         break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                if (!halted) {
+                    reg32(op_, op_usbcmd) =
+                        reg32(op_, op_usbcmd) &
+                        ~(cmd_run | cmd_periodic_enable | cmd_async_enable);
+
+                    for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                        if (reg32(op_, op_usbsts) & sts_halted) {
+                            halted = true;
+
+                            break;
+                        }
+
+                        astia::arch::cpu::relax();
+                    }
+                }
+
+                if (!halted) {
+                    ehci_logs::error("controller did not halt");
+
+                    return false;
                 }
 
                 reg32(op_, op_usbcmd) = cmd_hcreset;
@@ -270,6 +332,10 @@ namespace astia::usb::ehci {
                 idle_qh(*control);
                 configure_qh(*bulk, 0, 0, 64, speed_high, false, false);
                 idle_qh(*bulk);
+
+                // The controller starts walking as soon as the run bit is
+                // set: every queue head must already be in memory.
+                dma_clean(page(qh_page), astia::mm::page_size);
 
                 reg32(op_, op_ctrldssegment)    = 0;
                 reg32(op_, op_asynclistaddr)    = physical_address(control);
@@ -317,11 +383,15 @@ namespace astia::usb::ehci {
 
                 uint32_t value = portsc;
 
-                if ((value & port_connected) == 0)
+                if ((value & port_connected) == 0 || (value & port_owner) != 0)
                     return false;
 
-                // Keep the RW bits, drop the change bits from the value: they
-                // are cleared by writing one, so writing zero preserves them.
+                // A previous session may have left the port enabled; PED is
+                // write-one-to-clear from the guest side, so drop it before
+                // starting a new reset.
+                portsc = (value & ~port_change_bits) & ~port_enabled;
+
+                value  = portsc;
                 portsc = (value & ~port_change_bits) | port_reset;
 
                 // EHCI requires the reset to be held for 50 ms.  QEMU clears
@@ -333,10 +403,20 @@ namespace astia::usb::ehci {
                 if ((value & port_reset) != 0)
                     portsc = (value & ~port_change_bits) & ~port_reset;
 
+                // USB 2.0 7.1.7.5: the port needs a 10 ms recovery interval
+                // after the reset is released before it is used again.
+                delay_ms(10);
+
                 bool enabled = false;
 
                 for (unsigned spin = 0; spin < timeout_spins; ++spin) {
                     value = portsc;
+
+                    // A full/low-speed device is handed to the OHCI companion
+                    // (owner set) or may have been unplugged: neither can be
+                    // driven by this controller.
+                    if ((value & port_owner) != 0 || (value & port_connected) == 0)
+                        return false;
 
                     if ((value & port_enabled) != 0) {
                         enabled = true;
@@ -358,14 +438,49 @@ namespace astia::usb::ehci {
                 return true;
             }
 
+            /// Drop a queue head whose transfer timed out: terminate the
+            /// overlay chain, ring the asynchronous-advance doorbell, wait for
+            /// the controller to acknowledge, then reclaim the head.
+            void unlink_async(qh& head) {
+                head.next_qtd = link_terminate;
+
+                dma_clean(&head, sizeof head);
+
+                reg32(op_, op_usbcmd) = reg32(op_, op_usbcmd) | cmd_async_advance;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(op_, op_usbsts) & sts_async_advance) != 0) {
+                        // The advance interrupt bit is write-one-to-clear.
+                        reg32(op_, op_usbsts) = sts_async_advance;
+
+                        break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                idle_qh(head);
+                dma_clean(&head, sizeof head);
+            }
+
             transfer_result transfer(qh& head, qtd* first, qtd* last) {
                 transfer_result result{};
 
-                idle_qh(head);
-                submit_qh(head, physical_address(first));
+                // Completion bits left by an earlier transfer must not be
+                // charged to this one.
+                reg32(op_, op_usbsts) =
+                    reg32(op_, op_usbsts) &
+                    (sts_usb_interrupt | sts_error_bits | sts_async_advance);
 
-                dma_clean(&head, sizeof head);
+                idle_qh(head);
+
+                // The controller must never see a queue head that points at
+                // descriptors the CPU has not written back: clean the chain,
+                // arm the head, then clean the head.
                 dma_clean(page(qtd_page), qtd_index_ * sizeof(qtd));
+
+                submit_qh(head, physical_address(first));
+                dma_clean(&head, sizeof head);
 
                 const astia::u32 hz       = astia::arch::timer_hz();
                 const astia::u64 deadline = astia::arch::timer_ticks() + hz; // 1 s
@@ -385,11 +500,16 @@ namespace astia::usb::ehci {
                         result.completed = true;
                         result.failed    = true;
 
+                        reg32(op_, op_usbsts) = sts_usb_interrupt | sts_error_bits;
+
                         return result;
                     }
 
-                    if (astia::arch::timer_ticks() > deadline)
+                    if (astia::arch::timer_ticks() > deadline) {
+                        unlink_async(head);
+
                         return result;
+                    }
 
                     astia::arch::cpu::relax();
                 }
@@ -478,8 +598,15 @@ namespace astia::usb::ehci {
 
                 dma_clean(setup_buffer, 8);
 
-                if (data_qtd != nullptr && !data_in && data != nullptr)
-                    dma_clean(data, length);
+                if (data_qtd != nullptr && data != nullptr) {
+                    // IN buffers are zeroed by the CPU, so their dirty lines
+                    // must be written back before they are invalidated; OUT
+                    // buffers only need the write-back.
+                    if (data_in)
+                        dma_clean_invalidate(data, length);
+                    else
+                        dma_clean(data, length);
+                }
 
                 result = transfer(*head, setup_qtd, status_qtd);
 
@@ -506,11 +633,13 @@ namespace astia::usb::ehci {
                 return result;
             }
 
-            /// One bulk transfer on the asynchronous schedule.  The queue
-            /// head is idle between transfers, so the caller owns the data
-            /// toggle (there is no persistent per-endpoint state yet).
+            /// One bulk transfer on the asynchronous schedule.  `toggle` is
+            /// the endpoint's data toggle: the queue head is idle between
+            /// transfers and does not carry it, so the caller owns the state
+            /// and the transfer updates it for the next packet.
             transfer_result bulk(uint8_t address, uint8_t endpoint, uint16_t max_packet,
-                                 void* data, uint16_t length, bool data_in, bool toggle) {
+                                 void* data, uint16_t length, bool data_in,
+                                 bool& toggle) {
                 transfer_result result{};
 
                 qtd_index_ = 0;
@@ -528,7 +657,9 @@ namespace astia::usb::ehci {
 
                 configure_qh(*head, address, endpoint, max_packet, speed_, false, false);
 
-                if (!data_in)
+                if (data_in)
+                    dma_clean_invalidate(data, length);
+                else
                     dma_clean(data, length);
 
                 result = transfer(*head, entry, entry);
@@ -542,6 +673,11 @@ namespace astia::usb::ehci {
                     const uint32_t remaining = token_remaining(entry->token);
 
                     result.transferred = length >= remaining ? length - remaining : 0;
+
+                    // A full packet leaves the sequence running (flip); a short
+                    // packet ends it (keep the toggle for the next phase).
+                    if (result.transferred != 0 && result.transferred % max_packet == 0)
+                        toggle = !toggle;
 
                     if (data_in)
                         dma_invalidate(data, length);
@@ -583,7 +719,7 @@ namespace astia::usb::ehci {
 
                 transfer_result step =
                     bulk(address, bulk_out.number, bulk_out.max_packet_size, buffer, 31,
-                         false, false);
+                         false, bulk_out_toggle_);
 
                 if (!step.completed || step.failed || step.transferred != 31) {
                     ehci_logs::error("bulk CBW failed");
@@ -593,8 +729,11 @@ namespace astia::usb::ehci {
 
                 zero_bytes(buffer, data_bytes);
 
+                // The BOT data stage always starts at DATA1, independent of
+                // the command block's toggle.
+                bulk_in_toggle_ = true;
                 step = bulk(address, bulk_in.number, bulk_in.max_packet_size, buffer, 36,
-                            true, true);
+                            true, bulk_in_toggle_);
 
                 if (!step.completed || step.failed || step.transferred != 36) {
                     ehci_logs::error("bulk inquiry data failed");
@@ -603,21 +742,25 @@ namespace astia::usb::ehci {
                 }
 
                 // Vendor and product strings start at byte 8 (8 bytes each).
-                const uint32_t vendor  = static_cast<uint32_t>(buffer[8]) |
-                                         (static_cast<uint32_t>(buffer[9]) << 8) |
-                                         (static_cast<uint32_t>(buffer[10]) << 16) |
-                                         (static_cast<uint32_t>(buffer[11]) << 24);
+                const uint32_t vendor = static_cast<uint32_t>(buffer[8]) |
+                                        (static_cast<uint32_t>(buffer[9]) << 8) |
+                                        (static_cast<uint32_t>(buffer[10]) << 16) |
+                                        (static_cast<uint32_t>(buffer[11]) << 24);
                 const uint32_t product = static_cast<uint32_t>(buffer[16]) |
                                          (static_cast<uint32_t>(buffer[17]) << 8) |
                                          (static_cast<uint32_t>(buffer[18]) << 16) |
                                          (static_cast<uint32_t>(buffer[19]) << 24);
 
-                uint8_t status[13]{};
+                // The CSW buffer is a DMA target: it must be controller-visible
+                // memory, never a stack address truncated into a qTD pointer.
+                uint8_t* status = static_cast<uint8_t*>(page(descriptor_page));
 
-                step = bulk(address, bulk_in.number, bulk_in.max_packet_size, status,
-                            sizeof status, true, true);
+                zero_bytes(status, 13);
 
-                if (!step.completed || step.failed || step.transferred != sizeof status) {
+                step = bulk(address, bulk_in.number, bulk_in.max_packet_size, status, 13,
+                            true, bulk_in_toggle_);
+
+                if (!step.completed || step.failed || step.transferred != 13) {
                     ehci_logs::error("bulk CSW failed");
 
                     return false;
@@ -651,22 +794,25 @@ namespace astia::usb::ehci {
                     return false;
 
                 fill_qtd(*entry, link_terminate, link_terminate,
-                         make_token(pid_in, length, false), physical_address(data));
+                         make_token(pid_in, length, interrupt_toggle_),
+                         physical_address(data));
 
                 qh* head = queue_head(qh_interrupt_slot);
 
                 configure_qh(*head, address, endpoint, max_packet, speed_, false, false);
 
                 head->horizontal = link_terminate;
-                // One transaction per microframe.  Full speed selects
-                // microframe 0 with the S-mask; high speed leaves it clear
-                // and requests two transactions through MULT.
-                head->capabilities = speed_ == speed_high ? (1u << 30) : 1u;
+                // High speed leaves the S-mask clear (the frame list encodes
+                // the poll rate); full/low speed selects microframe 0.
+                head->capabilities = speed_ == speed_high ? 0u : 1u;
 
                 idle_qh(*head);
+
+                dma_clean(page(qtd_page), qtd_index_ * sizeof(qtd));
+                dma_clean_invalidate(data, length);
+
                 submit_qh(*head, physical_address(entry));
                 dma_clean(head, sizeof(qh));
-                dma_clean(entry, sizeof(qtd));
 
                 if (!start_periodic(physical_address(head), interval)) {
                     ehci_logs::error("periodic schedule failed");
@@ -698,10 +844,17 @@ namespace astia::usb::ehci {
                 idle_qh(*head);
                 dma_clean(head, sizeof(qh));
 
+                dma_invalidate(entry, sizeof(qtd));
+
                 if (!completed || token_failed(entry->token))
                     return false;
 
                 dma_invalidate(data, length);
+
+                const uint32_t remaining = token_remaining(entry->token);
+
+                if (length > remaining && (length - remaining) % max_packet == 0)
+                    interrupt_toggle_ = !interrupt_toggle_;
 
                 return true;
             }
@@ -716,8 +869,15 @@ namespace astia::usb::ehci {
                 unsigned step = 1;
 
                 if (speed_ == speed_high) {
-                    if (interval > 0 && interval < 16)
-                        step = 1u << (interval - 1);
+                    // bInterval encodes 2^(n-1) microframes; the frame list
+                    // advances once every 8 microframes.
+                    const unsigned microframes =
+                        interval == 0 ? 1u : (1u << ((interval - 1) & 0x1fu));
+
+                    step = microframes / 8;
+
+                    if (step == 0)
+                        step = 1;
                 }
                 else if (interval > 0) {
                     step = interval;
@@ -733,7 +893,6 @@ namespace astia::usb::ehci {
                 dma_clean(frames, frame_list_entries * sizeof(uint32_t));
 
                 reg32(op_, op_periodiclistbase) = page_physical(frame_page);
-                reg32(op_, op_frindex)          = 0;
                 reg32(op_, op_usbcmd) = reg32(op_, op_usbcmd) | cmd_periodic_enable;
 
                 for (unsigned spin = 0; spin < timeout_spins; ++spin) {
@@ -855,8 +1014,9 @@ namespace astia::usb::ehci {
                     return false;
                 }
 
-                result = control(address, max_packet, set_configuration_request(1),
-                                 nullptr, 0, false);
+                result = control(address, max_packet,
+                                 set_configuration_request(configuration.value), nullptr,
+                                 0, false);
 
                 if (!result.completed || result.failed) {
                     ehci_logs::error("set configuration failed");
@@ -976,7 +1136,11 @@ namespace astia::usb::ehci {
                     return false;
                 }
 
-                function_node_->context(this);
+                // Store the function_host subobject, not the most-derived
+                // controller: class drivers cast the opaque context straight
+                // to function_host* and a secondary base needs the
+                // adjustment.
+                function_node_->context(static_cast<function_host*>(this));
                 function_node_->argument(static_cast<astia::u64>(port));
 
                 function_node_->interface_class    = item.interface_class;
@@ -1156,20 +1320,30 @@ namespace astia::usb::ehci {
             uint8_t                                   active_address_     = 0;
             uint8_t                                   active_max_packet_  = 64;
             astia::u32                                next_usb_identity_  = 0;
+            bool                                      bulk_in_toggle_     = false;
+            bool                                      bulk_out_toggle_    = false;
+            bool                                      interrupt_toggle_   = false;
             bool                                      port_power_control_ = false;
         };
     } // namespace
 
     int probe_sun4i() {
-        controller first;
+        // The class binding stores a function_host pointer in the USB
+        // topology, which outlives this call: the controller must live in
+        // module BSS, not on the stack of the probe.
+        alignas(controller) static unsigned char storage[sizeof(controller)];
+        static controller*                       instance = nullptr;
 
-        if (!first.start(sun4i_ehci0_base)) {
+        if (instance == nullptr)
+            instance = new (storage) controller;
+
+        if (!instance->start(sun4i_ehci0_base)) {
             ehci_logs::error("EHCI0 unavailable");
 
             return -1;
         }
 
-        const int found = first.enumerate_ports();
+        const int found = instance->enumerate_ports();
 
         ehci_logs::info("enumeration finished devices=%d", found);
 

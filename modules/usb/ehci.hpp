@@ -98,8 +98,8 @@ namespace astia::usb::ehci {
     constexpr uint32_t qtd_split_state       = 1u << 1;
     constexpr uint32_t qtd_ping_state        = 1u << 0;
     constexpr uint32_t qtd_status_mask       = 0x7fu;
-    constexpr uint32_t qtd_error_mask  = qtd_halted | qtd_data_error | qtd_babble |
-                                         qtd_transaction_error | qtd_missed_microframe;
+    constexpr uint32_t qtd_error_mask        = qtd_halted | qtd_data_error | qtd_babble |
+                                        qtd_transaction_error | qtd_missed_microframe;
     constexpr unsigned qtd_bytes_shift = 16;
     constexpr uint32_t qtd_bytes_mask  = 0x7fffu;
     constexpr unsigned qtd_cerr_shift  = 10;
