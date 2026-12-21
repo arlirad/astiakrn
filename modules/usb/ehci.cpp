@@ -13,6 +13,10 @@
 #include "usb_bus.hpp"
 #include "usb_protocol.hpp"
 
+#if defined(ASTIA_USB_EHCI_SUN4I)
+#include "board.hpp"
+#endif
+
 #include <new>
 
 // EHCI host controller driver for the Allwinner A10 bring-up.
@@ -31,6 +35,10 @@ namespace astia::usb::ehci {
         constexpr unsigned controller_slots = 4;
 
         constexpr unsigned timeout_spins = 2000000;
+
+        // Smallest reg range worth touching: the EHCI capability and
+        // operational registers live in the first 0x100 bytes.
+        constexpr astia::u64 ehci_min_window = 0x100;
 
         constexpr unsigned qh_page         = 0;
         constexpr unsigned qtd_page        = 1;
@@ -1392,7 +1400,23 @@ namespace astia::usb::ehci {
                 if (platform == nullptr || platform->range_count() == 0)
                     co_return -ENODEV;
 
-                const astia::u32 base = static_cast<astia::u32>(platform->range(0).base);
+                const astia::hw::platform_range range = platform->range(0);
+
+                // The range comes from the untrusted device tree: require a
+                // 32-bit base with room for the whole register block, and on
+                // the A10 keep it inside the identity-mapped device window
+                // (never the RAM the kernel itself lives in).
+                if (range.base > 0xffffffffull || range.size < ehci_min_window ||
+                    range.base + range.size < range.base)
+                    co_return -ENODEV;
+
+#if defined(ASTIA_USB_EHCI_SUN4I)
+                if (range.base < astia::plat::sun4i::device_window_base ||
+                    range.base + range.size > astia::plat::sun4i::ram_base)
+                    co_return -ENODEV;
+#endif
+
+                const astia::u32 base     = static_cast<astia::u32>(range.base);
                 controller*      instance = controller_for(base);
 
                 if (instance == nullptr || !instance->start(base)) {
