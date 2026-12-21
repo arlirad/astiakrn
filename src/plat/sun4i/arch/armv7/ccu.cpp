@@ -60,4 +60,15 @@ namespace astia::plat::sun4i::ccu {
     void enable_pio() {
         *register_at(apb0_gate) |= apb0_pio;
     }
+
+    void enable_usb_host() {
+        *register_at(ahb_gate0) |= ahb_gate0_ehci0 | ahb_gate0_ehci1;
+
+        volatile u32* const usb = register_at(usb_clock_reset);
+
+        *usb |= usb_clock_phy;
+        *usb &= ~(usb_reset_phy0 | usb_reset_phy1 | usb_reset_phy2);
+
+        settle();
+    }
 } // namespace astia::plat::sun4i::ccu
