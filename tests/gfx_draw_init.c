@@ -97,6 +97,19 @@ static void marker(const char* text) {
     (void) write(1, text, strlen(text));
 }
 
+static int export_buffer(int fd, unsigned handle) {
+    struct gfx_fd_export request;
+
+    memset(&request, 0, sizeof request);
+
+    request.buffer.handle = handle;
+
+    if (ioctl(fd, GFX_IOCTL_EXPORT_BUFFER, &request) < 0)
+        return -1;
+
+    return request.fd;
+}
+
 int main(void) {
     const int fd = open("/dev/gfx", O_RDWR);
     if (fd < 0)
@@ -150,8 +163,12 @@ int main(void) {
     if (ioctl(fd, GFX_IOCTL_CREATE_SCANOUT, &scanout) < 0)
         return 6;
 
+    const int first_fd = export_buffer(fd, first.info.handle);
+    if (first_fd < 0)
+        return 13;
+
     unsigned char* first_pixels =
-        mmap(0, first.info.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        mmap(0, first.info.size, PROT_READ | PROT_WRITE, MAP_SHARED, first_fd, 0);
     if (first_pixels == MAP_FAILED)
         return 7;
 
@@ -160,8 +177,12 @@ int main(void) {
     if (flip(fd, second.info.handle, GFX_FLIP_BLOCK) < 0)
         return 8;
 
+    const int second_fd = export_buffer(fd, second.info.handle);
+    if (second_fd < 0)
+        return 14;
+
     unsigned char* second_pixels =
-        mmap(0, second.info.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        mmap(0, second.info.size, PROT_READ | PROT_WRITE, MAP_SHARED, second_fd, 0);
     if (second_pixels == MAP_FAILED)
         return 9;
 

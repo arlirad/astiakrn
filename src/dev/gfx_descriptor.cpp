@@ -1,3 +1,4 @@
+#include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/fs.hpp>
 #include <astia/gfx/descriptor.hpp>
@@ -25,8 +26,9 @@ namespace astia::dev {
                 return -ENOMEM;
 
             for (i32 fd = 3; fd < static_cast<i32>(proc::max_process_fds); ++fd) {
+                // The buffer fd is a capability: never leak it across exec.
                 if (!current->descriptor(fd_t{fd}) &&
-                    current->set_descriptor(fd_t{fd}, handle, 0))
+                    current->set_descriptor(fd_t{fd}, handle, ASTIA_FD_CLOEXEC))
                     return fd;
             }
 
