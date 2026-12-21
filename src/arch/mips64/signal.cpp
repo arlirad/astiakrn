@@ -86,17 +86,21 @@ namespace astia::arch {
 
         const auto& raw = image.raw_;
 
-        out        = astia_mips64_signal_context_t{};
-        out.mode   = raw.mode;
-        out.v0     = static_cast<u64>(result);
-        out.v1     = raw.v1;
-        out.a0     = raw.a0;
-        out.a1     = raw.a1;
-        out.a2     = raw.a2;
-        out.a3     = raw.a3;
-        out.arg4   = raw.arg4;
-        out.arg5   = raw.arg5;
-        out.epc    = raw.epc;
+        out      = astia_mips64_signal_context_t{};
+        out.mode = raw.mode;
+        out.v0   = static_cast<u64>(result);
+        out.v1   = raw.v1;
+        out.a0   = raw.a0;
+        out.a1   = raw.a1;
+        out.a2   = raw.a2;
+        out.a3   = raw.a3;
+        out.arg4 = raw.arg4;
+        out.arg5 = raw.arg5;
+        // MIPS EPC points at the trapping instruction, so sigreturn would
+        // re-execute the syscall with v0 (the result) as its number.  Resume
+        // after it instead.  Fault contexts come through
+        // capture_fault_signal_context and keep their own EPC.
+        out.epc    = raw.epc + 4;
         out.status = raw.status;
         out.sp     = raw.sp;
 
