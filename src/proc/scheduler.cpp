@@ -101,6 +101,17 @@ namespace astia::proc::scheduler {
                 if (state.status != cpu_state::lifecycle::online)
                     return false;
 
+                // CFS-style epoch clamp: a thread that undercuts the queue
+                // minimum (a stale vruntime, e.g. one that was never charged
+                // while parked) would otherwise win every pick and starve
+                // everything already waiting.
+                if (value->sched_class() == scheduling_class::normal) {
+                    if (thread* lowest = state.queue.lowest()) {
+                        if (value->vruntime() < lowest->vruntime())
+                            value->charge_runtime(lowest->vruntime() - value->vruntime());
+                    }
+                }
+
                 return state.queue.enqueue(value, queue_policy(value));
             }
 
@@ -114,6 +125,14 @@ namespace astia::proc::scheduler {
                 return {};
 
             arch::interrupt_spinlock_guard guard(state->lock);
+
+            if (previous->sched_class() == scheduling_class::normal) {
+                if (thread* lowest = state->queue.lowest()) {
+                    if (previous->vruntime() < lowest->vruntime())
+                        previous->charge_runtime(lowest->vruntime() -
+                                                 previous->vruntime());
+                }
+            }
 
             return state->queue.requeue(previous, queue_policy(previous), voluntary,
                                         runnable, queue_policy);
