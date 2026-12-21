@@ -151,6 +151,9 @@ namespace astia::gfx {
 
         void start_service();
 
+        /// Interrupt-context trampoline for the device's vblank handler.
+        static void vblank_entry(void* context);
+
         public:
         private:
         struct pending_flip {
@@ -187,6 +190,16 @@ namespace astia::gfx {
         u64 _completed_sequence = 0;
 
         pending_flip _pending{};
+
+        // A hardware flip is armed on one vblank and completes on the next:
+        // the plane latches SURF at the following vblank, so the event must
+        // wait for it.
+        bool                 _flip_armed     = false;
+        u64                  _armed_sequence = 0;
+        u64                  _armed_ticket   = 0;
+        mm::shweak<gfx_file> _armed_owner{};
+        u64                  _armed_user_data = 0;
+        bool                 _armed_event     = false;
 
         // Retired by vblank_interrupt() and consumed by service().
         mm::shweak<gfx_file> _completed_owner{};
