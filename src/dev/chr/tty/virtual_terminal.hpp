@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/gfx/device.hpp>
 
 namespace astia::dev {
     class console_backend;
@@ -24,11 +25,9 @@ namespace astia::dev {
     /// Switch display, input and `/dev/ttyN` to slot `index` (0-based).
     bool virtual_terminal_switch(u32 index);
 
-    /// Detach every VT renderer from the display canvas (console handoff).
-    void virtual_terminal_suspend_display();
-
-    /// Reattach every VT renderer and repaint the active one.
-    void virtual_terminal_resume_display();
+    /// Rebind every VT renderer to `canvas` (display handoff).  With
+    /// `show_active` the active VT repaints its preserved grid immediately.
+    void virtual_terminal_rebind_display(const gfx::canvas& canvas, bool show_active);
 
     /// Handle the VT ioctls shared by every `/dev/ttvN`: VT_ACTIVATE,
     /// VT_WAITACTIVE and VT_GETSTATE.  Returns -ENOTTY for anything else so the

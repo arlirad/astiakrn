@@ -26,6 +26,9 @@ namespace astia::dev {
         /// overtaking it.
         bool           history_backlog = false;
         core::spinlock history_lock;
+        /// A display handoff owns the surface: writers may still update
+        /// renderer cells, but nothing may flush to the scanout.
+        bool handoff_active = false;
 
         u32 history_index(u32 offset) {
             return (history_head + offset) & (history_capacity - 1);
@@ -205,6 +208,9 @@ namespace astia::dev {
         {
             arch::interrupt_spinlock_guard guard(history_lock);
 
+            if (handoff_active)
+                return;
+
             if (history_backlog && selected_backend != nullptr &&
                 history_drain_locked(*selected_backend))
                 history_backlog = false;
@@ -214,6 +220,32 @@ namespace astia::dev {
 
         if (backend != nullptr)
             backend->flush();
+    }
+
+    bool console_handoff_suspend(bool (*operation)(void* context), void* context) {
+        arch::interrupt_spinlock_guard guard(history_lock);
+
+        if (handoff_active)
+            return false;
+
+        handoff_active = true;
+
+        if (operation != nullptr && !operation(context)) {
+            handoff_active = false;
+
+            return false;
+        }
+
+        return true;
+    }
+
+    void console_handoff_resume(bool (*operation)(void* context), void* context) {
+        arch::interrupt_spinlock_guard guard(history_lock);
+
+        if (operation != nullptr)
+            (void) operation(context);
+
+        handoff_active = false;
     }
 
     mm::shptr<fs::open_file> open_console(u32 flags) {

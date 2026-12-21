@@ -1,7 +1,10 @@
 #include "framebuffer_console.hpp"
 
+#include <astia/arch/layout.hpp>
 #include <astia/gfx/device.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
+#include "../../console.hpp"
 #include "virtual_terminal.hpp"
 
 extern "C" {
@@ -85,9 +88,16 @@ namespace astia::dev {
         if (!_ready)
             return true;
 
-        // Renderers hold a canvas view into this scanout: detach them before
-        // the scanout (and its target surface) goes away.
-        virtual_terminal_suspend_display();
+        if (!prepare_scratch())
+            return false;
+
+        // Rebinding runs under the console lock: no writer can hold a
+        // renderer canvas while it moves, and flushes stay gated afterwards.
+        if (!console_handoff_suspend(&framebuffer_console::rebind_to_scratch, this)) {
+            release_scratch();
+
+            return false;
+        }
 
         _scanout = {};
         _ready   = false;
@@ -99,12 +109,72 @@ namespace astia::dev {
         if (_ready)
             return;
 
-        if (!create_scanout())
+        if (!create_scanout()) {
+            // Nothing to return to; clear the gate so the console is not
+            // wedged.  Renderers keep parsing into the scratch canvas.
+            console_handoff_resume(nullptr, nullptr);
+
             return;
+        }
 
         _ready = true;
 
-        virtual_terminal_resume_display();
+        // Rebind and repaint under the console lock, then let flushes
+        // through again.
+        console_handoff_resume(&framebuffer_console::rebind_to_scanout, this);
+
+        release_scratch();
+    }
+
+    bool framebuffer_console::prepare_scratch() {
+        if (_scratch_frame != 0)
+            return true;
+
+        const usz bytes = static_cast<usz>(_info.pitch) * _info.height;
+        const usz pages = (bytes + mm::page_size - 1) / mm::page_size;
+        const u64 frame = mm::kernel_frames().alloc(pages);
+
+        if (frame == mm::allocator::invalid_frame)
+            return false;
+
+        _scratch_frame  = frame;
+        _scratch_pages  = pages;
+        _scratch_canvas = {};
+        _scratch_canvas.pixels =
+            reinterpret_cast<volatile void*>(astia::arch::kernel_base + frame);
+        _scratch_canvas.width  = _info.width;
+        _scratch_canvas.height = _info.height;
+        _scratch_canvas.pitch  = _info.pitch;
+        _scratch_canvas.format = _info.pixel_format;
+
+        return true;
+    }
+
+    void framebuffer_console::release_scratch() {
+        if (_scratch_frame == 0)
+            return;
+
+        mm::kernel_frames().release(_scratch_frame, _scratch_pages);
+
+        _scratch_frame  = 0;
+        _scratch_pages  = 0;
+        _scratch_canvas = {};
+    }
+
+    bool framebuffer_console::rebind_to_scratch(void* context) {
+        auto* console = static_cast<framebuffer_console*>(context);
+
+        virtual_terminal_rebind_display(console->_scratch_canvas, false);
+
+        return true;
+    }
+
+    bool framebuffer_console::rebind_to_scanout(void* context) {
+        auto* console = static_cast<framebuffer_console*>(context);
+
+        virtual_terminal_rebind_display(console->_scanout.view(), true);
+
+        return true;
     }
 
     bool framebuffer_console::attach(framebuffer_renderer& renderer) const {
