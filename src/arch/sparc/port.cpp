@@ -22,12 +22,12 @@
 
 #include "../../core/panic.hpp"
 #include "../../sys/aio.hpp"
-#include "intc.hpp"
-#include "power.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
+#include "intc.hpp"
 #include "mmu.hpp"
+#include "power.hpp"
 #include "timer_source.hpp"
 
 extern "C" char         trap_stack[];

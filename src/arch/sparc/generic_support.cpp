@@ -11,10 +11,10 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/dbg/panic_report.hpp>
 
-#include "power.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "mmu.hpp"
+#include "power.hpp"
 
 // Architecture hooks the generic kernel graph expects from a SPARC port.
 // The MMIO reservation bookkeeping and the IRQ callback tables are complete
