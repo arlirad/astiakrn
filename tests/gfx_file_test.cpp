@@ -1109,6 +1109,118 @@ ASTIA_TEST(gfx_hardware_flip_completes_on_the_next_vblank) {
     ASTIA_CHECK(f.device.presents == 2);
 }
 
+ASTIA_TEST(gfx_import_returns_a_handle_for_the_shared_buffer) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    struct bridge {
+        astia::mm::shptr<astia::fs::file> exported{};
+        astia::mm::shptr<astia::fs::file> other{};
+    } state;
+
+    astia::gfx::descriptor_ops ops{};
+
+    ops.context = &state;
+    ops.install = [](void* context, const astia::mm::shptr<astia::fs::file>& file,
+                     astia::u32) {
+        static_cast<bridge*>(context)->exported = file;
+
+        return 9;
+    };
+    ops.resolve = [](void* context, astia::i32 fd) -> astia::mm::shptr<astia::fs::file> {
+        auto* shared = static_cast<bridge*>(context);
+
+        if (fd == 9)
+            return shared->exported;
+
+        if (fd == 10)
+            return shared->other;
+
+        return {};
+    };
+
+    astia::gfx::set_descriptor_ops(ops);
+
+    gfx_fd_export request{};
+
+    request.buffer.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_EXPORT_BUFFER, request) == 0);
+    ASTIA_CHECK(request.fd == 9);
+
+    gfx_fd_import imported{};
+
+    imported.fd = 9;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_BUFFER, imported) == 0);
+    ASTIA_CHECK(imported.info.handle != info.handle);
+    ASTIA_CHECK(imported.info.width == info.width);
+    ASTIA_CHECK(imported.info.format == info.format);
+
+    // The imported handle is a full buffer: it can back a scanout.
+    ASTIA_CHECK(create_scanout(f, imported.info) == 0);
+
+    // Unknown descriptor.
+    imported.fd = 11;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_BUFFER, imported) == -EBADF);
+
+    // A descriptor that is not a gfx buffer.
+    state.other = astia::mm::shptr<astia::fs::file>::borrowed(f.file.get());
+    imported.fd = 10;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_BUFFER, imported) == -EINVAL);
+
+    // Reference counting: the exported file, both handles and the scanout
+    // keep the buffer alive; it dies with the last of them.
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
+
+    gfx_handle release{};
+
+    release.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    release.handle = imported.info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+    ASTIA_CHECK(f.device.live_surfaces() == 1);
+
+    state.exported = {};
+
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+
+    astia::gfx::set_descriptor_ops({});
+}
+
+ASTIA_TEST(gfx_export_reports_identity_table_exhaustion) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    astia::mm::shptr<astia::fs::file> files[astia::gfx::gfx_max_exported]{};
+
+    for (astia::u32 index = 0; index < astia::gfx::gfx_max_exported; ++index) {
+        ASTIA_CHECK(f.file->export_buffer(info.handle, files[index]) == 0);
+    }
+
+    astia::mm::shptr<astia::fs::file> extra{};
+
+    // A descriptor that could never be imported is refused up front.
+    ASTIA_CHECK(f.file->export_buffer(info.handle, extra) == -ENFILE);
+
+    for (auto& file : files) {
+        file = {};
+    }
+
+    ASTIA_CHECK(f.file->export_buffer(info.handle, extra) == 0);
+}
+
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
     fixture f;
 

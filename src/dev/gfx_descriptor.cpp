@@ -34,12 +34,25 @@ namespace astia::dev {
 
             return -EMFILE;
         }
+
+        mm::shptr<fs::file> resolve_buffer_descriptor(void*, i32 fd) {
+            proc::process* current = proc::current_process();
+            if (current == nullptr)
+                return {};
+
+            const auto handle = current->descriptor(fd_t{fd});
+            if (!handle)
+                return {};
+
+            return handle->parent();
+        }
     } // namespace
 
     core::task<void> step_gfx_descriptor(init::context&) {
         gfx::descriptor_ops ops{};
 
         ops.install = &install_buffer_descriptor;
+        ops.resolve = &resolve_buffer_descriptor;
 
         gfx::set_descriptor_ops(ops);
 
