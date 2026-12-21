@@ -198,11 +198,10 @@ ASTIA_TEST(run_queue_epoch_floor_preserves_nice_weighting) {
     ASTIA_CHECK(fast_picks < slow_picks * 800);
 }
 
-// Epoch-sensitive: a stale thread at vruntime 0, admitted without the
-// floor, would be picked before the already-charged one.  With the floor it
-// is raised to the epoch and the charged thread keeps its turn.  This fails
-// if the floor is disabled.
-ASTIA_TEST(run_queue_epoch_floor_keeps_a_charged_thread_pickable) {
+// Epoch-sensitive: a stale thread at vruntime 0, admitted without the clamp,
+// would be picked before the already-charged one.  clamped_vruntime() is the
+// wake-admission clamp; this fails if it stops raising.
+ASTIA_TEST(run_queue_epoch_clamp_keeps_a_charged_thread_pickable) {
     queue values;
     item  charged{};
     item  stale{};

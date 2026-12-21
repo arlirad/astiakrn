@@ -556,15 +556,6 @@ namespace astia::proc::scheduler {
 
                 state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
             }
-
-            // Dispatch floor: a thread that undercuts the epoch (e.g. one
-            // never charged while parked) would win every pick and starve
-            // the queue.  Raising it to the epoch is a one-time floor, so
-            // the nice-weighted charge above it is untouched - unlike a
-            // clamp to the moving queue minimum, which collapsed weights.
-            if (previous->sched_class() == scheduling_class::normal &&
-                previous->vruntime() < state.epoch)
-                previous->charge_runtime(state.epoch - previous->vruntime());
         }
 
         sys::io_process_deferred_ready();
