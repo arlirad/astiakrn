@@ -188,25 +188,13 @@ namespace astia::arch {
                 value |= cp0::entry_lo_dirty;
 
             // XI is at bit 62 in the 64-bit EntryLo register view; the CPU
-            // honours it only when PageGrain.XIE is set.  When the bit is
-            // unavailable the mapping stays executable - a documented
-            // degradation, never a silent one.
-            if ((flags & pte_no_execute) != 0) {
-                if ((cp0::read_page_grain() & cp0::page_grain_xie) != 0) {
-                    value |= cp0::entry_lo_xi64;
-                }
-                else {
-                    static bool warned = false;
-
-                    if (!warned) {
-                        warned = true;
-
-                        astia::log::context<"proc">::child<"mmap">::error(
-                            "no_execute requested but PageGrain.XIE is off: mapping "
-                            "stays executable");
-                    }
-                }
-            }
+            // honours it only when PageGrain.XIE is set.  Without the enable
+            // the port is W^X-less - the boot path reports that once, and
+            // this refill path must not log (it runs under the address-space
+            // lock and may not touch the heap or page map).
+            if ((flags & pte_no_execute) != 0 &&
+                (cp0::read_page_grain() & cp0::page_grain_xie) != 0)
+                value |= cp0::entry_lo_xi64;
 
             // Validity follows the PTE: a PROT_NONE reservation must not
             // become a user-accessible mapping.  A fault on such a page is
@@ -582,6 +570,16 @@ namespace astia::arch::mips {
     bool handle_tlb_refill(u64 fault_address, bool write) {
         using namespace astia::arch;
 
+        // A fetch from a no_execute page is a protection fault, not a
+        // missing translation: reinstalling the same entry would livelock.
+        // A fetch is identified by EPC == badvaddr (a data fault has the
+        // faulting instruction in EPC and the data address in badvaddr).
+        u64 epc = 0;
+
+        __asm__ volatile("mfc0 %0, $14" : "=r"(epc));
+
+        const bool fetch = !write && epc == fault_address;
+
         const u64 entry_hi  = cp0::read_entry_hi();
         const u32 asid      = static_cast<u32>(entry_hi & cp0::entry_hi_asid_mask);
         const u32 address32 = static_cast<u32>(fault_address);
@@ -625,6 +623,10 @@ namespace astia::arch::mips {
                 // genuine protection fault (the signal path must see it), so
                 // decline instead of installing a clean entry.
                 if (!pte_allows_access(fault_flags, write))
+                    return false;
+
+                if (fetch && (fault_flags & pte_no_execute) != 0 &&
+                    (cp0::read_page_grain() & cp0::page_grain_xie) != 0)
                     return false;
 
                 const u64 lo0 = even ? to_entry_lo(even_physical, even_flags) : 0u;

@@ -202,10 +202,10 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
 
             if ((arch::mips::cp0::read_page_grain() & arch::mips::cp0::page_grain_xie) ==
                 0)
-                uart_line("cp0: PageGrain.XIE did not stick; NX degraded");
+                uart_line("cp0: PageGrain.XIE did not stick; port is W^X-less");
         }
         else {
-            uart_line("cp0: no RXI; EntryLo.XI unavailable, NX degraded");
+            uart_line("cp0: no RXI; EntryLo.XI unavailable, port is W^X-less");
         }
     }
 
