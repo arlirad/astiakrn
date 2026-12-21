@@ -268,6 +268,7 @@ namespace astia::boot::armv7::sun4i {
 
             info.kind     = handoff_kind::fdt;
             info.dtb_size = totalsize;
+            info.dtb_base = static_cast<u64>(reinterpret_cast<usz>(blob));
         }
 
         /// Settle the DRAM extent the MMU and heap placement use.
