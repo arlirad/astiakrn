@@ -3874,6 +3874,39 @@ if (ARCH STREQUAL "x86_64")
                 COMMENT "Compressing boot initrd with zstd")
         add_custom_target(astia_boot_initrd_zstd DEPENDS astia_boot_initrd)
 
+        # Userspace drawing fixture: a statically linked libc program that
+        # paints the scanout through /dev/gfx and parks.  The UKI drawing
+        # test embeds the packed initrd as /sbin/init.
+        astia_add_boot_fixture(${_fix_dir}/gfx_draw_init.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/gfx_draw_init.c
+                FLAGS -c -fPIE -ffreestanding -fno-stack-protector
+                -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                COMMENT "Compiling gfx draw fixture")
+        astia_add_boot_link(${_fix_dir}/gfx_draw_init
+                OBJECTS ${_fix_dir}/crt0.o ${_fix_dir}/gfx_draw_init.o
+                FLAGS -nostdlib -static -Wl,-no-pie -Wl,-e,_start
+                -Wl,-Ttext-segment=0x40000000
+                $<TARGET_FILE:astia_userspace_libc> -lgcc
+                DEPENDS astia_userspace_crt0 astia_userspace_libc
+                COMMENT "Linking gfx draw fixture")
+        add_custom_command(
+                OUTPUT ${_fix_dir}/gfx_draw_initrd.cpio
+                COMMAND ${CMAKE_COMMAND} -E make_directory
+                ${_fix_dir}/gfx_draw_stage/sbin
+                COMMAND ${CMAKE_COMMAND} -E copy ${_fix_dir}/gfx_draw_init
+                ${_fix_dir}/gfx_draw_stage/sbin/init
+                COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
+                sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
+                ${_fix_dir}/gfx_draw_stage ${_fix_dir}/gfx_draw_initrd.cpio sbin/init
+                DEPENDS ${_fix_dir}/gfx_draw_init
+                ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
+                COMMENT "Packing gfx draw initrd")
+        add_custom_target(astia_gfx_draw_initrd ALL
+                DEPENDS ${_fix_dir}/gfx_draw_initrd.cpio)
+
         add_custom_command(
                 OUTPUT ${_fix_dir}/module_missing_dependency.km
                 COMMAND ${CMAKE_COMMAND} -E copy

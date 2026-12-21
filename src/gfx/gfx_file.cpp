@@ -559,6 +559,26 @@ namespace astia::gfx {
         return _display.scanout_region();
     }
 
+    long gfx_file::size() const {
+        // 0, not fs::file's -ESPIPE default: this file is sized by its
+        // scanout, so a shared mapping takes the file-backed path.  A
+        // non-master owns no scanout and gets nothing to map.
+        if (!_display.master_is(*this))
+            return 0;
+
+        mm::phys_region* region = _display.scanout_region();
+        if (region == nullptr)
+            return 0;
+
+        // scanout_region() returns a referenced region; keep it until the
+        // size has been read.
+        const long result = static_cast<long>(region->pages() * mm::page_size);
+
+        region->release_ref();
+
+        return result;
+    }
+
     core::task<i64> gfx_file::sync_mapping(mm::phys_region* mapping, u64 offset,
                                            u64 length, u32, core::cltoken) {
         if (mapping == nullptr)
