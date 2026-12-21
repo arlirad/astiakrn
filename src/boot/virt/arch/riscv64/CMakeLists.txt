@@ -5,6 +5,7 @@
 # the non-generic configuration.
 if (NOT ASTIA_RISCV64_GENERIC)
 add_executable(astia_riscv64_bringup
+        bringup_runtime.cpp
         early_main.cpp
         exception.cpp
         fdt.cpp

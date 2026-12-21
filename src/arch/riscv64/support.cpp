@@ -4,16 +4,10 @@
 //
 // The shared FDT visitor has a virtual destructor, so the compiler emits a
 // deleting destructor even though the stage never deletes a visitor.  The
-// full implementation lives in libcore_freestanding, which this image does
-// not link.
-void operator delete(void* pointer) noexcept {
-    (void) pointer;
-}
-
-void operator delete(void* pointer, astia::usz size) noexcept {
-    (void) pointer;
-    (void) size;
-}
+// inert deallocation stubs that satisfy those references live in the bring-up
+// target (src/boot/virt/arch/riscv64/bringup_runtime.cpp), not here: the
+// generic kernel links this library too and must resolve global operator
+// delete to the heap-backed definition in mm/new.cpp.
 
 // Weak fallback for the bring-up image, which does not link
 // libcore_freestanding: a class with pure virtual members references this.
