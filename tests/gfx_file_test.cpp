@@ -1593,6 +1593,15 @@ ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
     ASTIA_CHECK(info.type == astia::fs::file_type::character);
     ASTIA_CHECK(info.permissions.raw() == 0600);
     ASTIA_CHECK((info.capabilities &
+                 static_cast<astia::u32>(astia::fs::device_node_capability::readable)) !=
+                0);
+    ASTIA_CHECK((info.capabilities &
+                 static_cast<astia::u32>(astia::fs::device_node_capability::pollable)) !=
+                0);
+    ASTIA_CHECK((info.capabilities &
+                 static_cast<astia::u32>(astia::fs::device_node_capability::ioctlable)) !=
+                0);
+    ASTIA_CHECK((info.capabilities &
                  static_cast<astia::u32>(astia::fs::device_node_capability::mappable)) !=
                 0);
     ASTIA_CHECK(astia::fs::unregister_device_node(handle) == 0);
