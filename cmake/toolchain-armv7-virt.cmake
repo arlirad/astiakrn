@@ -72,3 +72,6 @@ endif ()
 # The bare-metal driver does not consume every flag Compilers.cmake passes to
 # the link step; -Werror turns that warning into a failure.
 string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")
+
+# Host C includes go after the bare-metal sysroot (see the helper).
+astia_port_expose_host_c_includes()

@@ -18,6 +18,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 # config.  The freestanding shim satisfies it (see the shim's comment).
 set(CMAKE_CXX_FLAGS_INIT
         "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+astia_port_expose_host_c_includes()
 
 # The toolchain file is read once per enabled language; apply the port-local
 # flags only on the first pass so they are not duplicated.
