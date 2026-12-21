@@ -935,7 +935,6 @@ namespace astia::arch {
     namespace ppc64 {
         u32 active_root_index() {
             root_table* root = active_root();
-
             if (root == nullptr)
                 return invalid_root_index;
 
@@ -957,7 +956,6 @@ namespace astia::arch {
                 return false;
 
             segment* value = add_segment(*root, ea & segment_mask);
-
             if (value == nullptr)
                 return false;
 
