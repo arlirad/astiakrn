@@ -187,12 +187,26 @@ namespace astia::arch {
             if ((flags & pte_writable) != 0)
                 value |= cp0::entry_lo_dirty;
 
-            // XI is at bit 62 in the 64-bit EntryLo register view; it is
-            // honoured only when PageGrain.XIE is set, so set the TLB bit
-            // only when the enable actually stuck (it is enabled at boot).
-            if ((flags & pte_no_execute) != 0 &&
-                (cp0::read_page_grain() & cp0::page_grain_xie) != 0)
-                value |= cp0::entry_lo_xi64;
+            // XI is at bit 62 in the 64-bit EntryLo register view; the CPU
+            // honours it only when PageGrain.XIE is set.  When the bit is
+            // unavailable the mapping stays executable - a documented
+            // degradation, never a silent one.
+            if ((flags & pte_no_execute) != 0) {
+                if ((cp0::read_page_grain() & cp0::page_grain_xie) != 0) {
+                    value |= cp0::entry_lo_xi64;
+                }
+                else {
+                    static bool warned = false;
+
+                    if (!warned) {
+                        warned = true;
+
+                        astia::log::context<"proc">::child<"mmap">::error(
+                            "no_execute requested but PageGrain.XIE is off: mapping "
+                            "stays executable");
+                    }
+                }
+            }
 
             // Validity follows the PTE: a PROT_NONE reservation must not
             // become a user-accessible mapping.  A fault on such a page is
