@@ -163,7 +163,7 @@ namespace astia::boot::riscv64::virt::early {
 ASTIA_INIT_STEP(early, boot_info, astia::boot::riscv64::virt::early::step_boot_info)
 ASTIA_INIT_STEP(memory, paging, astia::boot::riscv64::virt::early::step_paging, "frames")
 ASTIA_INIT_STEP(memory, heap_linkage,
-                astia::boot::riscv64::virt::early::step_heap_linkage, "paging")
+                astia::boot::riscv64::virt::early::step_heap_linkage, "heap")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::riscv64::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::riscv64::virt::early::step_smp, "boot_info",
