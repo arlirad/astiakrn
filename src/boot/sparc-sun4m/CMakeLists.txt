@@ -3,12 +3,14 @@
 # generic-kernel boot layer both link them.
 add_library(sparc_sun4m_stage STATIC
         console.cpp
-        exception.cpp
+        arch/sparc/exception.cpp
         handoff.cpp
-        irq.cpp
+        arch/sparc/irq.cpp
 )
 
 target_include_directories(sparc_sun4m_stage PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/sparc
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
