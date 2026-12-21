@@ -127,6 +127,8 @@ namespace astia::usb::xhci {
         void memory_barrier() {
 #if defined(__x86_64__) || defined(__i386__)
             asm volatile("mfence" ::: "memory");
+#elif defined(__arm__)
+            asm volatile("dmb ish" ::: "memory");
 #else
             asm volatile("" ::: "memory");
 #endif
@@ -135,6 +137,8 @@ namespace astia::usb::xhci {
         void cpu_relax() {
 #if defined(__x86_64__) || defined(__i386__)
             asm volatile("pause");
+#elif defined(__arm__)
+            asm volatile("yield");
 #else
             asm volatile("" ::: "memory");
 #endif
@@ -2762,7 +2766,10 @@ namespace astia::usb::xhci {
                     return false;
                 }
 
-                function_node_->context(this);
+                // The class drivers cast this opaque pointer straight to
+                // function_host*: store that subobject, not the most-derived
+                // controller (a secondary base sits at a nonzero offset).
+                function_node_->context(static_cast<function_host*>(this));
                 // The argument is opaque to the core: low byte is the port,
                 // next byte is the function protocol the driver matches on.
                 function_node_->argument(static_cast<astia::u64>(port) |
@@ -3845,10 +3852,11 @@ astia::core::task<void> module_main() {
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
 
-#if defined(__arm__)
+#if defined(ASTIA_USB_EHCI_SUN4I)
     // The A10 has no PCI host bridge: its EHCI controllers live in the
     // identity-mapped platform window, so the bring-up probes them directly
-    // instead of waiting for a PCI function to match.
+    // instead of waiting for a PCI function to match.  The definition is only
+    // set for the sun4i port: on the ARMv7 virt target 0x01c14000 is unmapped.
     (void) astia::usb::ehci::probe_sun4i();
 #endif
 

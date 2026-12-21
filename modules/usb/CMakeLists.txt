@@ -16,6 +16,13 @@ set(ASTIA_USB_ABI_HEADERS
 set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp)
 set(ASTIA_USB_OBJECTS)
 
+# The EHCI probe targets the A10's controller window, which only the sun4i
+# port maps; the other ARMv7 platforms must not touch 0x01c14000.
+set(ASTIA_USB_PLATFORM_FLAGS)
+if(ARCH STREQUAL "armv7" AND PLATFORM STREQUAL "sun4i")
+    list(APPEND ASTIA_USB_PLATFORM_FLAGS -DASTIA_USB_EHCI_SUN4I=1)
+endif()
+
 foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
     get_filename_component(_astia_usb_name ${_astia_usb_source} NAME_WE)
     set(_astia_usb_part ${CMAKE_CURRENT_BINARY_DIR}/${_astia_usb_name}.module.o)
@@ -27,7 +34,7 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
                     -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
-                    -DASTIA_MODULE_ET_REL=1
+                    -DASTIA_MODULE_ET_REL=1 ${ASTIA_USB_PLATFORM_FLAGS}
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                     
