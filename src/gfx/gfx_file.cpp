@@ -9,6 +9,8 @@ namespace astia::gfx {
         constexpr u32 poll_in  = 0x001;
         constexpr u32 poll_err = 0x008;
 
+        constexpr u32 vblank_service_event = 1u << 0;
+
         /// The ABI names formats by value order; the boot framebuffer names
         /// them by memory order.  XRGB8888 is B,G,R,X in little-endian
         /// memory and X,R,G,B in big-endian memory.
@@ -69,6 +71,8 @@ namespace astia::gfx {
             return -EBUSY;
         }
 
+        start_service();
+
         return 0;
     }
 
@@ -78,6 +82,7 @@ namespace astia::gfx {
         scanout               released{};
         mm::shptr<gfx_buffer> current{};
         mm::shptr<gfx_buffer> latch{};
+        mm::shweak<gfx_file>  completed_owner{};
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
@@ -88,10 +93,12 @@ namespace astia::gfx {
             if (_latching)
                 return -EBUSY;
 
-            _master = nullptr;
+            _master         = nullptr;
+            _service_needed = false;
 
-            pending  = static_cast<pending_flip&&>(_pending);
-            _pending = {};
+            pending         = static_cast<pending_flip&&>(_pending);
+            _pending        = {};
+            completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
 
             if (_scanout_active) {
                 released        = static_cast<scanout&&>(_scanout);
@@ -129,6 +136,8 @@ namespace astia::gfx {
         console_owner*        console = nullptr;
         scanout               released{};
         mm::shptr<gfx_buffer> detached{};
+        mm::shptr<gfx_buffer> latch{};
+        mm::shweak<gfx_file>  completed_owner{};
         pending_flip          pending{};
 
         {
@@ -148,11 +157,16 @@ namespace astia::gfx {
 
             // The latch already finished between drop_master() and this
             // lock, so finish the release now instead of leaving the
-            // scanout active and the console suspended.
+            // scanout active and the console suspended.  The latch buffer
+            // and completion record belong to the retired master: nothing
+            // may service them once _master is gone.
             released        = static_cast<scanout&&>(_scanout);
             _scanout_active = false;
             _scanout_height = 0;
             detached        = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+            latch           = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
+            completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
+            _service_needed = false;
             pending         = static_cast<pending_flip&&>(_pending);
             _pending        = {};
             console         = _console;
@@ -341,73 +355,122 @@ namespace astia::gfx {
     }
 
     void display::vblank() {
-        mm::shweak<gfx_file> owner{};
+        (void) retire_vblank();
+        service();
+    }
 
-        u64  user_data = 0;
-        u64  sequence  = 0;
-        bool event     = false;
-        bool latch     = false;
+    void display::vblank_interrupt() {
+        if (retire_vblank())
+            _service_waiters.wake(vblank_service_event);
+    }
 
-        pending_flip completed{};
+    bool display::retire_vblank() {
+        pending_flip retired{};
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
-            sequence = ++_vblank_sequence;
+            const u64 sequence = ++_vblank_sequence;
 
-            if (_pending.active && !_latching) {
-                _pending.sequence   = sequence;
-                _completed_ticket   = _pending.ticket;
-                _completed_sequence = sequence;
+            if (!_pending.active || _latching)
+                return false;
 
-                owner     = _pending.owner;
-                user_data = _pending.user_data;
-                event     = _pending.event;
+            _completed_ticket    = _pending.ticket;
+            _completed_sequence  = sequence;
+            _completed_owner     = _pending.owner;
+            _completed_user_data = _pending.user_data;
+            _completed_event     = _pending.event;
+            _service_needed      = true;
 
-                completed = static_cast<pending_flip&&>(_pending);
-                _pending  = {};
+            _latch_buffer = static_cast<mm::shptr<gfx_buffer>&&>(_pending.buffer);
 
-                if (_current.get() != completed.buffer.get()) {
-                    _latch_buffer = completed.buffer;
-                    _latching     = true;
-                    latch         = true;
-                }
-            }
+            if (_current.get() != _latch_buffer.get())
+                _latching = true;
+
+            retired  = static_cast<pending_flip&&>(_pending);
+            _pending = {};
         }
 
-        if (latch) {
+        return true;
+    }
+
+    core::task<void> display::service_loop() {
+        while (true) {
+            const u64 generation = _service_waiters.generation();
+
+            service();
+
+            (void) co_await _service_waiters.wait(vblank_service_event, generation);
+        }
+    }
+
+    void display::start_service() {
+        if (_service_started)
+            return;
+
+        _service_task = service_loop();
+
+        _service_task.resume();
+
+        _service_started = true;
+    }
+
+    void display::service() {
+        mm::shptr<gfx_buffer> target{};
+        mm::shweak<gfx_file>  owner{};
+        mm::shweak<gfx_file>  retired_owner{};
+
+        u64  user_data = 0;
+        u64  sequence  = 0;
+        bool event     = false;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (!_service_needed)
+                return;
+
+            _service_needed = false;
+            target          = _latch_buffer;
+            owner           = _completed_owner;
+            retired_owner   = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
+            user_data       = _completed_user_data;
+            sequence        = _completed_sequence;
+            event           = _completed_event;
+        }
+
+        if (_latching) {
             const mode_info mode = _hardware.display_mode();
             const rect      damage{0, 0, mode.width, _scanout_height};
 
-            (void) _hardware.blit(_scanout.target(), _latch_buffer->memory(), damage,
-                                  damage);
+            (void) _hardware.blit(_scanout.target(), target->memory(), damage, damage);
             (void) _scanout.present(damage);
-
-            mm::shptr<gfx_buffer> previous{};
-            scanout               released{};
-            mm::shptr<gfx_buffer> detached{};
-            console_owner*        console = nullptr;
-
-            {
-                arch::interrupt_spinlock_guard guard(_lock);
-
-                previous  = static_cast<mm::shptr<gfx_buffer>&&>(_current);
-                _current  = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
-                _latching = false;
-
-                if (_release_deferred) {
-                    _release_deferred = false;
-                    released          = static_cast<scanout&&>(_scanout);
-                    _scanout_active   = false;
-                    _scanout_height   = 0;
-                    detached          = static_cast<mm::shptr<gfx_buffer>&&>(_current);
-                    console           = _console;
-                }
-            }
-
-            if (console != nullptr)
-                console->resume_graphics();
         }
+
+        mm::shptr<gfx_buffer> previous{};
+        scanout               released{};
+        mm::shptr<gfx_buffer> detached{};
+        console_owner*        console = nullptr;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            previous  = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+            _current  = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
+            _latching = false;
+
+            if (_release_deferred) {
+                _release_deferred = false;
+                released          = static_cast<scanout&&>(_scanout);
+                _scanout_active   = false;
+                _scanout_height   = 0;
+                detached          = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+                console           = _console;
+            }
+        }
+
+        if (console != nullptr)
+            console->resume_graphics();
 
         if (event) {
             // The weak owner keeps the file alive across the event push; a
@@ -749,6 +812,8 @@ namespace astia::gfx {
         mm::shweak<gfx_file> owner{};
         mm::shptr<fs::file>  self = self_reference();
 
+        // Event delivery needs the file's self reference; open_file binds
+        // it.  Without it the flip still completes but no event is queued.
         if (self)
             owner = mm::shptr<gfx_file>(self).weak();
 
