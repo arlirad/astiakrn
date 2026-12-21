@@ -1,5 +1,6 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/log.hpp>
 
 #include "board.hpp"
 #include "sun4i_ccu.hpp"
@@ -36,17 +37,31 @@ namespace astia::plat::sun4i::panel {
         /// Panel sequencing needs real milliseconds between rails, signals
         /// and the backlight; the arch timer is already running this early.
         void delay_ms(u32 milliseconds) {
+            // Some boot flows reach the panel before the arch timer step; with
+            // no tick source there is nothing to wait on.
+            if (astia::arch::timer_hz() == 0)
+                return;
+
             const u64 wait  = static_cast<u64>(milliseconds) * 1000000u;
             const u64 start = astia::arch::timer_ns();
 
-            // Some boot flows reach the panel before the arch timer step.  If
-            // the source never advances the loop would never end, so bound it:
-            // a dead timer costs one bounded spin, a live one is unaffected.
+            // If the source stops advancing the loop would never end, so bound
+            // it: a dead timer costs one bounded spin, a live one is
+            // unaffected.
             constexpr u32 max_spins = 200000000;
 
             for (u32 spins = 0; astia::arch::timer_ns() - start < wait; ++spins) {
-                if (spins >= max_spins)
+                if (spins >= max_spins) {
+                    static bool warned = false;
+                    if (!warned) {
+                        warned = true;
+
+                        astia::log::context<"sun4i">::child<"panel">::warning(
+                            "delay_ms capped: timer source stopped advancing");
+                    }
+
                     break;
+                }
 
                 astia::arch::cpu::relax();
             }
