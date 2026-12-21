@@ -11,11 +11,12 @@
 
 #include <astia/api/gfx.h>
 
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
 #include <unistd.h>
 
 static void message(const char* text) {
@@ -24,6 +25,7 @@ static void message(const char* text) {
 
 static void hex(unsigned long value) {
     char out[19];
+
     const char* digits = "0123456789abcdef";
 
     out[0] = '0';
@@ -36,6 +38,7 @@ static void hex(unsigned long value) {
     }
 
     out[18] = '\n';
+
     (void) write(1, out, sizeof out);
 }
 
@@ -48,8 +51,8 @@ static int fail(const char* where, long value) {
     return 1;
 }
 
-static void paint(unsigned char* pixels, unsigned width, unsigned height,
-                  unsigned pitch, unsigned phase) {
+static void paint(unsigned char* pixels, unsigned width, unsigned height, unsigned pitch,
+                  unsigned phase) {
     static const unsigned colours[4] = {
         0x00ff0000u, /* red */
         0x0000ff00u, /* green */
@@ -79,8 +82,7 @@ static long flip(int fd, unsigned handle, unsigned flags) {
     return ioctl(fd, GFX_IOCTL_PAGE_FLIP, &request);
 }
 
-static int allocate(int fd, const struct gfx_info* info,
-                    struct gfx_alloc* request) {
+static int allocate(int fd, const struct gfx_info* info, struct gfx_alloc* request) {
     memset(request, 0, sizeof *request);
 
     request->desc.width  = info->width;
@@ -97,9 +99,8 @@ static void marker(const char* text) {
 
 int main(void) {
     const int fd = open("/dev/gfx", O_RDWR);
-    if (fd < 0) {
+    if (fd < 0)
         return fail("open", errno);
-    }
 
     message("gfx-draw: fd=");
     hex((unsigned long) fd);
@@ -108,17 +109,15 @@ int main(void) {
 
     memset(&info, 0, sizeof info);
 
-    if (ioctl(fd, GFX_IOCTL_GET_INFO, &info) < 0) {
+    if (ioctl(fd, GFX_IOCTL_GET_INFO, &info) < 0)
         return fail("info", errno);
-    }
 
     message("gfx-draw: mode=");
     hex(((unsigned long) info.width << 32) | info.height);
 
     long result = ioctl(fd, GFX_IOCTL_TAKE_MASTER, 0);
-    if (result < 0) {
+    if (result < 0)
         return fail("take", errno);
-    }
 
     marker("gfx-draw: master\n");
 
@@ -126,21 +125,17 @@ int main(void) {
        after a handoff. */
     memset(&info, 0, sizeof info);
 
-    if (ioctl(fd, GFX_IOCTL_GET_INFO, &info) < 0 || info.width == 0 ||
-        info.height == 0) {
+    if (ioctl(fd, GFX_IOCTL_GET_INFO, &info) < 0 || info.width == 0 || info.height == 0)
         return fail("mode", errno);
-    }
 
     struct gfx_alloc first;
     struct gfx_alloc second;
 
-    if (allocate(fd, &info, &first) < 0) {
+    if (allocate(fd, &info, &first) < 0)
         return 4;
-    }
 
-    if (allocate(fd, &info, &second) < 0) {
+    if (allocate(fd, &info, &second) < 0)
         return 5;
-    }
 
     struct gfx_scanout_desc scanout;
 
@@ -152,41 +147,33 @@ int main(void) {
     scanout.pitch          = first.info.pitch;
     scanout.format         = first.info.format;
 
-    if (ioctl(fd, GFX_IOCTL_CREATE_SCANOUT, &scanout) < 0) {
+    if (ioctl(fd, GFX_IOCTL_CREATE_SCANOUT, &scanout) < 0)
         return 6;
-    }
 
     unsigned char* first_pixels =
         mmap(0, first.info.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-
-    if (first_pixels == MAP_FAILED) {
+    if (first_pixels == MAP_FAILED)
         return 7;
-    }
 
     paint(first_pixels, info.width, info.height, first.info.pitch, 0);
 
-    if (flip(fd, second.info.handle, GFX_FLIP_BLOCK) < 0) {
+    if (flip(fd, second.info.handle, GFX_FLIP_BLOCK) < 0)
         return 8;
-    }
 
     unsigned char* second_pixels =
         mmap(0, second.info.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-
-    if (second_pixels == MAP_FAILED) {
+    if (second_pixels == MAP_FAILED)
         return 9;
-    }
 
     paint(second_pixels, info.width, info.height, second.info.pitch, 1);
 
-    if (flip(fd, first.info.handle, GFX_FLIP_BLOCK) < 0) {
+    if (flip(fd, first.info.handle, GFX_FLIP_BLOCK) < 0)
         return 10;
-    }
 
     paint(first_pixels, info.width, info.height, first.info.pitch, 2);
 
-    if (flip(fd, second.info.handle, GFX_FLIP_BLOCK) < 0) {
+    if (flip(fd, second.info.handle, GFX_FLIP_BLOCK) < 0)
         return 11;
-    }
 
     marker("gfx-draw: bars on screen\n");
 
@@ -196,8 +183,7 @@ int main(void) {
 
         memset(&vblank, 0, sizeof vblank);
 
-        if (ioctl(fd, GFX_IOCTL_WAIT_VBLANK, &vblank) < 0) {
+        if (ioctl(fd, GFX_IOCTL_WAIT_VBLANK, &vblank) < 0)
             return 12;
-        }
     }
 }
