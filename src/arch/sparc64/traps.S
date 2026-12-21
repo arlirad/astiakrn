@@ -980,8 +980,9 @@ c_trap:
     stx   %g3, [%g2 + TRAP_FRAME_TSTATE]
     stx   %g1, [%g2 + TRAP_FRAME_TT]
 
-    sethi %hi(trap_stack_top), %g3
-    or    %g3, %lo(trap_stack_top), %g3
+    sethi %hi(active_kernel_stack_top), %g3
+    or    %g3, %lo(active_kernel_stack_top), %g3
+    ldx   [%g3], %g3
     sub   %g3, 0x87f, %g3
     mov   %g3, %sp
     mov   %g2, %o0
@@ -1001,15 +1002,17 @@ c_trap:
  *
  * Entered at TL=1 in the caller's window.  %g1 carries the call number and
  * %o0-%o5 the arguments; the alternate globals are scratch here, the window
- * registers are not.  The window's caller-saved half is copied into a static
- * return image, the C door runs on the trap stack, and `done` restores the
- * hardware-saved TSTATE (ring 3 state) at TNPC with the result in %o0.  One
- * image suffices: syscalls do not nest.
+ * registers are not.  The window's caller-saved half is copied into this
+ * thread's return image on its kernel stack, the C door runs there too, and
+ * `done` restores the hardware-saved TSTATE (ring 3 state) at TNPC with the
+ * result in %o0.
  */
 syscall_entry:
     SET_NESTED_SCRATCH
-    sethi %hi(syscall_image_storage), %g2
-    or    %g2, %lo(syscall_image_storage), %g2
+    sethi %hi(active_kernel_stack_top), %g2
+    or    %g2, %lo(active_kernel_stack_top), %g2
+    ldx   [%g2], %g2
+    sub   %g2, 0x100, %g2
     stx   %g0, [%g2 + SYSCALL_IMAGE_MODE]
     stx   %o0, [%g2 + SYSCALL_IMAGE_O + 0x00]
     stx   %o1, [%g2 + SYSCALL_IMAGE_O + 0x08]
@@ -1050,8 +1053,9 @@ syscall_entry:
     xor   %o6, 1, %o6
     wrpr  %o6, %g0, %pstate
 
-    sethi %hi(trap_stack_top), %g3
-    or    %g3, %lo(trap_stack_top), %g3
+    sethi %hi(active_kernel_stack_top), %g3
+    or    %g3, %lo(active_kernel_stack_top), %g3
+    ldx   [%g3], %g3
     sub   %g3, 0x87f, %g3
     mov   %g3, %sp
     mov   %o7, %o0
@@ -1062,8 +1066,10 @@ syscall_entry:
     /* Reload the window's caller-saved half; the C door wrote the result
        into the image's %o0 slot.  TPC/TNPC/TSTATE still hold the values the
        hardware saved at the ta, so `done` returns exactly to the caller. */
-    sethi %hi(syscall_image_storage), %g2
-    or    %g2, %lo(syscall_image_storage), %g2
+    sethi %hi(active_kernel_stack_top), %g2
+    or    %g2, %lo(active_kernel_stack_top), %g2
+    ldx   [%g2], %g2
+    sub   %g2, 0x100, %g2
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x00], %o0
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x08], %o1
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x10], %o2
@@ -1151,12 +1157,6 @@ tsb_ready:
     .globl nested_scratch
 nested_scratch:
     .xword 0, 0, 0, 0, 0, 0, 0, 0
-    /* Return image of the ta syscall entry: one per CPU would be needed
-       once syscalls can nest; today a single static image is enough. */
-    .balign 8
-    .globl syscall_image_storage
-syscall_image_storage:
-    .space SYSCALL_IMAGE_SIZE
 
     /* Scratch stack for the ring seed walk: eight windows with room for
        their save areas. */
@@ -1178,6 +1178,14 @@ window_log:
     .globl active_spill_state
 active_spill_state:
     .xword boot_spill_state
+
+    /* Trap stack top of the running thread: its own kernel stack, written by
+       cpu::set_kernel_stack on every switch.  The boot trap stack below is
+       only the fallback until the first context switch (astiakrn#1114). */
+    .balign 8
+    .globl active_kernel_stack_top
+active_kernel_stack_top:
+    .xword trap_stack_top
 
     /* Boot scratch: 8 depth counters followed by 8 x 16 window images. */
     .globl boot_spill_state

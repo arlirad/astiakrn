@@ -18,6 +18,12 @@
 #include "board.hpp"
 #include "timer.hpp"
 
+namespace astia::arch::sparc64 {
+    // Trap stack top of the running thread: written here, read by the trap
+    // entry in traps.S (astiakrn#1114).
+    extern "C" u64 active_kernel_stack_top;
+}
+
 namespace astia::arch {
     // Direct physical map: physical address `p` of RAM is reachable at
     // kernel_base + p.  The window is chosen so its TSB index range
@@ -169,6 +175,11 @@ namespace astia::arch {
 
     void cpu::set_kernel_stack(u64 stack_top) {
         local().kernel_stack_top = stack_top;
+
+        // Trap entry in traps.S places its C stack and the syscall return
+        // image on this thread's kernel stack; it reads the top from here
+        // (astiakrn#1114).  One word is enough on this uniprocessor port.
+        astia::arch::sparc64::active_kernel_stack_top = stack_top;
     }
 
     void cpu::interrupt_enter() {
