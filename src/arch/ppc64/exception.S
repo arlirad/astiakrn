@@ -716,8 +716,13 @@ __ppc64_syscall_stack_top:
        interrupted r1 is a user address and cannot be used in real mode.
        Pre-filled with a magic pattern in .data so a crash report can scan
        for the deepest written word (stack high-water mark) and prove or
-       disprove an overflow. */
+       disprove an overflow.  The guard words directly below the base carry
+       a second magic: anything overwritten there is a proven underflow. */
     .section .data
+    .align 4
+    .globl __ppc64_exception_stack_guard
+__ppc64_exception_stack_guard:
+    .fill 64, 4, 0xcafef00d
     .align 4
     .globl __ppc64_exception_stack
 __ppc64_exception_stack:

@@ -10,12 +10,15 @@ namespace astia::arch::ppc64 {
 
     extern "C" char __ppc64_exception_stack[];
     extern "C" char __ppc64_exception_stack_end[];
+    extern "C" char __ppc64_exception_stack_guard[];
 
         /// Deepest word the shared exception stack ever held.  The stack is
         /// magic-filled at link time, so the lowest overwritten word is the
         /// high-water mark: a full stack means an overflow was imminent.
+        /// The guard words below the base prove whether it went past it.
         void report_exception_stack_usage() {
             constexpr u32 magic = 0xdeadbeef;
+            constexpr u32 guard_magic = 0xcafef00d;
 
             const auto* words =
                 reinterpret_cast<const volatile u32*>(__ppc64_exception_stack);
@@ -29,11 +32,21 @@ namespace astia::arch::ppc64 {
                     deepest = index + 1;
             }
 
+            const auto* guard =
+                reinterpret_cast<const volatile u32*>(__ppc64_exception_stack_guard);
+
+            usz guard_hit = 0;
+
+            while (guard_hit < 64 && guard[guard_hit] != guard_magic) {
+                ++guard_hit;
+            }
+
             astia::log::print(
                 astia::log::level::panic,
-                "ppc64: exception-stack high-water=%llu of %llu bytes",
+                "ppc64: exception-stack high-water=%llu of %llu bytes underflow=%llu",
                 static_cast<unsigned long long>(deepest * 4),
-                static_cast<unsigned long long>(count * 4));
+                static_cast<unsigned long long>(count * 4),
+                static_cast<unsigned long long>(guard_hit * 4));
         }
 
     namespace {
