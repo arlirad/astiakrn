@@ -1356,6 +1356,17 @@ astia_add_host_test(astia_hw_node_test
         hw_node_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp)
 
+astia_add_host_test(astia_platform_bus_test
+        platform_bus_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/platform.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp)
+astia_add_test_label(astia_platform_bus_test "hw;platform;fdt;host;deterministic")
+
 astia_add_host_test(astia_net_test
         net_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/driver.cpp

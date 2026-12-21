@@ -151,12 +151,16 @@ driver runs on xHCI, EHCI and OHCI hosts.
 | EHCI0 / OHCI0 | `0x01c14000` / `0x01c14400` | 39 / 64 |
 | EHCI1 / OHCI1 | `0x01c1c000` / `0x01c1c400` | 40 / 65 |
 
-The bring-up probes both EHCI pairs directly: the A10 has no PCI host bridge
-and the device window is identity-mapped. It polls the controller status instead of
-taking the INTC line, so no interrupt routing is needed yet. DMA buffers are
-kernel frames; the Cortex-A8 data cache is cleaned before the controller
-reads a descriptor or buffer and invalidated before the CPU reads completion
-status.
+The A10 has no PCI host bridge: the EHCI pairs are platform devices. On
+hardware the platform bus enumerates them from the device tree
+(`allwinner,sun4i-a10-ehci`, with `interrupt-parent` resolved through the
+A10 INTC); when the handoff carries no FDT (QEMU `cubieboard` passes ATAGS)
+the port publishes the same pairs from its fixed board table. `usb.km`
+registers the matching EHCI driver and the platform bus binds it. The
+driver polls the controller status instead of taking the INTC line, so no
+interrupt routing is needed yet. DMA buffers are kernel frames; the
+Cortex-A8 data cache is cleaned before the controller reads a descriptor or
+buffer and invalidated before the CPU reads completion status.
 
 QEMU's `cubieboard` machine models the EHCI/OHCI pairs, so the whole path
 runs in emulation:

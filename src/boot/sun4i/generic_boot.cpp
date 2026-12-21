@@ -99,6 +99,13 @@ namespace astia::boot::armv7::sun4i {
         st.parsed  = parsed;
         st.generic = {};
 
+        // The DTB base is part of the handoff the platform bus needs later.
+        // Prefer the address the parser validated (the r2 probe may have been
+        // empty while the blob sat at the RAM base), and fall back to the
+        // pointer the entry code saw.
+        if (st.parsed.dtb_size != 0 && st.parsed.dtb_base == 0)
+            st.parsed.dtb_base = dtb_base;
+
         if (parsed.memory_count == 0)
             (void) st.generic.memory.try_add(astia::plat::sun4i::ram_base,
                                              astia::plat::sun4i::qemu_default_ram,
@@ -129,10 +136,10 @@ namespace astia::boot::armv7::sun4i {
                                          astia::mm::memory_type::reserved);
 
         if (parsed.dtb_size != 0) {
-            (void) st.generic.memory.try_add(dtb_base, parsed.dtb_size,
+            (void) st.generic.memory.try_add(st.parsed.dtb_base, parsed.dtb_size,
                                              astia::mm::memory_type::reserved);
 
-            st.generic.boot_data.paddr = dtb_base;
+            st.generic.boot_data.paddr = st.parsed.dtb_base;
             st.generic.boot_data.size  = parsed.dtb_size;
         }
 
@@ -173,8 +180,8 @@ namespace astia::boot::armv7::sun4i {
                     candidate < parsed.initrd.base + parsed.initrd.size &&
                     parsed.initrd.base < candidate + scanout_bytes;
                 const bool dtb_clash = parsed.dtb_size != 0 &&
-                                       candidate < dtb_base + parsed.dtb_size &&
-                                       dtb_base < candidate + scanout_bytes;
+                                       candidate < st.parsed.dtb_base + parsed.dtb_size &&
+                                       st.parsed.dtb_base < candidate + scanout_bytes;
 
                 if (!initrd_clash && !dtb_clash)
                     break;
