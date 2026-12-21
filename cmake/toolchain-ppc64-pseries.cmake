@@ -33,4 +33,5 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 astia_port_find_host_cxx_includes()
 set(CMAKE_CXX_FLAGS_INIT
         "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+astia_port_expose_host_c_includes()
 string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")

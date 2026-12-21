@@ -234,6 +234,41 @@ function(astia_port_find_host_cxx_includes)
     message(FATAL_ERROR "No usable host libstdc++ headers found under /usr/include/c++")
 endfunction()
 
+# Host C library headers for the freestanding-shim fallback.
+#
+# The shim answers libstdc++'s C-library probes, but newer host
+# libstdc++/glibc also include real C headers ("assert.h", "string.h") that the
+# shim does not provide and that a bare-metal target has no C library for.
+# Appends the host C includes *after* the shim (and after any target sysroot
+# already in the flags): the shim still decides "features.h" and everything it
+# does not define falls through to the host.
+function(astia_port_expose_host_c_includes)
+    # Only newer host C libraries need this: glibc >= 2.44's <assert.h> uses
+    # __GLIBC_USE, which the shim cannot provide.  Keeping the host includes
+    # out below that keeps 32-bit-target ports from picking the host glibc's
+    # multilib headers (gnu/stubs-32.h).
+    file(STRINGS /usr/include/features.h _astia_glibc_minor_line
+            REGEX "^#define __GLIBC_MINOR__ ")
+    if (_astia_glibc_minor_line)
+        string(REGEX MATCH "[0-9]+" _astia_glibc_minor "${_astia_glibc_minor_line}")
+        if (_astia_glibc_minor LESS 44)
+            return()
+        endif ()
+    endif ()
+
+    execute_process(COMMAND g++ -dumpmachine
+            OUTPUT_VARIABLE _astia_host_triple
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+    set(_astia_host_c_includes "")
+    if (_astia_host_triple)
+        set(_astia_host_c_includes "-isystem /usr/include/${_astia_host_triple}")
+    endif ()
+    set(CMAKE_CXX_FLAGS_INIT
+            "${CMAKE_CXX_FLAGS_INIT} ${_astia_host_c_includes} -isystem /usr/include"
+            PARENT_SCOPE)
+endfunction()
+
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

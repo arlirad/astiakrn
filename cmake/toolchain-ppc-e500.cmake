@@ -17,6 +17,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 # config.  The freestanding shim satisfies it (see the shim's comment).
 set(CMAKE_CXX_FLAGS_INIT
         "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+astia_port_expose_host_c_includes()
 
 # The bare-metal driver does not consume every flag Compilers.cmake passes to
 # the link step; -Werror turns that warning into a failure.
