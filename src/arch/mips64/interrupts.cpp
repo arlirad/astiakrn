@@ -1,6 +1,7 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/mips/cp0.hpp>
+#include <astia/atomic.hpp>
 
 // Interrupt-vector registry for the MIPS64 stage.  There is no generic
 // MSI/vector owner yet (Malta routes legacy ISA IRQs through the PIIX4 pair),
@@ -30,7 +31,8 @@ namespace astia::arch {
         // A masked line is skipped whole - handler, callbacks and guard alike -
         // so a controller that cannot mask in hardware still gates dispatch
         // (the contract in <astia/arch/interrupts.hpp>).
-        if (irq >= irq_lines || lines[irq].masked)
+        if (irq >= irq_lines ||
+            astia::atomic_ref<bool>(lines[irq].masked).load(astia::memory_order::acquire))
             return;
 
         lines[irq].in_flight = true;
@@ -150,7 +152,8 @@ namespace astia::arch {
         if (irq >= irq_lines || !lines[irq].claimed)
             return false;
 
-        lines[irq].masked = true;
+        astia::atomic_ref<bool>(lines[irq].masked)
+            .store(true, astia::memory_order::release);
 
         return true;
     }
@@ -159,7 +162,8 @@ namespace astia::arch {
         if (irq >= irq_lines || !lines[irq].claimed)
             return false;
 
-        lines[irq].masked = false;
+        astia::atomic_ref<bool>(lines[irq].masked)
+            .store(false, astia::memory_order::release);
 
         return true;
     }
