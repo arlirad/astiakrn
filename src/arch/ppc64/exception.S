@@ -31,8 +31,9 @@
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     li 3, \vector
-    li 4, 0
-    li 5, 0
+    /* r4 = interrupted LR, r5 = interrupted SP (captured above), r6 = no
+       saved frame: the reporter prints both and walks the backchain only
+       when it is safe to dereference. */
     li 6, 0
     /* ELFv2 global entry computes the TOC from r12, so a plain branch has
        to leave the function address there. */
@@ -147,9 +148,9 @@ __ppc64_vector_data_storage:
     /* r1 is still the saved frame: the reporter prints it (the C call grows
        down from it, so the frame itself stays intact). */
     li 3, 0x300
-    li 4, 0
-    li 5, 0
-    mr 6, 1
+    ld 4, 184(1)         /* interrupted LR */
+    ld 5, 200(1)         /* interrupted SP */
+    mr 6, 1              /* saved frame */
     lis 12, fatal_exception@h
     ori 12, 12, fatal_exception@l
     b fatal_exception
@@ -246,9 +247,9 @@ __ppc64_vector_data_segment:
     rfid
 3:
     li 3, 0x380
-    li 4, 0
-    li 5, 0
-    mr 6, 1
+    ld 4, 184(1)         /* interrupted LR */
+    ld 5, 200(1)         /* interrupted SP */
+    mr 6, 1              /* saved frame */
     lis 12, fatal_exception@h
     ori 12, 12, fatal_exception@l
     b fatal_exception
