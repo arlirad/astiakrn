@@ -395,6 +395,9 @@ namespace astia::gfx {
     }
 
     core::task<void> display::service_loop() {
+        // Resumed by the scheduler's drain_resumes() from yield(): task
+        // context, but with interrupts gated by the caller.  Keep the
+        // service bounded - one frame, no unbounded waits.
         while (true) {
             const u64 generation = _service_waiters.generation();
 
@@ -405,6 +408,9 @@ namespace astia::gfx {
     }
 
     void display::start_service() {
+        // Single winner: only the master starts the service, and
+        // take_master() admits one master at a time, so the check and the
+        // assignment cannot race.
         if (_service_started)
             return;
 
@@ -418,11 +424,12 @@ namespace astia::gfx {
     void display::service() {
         mm::shptr<gfx_buffer> target{};
         mm::shweak<gfx_file>  owner{};
-        mm::shweak<gfx_file>  retired_owner{};
 
         u64  user_data = 0;
         u64  sequence  = 0;
         bool event     = false;
+        bool latch     = false;
+        u32  height    = 0;
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
@@ -430,18 +437,23 @@ namespace astia::gfx {
             if (!_service_needed)
                 return;
 
-            _service_needed = false;
-            target          = _latch_buffer;
-            owner           = _completed_owner;
-            retired_owner   = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
-            user_data       = _completed_user_data;
-            sequence        = _completed_sequence;
-            event           = _completed_event;
+            _service_needed  = false;
+            target           = _latch_buffer;
+            owner            = _completed_owner;
+            _completed_owner = {};
+            user_data        = _completed_user_data;
+            sequence         = _completed_sequence;
+            event            = _completed_event;
+            latch            = _latching;
+            height           = _scanout_height;
         }
 
-        if (_latching) {
+        if (latch) {
+            // Only this function clears _latching, and create/destroy/drop
+            // refuse to touch the scanout while it is set, so _scanout stays
+            // stable here without the lock.
             const mode_info mode = _hardware.display_mode();
-            const rect      damage{0, 0, mode.width, _scanout_height};
+            const rect      damage{0, 0, mode.width, height};
 
             (void) _hardware.blit(_scanout.target(), target->memory(), damage, damage);
             (void) _scanout.present(damage);
