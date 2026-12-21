@@ -39,6 +39,18 @@ namespace astia::arch {
 
     extern "C" void context_switch(context* old_context, const context* next_context);
 
+    /// The ppc32 ABI linkage area a callee may use at its caller's stack
+    /// pointer: back chain, LR save, CR save and a reserved word.
+    inline constexpr u32 kernel_linkage_bytes = 16;
+
+    /// Stack pointer a fresh kernel context must enter with.  The bootstrap
+    /// calls the C start hook, so the callee's prologue owns the caller's
+    /// linkage area and saves LR at 4(r1).  Entering at the exact stack top
+    /// would put that save into the next heap block's header.
+    constexpr u32 kernel_entry_stack_pointer(u32 stack_top) {
+        return stack_top - kernel_linkage_bytes;
+    }
+
     /// Prepare a context that enters `entry(argument)` on `stack_top`.
     bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
                                       u64 argument);
