@@ -2,10 +2,12 @@
 # generic kernel graph (ASTIA_I686_GENERIC) links boot_i686_pc instead.
 add_executable(astia_i686_bringup
         early_main.cpp
-        irq.cpp
+        arch/i686/irq.cpp
 )
 
 target_include_directories(astia_i686_bringup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/i686
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/i686-pc

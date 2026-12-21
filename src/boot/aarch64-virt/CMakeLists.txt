@@ -5,15 +5,18 @@ add_library(boot_aarch64_virt STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
         generic_boot.cpp
         boot_handoff.cpp
-        early_boot.cpp
+        arch/aarch64/early_boot.cpp
         fdt.cpp
         init_steps.cpp
-        smp.cpp
-        smp_entry.S
+        arch/aarch64/smp.cpp
+        arch/aarch64/smp_entry.S
         ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
 )
 
 target_include_directories(boot_aarch64_virt PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/aarch64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/aarch64-virt/arch/aarch64
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/aarch64-virt
@@ -35,17 +38,20 @@ endif()
 # Bring-up self-test image: exception/FDT/GIC/timer/SMP/virtio self-checks.
 add_executable(astia_aarch64_bringup
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
-        exception.cpp
+        arch/aarch64/exception.cpp
         fdt.cpp
         freestanding_new.cpp
         kmain.cpp
         scheduler.cpp
-        smp.cpp
-        smp_entry.S
+        arch/aarch64/smp.cpp
+        arch/aarch64/smp_entry.S
         virtio_mmio.cpp
 )
 
 target_include_directories(astia_aarch64_bringup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/aarch64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/aarch64-virt/arch/aarch64
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
 )

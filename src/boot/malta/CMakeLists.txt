@@ -4,11 +4,13 @@
 # Shared exception/IRQ glue, linked by both the bring-up image and the
 # generic kernel.
 add_library(boot_malta_common STATIC
-        exception.cpp
+        arch/mips64/exception.cpp
         irq.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp
 )
 target_include_directories(boot_malta_common PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/arch/mips64
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips64
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/malta
