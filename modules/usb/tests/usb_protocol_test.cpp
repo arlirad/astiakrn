@@ -502,6 +502,32 @@ int main() {
     assert(capture.at(6, key::left_ctrl, true));
     assert(capture.at(7, key::a, true));
 
+    // A transport going away releases the held modifiers explicitly: the
+    // input core keeps modifier state across reset_device.
+    keyboard_capture release_capture{};
+
+    event_sink release_sink{&release_capture, keyboard_capture::put,
+                            keyboard_capture::reset};
+
+    boot_keyboard release_decoder;
+    const uint8_t ctrl_shift[8] = {3, 0, 0, 0, 0, 0, 0, 0};
+
+    assert(release_decoder.receive(ctrl_shift, sizeof ctrl_shift, release_sink) ==
+           report_status::accepted);
+    assert(release_capture.length == 2);
+    assert(release_capture.at(0, key::left_ctrl, true));
+    assert(release_capture.at(1, key::left_shift, true));
+
+    release_decoder.release_modifiers(release_sink);
+    assert(release_capture.length == 4);
+    assert(release_capture.at(2, key::left_ctrl, false));
+    assert(release_capture.at(3, key::left_shift, false));
+    assert(release_decoder.modifiers() == 0);
+
+    // Nothing is held afterwards, so a second call emits nothing.
+    release_decoder.release_modifiers(release_sink);
+    assert(release_capture.length == 4);
+
     const uint8_t rollover[8] = {0, 0, 1, 1, 1, 1, 1, 1};
 
     assert(decoder.receive(rollover, sizeof rollover, sink) == report_status::rollover);
