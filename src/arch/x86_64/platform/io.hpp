@@ -8,7 +8,7 @@
 
 // Port I/O and MSR primitives shared by the x86_64 device drivers (pic, pit,
 // lapic).  The raw port instructions and the MSR accessors live once in
-// src/arch/x86-common; this header re-exports them under the x86_64 spelling.
+// src/arch/common/x86; this header re-exports them under the x86_64 spelling.
 
 namespace astia::arch::x86_64 {
     using x86::inb;

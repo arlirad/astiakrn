@@ -8,7 +8,7 @@
 #include "cpu.hpp"
 #include "page_table.hpp"
 
-// MIPS32 TLB-backed page_map on the shared mips-common software page table.
+// MIPS32 TLB-backed page_map on the shared common/mips software page table.
 //
 // The kernel runs in the unmapped KSEG0/KSEG1 windows, so kernel addresses
 // need no TLB entry: translate() answers them directly.  Everything else (the

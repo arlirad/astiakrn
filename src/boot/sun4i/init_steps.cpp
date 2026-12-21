@@ -8,10 +8,10 @@
 
 #include "../../arch/armv7/mmu.hpp"
 #include "../../dev/console.hpp"
+#include "arch/armv7/sun4i_intc.hpp"
+#include "arch/armv7/sun4i_timer.hpp"
 #include "board.hpp"
 #include "generic_boot.hpp"
-#include "sun4i_intc.hpp"
-#include "sun4i_timer.hpp"
 
 // Platform steps of the generic init graph on the Allwinner A10: publish the
 // boot handoff, install the kernel page map the heap is backed from, and arm
