@@ -728,11 +728,13 @@ namespace astia::plat::sparc_sun4m::lance {
 
         u8 raw[astia::plat::sparc_sun4m::idprom::length];
 
-        for (u32 index = 0; index < astia::plat::sparc_sun4m::idprom::length; ++index)
+        for (u32 index = 0; index < astia::plat::sparc_sun4m::idprom::length; ++index) {
             raw[index] = *reinterpret_cast<volatile u8*>(static_cast<usz>(base + index));
+        }
 
-        for (u32 index = 0; index < 6; ++index)
+        for (u32 index = 0; index < 6; ++index) {
             _mac[index] = local_mac[index];
+        }
 
         u8 parsed[6];
 
@@ -742,8 +744,9 @@ namespace astia::plat::sparc_sun4m::lance {
             return;
         }
 
-        for (u32 index = 0; index < 6; ++index)
+        for (u32 index = 0; index < 6; ++index) {
             _mac[index] = parsed[index];
+        }
     }
 
     void lance_device::initialize_rings() {

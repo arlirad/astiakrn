@@ -20,8 +20,9 @@ namespace astia::plat::sparc_sun4m::idprom {
     inline u8 checksum(const u8* raw) {
         u8 value = 0;
 
-        for (u32 index = 0; index + 1 < length; ++index)
+        for (u32 index = 0; index + 1 < length; ++index) {
             value ^= raw[index];
+        }
 
         return value;
     }

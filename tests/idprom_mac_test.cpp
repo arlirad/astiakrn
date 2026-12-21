@@ -9,14 +9,16 @@ namespace {
     /// id, MAC, date, hostid (the MAC's last three bytes) and the XOR
     /// checksum.
     void make_image(u8 (&raw)[idprom::length], u8 type, const u8 (&mac)[6]) {
-        for (u32 index = 0; index < idprom::length; ++index)
+        for (u32 index = 0; index < idprom::length; ++index) {
             raw[index] = 0;
+        }
 
         raw[0] = type;
         raw[1] = 0x80; // SS-5
 
-        for (u32 index = 0; index < 6; ++index)
+        for (u32 index = 0; index < 6; ++index) {
             raw[2 + index] = mac[index];
+        }
 
         raw[8]  = 0x20; // date of manufacture
         raw[9]  = 0x21;
@@ -38,8 +40,9 @@ ASTIA_TEST(idprom_valid_header_yields_the_mac) {
 
     ASTIA_CHECK(idprom::parse_mac(raw, parsed));
 
-    for (u32 index = 0; index < 6; ++index)
+    for (u32 index = 0; index < 6; ++index) {
         ASTIA_CHECK(parsed[index] == mac[index]);
+    }
 }
 
 ASTIA_TEST(idprom_bad_checksum_is_rejected) {
@@ -48,6 +51,7 @@ ASTIA_TEST(idprom_bad_checksum_is_rejected) {
     u8 parsed[6]{};
 
     make_image(raw, idprom::type_sun, mac);
+
     raw[15] ^= 0x01;
 
     ASTIA_CHECK(!idprom::parse_mac(raw, parsed));
