@@ -1302,8 +1302,6 @@ namespace astia::elf::loader {
                         write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
                         break;
                     }
-                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
-                        break;
                     case r_riscv_32_pcrel: {
                         const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
 
