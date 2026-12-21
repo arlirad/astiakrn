@@ -57,6 +57,14 @@ namespace astia::dev {
     bool        console_putc(u8 byte);
     /// Push backend-buffered output after a batch of console bytes.
     void console_flush();
+
+    /// Serialize a display handoff with console writers.  `operation` runs
+    /// with the console lock held (writers cannot interleave), and backend
+    /// flushes stay gated until console_handoff_resume() finishes.  The
+    /// suspend returns false when a handoff is already active or the
+    /// operation refuses.
+    bool console_handoff_suspend(bool (*operation)(void* context), void* context);
+    void console_handoff_resume(bool (*operation)(void* context), void* context);
     /// Write a byte to the diagnostic mirror only.  A console device that owns
     /// its own backend uses this so graphical output stays visible on serial.
     bool                     console_mirror_putc(u8 byte);

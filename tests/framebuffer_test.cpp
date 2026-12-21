@@ -104,6 +104,35 @@ ASTIA_TEST(framebuffer_renderer_hidden_keeps_its_grid_and_repaints_when_shown) {
     ASTIA_CHECK(pixel(pixels, 8, 0)[0] == 170);
 }
 
+ASTIA_TEST(framebuffer_renderer_rebind_keeps_the_grid) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+    astia::u8                        scratch[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    ASTIA_CHECK(renderer.write_byte('A'));
+    ASTIA_CHECK(renderer.cursor_column() == 1);
+
+    const astia::boot::framebuffer_info frame = info();
+    const astia::gfx::canvas next{scratch, frame.width, frame.height, frame.pitch,
+                                  frame.pixel_format};
+
+    ASTIA_CHECK(renderer.rebind(next));
+    ASTIA_CHECK(renderer.cursor_column() == 1);
+    ASTIA_CHECK(renderer.write_byte('A'));
+
+    renderer.set_visible(false);
+    renderer.set_visible(true);
+
+    // Both cells survived the rebind and repaint into the new canvas.
+    ASTIA_CHECK(pixel(scratch, 0, 0)[0] == 170);
+    ASTIA_CHECK(pixel(scratch, 8, 0)[0] == 170);
+}
+
 ASTIA_TEST(framebuffer_renderer_tracks_cursor_and_scrolls_cells) {
     fixture                          fixture;
     astia::dev::psf_font             font;
