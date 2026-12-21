@@ -97,7 +97,6 @@ namespace astia::usb::hid {
 
                 const auto mapped = mapper<key, modifier_bit>::from(
                     modifier_bit{static_cast<uint8_t>(bit)});
-
                 if (!mapped)
                     continue;
 
@@ -127,7 +126,6 @@ namespace astia::usb::hid {
 
                 const auto mapped =
                     mapper<key, usage>::from(usage{static_cast<uint8_t>(code)});
-
                 if (mapped)
                     accepted = sink.write({mapped.value, current[code]}) && accepted;
 
@@ -141,6 +139,24 @@ namespace astia::usb::hid {
 
         uint8_t modifiers() const {
             return modifiers_;
+        }
+
+        /// Emits a release for every modifier the last report held and
+        /// forgets them.  The input core keeps modifier state across a device
+        /// reset, so a transport that is going away must release them
+        /// explicitly or the modifier stays stuck.
+        void release_modifiers(event_sink sink) {
+            for (unsigned bit = 0; bit < 8; ++bit) {
+                if ((modifiers_ & (1u << bit)) == 0)
+                    continue;
+
+                const auto mapped = mapper<key, modifier_bit>::from(
+                    modifier_bit{static_cast<uint8_t>(bit)});
+                if (mapped)
+                    (void) sink.write({mapped.value, false});
+            }
+
+            modifiers_ = 0;
         }
 
         bool synchronized() const {

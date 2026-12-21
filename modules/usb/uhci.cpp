@@ -1264,7 +1264,10 @@ namespace astia::usb::uhci {
 
                     // Forget the held-key picture: the endpoint is halted, so
                     // the next report after a restart cannot be diffed
-                    // against the old one.
+                    // against the old one.  Modifiers survive the device
+                    // reset in the input core, so release them first.
+                    keyboard_.release_modifiers(keyboard_sink_);
+
                     if (keyboard_input_.valid())
                         astia::input::reset_device(keyboard_input_);
 
