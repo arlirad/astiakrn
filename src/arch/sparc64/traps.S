@@ -1070,6 +1070,24 @@ syscall_entry:
     or    %g2, %lo(active_kernel_stack_top), %g2
     ldx   [%g2], %g2
     sub   %g2, 0x100, %g2
+    /* The async C door returns without unwinding its SAVEs, so the ring may
+       sit in a later window than the trap entered in - and the %o restore
+       below is only correct in the entry window.  Walk back with RESTORE,
+       which moves the windows properly and refills from the LIFO when the
+       ring is exhausted (a direct %cwp write does not, astiakrn#1114). */
+    ldx   [%g2 + SYSCALL_IMAGE_TSTATE], %g3
+    and   %g3, 0x7, %g5
+    rdpr  %cwp, %g4
+    cmp   %g4, %g5
+    be    8f
+    nop
+9:
+    restore %g0, %g0, %g0
+    rdpr  %cwp, %g4
+    cmp   %g4, %g5
+    bne   9b
+    nop
+8:
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x00], %o0
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x08], %o1
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x10], %o2
