@@ -50,6 +50,18 @@ namespace astia::gfx {
 
     // --- display ---------------------------------------------------------
 
+    namespace {
+        console_owner* console_registration = nullptr;
+    } // namespace
+
+    void set_console_owner(console_owner* owner) {
+        console_registration = owner;
+    }
+
+    console_owner* registered_console() {
+        return console_registration;
+    }
+
     long display::take_master(gfx_file& file) {
         console_owner* console = nullptr;
 
@@ -78,39 +90,45 @@ namespace astia::gfx {
     }
 
     long display::drop_master(gfx_file& file) {
-        console_owner*        console = nullptr;
-        pending_flip          pending{};
-        scanout               released{};
-        mm::shptr<gfx_buffer> current{};
-        mm::shptr<gfx_buffer> latch{};
-        mm::shweak<gfx_file>  completed_owner{};
+        console_owner* console = nullptr;
 
+        // The surface, buffer and completion records must be released
+        // before the console is resumed: a single-plane device cannot give
+        // the scanout back while the old owner still holds it.
         {
-            arch::interrupt_spinlock_guard guard(_lock);
+            pending_flip          pending{};
+            scanout               released{};
+            mm::shptr<gfx_buffer> current{};
+            mm::shptr<gfx_buffer> latch{};
+            mm::shweak<gfx_file>  completed_owner{};
 
-            if (_master != &file)
-                return -EPERM;
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
 
-            if (_latching)
-                return -EBUSY;
+                if (_master != &file)
+                    return -EPERM;
 
-            _master         = nullptr;
-            _service_needed = false;
+                if (_latching)
+                    return -EBUSY;
 
-            pending         = static_cast<pending_flip&&>(_pending);
-            _pending        = {};
-            completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
+                _master         = nullptr;
+                _service_needed = false;
 
-            if (_scanout_active) {
-                released        = static_cast<scanout&&>(_scanout);
-                _scanout_active = false;
-                _scanout_height = 0;
+                pending         = static_cast<pending_flip&&>(_pending);
+                _pending        = {};
+                completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
+
+                if (_scanout_active) {
+                    released        = static_cast<scanout&&>(_scanout);
+                    _scanout_active = false;
+                    _scanout_height = 0;
+                }
+
+                current = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+                latch   = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
+
+                console = _console;
             }
-
-            current = static_cast<mm::shptr<gfx_buffer>&&>(_current);
-            latch   = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
-
-            console = _console;
         }
 
         file.master_lost();
@@ -134,43 +152,46 @@ namespace astia::gfx {
     }
 
     void display::abandon_master(gfx_file& file) {
-        console_owner*        console = nullptr;
-        scanout               released{};
-        mm::shptr<gfx_buffer> detached{};
-        mm::shptr<gfx_buffer> latch{};
-        mm::shweak<gfx_file>  completed_owner{};
-        pending_flip          pending{};
+        console_owner* console = nullptr;
 
         {
-            arch::interrupt_spinlock_guard guard(_lock);
+            scanout               released{};
+            mm::shptr<gfx_buffer> detached{};
+            mm::shptr<gfx_buffer> latch{};
+            mm::shweak<gfx_file>  completed_owner{};
+            pending_flip          pending{};
 
-            if (_master != &file)
-                return;
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
 
-            // Never dereference `file` here: it may be mid-destruction.
-            _master = nullptr;
+                if (_master != &file)
+                    return;
 
-            if (_latching) {
-                _release_deferred = true;
+                // Never dereference `file` here: it may be mid-destruction.
+                _master = nullptr;
 
-                return;
+                if (_latching) {
+                    _release_deferred = true;
+
+                    return;
+                }
+
+                // The latch already finished between drop_master() and this
+                // lock, so finish the release now instead of leaving the
+                // scanout active and the console suspended.  The latch buffer
+                // and completion record belong to the retired master: nothing
+                // may service them once _master is gone.
+                released        = static_cast<scanout&&>(_scanout);
+                _scanout_active = false;
+                _scanout_height = 0;
+                detached        = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+                latch           = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
+                completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
+                _service_needed = false;
+                pending         = static_cast<pending_flip&&>(_pending);
+                _pending        = {};
+                console         = _console;
             }
-
-            // The latch already finished between drop_master() and this
-            // lock, so finish the release now instead of leaving the
-            // scanout active and the console suspended.  The latch buffer
-            // and completion record belong to the retired master: nothing
-            // may service them once _master is gone.
-            released        = static_cast<scanout&&>(_scanout);
-            _scanout_active = false;
-            _scanout_height = 0;
-            detached        = static_cast<mm::shptr<gfx_buffer>&&>(_current);
-            latch           = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
-            completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
-            _service_needed = false;
-            pending         = static_cast<pending_flip&&>(_pending);
-            _pending        = {};
-            console         = _console;
         }
 
         if (console != nullptr)
@@ -924,6 +945,8 @@ namespace astia::gfx {
 
         static display  display_instance(*hardware);
         static gfx_file file_instance(display_instance);
+
+        display_instance.attach_console(registered_console());
 
         co_return register_gfx_node(file_instance, "gfx") == 0 ? error_t::enone
                                                                : error_t::eio;

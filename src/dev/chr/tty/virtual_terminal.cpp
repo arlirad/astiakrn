@@ -81,6 +81,11 @@ namespace astia::dev {
                 _renderer.set_visible(visible);
             }
 
+            /// Rebind to another canvas without losing the text grid.
+            bool rebind(const gfx::canvas& canvas) {
+                return _renderer.rebind(canvas);
+            }
+
             private:
             framebuffer_console& _display;
             framebuffer_renderer _renderer;
@@ -167,6 +172,20 @@ namespace astia::dev {
             manager.slots[index].backend->set_visible(true);
 
         return true;
+    }
+
+    void virtual_terminal_rebind_display(const gfx::canvas& canvas, bool show_active) {
+        const u32 active =
+            astia::atomic_ref<u32>(manager.active).load(astia::memory_order::acquire);
+
+        for (u32 index = 0; index < manager.count; ++index) {
+            vt_backend* backend = manager.slots[index].backend;
+            if (backend == nullptr)
+                continue;
+
+            (void) backend->rebind(canvas);
+            backend->set_visible(show_active && index == active);
+        }
     }
 
     long virtual_terminal_ioctl(u64 request, void* argument, usz size) {
