@@ -199,15 +199,13 @@ namespace astia::boot::armv7::sun4i::early {
     astia::core::task<void> step_platform(astia::init::context&) {
         const auto& info = platform_info();
 
-        if (info.dtb_size != 0 && info.dtb_base != 0) {
+        if (info.dtb_size != 0 && info.dtb_base != 0)
             (void) co_await astia::hw::platform_enumerate(
                 reinterpret_cast<const astia::u8*>(
                     static_cast<astia::usz>(info.dtb_base)),
                 info.dtb_size);
-        }
-        else {
+        else
             co_await publish_legacy_platform_devices();
-        }
 
         co_return astia::error_t::enone;
     }
