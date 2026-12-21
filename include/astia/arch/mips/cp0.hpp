@@ -135,6 +135,17 @@ namespace astia::arch::mips::cp0 {
     inline constexpr u32 entry_lo_xi    = 1u << 30;
     inline constexpr u32 page_grain_rie = 1u << 31;
     inline constexpr u32 page_grain_xie = 1u << 30;
+    // Config3 is CP0 $16 select 3; RXI (bit 12) reports whether the RI/XI
+    // protection bits exist in PageGrain/EntryLo.
+    inline constexpr u32 config3_rxi = 1u << 12;
+
+    inline u32 read_config3() {
+        u32 value = 0;
+
+        __asm__ volatile("mfc0 %0, $16, 3" : "=r"(value));
+
+        return value;
+    }
 
     inline u32 read_page_grain() {
         u32 value = 0;

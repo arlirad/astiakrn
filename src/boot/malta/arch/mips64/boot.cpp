@@ -1,3 +1,4 @@
+#include <astia/arch/mips/cp0.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
 #include <astia/log.hpp>
@@ -129,6 +130,14 @@ namespace {
 
     malta_console early_console;
 
+    void uart_line(const char* text) {
+        while (*text != '\0') {
+            (void) early_console.write_byte(static_cast<u8>(*text++));
+        }
+
+        (void) early_console.write_byte('\n');
+    }
+
     void uart_hex(u64 value, u32 digits) {
         auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
 
@@ -179,6 +188,27 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
 
     // Boot logs must be visible even if a later init step fails.
     (void) dev::register_console("/dev/console", &early_console);
+
+    // EntryLo.XI (non-executable mappings) is honoured only when
+    // PageGrain.XIE is set.  Enable it only when the CPU advertises the
+    // Release 3 protection bits, and verify the write stuck instead of
+    // assuming: on a CPU without RXI the kernel degrades to W^X-less pages
+    // and to_entry_lo says so once.
+    {
+        const u32 config3 = arch::mips::cp0::read_config3();
+
+        if ((config3 & arch::mips::cp0::config3_rxi) != 0) {
+            arch::mips::cp0::write_page_grain(arch::mips::cp0::read_page_grain() |
+                                              arch::mips::cp0::page_grain_xie);
+
+            if ((arch::mips::cp0::read_page_grain() & arch::mips::cp0::page_grain_xie) ==
+                0)
+                uart_line("cp0: PageGrain.XIE did not stick; port is W^X-less");
+        }
+        else {
+            uart_line("cp0: no RXI; EntryLo.XI unavailable, port is W^X-less");
+        }
+    }
 
     boot::boot_info info{};
 
