@@ -749,6 +749,12 @@ namespace astia::plat::sparc_sun4m::lance {
         }
     }
 
+    /// Programs both descriptor rings.  Deliberately not under _rx_lock: it
+    /// runs from probe() (interrupts masked, handler not enabled yet) and
+    /// from recover() in interrupt context (single CPU at PIL 15, so the RX
+    /// handler cannot run concurrently).  Taking _rx_lock there would nest
+    /// it inside recover()'s _tx_lock and invert the documented rx -> tx
+    /// order.
     void lance_device::initialize_rings() {
         _block->mode = 0;
 
@@ -1021,8 +1027,21 @@ namespace astia::plat::sparc_sun4m::lance {
         for (u32 count = 0; count < rx_count; ++count) {
             rx_desc& descriptor = _block->rx_ring[_rx_next];
 
+            const u8 flags = descriptor.flags;
+
+            if ((flags & r1_own) != 0)
+                break;
+
+            // The device clears OWN only after it has written the status,
+            // the length and the frame bytes.  Order that first read before
+            // everything it published: the SBus DMA is not coherent, so
+            // without the acquire the CPU could consume a stale length or
+            // payload.  The release fence below pairs with it when the
+            // descriptor is handed back.
+            astia::atomic_thread_fence(astia::memory_order::acquire);
+
             const detail::rx_verdict verdict = detail::classify_rx_descriptor(
-                descriptor.flags, descriptor.message_length, frame_capacity);
+                flags, descriptor.message_length, frame_capacity);
 
             if (verdict.action == detail::rx_action::stop)
                 break;
