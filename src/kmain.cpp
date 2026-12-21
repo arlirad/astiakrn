@@ -9,7 +9,7 @@
 using logs = astia::log::context<"core">;
 #include <astia/version.hpp>
 
-#include "dev/chr/tty/uart16550.hpp"
+#include "dev/chr/tty/uart16550_tty.hpp"
 #include "dev/console.hpp"
 #include "panic.hpp"
 #include "proc/proc.hpp"
