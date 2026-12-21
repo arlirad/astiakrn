@@ -5,7 +5,7 @@
 #include <astia/version.hpp>
 
 #include "debug_exit.hpp"
-#include "dev/chr/tty/uart16550.hpp"
+#include "dev/chr/tty/uart16550_tty.hpp"
 #include "panic.hpp"
 #include "proc.hpp"
 

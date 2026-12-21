@@ -14,7 +14,7 @@
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/phys_region.hpp>
 
-#include "../dev/chr/tty/uart16550.hpp"
+#include "../dev/chr/tty/uart16550_tty.hpp"
 #include "../proc/task_run.hpp"
 #include "../proc/tls_arena.hpp"
 #include "aio.hpp"

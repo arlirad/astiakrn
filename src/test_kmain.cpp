@@ -10,7 +10,7 @@ using logs = astia::log::context<"test">::child<"lifecycle">;
 #include <astia/version.hpp>
 
 #include "debug_exit.hpp"
-#include "dev/chr/tty/uart16550.hpp"
+#include "dev/chr/tty/uart16550_tty.hpp"
 #include "dev/console.hpp"
 #include "mod/module.hpp"
 #include "panic.hpp"

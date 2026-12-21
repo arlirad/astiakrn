@@ -13,7 +13,7 @@
 #include <astia/log.hpp>
 
 #include "../../../dbg/stacktrace.hpp"
-#include "../../../dev/chr/tty/uart16550.hpp"
+#include "../../../dev/chr/tty/uart16550_tty.hpp"
 #include "../../../proc/proc.hpp"
 #include "debug_exit.hpp"
 #include "lapic.hpp"
