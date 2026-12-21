@@ -420,6 +420,10 @@ astia_add_host_test(astia_lance_rx_test lance_rx_test.cpp)
 target_include_directories(astia_lance_rx_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc)
 astia_add_test_label(astia_lance_rx_test "sparc;lance;host;deterministic")
+astia_add_host_test(astia_idprom_mac_test idprom_mac_test.cpp)
+target_include_directories(astia_idprom_mac_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc)
+astia_add_test_label(astia_idprom_mac_test "sparc;net;host;deterministic")
 astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_test.cpp)
 target_include_directories(astia_sparc_context_registry_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
