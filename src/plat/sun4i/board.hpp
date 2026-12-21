@@ -48,4 +48,21 @@ namespace astia::plat::sun4i {
     constexpr u64 tcon0_base  = 0x01c0c000;
     constexpr u64 de_be0_base = 0x01e60000;
     constexpr u64 pio_base    = 0x01c20800;
+
+    // USB: one OTG/MUSB controller plus two EHCI/OHCI host pairs, all fed by
+    // one shared PHY block.  The tablet's USB WiFi module is on the second
+    // host pair (FEX [usb_wifi_para] usb_wifi_usbc_num = 2).
+    constexpr u64 usb_otg_base  = 0x01c13000;
+    constexpr u64 usb_phy_base  = 0x01c13400; // shared PHY control
+    constexpr u64 usb_pmu1_base = 0x01c14800; // HCI PHY1 pass-through
+    constexpr u64 usb_pmu2_base = 0x01c1c800; // HCI PHY2 pass-through
+    constexpr u64 ehci0_base    = 0x01c14000;
+    constexpr u64 ohci0_base    = 0x01c14400;
+    constexpr u64 ehci1_base    = 0x01c1c000;
+    constexpr u64 ohci1_base    = 0x01c1c400;
+    constexpr u32 usb_otg_irq   = 38;
+    constexpr u32 ehci0_irq     = 39;
+    constexpr u32 ehci1_irq     = 40;
+    constexpr u32 ohci0_irq     = 64;
+    constexpr u32 ohci1_irq     = 65;
 } // namespace astia::plat::sun4i
