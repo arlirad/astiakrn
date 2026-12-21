@@ -43,6 +43,10 @@ namespace astia::plat::sun4i::display {
     /// function returns false.
     bool initialize(u64 framebuffer, u64 bytes);
 
+    /// Bytes the loader's scanout mode covers, for placing the framebuffer
+    /// so the frontend DMA stays inside DRAM.
+    u64 scanout_extent();
+
     /// Point the scanout at `source_y` rows into the framebuffer.
     void set_source_y(u32 source_y);
 

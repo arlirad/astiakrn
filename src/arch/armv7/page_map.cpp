@@ -382,9 +382,18 @@ namespace astia::arch {
             if (table == nullptr)
                 return nullptr;
 
+            // Clean the CPU-zeroed table before publishing its L1 descriptor:
+            // a walker could otherwise read recycled DRAM in the window.
+            armv7::cache::clean_data(reinterpret_cast<u64>(table),
+                                     level2_entries * sizeof(u32));
+
             entry =
                 (static_cast<u32>(reinterpret_cast<usz>(table)) & coarse_address_mask) |
                 l1_coarse;
+
+            // The walker reads the table through the point of coherency: the
+            // descriptor must leave the data cache before the TLB sees it.
+            armv7::cache::clean_data(reinterpret_cast<u64>(&entry), sizeof entry);
 
             return table;
         }
@@ -406,6 +415,10 @@ namespace astia::arch {
             section =
                 (static_cast<u32>(reinterpret_cast<usz>(table)) & coarse_address_mask) |
                 l1_coarse;
+
+            armv7::cache::clean_data(reinterpret_cast<u64>(table),
+                                     level2_entries * sizeof(u32));
+            armv7::cache::clean_data(reinterpret_cast<u64>(&section), sizeof section);
 
             return true;
         }
@@ -484,8 +497,14 @@ namespace astia::arch {
         if (table == nullptr)
             return false;
 
-        table[level2_index(virt)] =
-            (static_cast<u32>(phys) & page_address_mask) | page_attributes(flags);
+        const usz index = level2_index(virt);
+
+        table[index] = (static_cast<u32>(phys) & page_address_mask) | page_attributes(flags);
+
+        // Clean the descriptor to the point of coherency before invalidating
+        // the TLB: on real silicon the page-table walk does not snoop the
+        // dirty data-cache line, so the freshest entry would read as a fault.
+        armv7::cache::clean_data(reinterpret_cast<u64>(&table[index]), sizeof(u32));
 
         invalidate(virt);
 

@@ -49,6 +49,12 @@ namespace astia::plat::sun4i::display {
         constexpr u32 attctl0_opaque_alpha = 0xff000000u;
         constexpr u32 attctl1_xrgb8888     = 0x00000900u;
 
+        // DE-FE0: on the A10 the scanout DMA address lives here; the BE0
+        // layer address registers read back as zero on hardware.
+        constexpr u32 fe_ch0_addr         = 0x020;
+        constexpr u32 fe_frame_ctrl       = 0x004;
+        constexpr u32 fe_frame_ctrl_ready = 1u << 0;
+
         // PIO: one 0x24-byte register block per port; Port D carries the LCD0
         // pins (PD0-PD27, function 2).  Each pin owns one 4-bit field in the
         // four config registers, so all-2 nibbles mux the whole bus at once.
@@ -108,76 +114,88 @@ namespace astia::plat::sun4i::display {
         // Panel rails first: power on, backlight off, PWM idle.
         panel::prepare();
 
-        // 0. Route the LCD0 pins to the display controller.
-        program_pin_mux();
+        // Keep the full bring-up path for boards whose loader leaves
+        // the display off; this tablet's U-Boot already scans out.
+        constexpr bool loader_owns_display = true;
 
-        // 1. Quiet the output while the timing is reprogrammed.
-        *tcon(gctl)        = 0;
-        *tcon(tcon0_ctl)   = 0;
-        *tcon(io_tristate) = ~0u;
+        if (!loader_owns_display) {
+            // 0. Route the LCD0 pins to the display controller.
+            program_pin_mux();
 
-        // 2. Clocks: 270 MHz video PLL, then the TCON0 and DE-BE0 gates.
-        ccu::set_video_pll();
-        ccu::enable_tcon0();
-        ccu::enable_display_engine();
+            // 1. Quiet the output while the timing is reprogrammed.
+            *tcon(gctl)        = 0;
+            *tcon(tcon0_ctl)   = 0;
+            *tcon(io_tristate) = ~0u;
 
-        // 3. TCON0 timing for the panel.
-        *tcon(basic0) = ((panel.width - 1) << 16) | (panel.height - 1);
-        *tcon(basic1) =
-            ((horizontal_total() - 1) << 16) | (panel.h_back_porch + panel.h_sync - 1);
-        *tcon(basic2) =
-            ((2 * vertical_total()) << 16) | (panel.v_back_porch + panel.v_sync - 1);
-        *tcon(basic3)      = ((panel.h_sync - 1) << 16) | (panel.v_sync - 1);
-        *tcon(io_polarity) = io_polarity_default;
-        *tcon(dclk)        = dclk_gate | dclk_divider_45m;
+            // 2. Clocks: 270 MHz video PLL, then the TCON0 and DE-BE0 gates.
+            ccu::set_video_pll();
+            ccu::enable_tcon0();
+            ccu::enable_display_engine();
 
-        // Clock delay: hold the data lines for the blanking time, capped at
-        // the register maximum of 30 cycles.
-        const u32 clock_delay =
-            vertical_total() - panel.height > 30 ? 30 : vertical_total() - panel.height;
+            // 3. TCON0 timing for the panel.
+            *tcon(basic0) = ((panel.width - 1) << 16) | (panel.height - 1);
+            *tcon(basic1) =
+                ((horizontal_total() - 1) << 16) | (panel.h_back_porch + panel.h_sync - 1);
+            *tcon(basic2) =
+                ((2 * vertical_total()) << 16) | (panel.v_back_porch + panel.v_sync - 1);
+            *tcon(basic3)      = ((panel.h_sync - 1) << 16) | (panel.v_sync - 1);
+            *tcon(io_polarity) = io_polarity_default;
+            *tcon(dclk)        = dclk_gate | dclk_divider_45m;
 
-        *tcon(tcon0_ctl) = clock_delay << 4;
+            // Clock delay: hold the data lines for the blanking time, capped at
+            // the register maximum of 30 cycles.
+            const u32 clock_delay =
+                vertical_total() - panel.height > 30 ? 30 : vertical_total() - panel.height;
 
-        // 4. Clear the visible frame to black and make it visible to the
-        // display engine before the layer is enabled.
-        auto* const pixels = reinterpret_cast<volatile u32*>(framebuffer);
+            *tcon(tcon0_ctl) = clock_delay << 4;
 
-        for (u64 offset = 0; offset < framebuffer_bytes; offset += 4) {
-            pixels[offset / 4] = 0;
+            // 4. Clear the visible frame to black and make it visible to the
+            // display engine before the layer is enabled.
+            auto* const pixels = reinterpret_cast<volatile u32*>(framebuffer);
+
+            for (u64 offset = 0; offset < framebuffer_bytes; offset += 4) {
+                pixels[offset / 4] = 0;
+            }
+
+            astia::arch::armv7::cache::clean_data(framebuffer, framebuffer_bytes);
+
+            // 5. DE-BE0: one opaque XRGB8888 layer, output to LCD0 (TCON0).
+            *debe(modctl)       = modctl_enable | modctl_start;
+            *debe(dispsize)     = ((panel.height - 1) << 16) | (panel.width - 1);
+            *debe(regbuffctl)   = regbuffctl_disable_autoload;
+            *debe(laysize)      = ((panel.height - 1) << 16) | (panel.width - 1);
+            *debe(laycoor)      = 0;
+            *debe(laylinewidth) = pitch_bytes * 8;
+
+            program_layer_address(framebuffer);
+
+            *debe(attctl0) = attctl0_opaque_alpha;
+            *debe(attctl1) = attctl1_xrgb8888;
+
+            // Enable the layer before loading the shadow registers: a load with
+            // the layer off would latch an unconfigured layer, and the enables in
+            // MODCTL only reach the hardware through the load.
+            *debe(modctl)     = modctl_enable | modctl_start | modctl_layer0;
+            *debe(regbuffctl) = regbuffctl_disable_autoload | regbuffctl_load;
+
+            // The load bit clears when the shadow registers have been latched.
+            for (u32 spin = 0; spin < 100000; ++spin) {
+                if ((*debe(regbuffctl) & regbuffctl_load) == 0)
+                    break;
+            }
+
+            // 6. Enable the raster: pins first, then TCON0, then the global
+            // controller.
+            *tcon(io_tristate) = 0;
+            *tcon(tcon0_ctl) |= tcon0_ctl_enable;
+            *tcon(gctl) = gctl_enable;
         }
 
-        astia::arch::armv7::cache::clean_data(framebuffer, framebuffer_bytes);
+        // The A10 scanout DMA runs through the display frontend.
+        volatile u32* const fe = reinterpret_cast<volatile u32*>(de_fe0_base);
 
-        // 5. DE-BE0: one opaque XRGB8888 layer, output to LCD0 (TCON0).
-        *debe(modctl)       = modctl_enable | modctl_start;
-        *debe(dispsize)     = ((panel.height - 1) << 16) | (panel.width - 1);
-        *debe(regbuffctl)   = regbuffctl_disable_autoload;
-        *debe(laysize)      = ((panel.height - 1) << 16) | (panel.width - 1);
-        *debe(laycoor)      = 0;
-        *debe(laylinewidth) = pitch_bytes * 8;
-
-        program_layer_address(framebuffer);
-
-        *debe(attctl0) = attctl0_opaque_alpha;
-        *debe(attctl1) = attctl1_xrgb8888;
-
-        // Enable the layer before loading the shadow registers: a load with
-        // the layer off would latch an unconfigured layer, and the enables in
-        // MODCTL only reach the hardware through the load.
-        *debe(modctl)     = modctl_enable | modctl_start | modctl_layer0;
-        *debe(regbuffctl) = regbuffctl_disable_autoload | regbuffctl_load;
-
-        // The load bit clears when the shadow registers have been latched.
-        for (u32 spin = 0; spin < 100000; ++spin) {
-            if ((*debe(regbuffctl) & regbuffctl_load) == 0)
-                break;
-        }
-
-        // 6. Enable the raster: pins first, then TCON0, then the global
-        // controller.
-        *tcon(io_tristate) = 0;
-        *tcon(tcon0_ctl) |= tcon0_ctl_enable;
-        *tcon(gctl) = gctl_enable;
+        fe[fe_ch0_addr / 4]    = static_cast<u32>(framebuffer);
+        fe[fe_frame_ctrl / 4] |= fe_frame_ctrl_ready;
 
         // Raster is running: only now turn the backlight on.
         panel::enable();
@@ -185,11 +203,26 @@ namespace astia::plat::sun4i::display {
         return true;
     }
 
+    u64 scanout_extent() {
+        // The loader's TCON timing describes the mode it is scanning out.
+        // Reserve at least that much so the frontend DMA never runs past the
+        // end of DRAM.
+        // The loader scans out a 1024x768x4 mode on this tablet (verified on
+        // hardware: the display stays stable only when the whole 3 MiB fits
+        // below the top of DRAM).  TCON must not be read here: this runs
+        // during handoff parsing, before the device window is mapped.
+        return 0x300000;
+    }
+
     void set_source_y(u32 source_y) {
         if (scanout_base == 0)
             return;
 
-        program_layer_address(scanout_base + static_cast<u64>(source_y) * pitch_bytes);
+        volatile u32* const fe = reinterpret_cast<volatile u32*>(de_fe0_base);
+
+        fe[fe_ch0_addr / 4] =
+            static_cast<u32>(scanout_base + static_cast<u64>(source_y) * pitch_bytes);
+        fe[fe_frame_ctrl / 4] |= fe_frame_ctrl_ready;
     }
 
     u32 pixel_clock_hz() {

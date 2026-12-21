@@ -55,6 +55,7 @@ namespace astia::plat::sun4i {
     // controller.  All sit in the A10 peripheral window mapped as device
     // memory by the early MMU.
     constexpr u64 tcon0_base  = 0x01c0c000;
+    constexpr u64 de_fe0_base = 0x01e00000;
     constexpr u64 de_be0_base = 0x01e60000;
     constexpr u64 pio_base    = 0x01c20800;
 } // namespace astia::plat::sun4i

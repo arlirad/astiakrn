@@ -147,12 +147,12 @@ namespace astia::boot::armv7::sun4i {
         }
 
 #if ASTIA_SUN4I_LCD
-        // Reserve the LCD scanout inside the last DRAM region.  The display
-        // engine reads it in place, and the frame allocator reserves the
-        // published framebuffer extent (pitch * height), which is exactly
-        // framebuffer_bytes, so the two must stay the same number.
-        constexpr astia::u64 scanout_bytes =
-            astia::plat::sun4i::display::framebuffer_bytes;
+        // Reserve the LCD scanout inside the last DRAM region.  The frontend
+        // DMA reads the loader's full mode (its TCON timing), which can be
+        // taller than our panel, so the reservation covers that extent while
+        // the published framebuffer stays pitch * height.
+        const astia::u64 scanout_bytes =
+            astia::plat::sun4i::display::scanout_extent();
         constexpr astia::u64 scanout_alignment =
             astia::plat::sun4i::display::framebuffer_alignment;
 

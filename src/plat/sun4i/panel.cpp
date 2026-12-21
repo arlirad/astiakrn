@@ -26,9 +26,10 @@ namespace astia::plat::sun4i::panel {
         constexpr u32 pwm_clk_gate        = 1u << 6;
         constexpr u32 pwm_prescaler_shift = 0;
 
-        // 24 MHz / 120 (prescaler 0) / 17 = 11.76 kHz, close to the FEX's
-        // 12 kHz and the coarsest but simplest backlight setting.
-        constexpr u32 pwm_period = 17;
+        // 24 MHz / (prescaler 0 = divide by 1) / 2000 = 12 kHz, the FEX's
+        // backlight frequency.  The period register holds the last counter
+        // value, so 2000 cycles is period 1999.
+        constexpr u32 pwm_period = 1999;
 
         volatile u32* reg(u64 base, u32 offset) {
             return reinterpret_cast<volatile u32*>(base + offset);
@@ -68,16 +69,6 @@ namespace astia::plat::sun4i::panel {
             *data = value;
         }
 
-        // Bring-up probe: skip the PWM block and blink PH7 so the LCD can
-        // report (by eye) whether the pin drives the backlight and its
-        // polarity.  4 units high, 1 unit low, repeated.
-        constexpr bool backlight_probe = true;
-
-        void spin(u32 loops) {
-            for (volatile u32 index = 0; index < loops; index = index + 1) {
-            }
-        }
-
         void pwm_write(u32 offset, u32 value) {
             *reg(pwm_base, offset) = value;
         }
@@ -86,14 +77,14 @@ namespace astia::plat::sun4i::panel {
             return *reg(pwm_base, offset);
         }
 
-        void pwm_set_duty(u32 duty) {
+        [[maybe_unused]] void pwm_set_duty(u32 duty) {
             if (duty > pwm_period)
                 duty = pwm_period;
 
-            pwm_write(pwm_ch0, ((pwm_period - 1) << 16) | duty);
+            pwm_write(pwm_ch0, (pwm_period << 16) | duty);
         }
 
-        void pwm_enable(bool enabled) {
+        [[maybe_unused]] void pwm_enable(bool enabled) {
             u32 ctrl = pwm_read(pwm_ctrl);
 
             ctrl |= pwm_clk_gate | pwm_active;
@@ -110,53 +101,21 @@ namespace astia::plat::sun4i::panel {
     void prepare() {
         astia::plat::sun4i::ccu::enable_pio();
 
-        // PWM pin and the two panel control lines.
-        set_mux(pio_bank_b, pwm_pin, 2);
+        // Backlight PWM pin driven low: the backlight is dimmer with it
+        // high, so the brightness input looks active-low.  PH7 is the enable.
+        set_mux(pio_bank_b, pwm_pin, 1);
+        set_data(pio_bank_b, pwm_pin, false);
         set_output(pio_bank_h, backlight_pin);
         set_output(pio_bank_h, power_pin);
 
         // Power the panel, keep the backlight off until the raster runs.
         set_data(pio_bank_h, power_pin, true);
         set_data(pio_bank_h, backlight_pin, false);
-
-        if (backlight_probe) {
-            for (u32 round = 0; round < 3; ++round) {
-                set_data(pio_bank_h, backlight_pin, true);
-                spin(400000000);
-                set_data(pio_bank_h, backlight_pin, false);
-                spin(100000000);
-            }
-
-            // Touch the PWM block once.  Two quick blinks afterwards mean the
-            // access returned; silence means it wedged the bus.
-            pwm_write(pwm_ctrl, pwm_read(pwm_ctrl));
-
-            for (u32 round = 0; round < 2; ++round) {
-                set_data(pio_bank_h, backlight_pin, true);
-                spin(150000000);
-                set_data(pio_bank_h, backlight_pin, false);
-                spin(150000000);
-            }
-
-            set_data(pio_bank_h, backlight_pin, true);
-
-            return;
-        }
-
-        pwm_set_duty(0);
-        pwm_enable(false);
     }
 
     void set_backlight(u32 percent) {
         if (percent > 100)
             percent = 100;
-
-        const u32 duty = (pwm_period * percent + 50) / 100;
-
-        if (!backlight_probe) {
-            pwm_set_duty(duty);
-            pwm_enable(percent != 0);
-        }
 
         set_data(pio_bank_h, backlight_pin, percent != 0);
     }
