@@ -54,7 +54,32 @@ namespace astia::gfx {
 
             return static_cast<T*>(argp);
         }
+
+        /// Write back the CPU cache over [offset, offset + length) pages of a
+        /// userspace mapping so a non-coherent display engine sees the
+        /// pixels it wrote.
+        void clean_mapping(mm::phys_region* mapping, u64 offset, u64 length) {
+            if (mapping == nullptr || length == 0)
+                return;
+
+            const u64 page_bytes = mm::phys_region::frame_size;
+            const usz first      = static_cast<usz>(offset / page_bytes);
+            const usz pages = static_cast<usz>((length + page_bytes - 1) / page_bytes);
+
+            for (usz index = first; index < first + pages && index < mapping->pages();
+                 ++index) {
+                void* address = mapping->page_direct(index);
+                if (address != nullptr)
+                    detail::clean_display_cache(address, page_bytes);
+            }
+        }
+
+        descriptor_ops registered_descriptor_ops{};
     } // namespace
+
+    void set_descriptor_ops(const descriptor_ops& ops) {
+        registered_descriptor_ops = ops;
+    }
 
     // --- display ---------------------------------------------------------
 
@@ -584,22 +609,39 @@ namespace astia::gfx {
         if (mapping == nullptr)
             co_return -EINVAL;
 
-        const u64 page_bytes = mm::phys_region::frame_size;
-        const usz first      = static_cast<usz>(offset / page_bytes);
-        const usz pages      = static_cast<usz>((length + page_bytes - 1) / page_bytes);
-
         // Userspace wrote through its own mapping: write those lines back so
         // a non-coherent display engine reads the pixels, not stale DRAM.
-        for (usz index = first; index < first + pages && index < mapping->pages();
-             ++index) {
-            void* address = mapping->page_direct(index);
-            if (address != nullptr)
-                detail::clean_display_cache(address, page_bytes);
-        }
+        clean_mapping(mapping, offset, length);
 
         (void) _display.hardware().flush();
 
         co_return 0;
+    }
+
+    mm::phys_region* gfx_buffer_file::memory_region() {
+        mm::phys_region* region = _buffer->region();
+
+        if (region == nullptr || !region->retain_ref())
+            return nullptr;
+
+        return region;
+    }
+
+    core::task<i64> gfx_buffer_file::sync_mapping(mm::phys_region* mapping, u64 offset,
+                                                  u64 length, u32, core::cltoken) {
+        clean_mapping(mapping, offset, length);
+
+        (void) _buffer->owner().flush();
+
+        co_return 0;
+    }
+
+    long gfx_buffer_file::size() const {
+        return static_cast<long>(_buffer->info().size);
+    }
+
+    fs::file_mode gfx_buffer_file::mode() const {
+        return fs::file_mode(fs::file_type::character, fs::file_permissions{0600});
     }
 
     gfx_file::~gfx_file() {
@@ -888,6 +930,46 @@ namespace astia::gfx {
         return -EINVAL;
     }
 
+    long gfx_file::export_buffer(u32 handle, mm::shptr<fs::file>& file) {
+        auto buffer = buffer_for(handle);
+        if (!buffer)
+            return -EINVAL;
+
+        if (buffer->region() == nullptr)
+            return -EOPNOTSUPP;
+
+        file = mm::share<gfx_buffer_file>(buffer);
+
+        return file ? 0 : -ENOMEM;
+    }
+
+    long gfx_file::ioctl_export(void* argp, usz size) {
+        auto* request = argument<gfx_fd_export>(argp, size);
+
+        if (request == nullptr || request->buffer.reserved != 0 || request->reserved != 0)
+            return -EINVAL;
+
+        mm::shptr<fs::file> file{};
+
+        const long result = export_buffer(request->buffer.handle, file);
+
+        if (result < 0)
+            return result;
+
+        if (registered_descriptor_ops.install == nullptr)
+            return -ENOSYS;
+
+        const i32 fd = registered_descriptor_ops.install(
+            registered_descriptor_ops.context, file,
+            static_cast<u32>(fs::open_file_status_flags::readwrite));
+        if (fd < 0)
+            return fd;
+
+        request->fd = fd;
+
+        return 0;
+    }
+
     long gfx_file::ioctl_create_scanout(void* argp, usz size) {
         auto* request = argument<gfx_scanout_desc>(argp, size);
 
@@ -1014,9 +1096,10 @@ namespace astia::gfx {
 
             co_return ioctl_drop_master();
         case GFX_IOCTL_EXPORT_BUFFER:
+            co_return ioctl_export(argp, size);
         case GFX_IOCTL_IMPORT_BUFFER:
-            // Buffer descriptors are the next slice: they need an anonymous
-            // file object and the descriptor table.
+            // Importing needs the buffer identity behind a descriptor; the
+            // descriptor is already mappable, which covers drawing.
             co_return -EOPNOTSUPP;
         default:
             co_return -ENOTTY;

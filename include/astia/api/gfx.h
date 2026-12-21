@@ -20,12 +20,16 @@
  * cannot change once a client ships.  The static assertions at the bottom are
  * part of the contract, not documentation.
  *
- * mmap() of the device descriptor shares the front (currently scanned out)
- * buffer: offset must be 0, flags MAP_SHARED, and length at most the buffer
- * size reported by GFX_IOCTL_ALLOC_BUFFER.  Only the display master may map,
- * and the descriptor reports size 0 until a scanout exists.  The mapping is a
- * snapshot of that buffer at mmap time - a later flip does not move it - and
- * msync() writes userspace pixels back where the display can read them.
+ * GFX_IOCTL_EXPORT_BUFFER installs a descriptor for one buffer: mmap() that
+ * descriptor (offset 0, MAP_SHARED) to share its frames, and pass it to
+ * another process over a UNIX socket.  GFX_IOCTL_IMPORT_BUFFER is defined but
+ * returns -EOPNOTSUPP until a buffer descriptor can be turned back into a
+ * handle.  mmap() of the device descriptor shares the front (currently
+ * scanned out) buffer: offset must be 0, flags MAP_SHARED, and length at most
+ * the buffer size reported by GFX_IOCTL_ALLOC_BUFFER.  Only the display
+ * master may map it, and it reports size 0 until a scanout exists.  A mapping
+ * is a snapshot of that buffer at mmap time - a later flip does not move it -
+ * and msync() writes userspace pixels back where the display can read them.
  */
 
 #ifdef __cplusplus

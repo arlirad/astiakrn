@@ -4,6 +4,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/wait_queue.hpp>
 #include <astia/fs.hpp>
+#include <astia/gfx/descriptor.hpp>
 #include <astia/gfx/device.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -55,6 +56,32 @@ namespace astia::gfx {
         surface          _memory;
         u32              _usage;
         mm::phys_region* _region = nullptr;
+    };
+
+    /// Anonymous file sharing one display buffer.  EXPORT_BUFFER installs it
+    /// as a descriptor: mmap() maps the buffer's frames and the descriptor may
+    /// be passed to another process.
+    class gfx_buffer_file final : public fs::file, public fs::mappable {
+        public:
+        explicit gfx_buffer_file(mm::shptr<gfx_buffer> buffer)
+            : _buffer(static_cast<mm::shptr<gfx_buffer>&&>(buffer)) {}
+
+        optional<fs::mappable&> as_mappable() override {
+            return *this;
+        }
+
+        mm::phys_region* memory_region() override;
+        core::task<i64>  sync_mapping(mm::phys_region* mapping, u64 offset, u64 length,
+                                      u32 flags, core::cltoken token) override;
+        long             size() const override;
+        fs::file_mode    mode() const override;
+
+        mm::shptr<gfx_buffer> buffer() const {
+            return _buffer;
+        }
+
+        private:
+        mm::shptr<gfx_buffer> _buffer;
     };
 
     /// One display shared by every open of the device node.
@@ -235,6 +262,10 @@ namespace astia::gfx {
             return _display;
         }
 
+        /// Wrap a buffer as an anonymous mappable file.  The descriptor
+        /// install itself is the descriptor_ops hook.
+        long export_buffer(u32 handle, mm::shptr<fs::file>& file);
+
         private:
         struct buffer_entry {
             u32                   handle = 0;
@@ -244,6 +275,7 @@ namespace astia::gfx {
         long ioctl_info(void* argp, usz size);
         long ioctl_alloc(void* argp, usz size);
         long ioctl_free(void* argp, usz size);
+        long ioctl_export(void* argp, usz size);
         long ioctl_create_scanout(void* argp, usz size);
         long ioctl_destroy_scanout();
         long ioctl_page_flip(void* argp, usz size);
