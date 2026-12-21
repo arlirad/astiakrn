@@ -8,6 +8,7 @@
 
 using logs = astia::log::context<"gfx">::child<"i915">;
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/phys_region.hpp>
 
 #include "internal.hpp"
 
@@ -161,9 +162,17 @@ namespace astia::gfx {
                 if (frame == mm::allocator::invalid_frame)
                     return error_t::enomem;
 
+                mm::phys_region* const region = mm::phys_region::adopt(frame, pages);
+
+                if (region == nullptr) {
+                    mm::kernel_frames().release(frame, pages);
+
+                    return error_t::enomem;
+                }
+
                 auto wc = hw::mmio_mapping::map_write_combining(frame, bytes);
                 if (!wc) {
-                    mm::kernel_frames().release(frame, pages);
+                    region->release();
 
                     return error_t::enomem;
                 }
@@ -172,6 +181,7 @@ namespace astia::gfx {
                 slot->handle           = allocate_handle();
                 slot->frame            = frame;
                 slot->pages            = pages;
+                slot->region           = region;
                 slot->mapping          = static_cast<hw::mmio_mapping&&>(wc.value);
                 slot->info             = surface_info{};
                 slot->info.width       = desc.width;
@@ -339,8 +349,14 @@ namespace astia::gfx {
                 if (slot == nullptr)
                     return;
 
-                if (slot->frame != 0)
+                if (slot->region != nullptr) {
+                    slot->region->release();
+
+                    slot->region = nullptr;
+                }
+                else if (slot->frame != 0) {
                     mm::kernel_frames().release(slot->frame, slot->pages);
+                }
 
                 slot->mapping = {};
                 slot->info    = {};
@@ -350,12 +366,19 @@ namespace astia::gfx {
                 slot->handle  = 0;
             }
 
+            mm::phys_region* surface_region(u32 handle) override {
+                record* slot = find_record(handle);
+
+                return slot != nullptr ? slot->region : nullptr;
+            }
+
             private:
             struct record {
                 bool             used   = false;
                 u32              handle = 0;
                 u64              frame  = 0;
                 usz              pages  = 0;
+                mm::phys_region* region = nullptr;
                 hw::mmio_mapping mapping{};
                 surface_info     info{};
             };
@@ -646,7 +669,7 @@ namespace astia::gfx {
                 const u64 frame = mm::kernel_frames().alloc(pages);
 
                 if (frame != mm::allocator::invalid_frame)
-                    _shadow = reinterpret_cast<u8*>(astia::arch::kernel_base + frame);
+                    _shadow = static_cast<u8*>(mm::kernel_frames().to_virt(frame));
 
                 return true;
             }
@@ -659,8 +682,55 @@ namespace astia::gfx {
                 return mode_info{_width, _height, _pitch, _format};
             }
 
-            optional<surface> alloc_surface(const surface_desc&) override {
-                return aperture_surface();
+            optional<surface> alloc_surface(const surface_desc& desc) override {
+                if (desc.width == 0 || desc.height == 0)
+                    return error_t::einval;
+
+                const u32 pitch = desc.pitch != 0 ? desc.pitch : desc.width * 4;
+                const usz bytes = static_cast<usz>(pitch) * desc.height;
+                const usz pages = (bytes + page_bytes - 1) / page_bytes;
+
+                slot* entry = free_slot();
+
+                if (entry == nullptr)
+                    return error_t::enospc;
+
+                const u64 frame = mm::kernel_frames().alloc(pages);
+
+                if (frame == mm::allocator::invalid_frame)
+                    return error_t::enomem;
+
+                mm::phys_region* const region = mm::phys_region::adopt(frame, pages);
+
+                if (region == nullptr) {
+                    mm::kernel_frames().release(frame, pages);
+
+                    return error_t::enomem;
+                }
+
+                auto wc = hw::mmio_mapping::map_write_combining(frame, bytes);
+                if (!wc) {
+                    region->release();
+
+                    return error_t::enomem;
+                }
+
+                entry->used    = true;
+                entry->handle  = _next_handle++;
+                entry->region  = region;
+                entry->mapping = static_cast<hw::mmio_mapping&&>(wc.value);
+                entry->info    = surface_info{};
+
+                entry->info.width       = desc.width;
+                entry->info.height      = desc.height;
+                entry->info.pitch       = pitch;
+                entry->info.format      = desc.format;
+                entry->info.physical    = frame;
+                entry->info.gpu_address = 0;
+                entry->info.size        = bytes;
+                entry->info.pixels      = entry->mapping.base();
+
+                return make_surface(entry->handle, entry->info);
             }
 
             optional<scanout> create_scanout(const scanout_desc&) override {
@@ -697,11 +767,56 @@ namespace astia::gfx {
                 return true;
             }
 
-            void release_surface(u32) override {
-                // The aperture mapping belongs to the device.
+            void release_surface(u32 handle) override {
+                if (handle == 0)
+                    return;
+
+                for (slot& entry : _slots) {
+                    if (!entry.used || entry.handle != handle)
+                        continue;
+
+                    entry.mapping = {};
+
+                    entry.region->release();
+
+                    entry = {};
+
+                    return;
+                }
+            }
+
+            mm::phys_region* surface_region(u32 handle) override {
+                if (handle == 0)
+                    return nullptr;
+
+                for (slot& entry : _slots) {
+                    if (entry.used && entry.handle == handle)
+                        return entry.region;
+                }
+
+                return nullptr;
             }
 
             private:
+            struct slot {
+                bool             used   = false;
+                u32              handle = 0;
+                mm::phys_region* region = nullptr;
+                hw::mmio_mapping mapping{};
+                surface_info     info{};
+            };
+
+            static constexpr u32 max_surfaces = 8;
+
+            slot* free_slot() {
+                for (slot& entry : _slots) {
+                    if (!entry.used)
+                        return &entry;
+                }
+
+                return nullptr;
+            }
+
             optional<surface> aperture_surface() {
                 if (!_mapping.valid())
                     return error_t::enosys;
@@ -729,6 +844,8 @@ namespace astia::gfx {
             u32                            _pitch    = 0;
             u32                            _width    = 0;
             u32                            _height   = 0;
+            slot                           _slots[max_surfaces]{};
+            u32                            _next_handle = 1;
             boot::framebuffer_pixel_format _format =
                 boot::framebuffer_pixel_format::bgrx8888;
         };

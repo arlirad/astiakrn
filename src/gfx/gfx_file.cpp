@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/init.hpp>
+#include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 
 namespace astia::gfx {
@@ -149,6 +150,12 @@ namespace astia::gfx {
         arch::interrupt_spinlock_guard guard(_lock);
 
         return _vblank_sequence;
+    }
+
+    mm::phys_region* display::scanout_region() const {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        return _current ? _current->region() : nullptr;
     }
 
     void display::abandon_master(gfx_file& file) {
@@ -516,6 +523,29 @@ namespace astia::gfx {
     }
 
     // --- gfx_file --------------------------------------------------------
+
+    gfx_buffer::gfx_buffer(device& owner, surface&& memory, u32 usage)
+        : _owner(owner), _memory(static_cast<surface&&>(memory)), _usage(usage) {
+        _region = _owner.surface_region(_memory.handle());
+        if (_region != nullptr)
+            (void) _region->addref();
+    }
+
+    gfx_buffer::~gfx_buffer() {
+        if (_region != nullptr)
+            _region->release();
+    }
+
+    mm::phys_region* gfx_file::memory_region() {
+        return _display.scanout_region();
+    }
+
+    core::task<i64> gfx_file::sync_mapping(mm::phys_region*, u64, u64, u32,
+                                           core::cltoken) {
+        (void) _display.hardware().flush();
+
+        co_return 0;
+    }
 
     gfx_file::~gfx_file() {
         // Once vblank completion can run from the display interrupt, a latch
@@ -956,13 +986,15 @@ namespace astia::gfx {
                            fs::device_node_handle* handle) {
         fs::device_node_descriptor descriptor{};
 
-        descriptor.name         = name;
-        descriptor.node         = mm::shptr<fs::file>::borrowed(&file);
-        descriptor.type         = fs::file_type::character;
-        descriptor.permissions  = fs::file_permissions{0600};
-        descriptor.capabilities = static_cast<u32>(fs::device_node_capability::readable) |
-                                  static_cast<u32>(fs::device_node_capability::pollable) |
-                                  static_cast<u32>(fs::device_node_capability::ioctlable);
+        descriptor.name        = name;
+        descriptor.node        = mm::shptr<fs::file>::borrowed(&file);
+        descriptor.type        = fs::file_type::character;
+        descriptor.permissions = fs::file_permissions{0600};
+        descriptor.capabilities =
+            static_cast<u32>(fs::device_node_capability::readable) |
+            static_cast<u32>(fs::device_node_capability::pollable) |
+            static_cast<u32>(fs::device_node_capability::ioctlable) |
+            static_cast<u32>(fs::device_node_capability::mappable);
 
         fs::device_node_handle registered{};
 
