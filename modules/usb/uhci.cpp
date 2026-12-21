@@ -1223,8 +1223,9 @@ namespace astia::usb::uhci {
                 static_cast<controller*>(context)->poll_interrupt();
             }
 
-            /// Runs from the timer tick, so it only touches DMA memory and the
-            /// input sink: no port I/O and no waiting.
+            /// Runs from the timer tick: it reads the retired TD status,
+            /// copies one report and feeds the input sink.  No port I/O, no
+            /// waiting, and no lock that process context could hold across it.
             void poll_interrupt() {
                 if (!interrupt_active_)
                     return;
@@ -1249,10 +1250,15 @@ namespace astia::usb::uhci {
                     return;
                 case interrupt_action::give_up:
                     // The poll timer cannot quiesce itself from its own
-                    // callback; it stays armed but idle until
-                    // host_stop_function() stops it.
-                    uhci_logs::warning("interrupt endpoint failed %u times",
-                                       interrupt_state_.failures);
+                    // callback: it stays armed and keeps firing every
+                    // interval, but this function returns at the active check
+                    // above until host_stop_function() stops it.  A stall is
+                    // final here because clearing the endpoint halt needs a
+                    // control transfer this context cannot issue.
+                    uhci_logs::warning(
+                        "interrupt endpoint given up status=%x failures=%u",
+                        static_cast<unsigned>(interrupt_state_.last_status),
+                        interrupt_state_.failures);
 
                     interrupt_active_ = false;
 
