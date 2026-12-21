@@ -17,6 +17,7 @@
 
 #include "board.hpp"
 #include "intc.hpp"
+#include "lance_rx.hpp"
 
 // SS-5 Lance driver.
 //
@@ -75,11 +76,12 @@ namespace astia::plat::sparc_sun4m::lance {
         // device tree advertises as busmaster-regval).
         constexpr u16 c3_mode = 0x0007;
 
-        // Receive descriptor flags.
-        constexpr u8 r1_own = 0x80;
-        constexpr u8 r1_err = 0x40;
-        constexpr u8 r1_ofl = 0x10;
-        constexpr u8 r1_pok = 0x03;
+        // Receive descriptor flags, classified by lance_rx.hpp (shared with
+        // its host test).
+        using detail::r1_err;
+        using detail::r1_ofl;
+        using detail::r1_own;
+        using detail::r1_pok;
 
         // Transmit descriptor flags.
         constexpr u8 t1_own = 0x80;
@@ -536,6 +538,7 @@ namespace astia::plat::sparc_sun4m::lance {
 
             core::spinlock _register_lock{};
             core::spinlock _tx_lock{};
+            core::spinlock _rx_lock{};
 
             net::tx_request _tx_requests[tx_count]{};
             bool            _tx_owned[tx_count]{};
@@ -969,23 +972,30 @@ namespace astia::plat::sparc_sun4m::lance {
     u32 lance_device::service_rx() {
         u32 serviced = 0;
 
+        // The interrupt handler and the boot-time task-context poll share
+        // this walk; the lock keeps one from being preempted inside it.  It
+        // is taken with interrupts masked, so an IRQ on the holder's CPU
+        // cannot spin on it.  dispatch_rx() runs under it, which fixes the
+        // lock order to rx -> net stack: the net stack must never call back
+        // into the receive path while holding one of its own locks.
+        astia::arch::interrupt_spinlock_guard guard(_rx_lock);
+
         for (u32 count = 0; count < rx_count; ++count) {
             rx_desc& descriptor = _block->rx_ring[_rx_next];
 
-            const u8 flags = descriptor.flags;
+            const detail::rx_verdict verdict = detail::classify_rx_descriptor(
+                descriptor.flags, descriptor.message_length, frame_capacity);
 
-            if ((flags & r1_own) != 0)
+            if (verdict.action == detail::rx_action::stop)
                 break;
 
-            const u32 length = descriptor.message_length & 0xfff;
-
-            if ((flags & r1_pok) == r1_pok && (flags & r1_err) == 0 && length > 4 &&
-                length <= frame_capacity) {
+            if (verdict.action == detail::rx_action::deliver) {
                 net::packet_view view{};
 
-                view.first  = span<const u8>(_block->rx_buffer[_rx_next], length - 4);
-                view.length = length - 4;
-                view.wire_length = length - 4;
+                view.first =
+                    span<const u8>(_block->rx_buffer[_rx_next], verdict.payload_length);
+                view.length      = verdict.payload_length;
+                view.wire_length = verdict.payload_length;
 
                 _rx_packets.fetch_add(1, memory_order::acq_rel);
 
@@ -994,7 +1004,7 @@ namespace astia::plat::sparc_sun4m::lance {
             else {
                 _rx_errors.fetch_add(1, memory_order::acq_rel);
 
-                if ((flags & r1_ofl) != 0)
+                if (verdict.action == detail::rx_action::overflow)
                     _rx_overflows.fetch_add(1, memory_order::acq_rel);
             }
 

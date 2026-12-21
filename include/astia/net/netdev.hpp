@@ -129,6 +129,10 @@ namespace astia::net {
 
         /// Hands a borrowed packet_view to the attached link; the caller
         /// recycles it after this returns.  Defined in net.cpp.
+        ///
+        /// Runs in the caller's context, and NIC drivers call it from their
+        /// interrupt handler: link::rx() implementations and everything they
+        /// reach must be non-blocking and may take only IRQ-safe locks.
         void dispatch_rx(packet_view packet);
 
         tx_path<tx_pending_depth, tx_completion_depth>& tx() {
