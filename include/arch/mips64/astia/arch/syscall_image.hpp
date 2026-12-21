@@ -23,7 +23,7 @@ namespace astia::arch {
 
     class syscall_return {
         public:
-        static constexpr usz bytes = 25 * sizeof(u64);
+        static constexpr usz bytes = 26 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -63,6 +63,9 @@ namespace astia::arch {
                 value = 0;
             }
 
+            // MIPS PIC code anchors its GOT on t9 = the entry address; the
+            // handler prologue reads it before any code of its own runs.
+            raw_.t9 = handler;
             raw_.fp = 0;
             raw_.ra = restorer;
         }
@@ -92,6 +95,7 @@ namespace astia::arch {
             u64 hi;
             u64 lo;
             u64 userlocal; ///< CP0 UserLocal (TLS thread pointer).
+            u64 t9;        ///< PIC call anchor; the signal handler entry seeds it.
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -104,10 +108,10 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                           u64 status, u64 sp, const u64* callee, u64 fp,
-                                          u64 lr);
+                                          u64 lr, u64 t9);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& epc,
                                          u64& status, u64& sp, u64* callee, u64& fp,
-                                         u64& lr, i64 result);
+                                         u64& lr, u64& t9, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

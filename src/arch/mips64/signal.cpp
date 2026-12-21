@@ -15,7 +15,7 @@
 // restore_signal() reinterprets the saved signal context as the n64 syscall
 // image, so the first 25 words of astia_mips64_signal_context_t must match
 // the syscall_return layout field for field; the bookkeeping words follow.
-static_assert(sizeof(astia_mips64_signal_context_t) == 28 * sizeof(astia::u64));
+static_assert(sizeof(astia_mips64_signal_context_t) == 29 * sizeof(astia::u64));
 static_assert(offsetof(astia_mips64_signal_context_t, mode) == 0);
 static_assert(offsetof(astia_mips64_signal_context_t, v0) == 8);
 static_assert(offsetof(astia_mips64_signal_context_t, a0) == 24);
@@ -29,9 +29,10 @@ static_assert(offsetof(astia_mips64_signal_context_t, ra) == 168);
 static_assert(offsetof(astia_mips64_signal_context_t, hi) == 176);
 static_assert(offsetof(astia_mips64_signal_context_t, lo) == 184);
 static_assert(offsetof(astia_mips64_signal_context_t, userlocal) == 192);
-static_assert(offsetof(astia_mips64_signal_context_t, blocked) == 200);
-static_assert(offsetof(astia_mips64_signal_context_t, flags) == 208);
-static_assert(offsetof(astia_mips64_signal_context_t, fault_epc) == 216);
+static_assert(offsetof(astia_mips64_signal_context_t, t9) == 200);
+static_assert(offsetof(astia_mips64_signal_context_t, blocked) == 208);
+static_assert(offsetof(astia_mips64_signal_context_t, flags) == 216);
+static_assert(offsetof(astia_mips64_signal_context_t, fault_epc) == 224);
 
 namespace astia::arch {
     namespace {
@@ -109,6 +110,7 @@ namespace astia::arch {
         out.hi        = raw.hi;
         out.lo        = raw.lo;
         out.userlocal = raw.userlocal;
+        out.t9        = raw.t9;
         out.blocked   = blocked;
         out.flags     = alt_stack ? signal_context_alt_stack : 0;
         out.fault_epc = 0;
@@ -144,6 +146,7 @@ namespace astia::arch {
         out.ra        = frame.ra;
         out.hi        = frame.hi;
         out.lo        = frame.lo;
+        out.t9        = frame.t9;
         out.blocked   = blocked;
         out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_epc = frame.epc;
@@ -154,7 +157,8 @@ namespace astia::arch {
     // Syscall entry/exit mapping between the n64 register frame and the
     // return image.  The image layout is the one in syscall_image.hpp.
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
-                               u64 status, u64 sp, const u64* callee, u64 fp, u64 lr) {
+                               u64 status, u64 sp, const u64* callee, u64 fp, u64 lr,
+                               u64 t9) {
         auto& raw = image.raw_;
 
         raw = {};
@@ -169,6 +173,7 @@ namespace astia::arch {
         raw.epc    = epc;
         raw.status = status;
         raw.sp     = sp;
+        raw.t9     = t9;
 
         for (u32 index = 0; index < 8; ++index) {
             raw.callee[index] = callee[index];
@@ -179,7 +184,8 @@ namespace astia::arch {
     }
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
-                              u64& sp, u64* callee, u64& fp, u64& lr, i64 result) {
+                              u64& sp, u64* callee, u64& fp, u64& lr, u64& t9,
+                              i64 result) {
         const auto& raw = image.raw_;
 
         args[0] = raw.a0;
@@ -191,6 +197,7 @@ namespace astia::arch {
         epc     = raw.epc;
         status  = raw.status;
         sp      = raw.sp;
+        t9      = raw.t9;
 
         for (u32 index = 0; index < 8; ++index) {
             callee[index] = raw.callee[index];

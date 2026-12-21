@@ -20,6 +20,7 @@ typedef struct astia_mips64_signal_context {
     uint64_t hi;
     uint64_t lo;
     uint64_t userlocal;
+    uint64_t t9; /* PIC call anchor of the interrupted code */
     uint64_t blocked;
     uint64_t flags; /* bit 0: alt stack, bit 1: fault */
     uint64_t fault_epc;
