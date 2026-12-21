@@ -134,6 +134,28 @@ __ppc64_vector_data_storage:
     bl astia_ppc64_data_fault
     std 3, 224(1)
 
+    /* A fatal default action only marks the thread for kill during the C
+       dispatch.  Run the exit here, at the exception-return boundary and
+       never inside the handler.  The call runs on the thread's kernel
+       stack, not on this per-CPU exception stack: a context switched out
+       from the exception stack would leave its saved frame where the next
+       exception on this CPU reuses it (see the decrementer handler). */
+    mfspr 12, 1023
+    rlwinm 12, 12, 0, 24, 31
+    sldi 12, 12, 3
+    addis 12, 12, __ppc64_syscall_stack_top@h
+    addi 12, 12, __ppc64_syscall_stack_top@l
+    ld 12, 0(12)
+    cmpdi 12, 0
+    beq 4f
+    /* r1 keeps the exception frame until the thread stack is known good. */
+    mr 1, 12
+    bl astia_ppc64_exception_exit
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+    addi 1, 1, -512
+4:
+
     ld 0, 216(1)
     mtcrf 0xff, 0
     ld 0, 208(1)

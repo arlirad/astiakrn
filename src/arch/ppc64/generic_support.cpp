@@ -27,6 +27,12 @@
 
 #include <cstddef>
 
+namespace astia::proc {
+    /// The process layer's killed-thread exit.  Weak so a bring-up image
+    /// without the generic process graph still links the DSI vector.
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
 namespace astia::arch {
     namespace {
         constexpr usz max_mmio_reservations = 64;
@@ -531,6 +537,18 @@ namespace astia::arch {
             slots.srr1 = frame.srr1;
         }
     } // namespace
+
+    /// Exception-return boundary for the DSI vector, called from assembly
+    /// after the fault dispatch and before the frame is restored.  A fatal
+    /// default action only marks the thread for kill during dispatch (it must
+    /// not unwind from inside the handler), so the exit happens here - the
+    /// same deferred-exit shape as x86_64's interrupt user return and
+    /// SPARC's pending-exit hook.  It switches away for good when it exits;
+    /// otherwise it returns and the vector rfids normally.
+    extern "C" void astia_ppc64_exception_exit() {
+        if (astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
+    }
 
     extern "C" bool astia_ppc64_data_fault(u64 address, u64 dsisr, u64 frame_address) {
         const bool write            = (dsisr & 0x02000000) != 0; /* DSISR[6] */
