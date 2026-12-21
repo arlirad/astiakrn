@@ -100,8 +100,18 @@ namespace astia::gfx {
 
         /// Complete one vertical blank: advance the counter and finish a
         /// pending flip.  A vblank source (today the WAIT_VBLANK path, later
-        /// the display interrupt) calls this.
+        /// the display interrupt) calls this from task context.
         void vblank();
+
+        /// IRQ-safe half of vblank(): only advances the counter and retires
+        /// a pending flip into the latch.  No blit, console callback or
+        /// event delivery runs here, so a display interrupt may call it.
+        /// service() finishes the work in task context.
+        void vblank_interrupt();
+
+        /// Task-context half: finish a latch retired by vblank_interrupt(),
+        /// deliver the completion event and perform a deferred release.
+        void service();
 
         private:
         struct pending_flip {
@@ -138,6 +148,12 @@ namespace astia::gfx {
         u64 _completed_sequence = 0;
 
         pending_flip _pending{};
+
+        // Retired by vblank_interrupt() and consumed by service().
+        mm::shweak<gfx_file> _completed_owner{};
+        u64                  _completed_user_data = 0;
+        bool                 _completed_event     = false;
+        bool                 _service_needed      = false;
 
         mutable core::spinlock _lock;
     };
