@@ -51,6 +51,11 @@ namespace astia::mm {
 
         bool addref();
 
+        /// Add one plain object reference without page coverage.  Paired
+        /// with release_ref(); used to keep a region alive while a caller
+        /// inspects it.  False when the counter would overflow.
+        bool retain_ref();
+
         /// Add one mapping reference covering [first, first + count).
         /// Unlike addref(), this supports a shared subrange of a larger
         /// allocation.  The object reference and page counters change

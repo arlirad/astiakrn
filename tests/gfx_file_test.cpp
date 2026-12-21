@@ -443,6 +443,7 @@ ASTIA_TEST(gfx_non_master_cannot_control_the_display) {
 
     ASTIA_CHECK(create_scanout(f, info) == -EPERM);
     ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -EPERM);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
 
     gfx_vblank vblank{};
 
@@ -885,11 +886,14 @@ ASTIA_TEST(gfx_scanout_buffer_is_mappable) {
     ASTIA_CHECK(f.file->memory_region() == nullptr);
 
     ASTIA_CHECK(create_scanout(f, info) == 0);
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+
+    astia::mm::phys_region* region = f.file->memory_region();
+
+    ASTIA_CHECK(region != nullptr);
 
     const u32 flushes = f.device.flushes;
 
-    auto synced = f.file->sync_mapping(f.file->memory_region(), 0, info.size, 0, {});
+    auto synced = f.file->sync_mapping(region, 0, info.size, 0, {});
 
     while (!synced.done()) {
         synced.resume();
@@ -898,8 +902,53 @@ ASTIA_TEST(gfx_scanout_buffer_is_mappable) {
     ASTIA_CHECK(!synced.failed());
     ASTIA_CHECK(f.device.flushes == flushes + 1);
 
+    region->release_ref();
+
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
     ASTIA_CHECK(f.file->memory_region() == nullptr);
+}
+
+ASTIA_TEST(gfx_mapping_reference_outlives_the_scanout) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    astia::mm::phys_region* region = f.file->memory_region();
+
+    ASTIA_CHECK(region != nullptr);
+
+    gfx_handle release{};
+
+    release.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    // The VMA-equivalent reference keeps the frames alive after the display
+    // drops its buffer.
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
+    ASTIA_CHECK(region->references() >= 1);
+    ASTIA_CHECK(region->page_direct(0) != nullptr);
+
+    region->release_ref();
+
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+}
+
+ASTIA_TEST(gfx_sync_mapping_rejects_a_missing_region) {
+    fixture f;
+
+    auto task = f.file->sync_mapping(nullptr, 0, 0, 0, {});
+
+    while (!task.done()) {
+        task.resume();
+    }
+
+    ASTIA_CHECK(!task.failed());
+    ASTIA_CHECK(*task.value() == -EINVAL);
 }
 
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {

@@ -225,11 +225,15 @@ namespace astia::fs::filesystems {
 
         auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
 
-        if (!file || file->memory_region() == nullptr) {
+        mm::phys_region* region = file ? file->memory_region() : nullptr;
+
+        if (region == nullptr) {
             set_error(error, -ENOMEM);
 
             return {};
         }
+
+        region->release_ref();
 
         if (attributes != nullptr)
             (void) file->chown(uid, gid);

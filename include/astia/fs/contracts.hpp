@@ -54,7 +54,12 @@ namespace astia::fs {
 
     class mappable {
         public:
-        virtual ~mappable()                                        = default;
+        virtual ~mappable() = default;
+
+        /// The file's backing frames.  The returned region carries one
+        /// object reference for the caller (retain_ref semantics),
+        /// released with release_ref() once the mapping owns its own
+        /// references.  nullptr when the object has no shareable frames.
         virtual mm::phys_region* memory_region()                   = 0;
         virtual core::task<i64>  sync_mapping(mm::phys_region* mapping, u64 offset,
                                               u64 length, u32 flags,

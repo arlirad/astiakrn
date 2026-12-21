@@ -913,6 +913,17 @@ namespace astia::proc {
             if (shared_region == nullptr)
                 co_return -ENOSYS;
 
+            // memory_region() hands back one reference for us.  The VMA takes
+            // its own references below (share_range + install_mapping), so
+            // drop ours on every path out of this scope.
+            struct region_reference {
+                mm::phys_region* region;
+
+                ~region_reference() {
+                    region->release_ref();
+                }
+            } region_guard{shared_region};
+
             if (fixed)
                 (void) unmap(addr, want);
 

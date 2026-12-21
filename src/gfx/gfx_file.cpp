@@ -7,6 +7,13 @@
 #include <astia/mm/share.hpp>
 
 namespace astia::gfx {
+    namespace detail {
+        /// Write back the CPU data cache for memory the display reads.  The
+        /// weak default suits coherent ports; ARMv7 overrides it because the
+        /// A10 display engine does not snoop the CPU cache.
+        void clean_display_cache(void* address, usz bytes);
+    } // namespace detail
+
     namespace {
         constexpr u32 poll_in  = 0x001;
         constexpr u32 poll_err = 0x008;
@@ -155,7 +162,15 @@ namespace astia::gfx {
     mm::phys_region* display::scanout_region() const {
         arch::interrupt_spinlock_guard guard(_lock);
 
-        return _current ? _current->region() : nullptr;
+        if (!_current)
+            return nullptr;
+
+        mm::phys_region* region = _current->region();
+
+        if (region == nullptr || !region->retain_ref())
+            return nullptr;
+
+        return region;
     }
 
     void display::abandon_master(gfx_file& file) {
@@ -537,11 +552,31 @@ namespace astia::gfx {
     }
 
     mm::phys_region* gfx_file::memory_region() {
+        // Only the display master may expose its scanout to userspace.
+        if (!_display.master_is(*this))
+            return nullptr;
+
         return _display.scanout_region();
     }
 
-    core::task<i64> gfx_file::sync_mapping(mm::phys_region*, u64, u64, u32,
-                                           core::cltoken) {
+    core::task<i64> gfx_file::sync_mapping(mm::phys_region* mapping, u64 offset,
+                                           u64 length, u32, core::cltoken) {
+        if (mapping == nullptr)
+            co_return -EINVAL;
+
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const usz first      = static_cast<usz>(offset / page_bytes);
+        const usz pages      = static_cast<usz>((length + page_bytes - 1) / page_bytes);
+
+        // Userspace wrote through its own mapping: write those lines back so
+        // a non-coherent display engine reads the pixels, not stale DRAM.
+        for (usz index = first; index < first + pages && index < mapping->pages();
+             ++index) {
+            void* address = mapping->page_direct(index);
+            if (address != nullptr)
+                detail::clean_display_cache(address, page_bytes);
+        }
+
         (void) _display.hardware().flush();
 
         co_return 0;
@@ -1006,6 +1041,13 @@ namespace astia::gfx {
 
         return 0;
     }
+
+    namespace detail {
+        __attribute__((weak)) void clean_display_cache(void* address, usz bytes) {
+            (void) address;
+            (void) bytes;
+        }
+    } // namespace detail
 } // namespace astia::gfx
 
 ASTIA_INIT_STEP(devices, gfx_node, astia::gfx::gfx_register_node, "fs", "framebuffer")
