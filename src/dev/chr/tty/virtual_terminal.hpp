@@ -15,7 +15,7 @@ namespace astia::dev {
     /// serial console keeps its line discipline.
     bool virtual_terminal_init(framebuffer_console* display);
 
-    /// Register `/dev/tty0` (the active-VT proxy) and make it the console path.
+    /// Register the virtual terminal nodes and make the active VT the console path.
     bool virtual_terminal_register_console();
 
     /// Bind the serial backend to the first VT (the AArch64 console path).
