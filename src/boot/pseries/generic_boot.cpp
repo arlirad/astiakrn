@@ -98,7 +98,22 @@ namespace {
         }
 
         // Backchain walk: each frame starts with the caller's SP and keeps
-        // its return address in the ELFv2 linkage area at +16.
+        // its return address in the ELFv2 linkage area at +16.  This runs in
+        // real mode, so the address must be one the hardware can read
+        // without translation: only a kernel-mode frame (a user SP is
+        // translated) that is aligned and below the PCI MMIO window.
+        constexpr u64 msr_pr_bit = 0x4000;
+        constexpr u64 mmio_base  = 0x80000000ull;
+
+        const bool walkable = (state.srr1 & msr_pr_bit) == 0 && (state.sp & 7) == 0 &&
+                              state.sp >= 0x1000 && state.sp < mmio_base;
+
+        if (!walkable) {
+            output.write_line("  backchain: not walked (unreadable real-mode frame)");
+
+            return;
+        }
+
         u64 frame = state.sp;
 
         for (u32 depth = 0; depth < 8 && frame != 0; ++depth) {
