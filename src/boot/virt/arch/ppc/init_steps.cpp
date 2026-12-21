@@ -1,10 +1,13 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "early_boot.hpp"
+
+#include <new>
 
 // ppce500 init steps for the generic kernel graph.
 //
@@ -50,6 +53,39 @@ namespace astia::boot::ppc::virt::early {
         co_return astia::error_t::enone;
     }
 
+    /// The arch library used to carry inert global operator delete stubs for
+    /// the heap-less bring-up image.  Both those stubs and the real allocator
+    /// in mm/new.cpp were weak, so link order decided which one the generic
+    /// kernel got: when the stubs won, every deallocation was dropped and the
+    /// heap grew without bound.  Probe the linked definition instead of
+    /// trusting the link: one allocation through the global operators must
+    /// leave the heap exactly where it started.
+    core::task<void> step_heap_linkage(init::context&) {
+        const usz baseline = astia::mm::heap::used();
+
+        void* probe = ::operator new(512);
+        if (probe == nullptr)
+            co_return astia::error_t::enomem;
+
+        const usz allocated = astia::mm::heap::used();
+
+        ::operator delete(probe);
+
+        const usz released = astia::mm::heap::used();
+
+        if (allocated <= baseline || released != baseline) {
+            astia::log::context<"mm">::error(
+                "global delete does not release heap memory: baseline=%u allocated=%u "
+                "released=%u",
+                static_cast<unsigned>(baseline), static_cast<unsigned>(allocated),
+                static_cast<unsigned>(released));
+
+            co_return astia::error_t::eio;
+        }
+
+        co_return astia::error_t::enone;
+    }
+
     core::task<void> step_interrupts(init::context&) {
         co_return astia::arch::init_interrupts() ? astia::error_t::enone
                                                  : astia::error_t::eio;
@@ -64,6 +100,8 @@ namespace astia::boot::ppc::virt::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::ppc::virt::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::ppc::virt::early::step_paging, "frames")
+ASTIA_INIT_STEP(memory, heap_linkage, astia::boot::ppc::virt::early::step_heap_linkage,
+                "paging")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::ppc::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::ppc::virt::early::step_smp, "boot_info",
