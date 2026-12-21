@@ -65,6 +65,10 @@ context_switch:
     sd      $8, CONTEXT_STATUS($4)
     /* CP1 is reachable only with CU1 set; the target status restored at the
        end of the switch puts the gate back to its saved value. */
+    dla     $10, astia_mips64_fpu_present
+    lw      $10, 0($10)
+    beqz    $10, 1f
+    nop
     lui     $10, 0x2000
     or      $8, $8, $10
     mtc0    $8, $12
@@ -106,6 +110,7 @@ context_switch:
     cfc1    $8, $31
     sw      $8, CONTEXT_FCSR($4)
     .set softfloat
+1:
     mfhi    $8
     sd      $8, CONTEXT_HI($4)
     mflo    $8
@@ -140,6 +145,10 @@ context_switch:
     ld      $31, CONTEXT_RA($5)
     ld      $29, CONTEXT_SP($5)
 
+    dla     $10, astia_mips64_fpu_present
+    lw      $10, 0($10)
+    beqz    $10, 2f
+    nop
     .set hardfloat
     .set fp=64
     ldc1    $f0,  CONTEXT_F0+0x00($5)
@@ -178,6 +187,7 @@ context_switch:
     ctc1    $8, $31
     ehb
     .set softfloat
+2:
     ld      $8, CONTEXT_STATUS($5)
     mtc0    $8, $12
     ld      $8, CONTEXT_HI($5)
@@ -210,6 +220,10 @@ context_switch:
     .globl context_save_fp
     .type context_save_fp, @function
 context_save_fp:
+    dla     $10, astia_mips64_fpu_present
+    lw      $10, 0($10)
+    beqz    $10, 9f
+    nop
     mfc0    $9, $12
     lui     $10, 0x2000
     or      $8, $9, $10
@@ -254,6 +268,7 @@ context_save_fp:
     .set softfloat
     mtc0    $9, $12
     ehb
+9:
     jr      $31
     nop
     .size context_save_fp, . - context_save_fp
@@ -313,7 +328,7 @@ astia_mips64_user_bootstrap:
  * staged on this kernel stack by context_prepare_fork:
  *   0 mode  1 v0  2 v1  3 a0  4 a1  5 a2  6 a3  7 a4  8 a5
  *   9 epc  10 status  11 sp  12..19 s0-s7  20 fp  21 ra  22 hi  23 lo
- *   24 userlocal
+ *   24 userlocal  25 t9
  * The child resumes exactly where the parent sat in the syscall, with
  * fork() returning 0.
  */
