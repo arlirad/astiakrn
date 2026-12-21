@@ -194,6 +194,33 @@ ASTIA_TEST(run_queue_epoch_floor_preserves_nice_weighting) {
     ASTIA_CHECK(fast_picks < slow_picks * 800);
 }
 
+// Epoch-sensitive: a stale thread at vruntime 0, admitted without the
+// floor, would be picked before the already-charged one.  With the floor it
+// is raised to the epoch and the charged thread keeps its turn.  This fails
+// if the floor is disabled.
+ASTIA_TEST(run_queue_epoch_floor_keeps_a_charged_thread_pickable) {
+    queue values;
+    item  charged{};
+    item  stale{};
+
+    const auto     policy = [](const item* value) { return policy_for(*value); };
+    const eligible ready{};
+
+    charged.vruntime = 1000;
+    stale.vruntime   = 0;
+
+    (void) values.insert(&charged, policy_for(charged));
+
+    const u64 epoch = values.advance_epoch(0, policy);
+
+    ASTIA_CHECK(epoch == 1000);
+
+    stale.vruntime = queue::clamped_vruntime(stale.vruntime, epoch);
+    (void) values.insert(&stale, policy_for(stale));
+
+    ASTIA_CHECK(values.pick(ready) == &charged);
+}
+
 ASTIA_TEST(run_queue_zero_initialized_realtime_starts_empty) {
     queue values{};
     item  first;

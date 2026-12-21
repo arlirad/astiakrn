@@ -514,9 +514,15 @@ namespace astia::proc::scheduler {
             current->charge_cpu_tick(from_user);
 
             // Monotonic epoch: the high-water mark of the queue minimum.
+            // The queue is mutated by other CPUs under its lock, so the
+            // read and the epoch update happen under the same lock.
             auto& state = cpus[arch::cpu::current_index()];
 
-            state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
+            {
+                arch::interrupt_spinlock_guard guard(state.lock);
+
+                state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
+            }
         }
 
         // The timer handler must not switch stacks from inside IRQ dispatch.
@@ -545,7 +551,11 @@ namespace astia::proc::scheduler {
         {
             auto& state = cpus[cpu_index];
 
-            state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
+            {
+                arch::interrupt_spinlock_guard guard(state.lock);
+
+                state.epoch = state.queue.advance_epoch(state.epoch, queue_policy);
+            }
 
             // Dispatch floor: a thread that undercuts the epoch (e.g. one
             // never charged while parked) would win every pick and starve
