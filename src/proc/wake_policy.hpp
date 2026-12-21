@@ -26,7 +26,7 @@ namespace astia::proc {
         // running - and it is only admitted when a resume is queued for it.
         // Restoring `running` below on a failed admit is safe for the same
         // reason: the queued resume forces the next wake to admit.
-        if (previous == thread_state::running && !value->has_pending_resume())
+        if (previous == thread_state::running && !value->parked())
             return true;
 
         value->state(thread_state::runnable);

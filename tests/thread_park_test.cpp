@@ -251,6 +251,34 @@ ASTIA_TEST(thread_wake_of_parked_running_thread_still_admits) {
     ASTIA_CHECK(resumed);
 }
 
+// A genuinely running thread with a queued resume must NOT be enqueued: it
+// already has a CPU, and queueing it again would run it twice (the "both
+// running and enqueued" double accounting).
+ASTIA_TEST(thread_running_with_queued_resume_is_not_admitted) {
+    astia::proc::thread value(nullptr, 14);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    value.request_resume(pending.handle);
+    value.state(astia::proc::thread_state::running);
+    ASTIA_CHECK(value.has_pending_resume());
+    ASTIA_CHECK(!value.parked());
+
+    bool admitted = false;
+
+    const bool woken =
+        astia::proc::wake_thread(&value, [&admitted](astia::proc::thread*) {
+            admitted = true;
+
+            return true;
+        });
+
+    ASTIA_CHECK(woken);
+    ASTIA_CHECK(!admitted);
+}
+
 // Two wakes in a row: the first hands the continuation to the scheduler and
 // the second finds nothing armed, so it must be remembered for the next arm
 // instead of being dropped.
