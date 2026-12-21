@@ -3,6 +3,7 @@
 # because the kernel-half proof drives the arch page_map, whose user and
 # teardown paths reference it.
 add_executable(astia_ppc_bringup
+        bringup_runtime.cpp
         early_main.cpp
         fdt.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
