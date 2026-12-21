@@ -15,6 +15,7 @@
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "../../proc/proc.hpp"
 
@@ -252,6 +253,109 @@ namespace astia::boot::mips::malta {
 
 extern "C" void kmain_entry(void* start_info);
 
+namespace {
+    /// Ring-destroy attribution writes raw user stack words to the console on
+    /// every io_destroy, so it is opt-in: enable it with the boot token
+    /// "mips.iodestroy-trace".
+    bool iodestroy_trace = false;
+
+    /// Read one word of the calling process's memory without trusting it.
+    /// The page is translated in the process map and read through the
+    /// kernel's direct map of its frame: the direct map never faults, so a
+    /// bad user address cannot take a TLB refill inside the exception
+    /// handler.  False if the page is not mapped or not user-readable.
+    bool read_user_word(astia::proc::process* process, astia::u64 address,
+                        astia::u32& out) {
+        if (process == nullptr)
+            return false;
+
+        astia::mm::address_space* space = process->address_space();
+        if (space == nullptr)
+            return false;
+
+        // The caller must have a user-accessible, readable mapping for the
+        // whole word, and the word must lie inside one page: the frame is
+        // translated once below, so a word crossing into the next page would
+        // read from the adjacent physical frame.
+        if (!space->valid_user_range(address, sizeof(out)) ||
+            !space->validate(address, sizeof(out), astia::mm::access::read))
+            return false;
+
+        const astia::u64 page = address & ~astia::mm::page_mask;
+
+        if (!space->user_accessible(page))
+            return false;
+
+        const astia::usz within = static_cast<astia::usz>(address - page);
+
+        if (within > astia::mm::page_size - sizeof(out))
+            return false;
+
+        const astia::paddr_t frame = space->translate(page);
+
+        if (frame == astia::mm::address_space::invalid)
+            return false;
+
+        const auto* bytes =
+            static_cast<const astia::u8*>(astia::mm::kernel_frames().to_virt(frame));
+        if (bytes == nullptr)
+            return false;
+
+        // Assemble the word in the target's own byte order: byte i of memory
+        // is byte i of the object, as a native load would produce.  Malta is
+        // big-endian, so shifting by index would swap every word.
+        astia::u32 word   = 0;
+        auto*      target = reinterpret_cast<astia::u8*>(&word);
+
+        for (astia::usz index = 0; index < sizeof(word); ++index) {
+            target[index] = bytes[within + index];
+        }
+
+        out = word;
+
+        return true;
+    }
+
+    bool cmdline_has_token(const char* command_line, const char* token) {
+        if (command_line == nullptr)
+            return false;
+
+        astia::u32 token_length = 0;
+
+        while (token[token_length] != '\0') {
+            ++token_length;
+        }
+
+        const char* cursor = command_line;
+
+        while (*cursor != '\0') {
+            while (*cursor == ' ' || *cursor == '\t') {
+                ++cursor;
+            }
+
+            const char* start = cursor;
+
+            while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') {
+                ++cursor;
+            }
+
+            if (static_cast<astia::u32>(cursor - start) != token_length)
+                continue;
+
+            bool match = true;
+
+            for (astia::u32 index = 0; index < token_length; ++index) {
+                match = match && start[index] == token[index];
+            }
+
+            if (match)
+                return true;
+        }
+
+        return false;
+    }
+} // namespace
+
 extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp) {
     using namespace astia::boot::mips::malta;
 
@@ -273,6 +377,8 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
     early.write_line("ASTIA MIPS GENERIC BOOT: EARLY");
 
     const prom_handoff handoff = parse_prom(argv, ram_hint);
+
+    iodestroy_trace = cmdline_has_token(handoff.cmdline, "mips.iodestroy-trace");
 
     (void) astia::dev::register_console("/dev/console",
                                         astia::plat::mips_malta::console_backend());
@@ -460,9 +566,20 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
 
         u64 args[6] = {frame->a0, frame->a1, frame->a2, frame->a3, 0, 0};
 
-        const auto* stack_args = reinterpret_cast<const volatile u32*>(frame->sp + 16);
+        // O32 passes arguments 5 and 6 on the caller's stack.  sp names user
+        // memory that may be unmapped, and a raw dereference would fault
+        // inside the exception handler, so read through the direct map.  A
+        // short read leaves the arguments zero.
+        proc::process* process = proc::current_process();
 
-        args[4] = *stack_args;
+        u32 stack_args[2] = {0, 0};
+
+        for (u32 index = 0; index < 2; ++index) {
+            (void) read_user_word(process, static_cast<u64>(frame->sp) + 16 + index * 4,
+                                  stack_args[index]);
+        }
+
+        args[4] = stack_args[0];
         args[5] = stack_args[1];
 
         const u64 callee[8] = {frame->s0, frame->s1, frame->s2, frame->s3,
@@ -500,10 +617,12 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
 
         uart.write_line("");
 
-        if (frame->v0 == SYS_IO_DESTROY) {
+        if (frame->v0 == SYS_IO_DESTROY && iodestroy_trace) {
             // Attribute an io_destroy that tears a live ring down.  The ring
-            // pointer is a0; ra is the return address into the caller, and
-            // the stack words are printed only where the page is mapped.
+            // pointer is a0; ra is the return address into the caller, and the
+            // stack words are read through the user-copy helper, so an
+            // unmapped sp truncates the dump instead of faulting.  Opt-in:
+            // enable with the "mips.iodestroy-trace" boot token.
             astia::proc::process* process = astia::proc::current_process();
             astia::proc::thread*  thread  = astia::proc::current_thread();
 
@@ -518,22 +637,25 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
             uart.write(" sp=0x");
             uart.write_hex(frame->sp, 8);
 
-            const auto* stack = reinterpret_cast<const volatile u32*>(frame->sp);
+            constexpr astia::u32 stack_words = 12;
+            astia::u32           printed     = 0;
 
-            for (astia::u32 index = 0; index < 12; ++index) {
+            for (; printed < stack_words; ++printed) {
+                astia::u32       word = 0;
                 const astia::u64 address =
-                    static_cast<astia::u64>(frame->sp) + index * 4u;
-                const astia::u64 page = address & ~astia::mm::page_mask;
+                    static_cast<astia::u64>(frame->sp) + printed * 4u;
 
-                if (process == nullptr || process->address_space()->translate(page) ==
-                                              astia::mm::address_space::invalid)
+                if (!read_user_word(process, address, word))
                     break;
 
-                uart.write(" 0x");
-                uart.write_hex(static_cast<astia::u32>(address), 8);
-                uart.write("=0x");
-                uart.write_hex(stack[index], 8);
+                uart.write(" [sp+0x");
+                uart.write_hex(printed * 4u, 2);
+                uart.write("]=0x");
+                uart.write_hex(word, 8);
             }
+
+            if (printed < stack_words)
+                uart.write(" ...");
 
             uart.write_line("");
         }
