@@ -197,6 +197,10 @@ namespace astia::plat::sun4i::display {
     }
 
     void disable() {
+        // Light off first: the panel must never show the collapse of its own
+        // raster.  Power stays until the controller is quiet.
+        panel::backlight_off();
+
         *debe(modctl)    = 0;
         *tcon(tcon0_ctl) = 0;
         *tcon(gctl)      = 0;
