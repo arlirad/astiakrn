@@ -838,6 +838,25 @@ ASTIA_TEST(gfx_abandon_master_releases_when_the_latch_already_finished) {
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
 }
 
+ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
+    fixture f;
+
+    if (!astia::fs::device_namespace_ready())
+        ASTIA_CHECK(astia::fs::activate_device_namespace() == 0);
+
+    astia::fs::device_node_handle handle{};
+
+    ASTIA_CHECK(astia::gfx::register_gfx_node(*f.file, "gfx", &handle) == 0);
+    ASTIA_CHECK(handle.valid());
+
+    astia::fs::device_node_info info{};
+
+    ASTIA_CHECK(astia::fs::lookup_device_node("gfx", info) == 0);
+    ASTIA_CHECK(info.type == astia::fs::file_type::character);
+    ASTIA_CHECK(info.permissions.raw() == 0600);
+    ASTIA_CHECK(astia::fs::unregister_device_node(handle) == 0);
+}
+
 ASTIA_TEST(gfx_close_with_pending_flip_releases_everything) {
     fixture f;
 
