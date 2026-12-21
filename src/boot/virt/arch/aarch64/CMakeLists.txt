@@ -22,6 +22,8 @@ target_include_directories(boot_aarch64_virt PUBLIC
 
 target_include_directories(boot_aarch64_virt PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
+        # smp.cpp includes the platform PSCI header.
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/aarch64-virt/arch/aarch64
 )
 
 target_link_libraries(boot_aarch64_virt PUBLIC libcore hw_serial)
