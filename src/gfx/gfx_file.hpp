@@ -50,17 +50,6 @@ namespace astia::gfx {
         u32     _usage;
     };
 
-    /// The text console's side of the display handoff.  suspend_graphics()
-    /// stops console rendering (the tty keeps buffering output) and
-    /// resume_graphics() redraws it.  A console that refuses the suspend
-    /// keeps the display.
-    class console_owner {
-        public:
-        virtual ~console_owner()        = default;
-        virtual bool suspend_graphics() = 0;
-        virtual void resume_graphics()  = 0;
-    };
-
     /// One display shared by every open of the device node.
     class display final {
         public:

@@ -24,6 +24,12 @@ namespace astia::dev {
     /// Switch display, input and `/dev/ttyN` to slot `index` (0-based).
     bool virtual_terminal_switch(u32 index);
 
+    /// Detach every VT renderer from the display canvas (console handoff).
+    void virtual_terminal_suspend_display();
+
+    /// Reattach every VT renderer and repaint the active one.
+    void virtual_terminal_resume_display();
+
     /// Handle the VT ioctls shared by every `/dev/ttvN`: VT_ACTIVATE,
     /// VT_WAITACTIVE and VT_GETSTATE.  Returns -ENOTTY for anything else so the
     /// caller can fall back to the tty's own ioctls.

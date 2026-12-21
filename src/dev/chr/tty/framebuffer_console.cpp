@@ -2,6 +2,8 @@
 
 #include <astia/gfx/device.hpp>
 
+#include "virtual_terminal.hpp"
+
 extern "C" {
 extern const unsigned char _binary_aex2_font_psf_start[];
 extern const unsigned char _binary_aex2_font_psf_end[];
@@ -29,8 +31,21 @@ namespace astia::dev {
         if (!gfx::bringup(info))
             return false;
 
+        _info = info;
+
+        if (!create_scanout())
+            return false;
+
+        _ready = true;
+
+        gfx::set_console_owner(this);
+
+        return true;
+    }
+
+    bool framebuffer_console::create_scanout() {
         const u32 glyph     = _font.glyph_height();
-        const u32 text_rows = glyph == 0 ? 0 : info.height / glyph;
+        const u32 text_rows = glyph == 0 ? 0 : _info.height / glyph;
 
         u32 ring_rows = text_rows > 64 ? 128 : text_rows * 2;
 
@@ -39,12 +54,12 @@ namespace astia::dev {
 
         gfx::scanout_desc desc{};
 
-        desc.width          = info.width;
-        desc.visible_height = info.height;
-        desc.pitch          = info.pitch;
+        desc.width          = _info.width;
+        desc.visible_height = _info.height;
+        desc.pitch          = _info.pitch;
         desc.ring_rows      = ring_rows;
         desc.row_height     = glyph;
-        desc.format         = info.pixel_format;
+        desc.format         = _info.pixel_format;
 
         gfx::device*           device = gfx::primary();
         optional<gfx::scanout> scanout{error_t::enosys};
@@ -61,10 +76,35 @@ namespace astia::dev {
             return false;
 
         _scanout        = static_cast<gfx::scanout&&>(scanout.value);
-        _visible_height = info.height;
-        _ready          = true;
+        _visible_height = _info.height;
 
         return true;
+    }
+
+    bool framebuffer_console::suspend_graphics() {
+        if (!_ready)
+            return true;
+
+        // Renderers hold a canvas view into this scanout: detach them before
+        // the scanout (and its target surface) goes away.
+        virtual_terminal_suspend_display();
+
+        _scanout = {};
+        _ready   = false;
+
+        return true;
+    }
+
+    void framebuffer_console::resume_graphics() {
+        if (_ready)
+            return;
+
+        if (!create_scanout())
+            return;
+
+        _ready = true;
+
+        virtual_terminal_resume_display();
     }
 
     bool framebuffer_console::attach(framebuffer_renderer& renderer) const {

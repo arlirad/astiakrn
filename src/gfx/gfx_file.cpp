@@ -50,6 +50,18 @@ namespace astia::gfx {
 
     // --- display ---------------------------------------------------------
 
+    namespace {
+        console_owner* console_registration = nullptr;
+    } // namespace
+
+    void set_console_owner(console_owner* owner) {
+        console_registration = owner;
+    }
+
+    console_owner* registered_console() {
+        return console_registration;
+    }
+
     long display::take_master(gfx_file& file) {
         console_owner* console = nullptr;
 
@@ -912,6 +924,8 @@ namespace astia::gfx {
 
         static display  display_instance(*hardware);
         static gfx_file file_instance(display_instance);
+
+        display_instance.attach_console(registered_console());
 
         co_return register_gfx_node(file_instance, "gfx") == 0 ? error_t::enone
                                                                : error_t::eio;
