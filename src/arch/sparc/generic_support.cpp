@@ -11,7 +11,7 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/dbg/panic_report.hpp>
 
-#include "arch/sparc/power.hpp"
+#include "power.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "mmu.hpp"

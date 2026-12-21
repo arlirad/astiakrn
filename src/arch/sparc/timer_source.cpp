@@ -3,8 +3,8 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 
-#include "arch/sparc/intc.hpp"
-#include "arch/sparc/timer.hpp"
+#include "intc.hpp"
+#include "timer.hpp"
 #include "board.hpp"
 
 namespace astia::arch::sparc::timer {

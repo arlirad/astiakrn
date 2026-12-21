@@ -2,7 +2,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 
-#include "arch/sparc/timer.hpp"
+#include "timer.hpp"
 #include "board.hpp"
 
 // sun4m has no hardware random source.  The Slavio system counter is exposed

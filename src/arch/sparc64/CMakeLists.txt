@@ -10,5 +10,5 @@ if (ARCH STREQUAL "sparc64")
 
     target_include_directories(arch_sparc64 PUBLIC
             ${ASTIA_KERNEL_SOURCE_DIR}/include
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc64-sun4u)
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4u/arch/sparc64)
 endif ()

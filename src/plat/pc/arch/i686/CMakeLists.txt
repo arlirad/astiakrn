@@ -4,7 +4,7 @@ add_library(plat_i686_pc STATIC
         # The PC platform has no flat firmware table blob: ACPI is walked from
         # the RSDP.  The generic PC accessor reports "absent" for both entry
         # points; sharing the file keeps one implementation for every PC.
-        ../pc/acpi_tables.cpp
+        ../x86_64/acpi_tables.cpp
 )
 
 target_include_directories(plat_i686_pc PUBLIC

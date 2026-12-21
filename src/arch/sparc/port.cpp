@@ -22,8 +22,8 @@
 
 #include "../../core/panic.hpp"
 #include "../../sys/aio.hpp"
-#include "arch/sparc/intc.hpp"
-#include "arch/sparc/power.hpp"
+#include "intc.hpp"
+#include "power.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
@@ -48,7 +48,7 @@ namespace {
                (astia::arch::trap_max_nest - depth) * astia::arch::trap_slice_bytes;
     }
 } // namespace
-#include "arch/sparc/timer.hpp"
+#include "timer.hpp"
 
 namespace astia::arch {
     const char* machine_name() {

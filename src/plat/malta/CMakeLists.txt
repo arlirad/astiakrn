@@ -1,9 +1,10 @@
-add_library(plat_malta STATIC
-        arch/mips64/uart_platform.cpp
-)
-
-target_include_directories(plat_malta PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/mips64
-        ${ASTIA_KERNEL_SOURCE_DIR}/include
-)
+# The `malta` platform is shared by the MIPS Malta ports.  The platform root
+# carries no sources of its own: each architecture keeps its board constants,
+# console and interrupt glue under arch/<arch>/.
+if (ARCH STREQUAL "mips64")
+    add_subdirectory(arch/mips64)
+elseif (ARCH STREQUAL "mips")
+    add_subdirectory(arch/mips)
+else ()
+    message(FATAL_ERROR "No malta platform port for ARCH=${ARCH}")
+endif ()
