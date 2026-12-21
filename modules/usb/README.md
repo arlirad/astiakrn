@@ -70,9 +70,10 @@ decodes retired reports through `hid::boot_keyboard` into the input core. The
 data toggle follows the USB short-packet rule, and the queue element is
 terminated with a read-back handshake before it is republished. A failed
 transfer is re-armed with the same toggle (the device never acknowledged the
-packet) and the endpoint is only dropped after consecutive errors; a HID
-interface without an interrupt IN endpoint still binds, through control
-transfers, but delivers no key events. On platforms
+packet) and the endpoint is only dropped after consecutive errors; a stalled
+endpoint is dropped at once, because clearing its halt needs a control
+transfer the poll context cannot issue. A HID interface without an interrupt IN
+endpoint still binds, through control transfers, but delivers no key events. On platforms
 where a companion EHCI shares the root ports, port ownership (the EHCI `POWNER`
 bit) is the EHCI driver's handoff to make before UHCI probes; this module has no
 PCI EHCI driver, and the A10 EHCI bindings do not share Intel companion ports.

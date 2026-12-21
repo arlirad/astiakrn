@@ -228,14 +228,20 @@ namespace astia::usb::uhci {
     };
 
     struct interrupt_state {
-        bool     toggle   = false;
-        unsigned failures = 0;
-        unsigned length   = 0;
+        bool     toggle      = false;
+        unsigned failures    = 0;
+        unsigned length      = 0;
+        uint32_t last_status = 0;
 
         /// Feed one TD status.  A NAKed TD stays active; a failed transfer is
         /// retried with the same toggle, because the device never acknowledged
         /// the packet, until `failure_limit` consecutive errors; a retired TD
         /// advances the toggle by the short-packet rule.
+        ///
+        /// A STALL is different: the endpoint is halted until the host clears
+        /// the halt with a control request, which this poll (timer context)
+        /// cannot issue.  The endpoint is given up at once, with the toggle
+        /// back at DATA0 for a later restart after the halt is cleared.
         interrupt_action step(uint32_t status, uint16_t max_packet, unsigned capacity,
                               unsigned failure_limit = interrupt_failure_limit) {
             if (td_active(status)) {
@@ -244,9 +250,17 @@ namespace astia::usb::uhci {
                 return interrupt_action::wait;
             }
 
-            if (td_failed(status)) {
-                length = 0;
+            last_status = status;
+            length      = 0;
 
+            if ((status & status_stalled) != 0) {
+                toggle   = false;
+                failures = failure_limit;
+
+                return interrupt_action::give_up;
+            }
+
+            if (td_failed(status)) {
                 ++failures;
 
                 return failures >= failure_limit ? interrupt_action::give_up
@@ -266,9 +280,10 @@ namespace astia::usb::uhci {
 
         /// A fresh endpoint starts from DATA0 with no error history.
         void reset() {
-            toggle   = false;
-            failures = 0;
-            length   = 0;
+            toggle      = false;
+            failures    = 0;
+            length      = 0;
+            last_status = 0;
         }
     };
 
