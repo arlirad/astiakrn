@@ -752,6 +752,11 @@ namespace astia::arch {
         u64 boot_seed[boot_seed_words]{};
         u32 boot_seed_count = 0;
 
+        /// Guards the seed words and the count: hardware_random() consumes
+        /// them on first use from any context, and install_boot_random_seed()
+        /// may run beside it on an SMP port.
+        core::spinlock boot_seed_lock;
+
         /// Wipe seed slots through a volatile pointer so the stores are not
         /// dead-store eliminated.
         void wipe_seed(u32 from) {
@@ -766,6 +771,8 @@ namespace astia::arch {
     u32 hardware_random(u64* words, u32 capacity) {
         if (words == nullptr || capacity == 0)
             return 0;
+
+        astia::arch::interrupt_spinlock_guard guard(boot_seed_lock);
 
         const u32 count = boot_seed_count < capacity ? boot_seed_count : capacity;
 
@@ -928,6 +935,8 @@ namespace astia::arch::ppc {
         // that zero padding does not add.
         if (length < bytes_per_word)
             return;
+
+        astia::arch::interrupt_spinlock_guard guard(boot_seed_lock);
 
         wipe_seed(0);
 
