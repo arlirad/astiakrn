@@ -1,5 +1,6 @@
 #include "exception.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 
@@ -74,6 +75,26 @@ namespace astia::arch::ppc {
     } // namespace
 
     namespace {
+#if defined(ASTIA_PPC_GENERIC)
+        /// Book E enters every handler with MSR[EE] clear, but the generic
+        /// layers still ask in_interrupt() whether they run in interrupt
+        /// context (AIO readiness reschedules, block-cache merge refusal,
+        /// module callback boundaries).  Bracket the whole dispatch so the
+        /// answer is true here and returns to zero at the outermost exit; a
+        /// blocking syscall inside a handler may re-enable EE and let a timer
+        /// nest, which the depth counts too.  The bring-up image links no
+        /// port.cpp and keeps its own self-contained handlers.
+        struct interrupt_scope {
+            interrupt_scope() {
+                astia::arch::cpu::interrupt_enter();
+            }
+
+            ~interrupt_scope() {
+                astia::arch::cpu::interrupt_exit();
+            }
+        };
+#endif
+
         // IVPR is SPR 0x03F; IVOR0..15 are SPR 400..415.
         constexpr u32 spr_ivpr   = 63;
         constexpr u32 ivor_base  = 400;
@@ -287,6 +308,10 @@ namespace astia::arch::ppc {
     }
 
     extern "C" void ppc_exception_dispatch(exception_frame* frame) {
+#if defined(ASTIA_PPC_GENERIC)
+        const interrupt_scope scope;
+#endif
+
         const u32 number = frame->exception;
 
 #if defined(ASTIA_PPC_GENERIC)

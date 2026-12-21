@@ -106,6 +106,7 @@ namespace astia::arch {
         u32          tick_reload         = 0;
         bool         timer_armed         = false;
         bool         user_preempt_logged = false;
+        bool         scope_logged        = false;
         timer_hook   tick_hook           = nullptr;
 
         void decrementer_handler(ppc::exception_frame& frame) {
@@ -114,6 +115,18 @@ namespace astia::arch {
             ppc::timer::acknowledge(tick_reload);
 
             const bool from_user = (frame.srr1 & ppc::msr_problem_state) != 0;
+
+            // The vector's C dispatch brackets every handler with
+            // interrupt_enter/exit; if that ever stops, in_interrupt()
+            // silently lies to the AIO and block layers.  Report it once.
+            if (!scope_logged) {
+                scope_logged = true;
+
+                if (cpu::in_interrupt())
+                    log::context<"sched">::info("timer interrupt scope ok");
+                else
+                    log::context<"sched">::error("timer outside interrupt scope");
+            }
 
             if (from_user && !user_preempt_logged) {
                 user_preempt_logged = true;
