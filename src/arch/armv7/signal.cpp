@@ -27,10 +27,17 @@ namespace astia::arch {
         [[nodiscard]] u32 read_user_stack() {
             u32 value = 0;
 
-            __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tcps #0x13"
-                             : "=r"(value)
+            // Force a scratch register: letting the compiler pick an
+            // operand register can hand us sp or lr, which the SYS-mode
+            // switch itself uses.
+            register u32 scratch asm("r0") = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov r0, sp\n\tcps #0x13"
+                             : "=r"(scratch)
                              :
                              : "memory");
+
+            value = scratch;
 
             return value;
         }
@@ -38,18 +45,25 @@ namespace astia::arch {
         [[nodiscard]] u32 read_user_link() {
             u32 value = 0;
 
-            __asm__ volatile("cps #0x1f\n\tmov %0, lr\n\tcps #0x13"
-                             : "=r"(value)
+            register u32 scratch asm("r1") = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov r1, lr\n\tcps #0x13"
+                             : "=r"(scratch)
                              :
                              : "memory");
+
+            value = scratch;
 
             return value;
         }
 
         void write_user_state(u32 stack, u32 link) {
-            __asm__ volatile("cps #0x1f\n\tmov sp, %0\n\tmov lr, %1\n\tcps #0x13"
+            register u32 stack_reg asm("r0") = stack;
+            register u32 link_reg asm("r1")  = link;
+
+            __asm__ volatile("cps #0x1f\n\tmov sp, r0\n\tmov lr, r1\n\tcps #0x13"
                              :
-                             : "r"(stack), "r"(link)
+                             : "r"(stack_reg), "r"(link_reg)
                              : "memory");
         }
 
