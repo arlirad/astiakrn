@@ -64,6 +64,9 @@ namespace astia::arch {
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);
 
+    /// Snapshot the live CP1 register file into `value` (fork path).
+    extern "C" void context_save_fp(context* value);
+
     /// Prepare a context that enters `entry(argument)` on `stack_top`.  The
     /// context starts with interrupts masked; the entry point opens the gate
     /// when it is ready.

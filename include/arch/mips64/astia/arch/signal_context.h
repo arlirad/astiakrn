@@ -24,4 +24,8 @@ typedef struct astia_mips64_signal_context {
     uint64_t blocked;
     uint64_t flags; /* bit 0: alt stack, bit 1: fault */
     uint64_t fault_epc;
+    /* CP1 register file: the hard-float state the handler must see
+     * restored on sigreturn (32 n64 FPRs + FCSR). */
+    uint64_t f[32];
+    uint64_t fcsr;
 } astia_mips64_signal_context_t;

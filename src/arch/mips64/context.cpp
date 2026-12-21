@@ -134,6 +134,9 @@ namespace astia::arch {
 
         *value = context{};
 
+        // The parent is running: its CP1 state is live, not in the context.
+        context_save_fp(value);
+
         value->s0 = reinterpret_cast<u64>(staged);
         value->sp =
             (reinterpret_cast<u64>(staged) - guard_bytes) & ~static_cast<u64>(0xf);

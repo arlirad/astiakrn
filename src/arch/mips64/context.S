@@ -203,6 +203,62 @@ context_switch:
     .size context_switch, . - context_switch
 
 /*
+ * Snapshot the live CP1 register file into a context.  Used by fork, where
+ * the parent is running and its FP state has not been switched out yet.
+ */
+    .balign 16
+    .globl context_save_fp
+    .type context_save_fp, @function
+context_save_fp:
+    mfc0    $9, $12
+    lui     $10, 0x2000
+    or      $8, $9, $10
+    mtc0    $8, $12
+    ehb
+    .set hardfloat
+    .set fp=64
+    sdc1    $f0,  CONTEXT_F0+0x00($4)
+    sdc1    $f1,  CONTEXT_F0+0x08($4)
+    sdc1    $f2,  CONTEXT_F0+0x10($4)
+    sdc1    $f3,  CONTEXT_F0+0x18($4)
+    sdc1    $f4,  CONTEXT_F0+0x20($4)
+    sdc1    $f5,  CONTEXT_F0+0x28($4)
+    sdc1    $f6,  CONTEXT_F0+0x30($4)
+    sdc1    $f7,  CONTEXT_F0+0x38($4)
+    sdc1    $f8,  CONTEXT_F0+0x40($4)
+    sdc1    $f9,  CONTEXT_F0+0x48($4)
+    sdc1    $f10, CONTEXT_F0+0x50($4)
+    sdc1    $f11, CONTEXT_F0+0x58($4)
+    sdc1    $f12, CONTEXT_F0+0x60($4)
+    sdc1    $f13, CONTEXT_F0+0x68($4)
+    sdc1    $f14, CONTEXT_F0+0x70($4)
+    sdc1    $f15, CONTEXT_F0+0x78($4)
+    sdc1    $f16, CONTEXT_F0+0x80($4)
+    sdc1    $f17, CONTEXT_F0+0x88($4)
+    sdc1    $f18, CONTEXT_F0+0x90($4)
+    sdc1    $f19, CONTEXT_F0+0x98($4)
+    sdc1    $f20, CONTEXT_F0+0xa0($4)
+    sdc1    $f21, CONTEXT_F0+0xa8($4)
+    sdc1    $f22, CONTEXT_F0+0xb0($4)
+    sdc1    $f23, CONTEXT_F0+0xb8($4)
+    sdc1    $f24, CONTEXT_F0+0xc0($4)
+    sdc1    $f25, CONTEXT_F0+0xc8($4)
+    sdc1    $f26, CONTEXT_F0+0xd0($4)
+    sdc1    $f27, CONTEXT_F0+0xd8($4)
+    sdc1    $f28, CONTEXT_F0+0xe0($4)
+    sdc1    $f29, CONTEXT_F0+0xe8($4)
+    sdc1    $f30, CONTEXT_F0+0xf0($4)
+    sdc1    $f31, CONTEXT_F0+0xf8($4)
+    cfc1    $8, $31
+    sw      $8, CONTEXT_FCSR($4)
+    .set softfloat
+    mtc0    $9, $12
+    ehb
+    jr      $31
+    nop
+    .size context_save_fp, . - context_save_fp
+
+/*
  * First entry of a fresh kernel context.  context_prepare_kernel_entry stores
  * the entry point in s0 and its argument in s1; the bootstrap calls
  * entry(argument) and retires the context when it returns.

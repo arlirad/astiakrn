@@ -15,7 +15,7 @@
 // restore_signal() reinterprets the saved signal context as the n64 syscall
 // image, so the first 25 words of astia_mips64_signal_context_t must match
 // the syscall_return layout field for field; the bookkeeping words follow.
-static_assert(sizeof(astia_mips64_signal_context_t) == 29 * sizeof(astia::u64));
+static_assert(sizeof(astia_mips64_signal_context_t) == 62 * sizeof(astia::u64));
 static_assert(offsetof(astia_mips64_signal_context_t, mode) == 0);
 static_assert(offsetof(astia_mips64_signal_context_t, v0) == 8);
 static_assert(offsetof(astia_mips64_signal_context_t, a0) == 24);
@@ -33,6 +33,141 @@ static_assert(offsetof(astia_mips64_signal_context_t, t9) == 200);
 static_assert(offsetof(astia_mips64_signal_context_t, blocked) == 208);
 static_assert(offsetof(astia_mips64_signal_context_t, flags) == 216);
 static_assert(offsetof(astia_mips64_signal_context_t, fault_epc) == 224);
+static_assert(offsetof(astia_mips64_signal_context_t, f) == 232);
+static_assert(offsetof(astia_mips64_signal_context_t, fcsr) == 488);
+
+
+namespace {
+    /* The mips64 signal tail carries the user CP1 register file.  The kernel
+     * is soft-float, so CU1 is opened only around the transfers and the
+     * previous Status is restored immediately. */
+    void save_fp_tail(astia_mips64_signal_context_t& out) {
+        astia::u64 status = 0;
+
+        __asm__ volatile("mfc0 %0, $12" : "=r"(status));
+
+        const astia::u64 enabled = status | 0x20000000ull;
+
+        __asm__ volatile("mtc0 %0, $12" : : "r"(enabled) : "memory");
+        __asm__ volatile("ehb");
+        __asm__ volatile(
+            ".set push\n\t"
+            ".set hardfloat\n\t"
+            ".set fp=64\n\t"
+            "sdc1 $f0, 0(%0)\n\t"
+            "sdc1 $f1, 8(%0)\n\t"
+            "sdc1 $f2, 16(%0)\n\t"
+            "sdc1 $f3, 24(%0)\n\t"
+            "sdc1 $f4, 32(%0)\n\t"
+            "sdc1 $f5, 40(%0)\n\t"
+            "sdc1 $f6, 48(%0)\n\t"
+            "sdc1 $f7, 56(%0)\n\t"
+            "sdc1 $f8, 64(%0)\n\t"
+            "sdc1 $f9, 72(%0)\n\t"
+            "sdc1 $f10, 80(%0)\n\t"
+            "sdc1 $f11, 88(%0)\n\t"
+            "sdc1 $f12, 96(%0)\n\t"
+            "sdc1 $f13, 104(%0)\n\t"
+            "sdc1 $f14, 112(%0)\n\t"
+            "sdc1 $f15, 120(%0)\n\t"
+            "sdc1 $f16, 128(%0)\n\t"
+            "sdc1 $f17, 136(%0)\n\t"
+            "sdc1 $f18, 144(%0)\n\t"
+            "sdc1 $f19, 152(%0)\n\t"
+            "sdc1 $f20, 160(%0)\n\t"
+            "sdc1 $f21, 168(%0)\n\t"
+            "sdc1 $f22, 176(%0)\n\t"
+            "sdc1 $f23, 184(%0)\n\t"
+            "sdc1 $f24, 192(%0)\n\t"
+            "sdc1 $f25, 200(%0)\n\t"
+            "sdc1 $f26, 208(%0)\n\t"
+            "sdc1 $f27, 216(%0)\n\t"
+            "sdc1 $f28, 224(%0)\n\t"
+            "sdc1 $f29, 232(%0)\n\t"
+            "sdc1 $f30, 240(%0)\n\t"
+            "sdc1 $f31, 248(%0)\n\t"
+            ".set pop"
+            :
+            : "r"(out.f)
+            : "memory");
+
+        astia::u32 fcsr = 0;
+
+        __asm__ volatile(".set push\n\t"
+                         ".set hardfloat\n\t"
+                         "cfc1 %0, $31\n\t"
+                         ".set pop"
+                         : "=r"(fcsr));
+
+        out.fcsr = fcsr;
+
+        __asm__ volatile("mtc0 %0, $12" : : "r"(status) : "memory");
+        __asm__ volatile("ehb");
+    }
+
+    void restore_fp_tail(const astia_mips64_signal_context_t& in) {
+        astia::u64 status = 0;
+
+        __asm__ volatile("mfc0 %0, $12" : "=r"(status));
+
+        const astia::u64 enabled = status | 0x20000000ull;
+
+        __asm__ volatile("mtc0 %0, $12" : : "r"(enabled) : "memory");
+        __asm__ volatile("ehb");
+        __asm__ volatile(
+            ".set push\n\t"
+            ".set hardfloat\n\t"
+            ".set fp=64\n\t"
+            "ldc1 $f0, 0(%0)\n\t"
+            "ldc1 $f1, 8(%0)\n\t"
+            "ldc1 $f2, 16(%0)\n\t"
+            "ldc1 $f3, 24(%0)\n\t"
+            "ldc1 $f4, 32(%0)\n\t"
+            "ldc1 $f5, 40(%0)\n\t"
+            "ldc1 $f6, 48(%0)\n\t"
+            "ldc1 $f7, 56(%0)\n\t"
+            "ldc1 $f8, 64(%0)\n\t"
+            "ldc1 $f9, 72(%0)\n\t"
+            "ldc1 $f10, 80(%0)\n\t"
+            "ldc1 $f11, 88(%0)\n\t"
+            "ldc1 $f12, 96(%0)\n\t"
+            "ldc1 $f13, 104(%0)\n\t"
+            "ldc1 $f14, 112(%0)\n\t"
+            "ldc1 $f15, 120(%0)\n\t"
+            "ldc1 $f16, 128(%0)\n\t"
+            "ldc1 $f17, 136(%0)\n\t"
+            "ldc1 $f18, 144(%0)\n\t"
+            "ldc1 $f19, 152(%0)\n\t"
+            "ldc1 $f20, 160(%0)\n\t"
+            "ldc1 $f21, 168(%0)\n\t"
+            "ldc1 $f22, 176(%0)\n\t"
+            "ldc1 $f23, 184(%0)\n\t"
+            "ldc1 $f24, 192(%0)\n\t"
+            "ldc1 $f25, 200(%0)\n\t"
+            "ldc1 $f26, 208(%0)\n\t"
+            "ldc1 $f27, 216(%0)\n\t"
+            "ldc1 $f28, 224(%0)\n\t"
+            "ldc1 $f29, 232(%0)\n\t"
+            "ldc1 $f30, 240(%0)\n\t"
+            "ldc1 $f31, 248(%0)\n\t"
+            ".set pop"
+            :
+            : "r"(in.f)
+            : "memory");
+
+        const astia::u32 fcsr = static_cast<astia::u32>(in.fcsr);
+
+        __asm__ volatile(".set push\n\t"
+                         ".set hardfloat\n\t"
+                         "ctc1 %0, $31\n\t"
+                         ".set pop"
+                         :
+                         : "r"(fcsr));
+
+        __asm__ volatile("mtc0 %0, $12" : : "r"(status) : "memory");
+        __asm__ volatile("ehb");
+    }
+} // namespace
 
 namespace astia::arch {
     namespace {
@@ -114,6 +249,8 @@ namespace astia::arch {
         out.blocked   = blocked;
         out.flags     = alt_stack ? signal_context_alt_stack : 0;
         out.fault_epc = 0;
+
+        save_fp_tail(out);
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -152,6 +289,8 @@ namespace astia::arch {
         out.fault_epc = frame.epc;
 
         __asm__ volatile("mfc0 %0, $4, 2" : "=r"(out.userlocal));
+
+        save_fp_tail(out);
     }
 
     // Syscall entry/exit mapping between the n64 register frame and the
@@ -213,6 +352,9 @@ namespace astia::arch {
             __asm__ volatile("mtlo %0" : : "r"(raw.lo) : "memory");
             __asm__ volatile("mtc0 %0, $4, 2" : : "r"(raw.userlocal) : "memory");
             __asm__ volatile("ehb");
+
+            restore_fp_tail(*reinterpret_cast<const astia_mips64_signal_context_t*>(
+                &image));
         }
 
         (void) result;
