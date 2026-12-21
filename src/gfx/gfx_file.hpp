@@ -25,8 +25,8 @@ namespace astia::gfx {
     /// pending flip references it.
     class gfx_buffer final {
         public:
-        gfx_buffer(device& owner, surface&& memory, u32 usage)
-            : _owner(owner), _memory(static_cast<surface&&>(memory)), _usage(usage) {}
+        gfx_buffer(device& owner, surface&& memory, u32 usage);
+        ~gfx_buffer();
 
         device& owner() {
             return _owner;
@@ -44,10 +44,17 @@ namespace astia::gfx {
             return _usage;
         }
 
+        /// Backing frames while the buffer lives, or nullptr when the
+        /// device's memory is not frame-backed.
+        mm::phys_region* region() const {
+            return _region;
+        }
+
         private:
-        device& _owner;
-        surface _memory;
-        u32     _usage;
+        device&          _owner;
+        surface          _memory;
+        u32              _usage;
+        mm::phys_region* _region = nullptr;
     };
 
     /// One display shared by every open of the device node.
@@ -86,6 +93,10 @@ namespace astia::gfx {
                   const mm::shptr<gfx_buffer>& buffer, const gfx_flip& request,
                   u64& sequence);
         long wait_vblank(u64& sequence);
+
+        /// Frames of the buffer currently scanned out, for mmap.  Borrowed;
+        /// valid while the master keeps its scanout.
+        mm::phys_region* scanout_region() const;
 
         /// Complete one vertical blank: advance the counter and finish a
         /// pending flip.  A vblank source (today the WAIT_VBLANK path, later
@@ -169,7 +180,8 @@ namespace astia::gfx {
     class gfx_file final : public fs::file,
                            public fs::readable,
                            public fs::pollable,
-                           public fs::ioctlable {
+                           public fs::ioctlable,
+                           public fs::mappable {
         public:
         explicit gfx_file(display& owner) : _display(owner) {}
 
@@ -189,6 +201,16 @@ namespace astia::gfx {
         optional<fs::ioctlable&> as_ioctlable() override {
             return *this;
         }
+
+        optional<fs::mappable&> as_mappable() override {
+            return *this;
+        }
+
+        /// The scanout buffer becomes mappable once the master created a
+        /// scanout; mmap(/dev/gfx) then shares its frames.
+        mm::phys_region* memory_region() override;
+        core::task<i64>  sync_mapping(mm::phys_region* mapping, u64 offset, u64 length,
+                                      u32 flags, core::cltoken token) override;
 
         core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
                               core::cltoken token, bool nonblock) override;

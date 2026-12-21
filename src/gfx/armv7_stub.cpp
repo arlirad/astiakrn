@@ -1,3 +1,4 @@
+#include "../../arch/armv7/cache.hpp"
 #include "amdgpu/internal.hpp"
 #include "i915/internal.hpp"
 #include "internal.hpp"
@@ -6,6 +7,11 @@
 // platform's linear framebuffer.  The generic gfx layer probes both paths and
 // falls back to a text console.
 namespace astia::gfx::detail {
+    void clean_display_cache(void* address, usz bytes) {
+        astia::arch::armv7::cache::clean_data(reinterpret_cast<astia::u64>(address),
+                                              bytes);
+    }
+
     device* probe_amdgpu(const boot::framebuffer_info&) {
         return nullptr;
     }

@@ -3,9 +3,17 @@
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/init.hpp>
+#include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 
 namespace astia::gfx {
+    namespace detail {
+        /// Write back the CPU data cache for memory the display reads.  The
+        /// weak default suits coherent ports; ARMv7 overrides it because the
+        /// A10 display engine does not snoop the CPU cache.
+        void clean_display_cache(void* address, usz bytes);
+    } // namespace detail
+
     namespace {
         constexpr u32 poll_in  = 0x001;
         constexpr u32 poll_err = 0x008;
@@ -149,6 +157,20 @@ namespace astia::gfx {
         arch::interrupt_spinlock_guard guard(_lock);
 
         return _vblank_sequence;
+    }
+
+    mm::phys_region* display::scanout_region() const {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        if (!_current)
+            return nullptr;
+
+        mm::phys_region* region = _current->region();
+
+        if (region == nullptr || !region->retain_ref())
+            return nullptr;
+
+        return region;
     }
 
     void display::abandon_master(gfx_file& file) {
@@ -516,6 +538,49 @@ namespace astia::gfx {
     }
 
     // --- gfx_file --------------------------------------------------------
+
+    gfx_buffer::gfx_buffer(device& owner, surface&& memory, u32 usage)
+        : _owner(owner), _memory(static_cast<surface&&>(memory)), _usage(usage) {
+        _region = _owner.surface_region(_memory.handle());
+        if (_region != nullptr)
+            (void) _region->addref();
+    }
+
+    gfx_buffer::~gfx_buffer() {
+        if (_region != nullptr)
+            _region->release();
+    }
+
+    mm::phys_region* gfx_file::memory_region() {
+        // Only the display master may expose its scanout to userspace.
+        if (!_display.master_is(*this))
+            return nullptr;
+
+        return _display.scanout_region();
+    }
+
+    core::task<i64> gfx_file::sync_mapping(mm::phys_region* mapping, u64 offset,
+                                           u64 length, u32, core::cltoken) {
+        if (mapping == nullptr)
+            co_return -EINVAL;
+
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const usz first      = static_cast<usz>(offset / page_bytes);
+        const usz pages      = static_cast<usz>((length + page_bytes - 1) / page_bytes);
+
+        // Userspace wrote through its own mapping: write those lines back so
+        // a non-coherent display engine reads the pixels, not stale DRAM.
+        for (usz index = first; index < first + pages && index < mapping->pages();
+             ++index) {
+            void* address = mapping->page_direct(index);
+            if (address != nullptr)
+                detail::clean_display_cache(address, page_bytes);
+        }
+
+        (void) _display.hardware().flush();
+
+        co_return 0;
+    }
 
     gfx_file::~gfx_file() {
         // Once vblank completion can run from the display interrupt, a latch
@@ -956,13 +1021,15 @@ namespace astia::gfx {
                            fs::device_node_handle* handle) {
         fs::device_node_descriptor descriptor{};
 
-        descriptor.name         = name;
-        descriptor.node         = mm::shptr<fs::file>::borrowed(&file);
-        descriptor.type         = fs::file_type::character;
-        descriptor.permissions  = fs::file_permissions{0600};
-        descriptor.capabilities = static_cast<u32>(fs::device_node_capability::readable) |
-                                  static_cast<u32>(fs::device_node_capability::pollable) |
-                                  static_cast<u32>(fs::device_node_capability::ioctlable);
+        descriptor.name        = name;
+        descriptor.node        = mm::shptr<fs::file>::borrowed(&file);
+        descriptor.type        = fs::file_type::character;
+        descriptor.permissions = fs::file_permissions{0600};
+        descriptor.capabilities =
+            static_cast<u32>(fs::device_node_capability::readable) |
+            static_cast<u32>(fs::device_node_capability::pollable) |
+            static_cast<u32>(fs::device_node_capability::ioctlable) |
+            static_cast<u32>(fs::device_node_capability::mappable);
 
         fs::device_node_handle registered{};
 
@@ -974,6 +1041,13 @@ namespace astia::gfx {
 
         return 0;
     }
+
+    namespace detail {
+        __attribute__((weak)) void clean_display_cache(void* address, usz bytes) {
+            (void) address;
+            (void) bytes;
+        }
+    } // namespace detail
 } // namespace astia::gfx
 
 ASTIA_INIT_STEP(devices, gfx_node, astia::gfx::gfx_register_node, "fs", "framebuffer")

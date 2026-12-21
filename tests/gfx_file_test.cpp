@@ -1,5 +1,6 @@
 #include <astia/api/gfx.h>
 #include <astia/core/resume_queue.hpp>
+#include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 
 #include "gfx_file.hpp"
@@ -54,17 +55,35 @@ namespace {
 
             slot& entry = _slots[index];
 
+            const u32        pitch = desc.pitch != 0 ? desc.pitch : desc.width * 4;
+            const astia::usz bytes = static_cast<astia::usz>(pitch) * desc.height;
+            const astia::usz pages =
+                (bytes + astia::mm::page_size - 1) / astia::mm::page_size;
+            const astia::u64 frame = astia::mm::kernel_frames().alloc(pages);
+
+            if (frame == astia::mm::allocator::invalid_frame)
+                return astia::error_t::enomem;
+
+            astia::mm::phys_region* const region =
+                astia::mm::phys_region::adopt(frame, pages);
+
+            if (region == nullptr) {
+                astia::mm::kernel_frames().release(frame, pages);
+
+                return astia::error_t::enomem;
+            }
+
             entry.used          = true;
             entry.handle        = ++_next_handle;
+            entry.region        = region;
             entry.info          = {};
             entry.info.width    = desc.width;
             entry.info.height   = desc.height;
-            entry.info.pitch    = desc.pitch != 0 ? desc.pitch : desc.width * 4;
+            entry.info.pitch    = pitch;
             entry.info.format   = desc.format;
-            entry.info.physical = index + 1;
-            entry.info.size =
-                static_cast<astia::usz>(entry.info.pitch) * entry.info.height;
-            entry.info.pixels = entry.pixels;
+            entry.info.physical = frame;
+            entry.info.size     = bytes;
+            entry.info.pixels   = astia::mm::kernel_frames().to_virt(frame);
 
             ++_live;
 
@@ -103,6 +122,8 @@ namespace {
         }
 
         bool flush() override {
+            ++flushes;
+
             return true;
         }
 
@@ -135,6 +156,8 @@ namespace {
 
             for (slot& entry : _slots) {
                 if (entry.used && entry.handle == handle) {
+                    entry.region->release();
+
                     entry.used = false;
 
                     --_live;
@@ -142,6 +165,18 @@ namespace {
                     return;
                 }
             }
+        }
+
+        astia::mm::phys_region* surface_region(u32 handle) override {
+            if (handle == 0)
+                return nullptr;
+
+            for (slot& entry : _slots) {
+                if (entry.used && entry.handle == handle)
+                    return entry.region;
+            }
+
+            return nullptr;
         }
 
         u32 live_surfaces() const {
@@ -154,13 +189,14 @@ namespace {
         void* blit_context       = nullptr;
         u32   vblank_calls       = 0;
         u32   blit_calls         = 0;
+        u32   flushes            = 0;
 
         private:
         struct slot {
             bool                     used   = false;
             u32                      handle = 0;
+            astia::mm::phys_region*  region = nullptr;
             astia::gfx::surface_info info{};
-            alignas(16) u8 pixels[64]{};
         };
 
         slot _slots[slot_count]{};
@@ -407,6 +443,7 @@ ASTIA_TEST(gfx_non_master_cannot_control_the_display) {
 
     ASTIA_CHECK(create_scanout(f, info) == -EPERM);
     ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -EPERM);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
 
     gfx_vblank vblank{};
 
@@ -838,6 +875,82 @@ ASTIA_TEST(gfx_abandon_master_releases_when_the_latch_already_finished) {
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
 }
 
+ASTIA_TEST(gfx_scanout_buffer_is_mappable) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(f.file->as_mappable());
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    astia::mm::phys_region* region = f.file->memory_region();
+
+    ASTIA_CHECK(region != nullptr);
+
+    const u32 flushes = f.device.flushes;
+
+    auto synced = f.file->sync_mapping(region, 0, info.size, 0, {});
+
+    while (!synced.done()) {
+        synced.resume();
+    }
+
+    ASTIA_CHECK(!synced.failed());
+    ASTIA_CHECK(f.device.flushes == flushes + 1);
+
+    region->release_ref();
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+}
+
+ASTIA_TEST(gfx_mapping_reference_outlives_the_scanout) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    astia::mm::phys_region* region = f.file->memory_region();
+
+    ASTIA_CHECK(region != nullptr);
+
+    gfx_handle release{};
+
+    release.handle = info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    // The VMA-equivalent reference keeps the frames alive after the display
+    // drops its buffer.
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
+    ASTIA_CHECK(region->references() >= 1);
+    ASTIA_CHECK(region->page_direct(0) != nullptr);
+
+    region->release_ref();
+
+    ASTIA_CHECK(f.device.live_surfaces() == 0);
+}
+
+ASTIA_TEST(gfx_sync_mapping_rejects_a_missing_region) {
+    fixture f;
+
+    auto task = f.file->sync_mapping(nullptr, 0, 0, 0, {});
+
+    while (!task.done()) {
+        task.resume();
+    }
+
+    ASTIA_CHECK(!task.failed());
+    ASTIA_CHECK(*task.value() == -EINVAL);
+}
+
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
     fixture f;
 
@@ -854,6 +967,9 @@ ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
     ASTIA_CHECK(astia::fs::lookup_device_node("gfx", info) == 0);
     ASTIA_CHECK(info.type == astia::fs::file_type::character);
     ASTIA_CHECK(info.permissions.raw() == 0600);
+    ASTIA_CHECK((info.capabilities &
+                 static_cast<astia::u32>(astia::fs::device_node_capability::mappable)) !=
+                0);
     ASTIA_CHECK(astia::fs::unregister_device_node(handle) == 0);
 }
 
