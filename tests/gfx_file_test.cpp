@@ -1,4 +1,5 @@
 #include <astia/api/gfx.h>
+#include <astia/core/resume_queue.hpp>
 #include <astia/mm/share.hpp>
 
 #include "gfx_file.hpp"
@@ -117,6 +118,8 @@ namespace {
         bool blit(astia::gfx::surface& destination, const astia::gfx::surface& source,
                   const astia::gfx::rect& source_rect,
                   const astia::gfx::rect& destination_rect) override {
+            ++blit_calls;
+
             const bool result = astia::gfx::device::blit(destination, source, source_rect,
                                                          destination_rect);
 
@@ -150,6 +153,7 @@ namespace {
         void (*blit_hook)(void*) = nullptr;
         void* blit_context       = nullptr;
         u32   vblank_calls       = 0;
+        u32   blit_calls         = 0;
 
         private:
         struct slot {
@@ -468,11 +472,86 @@ ASTIA_TEST(gfx_same_buffer_flip_paces_on_the_next_vblank) {
 
     ASTIA_CHECK(create_scanout(f, info) == 0);
 
+    const u32 blits_before = f.device.blit_calls;
+
     u64 sequence = 0;
 
     ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_BLOCK, 0, &sequence) == 0);
     ASTIA_CHECK(sequence == 1);
     ASTIA_CHECK(f.device.vblank_calls == 1);
+    ASTIA_CHECK(f.device.blit_calls == blits_before);
+}
+
+ASTIA_TEST(gfx_vblank_interrupt_defers_work_to_service) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT, 9) == 0);
+
+    const u32 blits_before = f.device.blit_calls;
+
+    f.display.vblank_interrupt();
+
+    // The IRQ half only retires state: no blit, no console callback, and no
+    // event until service() runs in task context.
+    ASTIA_CHECK(f.device.blit_calls == blits_before);
+    ASTIA_CHECK(f.console.resumes == 0);
+
+    gfx_event events[2]{};
+
+    ASTIA_CHECK(read_events(f, events, 2) == -EAGAIN);
+
+    f.display.service();
+
+    ASTIA_CHECK(f.device.blit_calls == blits_before + 1);
+
+    const astia::i64 bytes = read_events(f, events, 2);
+
+    ASTIA_CHECK(bytes == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[0].user_data == 9);
+    ASTIA_CHECK(events[0].sequence == 1);
+
+    // Clear the wake the interrupt half scheduled before the manual service.
+    astia::core::drain_resumes();
+}
+
+ASTIA_TEST(gfx_vblank_interrupt_wakes_the_service_task) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT, 11) == 0);
+
+    const u32 blits_before = f.device.blit_calls;
+
+    f.display.vblank_interrupt();
+
+    ASTIA_CHECK(f.device.blit_calls == blits_before);
+
+    astia::core::drain_resumes();
+
+    ASTIA_CHECK(f.device.blit_calls == blits_before + 1);
+
+    gfx_event events[2]{};
+
+    ASTIA_CHECK(read_events(f, events, 2) == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[0].user_data == 11);
+    ASTIA_CHECK(events[0].sequence == 1);
 }
 
 ASTIA_TEST(gfx_vblank_sequence_is_monotonic) {
