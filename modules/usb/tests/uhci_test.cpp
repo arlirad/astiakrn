@@ -213,6 +213,7 @@ namespace {
         assert(state.toggle);
         assert(state.step(stalled, 8, 8) == interrupt_action::give_up);
         assert(!state.toggle);
+        assert(state.failures == 1);
         assert(state.last_status == stalled);
     }
 

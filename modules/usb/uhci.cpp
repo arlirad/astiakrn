@@ -1224,8 +1224,10 @@ namespace astia::usb::uhci {
             }
 
             /// Runs from the timer tick: it reads the retired TD status,
-            /// copies one report and feeds the input sink.  No port I/O, no
-            /// waiting, and no lock that process context could hold across it.
+            /// copies one report and feeds the input sink.  No port I/O and no
+            /// waiting.  start_keyboard()/stop_keyboard() quiesce this
+            /// callback before touching the state it uses, so it takes no
+            /// lock.
             void poll_interrupt() {
                 if (!interrupt_active_)
                     return;
@@ -1259,6 +1261,14 @@ namespace astia::usb::uhci {
                         "interrupt endpoint given up status=%x failures=%u",
                         static_cast<unsigned>(interrupt_state_.last_status),
                         interrupt_state_.failures);
+
+                    // Forget the held-key picture: the endpoint is halted, so
+                    // the next report after a restart cannot be diffed
+                    // against the old one.
+                    if (keyboard_input_.valid())
+                        astia::input::reset_device(keyboard_input_);
+
+                    keyboard_ = {};
 
                     interrupt_active_ = false;
 
