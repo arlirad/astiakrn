@@ -213,6 +213,77 @@ namespace astia::usb::uhci {
         return ((transferred / max_packet) & 1u) != 0 ? !toggle : toggle;
     }
 
+    /// Consecutive failed interrupt transfers before the endpoint is dropped.
+    constexpr unsigned interrupt_failure_limit = 5;
+
+    /// Software side of the persistent interrupt IN TD.  The controller owns
+    /// the TD until it retires; this state machine consumes a TD status and
+    /// says whether to keep waiting, deliver the report, re-arm the TD after a
+    /// failed transfer, or give the endpoint up.
+    enum class interrupt_action : uint8_t {
+        wait,
+        report,
+        retry,
+        give_up,
+    };
+
+    struct interrupt_state {
+        bool     toggle   = false;
+        unsigned failures = 0;
+        unsigned length   = 0;
+
+        /// Feed one TD status.  A NAKed TD stays active; a failed transfer is
+        /// retried with the same toggle, because the device never acknowledged
+        /// the packet, until `failure_limit` consecutive errors; a retired TD
+        /// advances the toggle by the short-packet rule.
+        interrupt_action step(uint32_t status, uint16_t max_packet, unsigned capacity,
+                              unsigned failure_limit = interrupt_failure_limit) {
+            if (td_active(status)) {
+                length = 0;
+
+                return interrupt_action::wait;
+            }
+
+            if (td_failed(status)) {
+                length = 0;
+
+                ++failures;
+
+                return failures >= failure_limit ? interrupt_action::give_up
+                                                 : interrupt_action::retry;
+            }
+
+            failures = 0;
+            length   = actual_length(status);
+
+            if (length > capacity)
+                length = capacity;
+
+            toggle = advance_toggle(toggle, length, max_packet);
+
+            return interrupt_action::report;
+        }
+
+        /// A fresh endpoint starts from DATA0 with no error history.
+        void reset() {
+            toggle   = false;
+            failures = 0;
+            length   = 0;
+        }
+    };
+
+    /// Attempts at terminating a queue's element pointer before giving up.
+    constexpr unsigned terminate_attempts = 1000;
+
+    /// One step of the queue de-publish handshake.  The controller retires a
+    /// TD before it updates the element pointer, so a late update can
+    /// overwrite the termination software just wrote; true means "write the
+    /// termination again and keep waiting".
+    constexpr bool terminate_retry(uint32_t readback, unsigned attempts,
+                                   unsigned limit = terminate_attempts) {
+        return readback != link_terminate && attempts < limit;
+    }
+
     /// Register the UHCI PCI driver with the kernel driver registry.  Returns
     /// 0 when the driver was registered or the port has no UHCI support, and a
     /// negative errno otherwise.

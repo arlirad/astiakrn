@@ -147,6 +147,71 @@ namespace {
         assert(advance_toggle(true, 64, 8));
         assert(!advance_toggle(true, 72, 8));
     }
+
+    void test_interrupt_state() {
+        interrupt_state state{};
+
+        // An active TD is a NAK: the poll waits and changes nothing.
+        assert(state.step(make_td_status(false), 8, 8) == interrupt_action::wait);
+        assert(!state.toggle);
+        assert(state.failures == 0);
+
+        // A full 8-byte packet flips DATA0 to DATA1.
+        uint32_t done = (make_td_status(false) & ~status_active) | (8u - 1u);
+
+        assert(state.step(done, 8, 8) == interrupt_action::report);
+        assert(state.toggle);
+        assert(state.length == 8);
+
+        // A short packet ends the sequence and keeps the toggle.
+        done = (make_td_status(false) & ~status_active) | (4u - 1u);
+
+        assert(state.step(done, 8, 8) == interrupt_action::report);
+        assert(state.toggle);
+        assert(state.length == 4);
+
+        // A zero-length packet keeps it as well.
+        done = (make_td_status(false) & ~status_active) | status_actual_length_mask;
+
+        assert(state.step(done, 8, 8) == interrupt_action::report);
+        assert(state.toggle);
+        assert(state.length == 0);
+
+        // The report length is clamped to the buffer.
+        done = (make_td_status(false) & ~status_active) | (8u - 1u);
+
+        assert(state.step(done, 8, 4) == interrupt_action::report);
+        assert(state.length == 4);
+
+        // Failures retry with the same toggle and give up at the limit.
+        state.reset();
+
+        const uint32_t stalled =
+            (make_td_status(false) & ~status_active) | status_stalled;
+
+        for (unsigned attempt = 1; attempt < interrupt_failure_limit; ++attempt) {
+            assert(state.step(stalled, 8, 8) == interrupt_action::retry);
+            assert(!state.toggle);
+        }
+
+        assert(state.step(stalled, 8, 8) == interrupt_action::give_up);
+        assert(state.failures == interrupt_failure_limit);
+
+        // A success clears the error history and resumes delivery.
+        assert(state.step(done, 8, 8) == interrupt_action::report);
+        assert(state.failures == 0);
+    }
+
+    void test_terminate_handshake() {
+        // A terminated element needs no rewrite.
+        assert(!terminate_retry(link_terminate, 0));
+        // A late controller element update is rewritten until it sticks.
+        assert(terminate_retry(link_to_transfer_descriptor(0x2000), 0));
+        assert(
+            terminate_retry(link_to_transfer_descriptor(0x2000), terminate_attempts - 1));
+        // The handshake gives up at the limit.
+        assert(!terminate_retry(link_to_transfer_descriptor(0x2000), terminate_attempts));
+    }
 } // namespace
 
 int main() {
@@ -157,6 +222,8 @@ int main() {
     test_register_map();
     test_fill_helpers();
     test_data_toggle_advance();
+    test_interrupt_state();
+    test_terminate_handshake();
 
     return 0;
 }
