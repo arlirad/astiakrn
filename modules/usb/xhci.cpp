@@ -24,6 +24,7 @@
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
 #include "ncm.hpp"
+#include "ohci.hpp"
 #include "rndis.hpp"
 #include "usb_bus.hpp"
 
@@ -3843,6 +3844,7 @@ astia::core::task<void> module_main() {
     // instead of waiting for a PCI function to match.  The definition is only
     // set for the sun4i port: on the ARMv7 virt target 0x01c14000 is unmapped.
     (void) astia::usb::ehci::probe_sun4i();
+    (void) astia::usb::ohci::probe_sun4i();
 #endif
 
     co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
