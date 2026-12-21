@@ -665,8 +665,10 @@ namespace astia::boot::pseries::early {
 
 ASTIA_INIT_STEP(early, boot_info, astia::boot::pseries::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::pseries::early::step_paging, "frames")
+/* "heap" (src/mm/heap/api.cpp) depends on paging and publishes the heap as
+   ready; the linkage probe allocates, so it must run after that step. */
 ASTIA_INIT_STEP(memory, heap_linkage, astia::boot::pseries::early::step_heap_linkage,
-                "paging")
+                "heap")
 ASTIA_INIT_STEP(devices, pci_rtas, astia::boot::pseries::early::step_pci_rtas,
                 "boot_info", "paging")
 ASTIA_INIT_STEP(devices, pci_mmio, astia::boot::pseries::early::step_pci_mmio, "paging")
