@@ -208,7 +208,9 @@ namespace astia::mm::heap::detail {
 
         arch::interrupt_spinlock_guard guard(_lock);
 
+#if defined(ASTIA_HEAP_DEBUG)
         audit("alloc");
+#endif
 
         if (!_head)
             return error_t::enomem;
@@ -271,7 +273,9 @@ namespace astia::mm::heap::detail {
 
         arch::interrupt_spinlock_guard guard(_lock);
 
+#if defined(ASTIA_HEAP_DEBUG)
         audit("free");
+#endif
 
         if (!_head)
             return;
