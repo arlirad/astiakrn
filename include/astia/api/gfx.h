@@ -20,12 +20,12 @@
  * cannot change once a client ships.  The static assertions at the bottom are
  * part of the contract, not documentation.
  *
- * mmap() of the device descriptor shares the buffer currently scanned out:
- * offset must be 0, flags MAP_SHARED, and length at most the buffer size
- * reported by GFX_IOCTL_ALLOC_BUFFER.  Only the display master may map.  The
- * mapping is a snapshot of that buffer at mmap time - a later flip does not
- * move it - and msync() writes userspace pixels back where the display can
- * read them.
+ * mmap() of the device descriptor shares the front (currently scanned out)
+ * buffer: offset must be 0, flags MAP_SHARED, and length at most the buffer
+ * size reported by GFX_IOCTL_ALLOC_BUFFER.  Only the display master may map,
+ * and the descriptor reports size 0 until a scanout exists.  The mapping is a
+ * snapshot of that buffer at mmap time - a later flip does not move it - and
+ * msync() writes userspace pixels back where the display can read them.
  */
 
 #ifdef __cplusplus

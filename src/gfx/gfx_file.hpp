@@ -212,6 +212,10 @@ namespace astia::gfx {
         core::task<i64>  sync_mapping(mm::phys_region* mapping, u64 offset, u64 length,
                                       u32 flags, core::cltoken token) override;
 
+        /// Size of the current scanout buffer, so a shared mapping is treated
+        /// as a file-backed range instead of an unsized device.
+        long size() const override;
+
         core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
                               core::cltoken token, bool nonblock) override;
         u32             poll(u32 events, u32 flags) override;
