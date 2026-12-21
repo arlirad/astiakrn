@@ -66,27 +66,6 @@ int __modsi3(int numerator, int denominator) {
 }
 }
 
-// The bring-up image has no heap; these weak hooks satisfy the C++ deletion
-// paths a virtual destructor may emit.  A real allocator can override them
-// once the memory subsystem is linked.
-__attribute__((weak)) void operator delete(void* pointer) noexcept {
-    (void) pointer;
-}
-
-__attribute__((weak)) void operator delete(void* pointer, astia::usz size) noexcept {
-    (void) pointer;
-    (void) size;
-}
-
-__attribute__((weak)) void operator delete[](void* pointer) noexcept {
-    (void) pointer;
-}
-
-__attribute__((weak)) void operator delete[](void* pointer, astia::usz size) noexcept {
-    (void) pointer;
-    (void) size;
-}
-
 // Both images link this runtime; the generic graph also links the C++ ABI
 // runtime, whose strong definition replaces this weak fallback.
 extern "C" [[noreturn]] __attribute__((weak)) void __cxa_pure_virtual() {
