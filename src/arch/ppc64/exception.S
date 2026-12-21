@@ -64,7 +64,7 @@ __ppc64_vector_data_storage:
     mtsprg 1, 12
     lis 12, __ppc64_exception_stack_end@h
     ori 12, 12, __ppc64_exception_stack_end@l
-    stdu 12, -256(12)
+    stdu 12, -512(12)
     std 1, 200(12)
     std 2, 232(12)
     std 0, 96(12)
@@ -77,6 +77,26 @@ __ppc64_vector_data_storage:
     std 9, 152(12)
     std 10, 160(12)
     std 11, 168(12)
+    /* The nonvolatile GPRs enter a signal context; a C call preserves them,
+       but nothing can read them later unless they are saved here. */
+    std 14, 256(12)
+    std 15, 264(12)
+    std 16, 272(12)
+    std 17, 280(12)
+    std 18, 288(12)
+    std 19, 296(12)
+    std 20, 304(12)
+    std 21, 312(12)
+    std 22, 320(12)
+    std 23, 328(12)
+    std 24, 336(12)
+    std 25, 344(12)
+    std 26, 352(12)
+    std 27, 360(12)
+    std 28, 368(12)
+    std 29, 376(12)
+    std 30, 384(12)
+    std 31, 392(12)
     mfsprg 0, 1
     std 0, 176(12)
     mflr 0
@@ -110,6 +130,7 @@ __ppc64_vector_data_storage:
     addi 2, 2, .TOC.@l
     mfspr 3, 19 /* DAR */
     mfspr 4, 18 /* DSISR */
+    mr 5, 1     /* frame, for the signal delivery path */
     bl astia_ppc64_data_fault
     std 3, 224(1)
 

@@ -25,6 +25,8 @@
 #include "msr.hpp"
 #include "user_image.hpp"
 
+#include <cstddef>
+
 namespace astia::arch {
     namespace {
         constexpr usz max_mmio_reservations = 64;
@@ -340,13 +342,18 @@ namespace astia::arch {
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
                                 u64 info, u64 context, u64 restorer) {
-        (void) frame;
-        (void) handler;
-        (void) stack;
-        (void) signo;
-        (void) info;
-        (void) context;
-        (void) restorer;
+        if (frame == nullptr)
+            return;
+
+        // The exception return path reloads exactly these slots before rfid,
+        // so the handler runs with its arguments as if called, on its own
+        // stack, and returns through the restorer.
+        frame->gpr[1] = stack;
+        frame->gpr[3] = signo;
+        frame->gpr[4] = info;
+        frame->gpr[5] = context;
+        frame->lr     = restorer;
+        frame->srr0   = handler;
     }
 
     bool register_user_fault_handler(user_fault_handler handler) {
@@ -367,10 +374,50 @@ namespace astia::arch {
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
                                       u32 blocked, bool alt_stack) {
-        (void) storage;
-        (void) frame;
-        (void) blocked;
-        (void) alt_stack;
+        if (storage == nullptr)
+            return;
+
+        auto& saved = *static_cast<astia_ppc64_signal_context_t*>(storage);
+
+        saved = {};
+
+        saved.mode = static_cast<u64>(return_mode::ordinary);
+        saved.r3   = frame.gpr[3];
+        saved.r4   = frame.gpr[4];
+        saved.r5   = frame.gpr[5];
+        saved.r6   = frame.gpr[6];
+        saved.r7   = frame.gpr[7];
+        saved.r8   = frame.gpr[8];
+        saved.srr0 = frame.srr0;
+        saved.srr1 = frame.srr1;
+        saved.sp   = frame.gpr[1];
+        saved.r14  = frame.gpr[14];
+        saved.r15  = frame.gpr[15];
+        saved.r16  = frame.gpr[16];
+        saved.r17  = frame.gpr[17];
+        saved.r18  = frame.gpr[18];
+        saved.r19  = frame.gpr[19];
+        saved.r20  = frame.gpr[20];
+        saved.r21  = frame.gpr[21];
+        saved.r22  = frame.gpr[22];
+        saved.r23  = frame.gpr[23];
+        saved.r24  = frame.gpr[24];
+        saved.r25  = frame.gpr[25];
+        saved.r26  = frame.gpr[26];
+        saved.r27  = frame.gpr[27];
+        saved.r28  = frame.gpr[28];
+        saved.r29  = frame.gpr[29];
+        saved.r30  = frame.gpr[30];
+        saved.r31  = frame.gpr[31];
+        saved.lr   = frame.lr;
+        saved.r2   = frame.gpr[2];
+
+        saved.blocked = blocked;
+        saved.flags =
+            signal_context_fault | (alt_stack ? signal_context_alt_stack : u64{0});
+        // The instruction that faulted: srr0 above is what sigreturn resumes,
+        // this records where the fault came from for the restorer.
+        saved.fault_srr0 = frame.srr0;
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
@@ -413,10 +460,79 @@ namespace astia::arch {
     }
 
     /// Data storage interrupt from the assembly vector: give the process layer
-    /// a chance to repair the fault (lazy stack page, copy-on-write).  True
-    /// means the instruction can be re-executed; the full register frame and
-    /// signal delivery are a later milestone.
-    extern "C" bool astia_ppc64_data_fault(u64 address, u64 dsisr) {
+    /// a chance to repair the fault (lazy stack page, copy-on-write); if it
+    /// cannot, offer a ring-3 fault to the signal machinery.  True means the
+    /// instruction can be re-executed (repaired, or the frame was redirected
+    /// to a signal handler / the thread is being killed).
+    namespace {
+        /// The DSI vector's saved frame (exception.S), offset-compatible
+        /// with the assembly.  Only the slots the signal path reads are
+        /// named; the nonvolatile GPRs follow so a signal context is
+        /// complete.
+        struct ppc64_fault_frame {
+            u8  pad[96];
+            u64 r0;
+            u64 r3, r4, r5, r6, r7, r8, r9, r10, r11, r12;
+            u64 lr, ctr, sp, xer, cr, repair, r2, srr0, srr1;
+            u64 callee[18];
+        };
+
+        static_assert(offsetof(ppc64_fault_frame, r0) == 96);
+        static_assert(offsetof(ppc64_fault_frame, r3) == 104);
+        static_assert(offsetof(ppc64_fault_frame, r12) == 176);
+        static_assert(offsetof(ppc64_fault_frame, lr) == 184);
+        static_assert(offsetof(ppc64_fault_frame, sp) == 200);
+        static_assert(offsetof(ppc64_fault_frame, srr0) == 240);
+        static_assert(offsetof(ppc64_fault_frame, srr1) == 248);
+        static_assert(offsetof(ppc64_fault_frame, callee) == 256);
+
+        interrupt_frame fault_frame_view(const ppc64_fault_frame& slots, u64 address,
+                                         u64 dsisr) {
+            interrupt_frame frame{};
+
+            frame.gpr[0]  = slots.r0;
+            frame.gpr[1]  = slots.sp;
+            frame.gpr[2]  = slots.r2;
+            frame.gpr[3]  = slots.r3;
+            frame.gpr[4]  = slots.r4;
+            frame.gpr[5]  = slots.r5;
+            frame.gpr[6]  = slots.r6;
+            frame.gpr[7]  = slots.r7;
+            frame.gpr[8]  = slots.r8;
+            frame.gpr[9]  = slots.r9;
+            frame.gpr[10] = slots.r10;
+            frame.gpr[11] = slots.r11;
+            frame.gpr[12] = slots.r12;
+
+            for (u32 index = 0; index < 18; ++index) {
+                frame.gpr[14 + index] = slots.callee[index];
+            }
+
+            frame.srr0  = slots.srr0;
+            frame.srr1  = slots.srr1;
+            frame.dar   = address;
+            frame.dsisr = dsisr;
+            frame.cr    = slots.cr;
+            frame.xer   = slots.xer;
+            frame.lr    = slots.lr;
+            frame.ctr   = slots.ctr;
+
+            return frame;
+        }
+
+        /// Write back the slots the signal entry may have redirected.
+        void fault_frame_apply(ppc64_fault_frame& slots, const interrupt_frame& frame) {
+            slots.r3   = frame.gpr[3];
+            slots.r4   = frame.gpr[4];
+            slots.r5   = frame.gpr[5];
+            slots.sp   = frame.gpr[1];
+            slots.lr   = frame.lr;
+            slots.srr0 = frame.srr0;
+            slots.srr1 = frame.srr1;
+        }
+    } // namespace
+
+    extern "C" bool astia_ppc64_data_fault(u64 address, u64 dsisr, u64 frame_address) {
         const bool write            = (dsisr & 0x02000000) != 0; /* DSISR[6] */
         const u32  interrupted_root = astia::arch::ppc64::active_root_index();
 
@@ -431,7 +547,30 @@ namespace astia::arch {
         // interrupted space back before the vector rfid's to it.
         astia::arch::ppc64::reactivate_root(interrupted_root);
 
-        return repaired;
+        if (repaired)
+            return true;
+
+        if (frame_address == 0 || fault_signal_handler == nullptr)
+            return false;
+
+        auto& slots = *reinterpret_cast<ppc64_fault_frame*>(frame_address);
+
+        interrupt_frame frame = fault_frame_view(slots, address, dsisr);
+
+        // A kernel fault has no user signal to deliver: keep the fatal
+        // diagnostic.
+        if ((frame.srr1 & ppc64::msr_pr) == 0)
+            return false;
+
+        if (!fault_signal_handler(&frame, address, dsisr))
+            return false;
+
+        fault_frame_apply(slots, frame);
+
+        // The frame now returns to userspace: either the installed handler or,
+        // for a fatal default action, the exception-return exit path (the
+        // standard do_exit), never a direct exit from this handler.
+        return true;
     }
 
     /// Data segment interrupt from the assembly vector: the SLB lacks the
