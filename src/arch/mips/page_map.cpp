@@ -532,6 +532,26 @@ namespace astia::arch::mips {
             const bool fault_odd = ((fault_address >> mips::page_shift) & 1u) != 0;
 
             if (fault_odd ? odd : even) {
+                const u64 fault_flags = fault_odd ? odd_flags : even_flags;
+
+                // A fetch from a no_execute page is a protection fault, not a
+                // missing translation: reinstalling the same entry would
+                // livelock.  A fetch is identified by EPC == badvaddr (a data
+                // fault has the faulting instruction in EPC); a fetch in a
+                // branch delay slot reports the branch in EPC with BD set, so
+                // EPC + 4 is checked too.  The heuristic can misread a data
+                // access whose address equals EPC - vanishingly unlikely.
+                const u32 epc   = mips::cpu::read_epc();
+                const u32 cause = mips::cpu::read_cause();
+
+                const bool fetch =
+                    epc == fault_address ||
+                    ((cause & cp0::cause_bd) != 0 && epc + 4u == fault_address);
+
+                if (fetch && (fault_flags & pte_no_execute) != 0 &&
+                    (cp0::read_page_grain() & cp0::page_grain_xie) != 0)
+                    return false;
+
                 const u32 lo0 = even ? to_entry_lo(even_physical, even_flags) : 0u;
                 const u32 lo1 = odd ? to_entry_lo(odd_physical, odd_flags) : 0u;
 
