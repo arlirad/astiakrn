@@ -16,6 +16,7 @@
 #include <astia/net/registry.hpp>
 
 #include "board.hpp"
+#include "idprom.hpp"
 #include "intc.hpp"
 #include "lance_rx.hpp"
 
@@ -175,10 +176,9 @@ namespace astia::plat::sparc_sun4m::lance {
             return true;
         }
 
-        /// Stable locally administered address.  The SS-5 keeps its Ethernet
-        /// address in NVRAM, not in a Lance PROM, and the device tree exposes
-        /// no MAC property; "Sun4m" in ASCII after the local bit keeps the
-        /// address recognizable and collision-free with vendor blocks.
+        /// Last-resort locally administered address, used only when the
+        /// board IDPROM does not validate.  "Sun4m" in ASCII after the local
+        /// bit keeps it recognizable and collision-free with vendor blocks.
         constexpr u8 local_mac[6] = {0x02, 0x53, 0x75, 0x6e, 0x34, 0x6d};
 
         constexpr u32 arp_ethertype  = 0x0806;
@@ -510,6 +510,7 @@ namespace astia::plat::sparc_sun4m::lance {
             bool prepare_dma();
             bool prepare_iommu();
             bool prepare_ledma();
+            void read_mac();
             void initialize_rings();
             bool load_csrs();
             bool start();
@@ -539,6 +540,11 @@ namespace astia::plat::sparc_sun4m::lance {
             core::spinlock _register_lock{};
             core::spinlock _tx_lock{};
             core::spinlock _rx_lock{};
+
+            /// Ethernet address in use: the board IDPROM when it validates,
+            /// the compile-time fallback otherwise.  Filled by read_mac()
+            /// before the first start().
+            u8 _mac[6]{};
 
             net::tx_request _tx_requests[tx_count]{};
             bool            _tx_owned[tx_count]{};
@@ -713,15 +719,42 @@ namespace astia::plat::sparc_sun4m::lance {
         return (_dma[0] & dma_enable) != 0;
     }
 
+    /// The board identity: sun4m has no device tree MAC property, so read the
+    /// IDPROM header from the NVRAM timekeeper and fall back to the built-in
+    /// locally administered address when it does not validate.
+    void lance_device::read_mac() {
+        constexpr u32 base = astia::plat::sparc_sun4m::nvram_base +
+                             astia::plat::sparc_sun4m::idprom::offset;
+
+        u8 raw[astia::plat::sparc_sun4m::idprom::length];
+
+        for (u32 index = 0; index < astia::plat::sparc_sun4m::idprom::length; ++index)
+            raw[index] = *reinterpret_cast<volatile u8*>(static_cast<usz>(base + index));
+
+        for (u32 index = 0; index < 6; ++index)
+            _mac[index] = local_mac[index];
+
+        u8 parsed[6];
+
+        if (!astia::plat::sparc_sun4m::idprom::parse_mac(raw, parsed)) {
+            logs::warning("IDPROM address invalid, using the built-in address");
+
+            return;
+        }
+
+        for (u32 index = 0; index < 6; ++index)
+            _mac[index] = parsed[index];
+    }
+
     void lance_device::initialize_rings() {
         _block->mode = 0;
 
-        _block->mac[0] = local_mac[1];
-        _block->mac[1] = local_mac[0];
-        _block->mac[2] = local_mac[3];
-        _block->mac[3] = local_mac[2];
-        _block->mac[4] = local_mac[5];
-        _block->mac[5] = local_mac[4];
+        _block->mac[0] = _mac[1];
+        _block->mac[1] = _mac[0];
+        _block->mac[2] = _mac[3];
+        _block->mac[3] = _mac[2];
+        _block->mac[4] = _mac[5];
+        _block->mac[5] = _mac[4];
 
         for (u16& word : _block->filter) {
             word = 0xffff; // accept every multicast group
@@ -846,13 +879,15 @@ namespace astia::plat::sparc_sun4m::lance {
         if (!prepare_ledma())
             return false;
 
+        read_mac();
+
         if (!start())
             return false;
 
         set_name("eth0");
         set_kind(net::link_kind::ethernet);
         set_mtu(1500);
-        set_mac(local_mac);
+        set_mac(_mac);
         set_link_flags(net::link_up | net::link_admin_up);
 
         tx().set_kick(&lance_device::kick, this);
@@ -873,7 +908,7 @@ namespace astia::plat::sparc_sun4m::lance {
 
         char text[18]{};
 
-        mac_text(text, local_mac);
+        mac_text(text, _mac);
 
         const char* mac_value = text;
 
