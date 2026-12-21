@@ -23,6 +23,7 @@ namespace astia::hw {
         /// enough for this slice; a second controller would be resolved
         /// through its phandle like any other node.
         constexpr const char* interrupt_controller_table[] = {
+            "allwinner,sun4i-a10-ic",
             "allwinner,sun4i-a10-intc",
             "allwinner,sun4i-ic",
         };

@@ -163,7 +163,8 @@ namespace {
     /// one cell per interrupt (the A10 INTC shape).
     void add_intc(dtb_builder& builder) {
         builder.begin_node("interrupt-controller@1c20400");
-        builder.property_text("compatible", "allwinner,sun4i-a10-intc");
+        // The string the real A10 device tree uses.
+        builder.property_text("compatible", "allwinner,sun4i-a10-ic");
         builder.property_empty("interrupt-controller");
         builder.property_u32("#interrupt-cells", 1);
         builder.property_u32("phandle", 1);
