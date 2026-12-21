@@ -125,6 +125,24 @@ namespace astia::gfx {
         surface_info _info{};
     };
 
+    /// The text console's side of the display handoff.  suspend_graphics()
+    /// stops console rendering (the tty keeps buffering output) and
+    /// resume_graphics() redraws it.  A console that refuses the suspend
+    /// keeps the display.
+    class console_owner {
+        public:
+        virtual ~console_owner()        = default;
+        virtual bool suspend_graphics() = 0;
+        virtual void resume_graphics()  = 0;
+    };
+
+    /// Register the console that yields the display to a userspace master.
+    /// Called during console bring-up, before the display node exists.
+    void set_console_owner(console_owner* owner);
+
+    /// The registered console, or nullptr.
+    console_owner* registered_console();
+
     /// A scanout owns its target surface and knows how to pan/present it.
     class scanout {
         public:

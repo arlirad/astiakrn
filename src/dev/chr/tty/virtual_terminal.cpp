@@ -81,6 +81,17 @@ namespace astia::dev {
                 _renderer.set_visible(visible);
             }
 
+            /// Release the canvas view for a display handoff.
+            void suspend() {
+                _renderer.set_visible(false);
+                _renderer.detach();
+            }
+
+            /// Rebind to the (possibly recreated) canvas.
+            void resume() {
+                (void) _display.attach(_renderer);
+            }
+
             private:
             framebuffer_console& _display;
             framebuffer_renderer _renderer;
@@ -167,6 +178,28 @@ namespace astia::dev {
             manager.slots[index].backend->set_visible(true);
 
         return true;
+    }
+
+    void virtual_terminal_suspend_display() {
+        for (u32 index = 0; index < manager.count; ++index) {
+            vt_backend* backend = manager.slots[index].backend;
+            if (backend != nullptr)
+                backend->suspend();
+        }
+    }
+
+    void virtual_terminal_resume_display() {
+        const u32 active =
+            astia::atomic_ref<u32>(manager.active).load(astia::memory_order::acquire);
+
+        for (u32 index = 0; index < manager.count; ++index) {
+            vt_backend* backend = manager.slots[index].backend;
+            if (backend == nullptr)
+                continue;
+
+            backend->resume();
+            backend->set_visible(index == active);
+        }
     }
 
     long virtual_terminal_ioctl(u64 request, void* argument, usz size) {
