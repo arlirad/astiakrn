@@ -130,18 +130,14 @@ namespace astia::arch {
         /// just because it lies in the heap window.
         astia::arch::sparc::context_registry heap_contexts;
 
-        /// Registry transitions are short critical sections on the single
-        /// CPU.  Mask interrupts instead of adding a lock: thread destruction
-        /// already holds arch::interrupt_guard, and a nested guard is a no-op.
+        /// The registry serializes itself with an interrupt-safe lock, so no
+        /// outer guard is needed here (and a caller that already holds one,
+        /// like thread destruction, nests harmlessly).
         void register_heap_context(context* value) {
-            astia::arch::interrupt_guard gate;
-
             heap_contexts.push(value, value->registry);
         }
 
         void unregister_heap_context(context* value) {
-            astia::arch::interrupt_guard gate;
-
             heap_contexts.remove(value->registry);
         }
 

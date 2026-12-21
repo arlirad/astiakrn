@@ -1,6 +1,8 @@
 #pragma once
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/common.hpp>
+#include <astia/core/spinlock.hpp>
 
 // Exact ownership bookkeeping for heap-allocated SPARC contexts.
 //
@@ -22,17 +24,18 @@ namespace astia::arch::sparc {
 
     /// Intrusive doubly-linked list of live heap contexts.
     ///
-    /// It has no lock of its own, like the static-pool bookkeeping it
-    /// complements.  The port is single-CPU (SMP is out of scope), so
-    /// transitions are serialized by masking interrupts on that CPU:
-    /// context_create() takes arch::interrupt_guard around push() and
-    /// context_destroy() already runs inside one (thread destruction holds it;
-    /// a nested guard is a no-op), which is also why lookups made from those
-    /// paths do not race the list.  A private spinlock would invent a lock
-    /// order the port does not otherwise have.
+    /// Every operation is serialized by an interrupt-safe private spinlock:
+    /// masking interrupts on the local CPU alone only kept a single CPU's
+    /// handlers out, while another CPU could still walk or mutate the list.
+    /// The guard masks interrupts before taking the lock, so an IRQ on the
+    /// holder's CPU cannot spin forever on it, and callers that already hold
+    /// arch::interrupt_guard (context_create()/context_destroy()) simply nest:
+    /// a nested interrupt_guard is a no-op.
     class context_registry {
         public:
         void push(void* owner, context_registry_link& link) {
+            astia::arch::interrupt_spinlock_guard guard(_lock);
+
             link.owner = owner;
             link.prev  = nullptr;
             link.next  = _head;
@@ -47,6 +50,8 @@ namespace astia::arch::sparc {
 
         /// Unlink a link that push() registered.  The caller must own it.
         void remove(context_registry_link& link) {
+            astia::arch::interrupt_spinlock_guard guard(_lock);
+
             if (link.prev != nullptr)
                 link.prev->next = link.next;
             else
@@ -62,6 +67,8 @@ namespace astia::arch::sparc {
 
         /// Whether `owner` is exactly the base address of a live heap context.
         bool contains(const void* owner) const {
+            astia::arch::interrupt_spinlock_guard guard(_lock);
+
             for (const context_registry_link* entry = _head; entry != nullptr;
                  entry                              = entry->next) {
                 if (entry->owner == owner)
@@ -72,14 +79,21 @@ namespace astia::arch::sparc {
         }
 
         u32 count() const {
+            astia::arch::interrupt_spinlock_guard guard(_lock);
+
             return _count;
         }
 
         bool empty() const {
+            astia::arch::interrupt_spinlock_guard guard(_lock);
+
             return _head == nullptr;
         }
 
         private:
+        /// Guards every read and write of the list below.  Mutable so the
+        /// const observers can take it.
+        mutable core::spinlock _lock{};
         context_registry_link* _head  = nullptr;
         u32                    _count = 0;
     };
