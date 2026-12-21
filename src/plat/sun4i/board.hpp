@@ -25,6 +25,10 @@ namespace astia::plat::sun4i {
     constexpr u32 timer1_irq     = 23;
     constexpr u32 timer_clock_hz = 24000000; // OSC24M
 
+    // PWM block: one 24 MHz clock, two channels, 16-bit period/duty.
+    constexpr u64 pwm_base = 0x01c20e00;
+    constexpr u64 pwm_size = 0x0c;
+
     // Real-time clock in the PRCM block: YMD/HMS registers, not a
     // seconds counter (the RTC driver converts them).
     constexpr u64 rtc_base = 0x01c20d00;

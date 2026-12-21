@@ -7,6 +7,7 @@ add_library(plat_sun4i STATIC
         arch/armv7/timer.cpp
         arch/armv7/usb.cpp
         uart.cpp
+        panel.cpp
 )
 
 if (ASTIA_SUN4I_USB)
