@@ -24,8 +24,10 @@ namespace astia::usb::ehci {
         using ehci_logs = astia::log::context<"usb">::child<"ehci">;
 
         // A10 USB host bases: EHCI0/OHCI0 and EHCI1/OHCI1.  The QEMU
-        // cubieboard model puts the first pair at the same addresses.
+        // cubieboard model puts both pairs at the same addresses.  The
+        // tablet's USB WiFi module hangs off the second pair (FEX usbc2).
         constexpr uint32_t sun4i_ehci0_base = 0x01c14000;
+        constexpr uint32_t sun4i_ehci1_base = 0x01c1c000;
 
         constexpr unsigned timeout_spins = 2000000;
 
@@ -1329,24 +1331,38 @@ namespace astia::usb::ehci {
 
     int probe_sun4i() {
         // The class binding stores a function_host pointer in the USB
-        // topology, which outlives this call: the controller must live in
+        // topology, which outlives this call: the controllers must live in
         // module BSS, not on the stack of the probe.
-        alignas(controller) static unsigned char storage[sizeof(controller)];
-        static controller*                       instance = nullptr;
+        constexpr uint32_t bases[] = {sun4i_ehci0_base, sun4i_ehci1_base};
+        constexpr unsigned count   = sizeof bases / sizeof bases[0];
 
-        if (instance == nullptr)
-            instance = new (storage) controller;
+        alignas(controller) static unsigned char storage[count][sizeof(controller)];
+        static controller*                       instances[count]{};
 
-        if (!instance->start(sun4i_ehci0_base)) {
-            ehci_logs::error("EHCI0 unavailable");
+        int  total   = 0;
+        bool started = false;
 
-            return -1;
+        for (unsigned index = 0; index < count; ++index) {
+            controller*& instance = instances[index];
+
+            if (instance == nullptr)
+                instance = new (storage[index]) controller;
+
+            if (!instance->start(bases[index])) {
+                ehci_logs::error("EHCI%u unavailable", index);
+
+                continue;
+            }
+
+            started = true;
+
+            const int found = instance->enumerate_ports();
+
+            ehci_logs::info("enumeration finished devices=%d", found);
+
+            total += found;
         }
 
-        const int found = instance->enumerate_ports();
-
-        ehci_logs::info("enumeration finished devices=%d", found);
-
-        return found;
+        return started ? total : -1;
     }
 } // namespace astia::usb::ehci
