@@ -243,6 +243,19 @@ endfunction()
 # already in the flags): the shim still decides "features.h" and everything it
 # does not define falls through to the host.
 function(astia_port_expose_host_c_includes)
+    # Only newer host C libraries need this: glibc >= 2.44's <assert.h> uses
+    # __GLIBC_USE, which the shim cannot provide.  Keeping the host includes
+    # out below that keeps 32-bit-target ports from picking the host glibc's
+    # multilib headers (gnu/stubs-32.h).
+    file(STRINGS /usr/include/features.h _astia_glibc_minor_line
+            REGEX "^#define __GLIBC_MINOR__ ")
+    if (_astia_glibc_minor_line)
+        string(REGEX MATCH "[0-9]+" _astia_glibc_minor "${_astia_glibc_minor_line}")
+        if (_astia_glibc_minor LESS 44)
+            return()
+        endif ()
+    endif ()
+
     execute_process(COMMAND g++ -dumpmachine
             OUTPUT_VARIABLE _astia_host_triple
             OUTPUT_STRIP_TRAILING_WHITESPACE
