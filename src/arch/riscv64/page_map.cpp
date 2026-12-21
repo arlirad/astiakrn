@@ -1,4 +1,5 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 
 #if defined(ASTIA_RISCV64_GENERIC)
 #include <astia/mm/frame/allocator.hpp>
@@ -424,7 +425,7 @@ namespace astia::arch {
             // already-linked child, never missed.  The kernel half is shared
             // by value - the child root points at the kernel's own tables -
             // while the user half stays private.
-            core::spinlock_guard guard(kernel_slot_lock);
+            arch::interrupt_spinlock_guard guard(kernel_slot_lock);
 
             u64* source      = table_pointer(parent->root());
             u64* destination = table_pointer(frame);
@@ -454,7 +455,7 @@ namespace astia::arch {
         if (_parent == nullptr)
             return;
 
-        core::spinlock_guard guard(kernel_slot_lock);
+        arch::interrupt_spinlock_guard guard(kernel_slot_lock);
 
         page_map** link = &const_cast<page_map*>(_parent)->_first_child;
 
@@ -473,7 +474,7 @@ namespace astia::arch {
     }
 
     void page_map::migrate_registry(page_map& source) {
-        core::spinlock_guard guard(kernel_slot_lock);
+        arch::interrupt_spinlock_guard guard(kernel_slot_lock);
 
         _first_child  = source._first_child;
         _next_sibling = source._next_sibling;
@@ -530,7 +531,7 @@ namespace astia::arch {
     }
 
     void page_map::publish_kernel_entry(usz slot, u64 entry) {
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         publish_kernel_entry_locked(slot, entry);
     }
@@ -555,7 +556,7 @@ namespace astia::arch {
         if (_parent != nullptr && slot < kernel_split_slot)
             return false;
 
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         u64* level2 = table_pointer(_root);
 
@@ -602,7 +603,7 @@ namespace astia::arch {
         if (_parent != nullptr && slot < kernel_split_slot)
             return false;
 
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         u64* level2 = table_pointer(_root);
 
@@ -641,7 +642,7 @@ namespace astia::arch {
         if (_parent != nullptr && slot < kernel_split_slot)
             return false;
 
-        core::spinlock_guard guard(table_lock(slot));
+        arch::interrupt_spinlock_guard guard(table_lock(slot));
 
         u64 leaf = 0;
 
@@ -740,7 +741,7 @@ namespace astia::arch {
         if (_parent != nullptr && level2_index(virt) < kernel_split_slot)
             return false;
 
-        core::spinlock_guard guard(table_lock(level2_index(virt)));
+        arch::interrupt_spinlock_guard guard(table_lock(level2_index(virt)));
 
         u64 leaf = 0;
 
