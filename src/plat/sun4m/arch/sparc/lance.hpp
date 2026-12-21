@@ -22,6 +22,15 @@ namespace astia::plat::sparc_sun4m::lance {
     /// Poll the rings from task context (used by the boot self-test before
     /// it trusts interrupt delivery).
     void service();
+
+    /// Receive/transmit context contract: after this enables the Lance
+    /// interrupt, the IRQ handler is the only ring servicer and it delivers
+    /// received frames through netdev::dispatch_rx() from INTERRUPT context.
+    /// The driver serializes its own ring walks with IRQ-safe spinlocks, but
+    /// everything reached from dispatch_rx() runs in IRQ context too: the
+    /// link and protocol layers must be non-blocking and may take only
+    /// IRQ-safe locks.  The task-context service() poll runs before this and
+    /// shares the same locked code.
     void enable_irq();
 
     /// Send an ARP request for the QEMU user-mode gateway through a
