@@ -93,6 +93,7 @@ if(ASTIA_BUILD_TESTS)
             usb_dma_unit_target
             usb_mmio_width_unit_target
             usb_ehci_unit_target
+            usb_ohci_unit_target
             rtl8139_unit_target
             rtl8139_teardown_target
             rtl8139_start_target
