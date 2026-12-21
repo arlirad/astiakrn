@@ -52,7 +52,7 @@ namespace astia::arch::ppc64 {
         /// Saved exception frame (see exception.S), or 0 when the vector
         /// did not keep one.  Slots: 12 r0, 13..22 r3..r12, 23 LR, 24 CTR,
         /// 25 r1, 26 XER, 27 CR, 28 repair, 29 r2, 30 SRR0, 31 SRR1.
-        u64 frame  = 0;
+        u64 frame = 0;
     };
 
     using fatal_reporter = void (*)(const exception_state&);

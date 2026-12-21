@@ -83,8 +83,8 @@ namespace {
 
         if (state.frame != 0) {
             static const char* const slot_names[] = {
-                "r0",  "r3",  "r4",  "r5",  "r6",  "r7",  "r8",  "r9",  "r10", "r11",
-                "r12", "lr",  "ctr", "r1",  "xer", "cr",  "rep", "r2",  "srr0", "srr1",
+                "r0",  "r3", "r4",  "r5", "r6",  "r7", "r8",  "r9", "r10",  "r11",
+                "r12", "lr", "ctr", "r1", "xer", "cr", "rep", "r2", "srr0", "srr1",
             };
             const auto* slots = reinterpret_cast<const volatile u64*>(state.frame);
 
@@ -113,7 +113,6 @@ namespace {
             output.write_line("");
 
             const u64 next = words[0];
-
             if (next <= frame)
                 break;
 
