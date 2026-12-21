@@ -13,29 +13,53 @@ set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
-astia_add_module_object(
+set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp)
+set(ASTIA_USB_OBJECTS)
+
+# The EHCI probe targets the A10's controller window, which only the sun4i
+# port maps; the other ARMv7 platforms must not touch 0x01c14000.
+set(ASTIA_USB_PLATFORM_FLAGS)
+if(ARCH STREQUAL "armv7" AND PLATFORM STREQUAL "sun4i")
+    list(APPEND ASTIA_USB_PLATFORM_FLAGS -DASTIA_USB_EHCI_SUN4I=1)
+endif()
+
+foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
+    get_filename_component(_astia_usb_name ${_astia_usb_source} NAME_WE)
+    set(_astia_usb_part ${CMAKE_CURRENT_BINARY_DIR}/${_astia_usb_name}.module.o)
+    astia_add_module_object(
+            OUTPUT ${_astia_usb_part}
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_usb_source}
+            COMPILE_OPTIONS
+                    -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
+                    -fno-exceptions -fno-rtti -fno-threadsafe-statics
+                    -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
+                    -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
+                    -DASTIA_MODULE_ET_REL=1 ${ASTIA_USB_PLATFORM_FLAGS}
+                    -Wall -Wextra -Werror -pedantic
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                    
+                    -I${CMAKE_CURRENT_SOURCE_DIR}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/ecm.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
+                    ${ASTIA_USB_ABI_HEADERS}
+            COMMENT "Compiling USB module ${_astia_usb_source}")
+
+    list(APPEND ASTIA_USB_OBJECTS ${_astia_usb_part})
+endforeach()
+
+add_custom_command(
         OUTPUT ${ASTIA_USB_OBJECT}
-        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
-        COMPILE_OPTIONS
-                -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
-                -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                -mcmodel=large -mno-sse -mno-mmx -mgeneral-regs-only
-                -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
-                -DASTIA_MODULE_ET_REL=1
-                -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
-                
-                -I${CMAKE_CURRENT_SOURCE_DIR}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
-                ${ASTIA_USB_ABI_HEADERS}
-        COMMENT "Compiling USB xHCI foundation loadable module")
+        COMMAND ${CMAKE_LINKER} -r ${ASTIA_USB_OBJECTS} -o ${ASTIA_USB_OBJECT}
+        DEPENDS ${ASTIA_USB_OBJECTS}
+        COMMENT "Linking USB loadable module"
+        VERBATIM)
 
 add_custom_target(usb_module ALL DEPENDS ${ASTIA_USB_OBJECT})
 
@@ -47,8 +71,7 @@ astia_add_module_object(
                 -DASTIA_USB_TEST_BAR_MAP_FAILURE=1
                 -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                -mcmodel=large -mno-sse -mno-mmx -mgeneral-regs-only
+                -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
                 -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
@@ -136,6 +159,18 @@ astia_add_host_unit(
 add_custom_target(usb_mmio_width_unit_target ALL DEPENDS ${ASTIA_USB_MMIO_WIDTH_UNIT})
 add_dependencies(usb_unit_target usb_mmio_width_unit_target)
 
+set(ASTIA_USB_EHCI_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_ehci_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_USB_EHCI_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ehci_test.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp)
+
+add_custom_target(usb_ehci_unit_target ALL DEPENDS ${ASTIA_USB_EHCI_UNIT})
+
 find_program(ASTIA_USB_QEMU qemu-system-x86_64)
 find_program(ASTIA_USB_CPIO cpio)
 find_program(ASTIA_USB_GRUB_FILE grub-file)
@@ -184,6 +219,9 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME usb_mmio_width_unit COMMAND ${ASTIA_USB_MMIO_WIDTH_UNIT})
     astia_add_test_label(usb_mmio_width_unit "module;usb;xhci;host;deterministic")
     astia_add_test_label(usb_mmio_width_unit "sanitizer-host")
+    add_test(NAME usb_ehci_unit COMMAND ${ASTIA_USB_EHCI_UNIT})
+    astia_add_test_label(usb_ehci_unit "module;usb;ehci;host;deterministic")
+    astia_add_test_label(usb_ehci_unit "sanitizer-host")
     add_test(NAME usb_xhci_probe_stack_usage
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/probe_stack_usage.py

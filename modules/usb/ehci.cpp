@@ -1,0 +1,1352 @@
+#include "ehci.hpp"
+
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/hw/driver.hpp>
+#include <astia/hw/usb.hpp>
+#include <astia/log.hpp>
+#include <astia/mm/dma_buffer.hpp>
+
+#include "hid_keyboard.hpp"
+#include "usb_bus.hpp"
+#include "usb_protocol.hpp"
+
+#include <new>
+
+// EHCI host controller driver for the Allwinner A10 bring-up.
+//
+// The A10 exposes two EHCI/OHCI pairs.  The device window is identity-mapped
+// by the port's kernel page map, so the controller registers are addressed by
+// their physical base directly.  Transfers use the asynchronous schedule only
+// (control and bulk); the periodic schedule is added with the class paths.
+namespace astia::usb::ehci {
+    namespace {
+        using ehci_logs = astia::log::context<"usb">::child<"ehci">;
+
+        // A10 USB host bases: EHCI0/OHCI0 and EHCI1/OHCI1.  The QEMU
+        // cubieboard model puts the first pair at the same addresses.
+        constexpr uint32_t sun4i_ehci0_base = 0x01c14000;
+
+        constexpr unsigned timeout_spins = 2000000;
+
+        constexpr unsigned qh_page         = 0;
+        constexpr unsigned qtd_page        = 1;
+        constexpr unsigned setup_page      = 2;
+        constexpr unsigned descriptor_page = 3;
+        constexpr unsigned data_page       = 4;
+        constexpr unsigned frame_page      = 5;
+        constexpr unsigned data_bytes      = 4096;
+        constexpr unsigned memory_pages    = 6;
+
+        constexpr unsigned qtd_capacity = 64;
+
+        constexpr unsigned qh_control_slot    = 0;
+        constexpr unsigned qh_bulk_slot       = 1;
+        constexpr unsigned qh_interrupt_slot  = 2;
+        constexpr unsigned qh_stride          = 128; // qh is 96 bytes with padding
+        constexpr unsigned descriptor_bytes   = 4096;
+        constexpr unsigned frame_list_entries = 1024;
+
+        inline volatile uint32_t& reg32(volatile uint8_t* base, unsigned offset) {
+            return *reinterpret_cast<volatile uint32_t*>(const_cast<uint8_t*>(base) +
+                                                         offset);
+        }
+
+        void zero_bytes(void* destination, unsigned length) {
+            auto* to = static_cast<uint8_t*>(destination);
+
+            for (unsigned i = 0; i < length; ++i) {
+                to[i] = 0;
+            }
+        }
+
+        // ---- DMA cache maintenance ----
+        //
+        // Cortex-A8 runs with the data cache enabled, so every descriptor or
+        // buffer the controller reads must be written back, and everything
+        // the controller wrote must be invalidated before the CPU reads it.
+        // QEMU does not model the cache, so these are no-ops there.
+
+        void dma_clean(void* address, unsigned bytes) {
+#if defined(__arm__)
+            uint32_t ctr = 0;
+
+            __asm__ volatile("mrc p15, 0, %0, c0, c0, 1" : "=r"(ctr));
+
+            const uint32_t line  = 4u << ((ctr >> 16) & 0xfu);
+            const uint32_t begin = reinterpret_cast<uint32_t>(address) & ~(line - 1);
+            const uint32_t end   = reinterpret_cast<uint32_t>(address) + bytes;
+
+            for (uint32_t at = begin; at < end; at += line) {
+                __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" : : "r"(at) : "memory");
+            }
+
+            __asm__ volatile("dsb" ::: "memory");
+#else
+            (void) address;
+            (void) bytes;
+#endif
+        }
+
+        /// Write back and discard the lines covering a buffer the controller
+        /// is about to fill.  The CPU may have touched the buffer (zeroing it,
+        /// for example), so its dirty lines must reach memory before they are
+        /// dropped - otherwise the later invalidate would discard them and the
+        /// device's data with them.
+        void dma_clean_invalidate(void* address, unsigned bytes) {
+#if defined(__arm__)
+            uint32_t ctr = 0;
+
+            __asm__ volatile("mrc p15, 0, %0, c0, c0, 1" : "=r"(ctr));
+
+            const uint32_t line  = 4u << ((ctr >> 16) & 0xfu);
+            const uint32_t begin = reinterpret_cast<uint32_t>(address) & ~(line - 1);
+            const uint32_t end   = reinterpret_cast<uint32_t>(address) + bytes;
+
+            for (uint32_t at = begin; at < end; at += line) {
+                __asm__ volatile("mcr p15, 0, %0, c7, c14, 1" : : "r"(at) : "memory");
+            }
+
+            __asm__ volatile("dsb" ::: "memory");
+#else
+            (void) address;
+            (void) bytes;
+#endif
+        }
+
+        /// Discard the lines covering a buffer the controller has written.
+        /// Never use this on data the CPU still owns: dirty lines are lost.
+        void dma_invalidate(void* address, unsigned bytes) {
+#if defined(__arm__)
+            uint32_t ctr = 0;
+
+            __asm__ volatile("mrc p15, 0, %0, c0, c0, 1" : "=r"(ctr));
+
+            const uint32_t line  = 4u << ((ctr >> 16) & 0xfu);
+            const uint32_t begin = reinterpret_cast<uint32_t>(address) & ~(line - 1);
+            const uint32_t end   = reinterpret_cast<uint32_t>(address) + bytes;
+
+            for (uint32_t at = begin; at < end; at += line) {
+                __asm__ volatile("mcr p15, 0, %0, c7, c6, 1" : : "r"(at) : "memory");
+            }
+
+            __asm__ volatile("dsb" ::: "memory");
+#else
+            (void) address;
+            (void) bytes;
+#endif
+        }
+
+        void delay_us(unsigned microseconds) {
+            const astia::u32 hz = astia::arch::timer_hz();
+            if (hz == 0) {
+                for (unsigned spin = 0; spin < microseconds * 8; ++spin) {
+                    astia::arch::cpu::relax();
+                }
+
+                return;
+            }
+
+            const astia::u64 ticks =
+                (static_cast<astia::u64>(hz) * microseconds + 999999) / 1000000;
+            const astia::u64 deadline =
+                astia::arch::timer_ticks() + (ticks == 0 ? 1 : ticks);
+
+            while (astia::arch::timer_ticks() < deadline) {
+                astia::arch::cpu::relax();
+            }
+        }
+
+        void delay_ms(unsigned milliseconds) {
+            delay_us(milliseconds * 1000);
+        }
+
+        struct transfer_result {
+            bool     completed   = false;
+            bool     failed      = false;
+            uint32_t transferred = 0;
+        };
+
+        class controller final : public function_host {
+            public:
+            bool start(uint32_t base) {
+                base_ = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
+
+                // The A10 has no IOMMU and the descriptors store 32-bit
+                // addresses: keep every DMA buffer below 4 GiB.
+                if (!memory_.allocate(memory_pages, true, uint64_t{1} << 32)) {
+                    ehci_logs::error("DMA memory unavailable");
+
+                    return false;
+                }
+
+                zero_bytes(memory_.data(), memory_pages * astia::mm::page_size);
+
+                // CAPLENGTH is a byte register; the operational block starts
+                // that many bytes after the capability registers.
+                op_ = base_ + base_[cap_caplength];
+
+                const uint32_t hcsparams = reg32(base_, cap_hcsparams);
+                const uint32_t hccparams = reg32(base_, cap_hccparams);
+
+                ports_ = static_cast<unsigned>((hcsparams >> hcs_nports_shift) &
+                                               hcs_nports_mask);
+                port_power_control_ = (hcsparams & hcs_ppc) != 0;
+
+                if (hccparams & hcc_address_64bit)
+                    ehci_logs::info("64-bit descriptors: high pointers stay zero");
+
+                if (!reset())
+                    return false;
+
+                if (!initialize_schedule())
+                    return false;
+
+                ehci_logs::info("controller ready ports=%u", ports_);
+
+                return true;
+            }
+
+            int enumerate_ports() {
+                int found = 0;
+
+                for (unsigned port = 1; port <= ports_; ++port) {
+                    (void) power_port(port);
+
+                    const uint32_t value = reg32(op_, op_portsc + (port - 1) * 4);
+
+                    if ((value & port_connected) == 0 || (value & port_owner) != 0)
+                        continue;
+
+                    uint8_t speed = 0;
+
+                    if (!reset_port(port, speed)) {
+                        ehci_logs::warning("port %u reset failed", port);
+
+                        continue;
+                    }
+
+                    ehci_logs::info("port %u enabled speed=%u", port, speed);
+
+                    speed_ = speed;
+
+                    if (enumerate_device(port, speed))
+                        ++found;
+                }
+
+                return found;
+            }
+
+            private:
+            void* page(unsigned index) {
+                return static_cast<uint8_t*>(memory_.data()) +
+                       index * astia::mm::page_size;
+            }
+
+            uint32_t page_physical(unsigned index) {
+                return static_cast<uint32_t>(memory_.physical()) +
+                       index * static_cast<uint32_t>(astia::mm::page_size);
+            }
+
+            uint32_t physical_address(const void* address) {
+                return static_cast<uint32_t>(memory_.physical()) +
+                       static_cast<uint32_t>(static_cast<const uint8_t*>(address) -
+                                             static_cast<const uint8_t*>(memory_.data()));
+            }
+
+            qh* queue_head(unsigned slot) {
+                return reinterpret_cast<qh*>(static_cast<uint8_t*>(page(qh_page)) +
+                                             slot * qh_stride);
+            }
+
+            qtd* next_qtd() {
+                if (qtd_index_ >= qtd_capacity)
+                    return nullptr;
+
+                return reinterpret_cast<qtd*>(static_cast<uint8_t*>(page(qtd_page)) +
+                                              qtd_index_++ * sizeof(qtd));
+            }
+
+            bool reset() {
+                // HCRESET is only defined while the controller is halted.  It
+                // may already be halted (cold boot) or still running from
+                // firmware, in which case ask it to stop first.
+                bool halted = false;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if (reg32(op_, op_usbsts) & sts_halted) {
+                        halted = true;
+
+                        break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                if (!halted) {
+                    reg32(op_, op_usbcmd) =
+                        reg32(op_, op_usbcmd) &
+                        ~(cmd_run | cmd_periodic_enable | cmd_async_enable);
+
+                    for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                        if (reg32(op_, op_usbsts) & sts_halted) {
+                            halted = true;
+
+                            break;
+                        }
+
+                        astia::arch::cpu::relax();
+                    }
+                }
+
+                if (!halted) {
+                    ehci_logs::error("controller did not halt");
+
+                    return false;
+                }
+
+                reg32(op_, op_usbcmd) = cmd_hcreset;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(op_, op_usbcmd) & cmd_hcreset) == 0)
+                        return true;
+
+                    astia::arch::cpu::relax();
+                }
+
+                ehci_logs::error("controller reset timed out");
+
+                return false;
+            }
+
+            bool initialize_schedule() {
+                qh* control = queue_head(qh_control_slot);
+                qh* bulk    = queue_head(qh_bulk_slot);
+
+                // Horizontal links are typed: bits 1:0 = 01 selects a queue
+                // head (a bare address reads as an isochronous descriptor).
+                control->horizontal = physical_address(bulk) | link_type_qh;
+                bulk->horizontal    = physical_address(control) | link_type_qh;
+
+                configure_qh(*control, 0, 0, 64, speed_high, true, true);
+                idle_qh(*control);
+                configure_qh(*bulk, 0, 0, 64, speed_high, false, false);
+                idle_qh(*bulk);
+
+                // The controller starts walking as soon as the run bit is
+                // set: every queue head must already be in memory.
+                dma_clean(page(qh_page), astia::mm::page_size);
+
+                reg32(op_, op_ctrldssegment)    = 0;
+                reg32(op_, op_asynclistaddr)    = physical_address(control);
+                reg32(op_, op_periodiclistbase) = 0;
+
+                // Eight microframes of interrupt threshold; interrupts stay
+                // disabled because the bring-up polls the status register.
+                reg32(op_, op_configflag) = 1;
+                reg32(op_, op_usbcmd) =
+                    cmd_run | cmd_async_enable | (8u << cmd_itc_shift);
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(op_, op_usbsts) & sts_halted) == 0)
+                        return true;
+
+                    astia::arch::cpu::relax();
+                }
+
+                ehci_logs::error("controller did not start cmd=%x sts=%x "
+                                 "qh-next=%x qh-token=%x",
+                                 reg32(op_, op_usbcmd), reg32(op_, op_usbsts),
+                                 control->horizontal, control->token);
+
+                return false;
+            }
+
+            bool power_port(unsigned port) {
+                volatile uint32_t& portsc = reg32(op_, op_portsc + (port - 1) * 4);
+
+                uint32_t value = portsc;
+
+                if ((value & port_owner) != 0)
+                    return false;
+
+                if ((value & port_power) == 0)
+                    portsc = value | port_power;
+
+                delay_ms(20);
+
+                return (portsc & port_power) != 0 || !port_power_control_;
+            }
+
+            bool reset_port(unsigned port, uint8_t& speed) {
+                volatile uint32_t& portsc = reg32(op_, op_portsc + (port - 1) * 4);
+
+                uint32_t value = portsc;
+
+                if ((value & port_connected) == 0 || (value & port_owner) != 0)
+                    return false;
+
+                // A previous session may have left the port enabled; PED is
+                // write-one-to-clear from the guest side, so drop it before
+                // starting a new reset.
+                portsc = (value & ~port_change_bits) & ~port_enabled;
+
+                value  = portsc;
+                portsc = (value & ~port_change_bits) | port_reset;
+
+                // EHCI requires the reset to be held for 50 ms.  QEMU clears
+                // the bit itself once the virtual clock has advanced.
+                delay_ms(50);
+
+                value = portsc;
+
+                if ((value & port_reset) != 0)
+                    portsc = (value & ~port_change_bits) & ~port_reset;
+
+                // USB 2.0 7.1.7.5: the port needs a 10 ms recovery interval
+                // after the reset is released before it is used again.
+                delay_ms(10);
+
+                bool enabled = false;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    value = portsc;
+
+                    // A full/low-speed device is handed to the OHCI companion
+                    // (owner set) or may have been unplugged: neither can be
+                    // driven by this controller.
+                    if ((value & port_owner) != 0 || (value & port_connected) == 0)
+                        return false;
+
+                    if ((value & port_enabled) != 0) {
+                        enabled = true;
+
+                        break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                if (!enabled)
+                    return false;
+
+                speed =
+                    static_cast<uint8_t>((value >> port_speed_shift) & port_speed_mask);
+
+                portsc = value | port_change_bits;
+
+                return true;
+            }
+
+            /// Drop a queue head whose transfer timed out: terminate the
+            /// overlay chain, ring the asynchronous-advance doorbell, wait for
+            /// the controller to acknowledge, then reclaim the head.
+            void unlink_async(qh& head) {
+                head.next_qtd = link_terminate;
+
+                dma_clean(&head, sizeof head);
+
+                reg32(op_, op_usbcmd) = reg32(op_, op_usbcmd) | cmd_async_advance;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(op_, op_usbsts) & sts_async_advance) != 0) {
+                        // The advance interrupt bit is write-one-to-clear.
+                        reg32(op_, op_usbsts) = sts_async_advance;
+
+                        break;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                idle_qh(head);
+                dma_clean(&head, sizeof head);
+            }
+
+            transfer_result transfer(qh& head, qtd* first, qtd* last) {
+                transfer_result result{};
+
+                // Completion bits left by an earlier transfer must not be
+                // charged to this one.
+                reg32(op_, op_usbsts) =
+                    reg32(op_, op_usbsts) &
+                    (sts_usb_interrupt | sts_error_bits | sts_async_advance);
+
+                idle_qh(head);
+
+                // The controller must never see a queue head that points at
+                // descriptors the CPU has not written back: clean the chain,
+                // arm the head, then clean the head.
+                dma_clean(page(qtd_page), qtd_index_ * sizeof(qtd));
+
+                submit_qh(head, physical_address(first));
+                dma_clean(&head, sizeof head);
+
+                const astia::u32 hz       = astia::arch::timer_hz();
+                const astia::u64 deadline = astia::arch::timer_ticks() + hz; // 1 s
+
+                while (true) {
+                    dma_invalidate(last, sizeof(qtd));
+
+                    if (!token_active(last->token))
+                        break;
+
+                    // A halted queue head stops the chain: the trailing qTD
+                    // stays active, so the overlay status is the only place
+                    // the error surfaces.
+                    dma_invalidate(&head, sizeof head);
+
+                    if ((head.token & qtd_halted) != 0) {
+                        result.completed = true;
+                        result.failed    = true;
+
+                        reg32(op_, op_usbsts) = sts_usb_interrupt | sts_error_bits;
+
+                        return result;
+                    }
+
+                    if (astia::arch::timer_ticks() > deadline) {
+                        unlink_async(head);
+
+                        return result;
+                    }
+
+                    astia::arch::cpu::relax();
+                }
+
+                result.completed = true;
+                result.failed    = token_failed(last->token);
+
+                const uint32_t status = reg32(op_, op_usbsts);
+
+                if ((status & sts_error_bits) != 0) {
+                    result.failed = true;
+
+                    // USBSTS error bits are write-one-to-clear.
+                    reg32(op_, op_usbsts) = status & sts_error_bits;
+                }
+
+                reg32(op_, op_usbsts) = sts_usb_interrupt;
+
+                return result;
+            }
+
+            transfer_result control(uint8_t address, uint8_t max_packet,
+                                    const setup_packet& setup, void* data,
+                                    uint16_t length, bool data_in) {
+                transfer_result result{};
+
+                uint8_t* setup_buffer = static_cast<uint8_t*>(page(setup_page));
+
+                setup_buffer[0] = setup.request_type;
+                setup_buffer[1] = setup.request;
+                setup_buffer[2] = static_cast<uint8_t>(setup.value & 0xffu);
+                setup_buffer[3] = static_cast<uint8_t>(setup.value >> 8);
+                setup_buffer[4] = static_cast<uint8_t>(setup.index & 0xffu);
+                setup_buffer[5] = static_cast<uint8_t>(setup.index >> 8);
+                setup_buffer[6] = static_cast<uint8_t>(setup.length & 0xffu);
+                setup_buffer[7] = static_cast<uint8_t>(setup.length >> 8);
+
+                qtd_index_ = 0;
+
+                qtd* setup_qtd = next_qtd();
+
+                if (setup_qtd == nullptr)
+                    return result;
+
+                qtd* data_qtd = nullptr;
+                qtd* status_qtd;
+
+                if (length != 0) {
+                    data_qtd = next_qtd();
+                    if (data_qtd == nullptr)
+                        return result;
+                }
+
+                status_qtd = next_qtd();
+                if (status_qtd == nullptr)
+                    return result;
+
+                const uint32_t setup_physical = page_physical(setup_page);
+                const uint32_t data_physical =
+                    data != nullptr ? physical_address(data) : page_physical(data_page);
+
+                // Setup stage: 8 bytes out, DATA0, no completion interrupt.
+                fill_qtd(*setup_qtd,
+                         data_qtd != nullptr ? physical_address(data_qtd)
+                                             : physical_address(status_qtd),
+                         link_terminate, make_token(pid_setup, 8, false, false),
+                         setup_physical);
+
+                if (data_qtd != nullptr)
+                    fill_qtd(*data_qtd, physical_address(status_qtd), link_terminate,
+                             make_token(data_in ? pid_in : pid_out, length, true, false),
+                             data_physical);
+
+                // Status stage: zero length, opposite direction, DATA1.  With
+                // no data stage the device sends the zero-length IN; after an
+                // IN data stage the host sends the zero-length OUT.
+                const uint8_t status_pid =
+                    data_qtd != nullptr && data_in ? pid_out : pid_in;
+
+                fill_qtd(*status_qtd, link_terminate, link_terminate,
+                         make_token(status_pid, 0, true, true), 0);
+
+                qh* head = queue_head(qh_control_slot);
+
+                configure_qh(*head, address, 0, max_packet, speed_, true, true);
+
+                dma_clean(setup_buffer, 8);
+
+                if (data_qtd != nullptr && data != nullptr) {
+                    // IN buffers are zeroed by the CPU, so their dirty lines
+                    // must be written back before they are invalidated; OUT
+                    // buffers only need the write-back.
+                    if (data_in)
+                        dma_clean_invalidate(data, length);
+                    else
+                        dma_clean(data, length);
+                }
+
+                result = transfer(*head, setup_qtd, status_qtd);
+
+                idle_qh(*head);
+                dma_clean(head, sizeof(qh));
+
+                if (!result.completed)
+                    return result;
+
+                if (data_qtd != nullptr) {
+                    dma_invalidate(data_qtd, sizeof(qtd));
+
+                    const uint32_t remaining = token_remaining(data_qtd->token);
+
+                    result.transferred = length >= remaining ? length - remaining : 0;
+
+                    if (data_in && data != nullptr)
+                        dma_invalidate(data, length);
+                }
+
+                if (result.failed)
+                    ehci_logs::error("transfer failed token=%x", status_qtd->token);
+
+                return result;
+            }
+
+            /// One bulk transfer on the asynchronous schedule.  `toggle` is
+            /// the endpoint's data toggle: the queue head is idle between
+            /// transfers and does not carry it, so the caller owns the state
+            /// and the transfer updates it for the next packet.
+            transfer_result bulk(uint8_t address, uint8_t endpoint, uint16_t max_packet,
+                                 void* data, uint16_t length, bool data_in,
+                                 bool& toggle) {
+                transfer_result result{};
+
+                qtd_index_ = 0;
+
+                qtd* entry = next_qtd();
+
+                if (entry == nullptr)
+                    return result;
+
+                fill_qtd(*entry, link_terminate, link_terminate,
+                         make_token(data_in ? pid_in : pid_out, length, toggle),
+                         physical_address(data));
+
+                qh* head = queue_head(qh_bulk_slot);
+
+                configure_qh(*head, address, endpoint, max_packet, speed_, false, false);
+
+                if (data_in)
+                    dma_clean_invalidate(data, length);
+                else
+                    dma_clean(data, length);
+
+                result = transfer(*head, entry, entry);
+
+                idle_qh(*head);
+                dma_clean(head, sizeof(qh));
+
+                if (result.completed && !result.failed) {
+                    dma_invalidate(entry, sizeof(qtd));
+
+                    const uint32_t remaining = token_remaining(entry->token);
+
+                    result.transferred = length >= remaining ? length - remaining : 0;
+
+                    // A full packet leaves the sequence running (flip); a short
+                    // packet ends it (keep the toggle for the next phase).
+                    if (result.transferred != 0 && result.transferred % max_packet == 0)
+                        toggle = !toggle;
+
+                    if (data_in)
+                        dma_invalidate(data, length);
+                }
+
+                return result;
+            }
+
+            /// Bulk-only transport INQUIRY against a mass-storage interface:
+            /// command block out, inquiry data in, status block in.  This is
+            /// the smallest real bulk round trip and proves the data path.
+            bool bot_inquiry(uint8_t address, const endpoint_model& bulk_in,
+                             const endpoint_model& bulk_out) {
+                uint8_t* buffer = static_cast<uint8_t*>(page(data_page));
+
+                zero_bytes(buffer, data_bytes);
+
+                buffer[0]  = 'U';
+                buffer[1]  = 'S';
+                buffer[2]  = 'B';
+                buffer[3]  = 'C';
+                buffer[4]  = 0x78;
+                buffer[5]  = 0x56;
+                buffer[6]  = 0x34;
+                buffer[7]  = 0x12;
+                buffer[8]  = 36; // expected data length
+                buffer[9]  = 0;
+                buffer[10] = 0;
+                buffer[11] = 0;
+                buffer[12] = 0x80; // device-to-host
+                buffer[13] = 0;    // LUN
+                buffer[14] = 6;    // command length
+                buffer[15] = 0x12; // INQUIRY
+                buffer[16] = 0;
+                buffer[17] = 0;
+                buffer[18] = 0;
+                buffer[19] = 36;
+                buffer[20] = 0;
+
+                transfer_result step =
+                    bulk(address, bulk_out.number, bulk_out.max_packet_size, buffer, 31,
+                         false, bulk_out_toggle_);
+
+                if (!step.completed || step.failed || step.transferred != 31) {
+                    ehci_logs::error("bulk CBW failed");
+
+                    return false;
+                }
+
+                zero_bytes(buffer, data_bytes);
+
+                // The BOT data stage always starts at DATA1, independent of
+                // the command block's toggle.
+                bulk_in_toggle_ = true;
+                step = bulk(address, bulk_in.number, bulk_in.max_packet_size, buffer, 36,
+                            true, bulk_in_toggle_);
+
+                if (!step.completed || step.failed || step.transferred != 36) {
+                    ehci_logs::error("bulk inquiry data failed");
+
+                    return false;
+                }
+
+                // Vendor and product strings start at byte 8 (8 bytes each).
+                const uint32_t vendor = static_cast<uint32_t>(buffer[8]) |
+                                        (static_cast<uint32_t>(buffer[9]) << 8) |
+                                        (static_cast<uint32_t>(buffer[10]) << 16) |
+                                        (static_cast<uint32_t>(buffer[11]) << 24);
+                const uint32_t product = static_cast<uint32_t>(buffer[16]) |
+                                         (static_cast<uint32_t>(buffer[17]) << 8) |
+                                         (static_cast<uint32_t>(buffer[18]) << 16) |
+                                         (static_cast<uint32_t>(buffer[19]) << 24);
+
+                // The CSW buffer is a DMA target: it must be controller-visible
+                // memory, never a stack address truncated into a qTD pointer.
+                uint8_t* status = static_cast<uint8_t*>(page(descriptor_page));
+
+                zero_bytes(status, 13);
+
+                step = bulk(address, bulk_in.number, bulk_in.max_packet_size, status, 13,
+                            true, bulk_in_toggle_);
+
+                if (!step.completed || step.failed || step.transferred != 13) {
+                    ehci_logs::error("bulk CSW failed");
+
+                    return false;
+                }
+
+                const uint32_t signature = static_cast<uint32_t>(status[0]) |
+                                           (static_cast<uint32_t>(status[1]) << 8) |
+                                           (static_cast<uint32_t>(status[2]) << 16) |
+                                           (static_cast<uint32_t>(status[3]) << 24);
+
+                if (signature != 0x53425355u || status[12] != 0) {
+                    ehci_logs::error("bulk status signature=%x status=%u", signature,
+                                     status[12]);
+
+                    return false;
+                }
+
+                ehci_logs::info("bulk inquiry vendor=%x product=%x", vendor, product);
+
+                return true;
+            }
+
+            /// One interrupt IN transfer through the periodic schedule.
+            bool interrupt_in(uint8_t address, uint8_t endpoint, uint16_t max_packet,
+                              uint8_t interval, void* data, uint16_t length) {
+                qtd_index_ = 0;
+
+                qtd* entry = next_qtd();
+
+                if (entry == nullptr)
+                    return false;
+
+                fill_qtd(*entry, link_terminate, link_terminate,
+                         make_token(pid_in, length, interrupt_toggle_),
+                         physical_address(data));
+
+                qh* head = queue_head(qh_interrupt_slot);
+
+                configure_qh(*head, address, endpoint, max_packet, speed_, false, false);
+
+                head->horizontal = link_terminate;
+                // High speed leaves the S-mask clear (the frame list encodes
+                // the poll rate); full/low speed selects microframe 0.
+                head->capabilities = speed_ == speed_high ? 0u : 1u;
+
+                idle_qh(*head);
+
+                dma_clean(page(qtd_page), qtd_index_ * sizeof(qtd));
+                dma_clean_invalidate(data, length);
+
+                submit_qh(*head, physical_address(entry));
+                dma_clean(head, sizeof(qh));
+
+                if (!start_periodic(physical_address(head), interval)) {
+                    ehci_logs::error("periodic schedule failed");
+
+                    return false;
+                }
+
+                bool completed = false;
+
+                const astia::u32 hz       = astia::arch::timer_hz();
+                const astia::u64 deadline = astia::arch::timer_ticks() + hz / 2;
+
+                while (true) {
+                    dma_invalidate(entry, sizeof(qtd));
+
+                    if (!token_active(entry->token)) {
+                        completed = true;
+
+                        break;
+                    }
+
+                    if (astia::arch::timer_ticks() > deadline)
+                        break;
+
+                    astia::arch::cpu::relax();
+                }
+
+                stop_periodic();
+                idle_qh(*head);
+                dma_clean(head, sizeof(qh));
+
+                dma_invalidate(entry, sizeof(qtd));
+
+                if (!completed || token_failed(entry->token))
+                    return false;
+
+                dma_invalidate(data, length);
+
+                const uint32_t remaining = token_remaining(entry->token);
+
+                if (length > remaining && (length - remaining) % max_packet == 0)
+                    interrupt_toggle_ = !interrupt_toggle_;
+
+                return true;
+            }
+
+            bool start_periodic(uint32_t qh_physical, uint8_t interval) {
+                auto* frames = static_cast<uint32_t*>(page(frame_page));
+
+                for (unsigned i = 0; i < frame_list_entries; ++i) {
+                    frames[i] = link_terminate;
+                }
+
+                unsigned step = 1;
+
+                if (speed_ == speed_high) {
+                    // bInterval encodes 2^(n-1) microframes; the frame list
+                    // advances once every 8 microframes.
+                    const unsigned microframes =
+                        interval == 0 ? 1u : (1u << ((interval - 1) & 0x1fu));
+
+                    step = microframes / 8;
+
+                    if (step == 0)
+                        step = 1;
+                }
+                else if (interval > 0) {
+                    step = interval;
+                }
+
+                if (step > frame_list_entries)
+                    step = frame_list_entries;
+
+                for (unsigned i = 0; i < frame_list_entries; i += step) {
+                    frames[i] = qh_physical | link_type_qh;
+                }
+
+                dma_clean(frames, frame_list_entries * sizeof(uint32_t));
+
+                reg32(op_, op_periodiclistbase) = page_physical(frame_page);
+                reg32(op_, op_usbcmd) = reg32(op_, op_usbcmd) | cmd_periodic_enable;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(op_, op_usbsts) & sts_periodic_status) != 0)
+                        return true;
+
+                    astia::arch::cpu::relax();
+                }
+
+                return false;
+            }
+
+            void stop_periodic() {
+                reg32(op_, op_usbcmd) = reg32(op_, op_usbcmd) & ~cmd_periodic_enable;
+
+                for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                    if ((reg32(op_, op_usbsts) & sts_periodic_status) == 0)
+                        return;
+
+                    astia::arch::cpu::relax();
+                }
+            }
+
+            bool enumerate_device(unsigned port, uint8_t speed) {
+                (void) port;
+
+                const usb_speed protocol_speed = speed == speed_high  ? usb_speed::high
+                                                 : speed == speed_low ? usb_speed::low
+                                                                      : usb_speed::full;
+                uint8_t*        descriptor = static_cast<uint8_t*>(page(descriptor_page));
+
+                zero_bytes(descriptor, descriptor_bytes);
+
+                uint8_t max_packet = speed == speed_high ? 64 : 8;
+
+                transfer_result result = control(
+                    0, max_packet, get_descriptor_request(descriptor_device, 0, 8),
+                    descriptor, 8, true);
+
+                if (!result.completed || result.failed || result.transferred < 8) {
+                    ehci_logs::error("device descriptor (8) failed");
+
+                    return false;
+                }
+
+                max_packet = descriptor[7];
+
+                if (!valid_packet_size0(max_packet, protocol_speed)) {
+                    ehci_logs::error("invalid ep0 packet size %u", max_packet);
+
+                    return false;
+                }
+
+                const uint8_t address = next_address_++;
+
+                result = control(0, max_packet, set_address_request(address), nullptr, 0,
+                                 false);
+
+                if (!result.completed || result.failed) {
+                    ehci_logs::error("set address failed");
+
+                    return false;
+                }
+
+                delay_ms(2);
+
+                zero_bytes(descriptor, descriptor_bytes);
+
+                result = control(address, max_packet,
+                                 get_descriptor_request(descriptor_device, 0, 18),
+                                 descriptor, 18, true);
+
+                device_descriptor device{};
+
+                if (!result.completed || result.failed ||
+                    !parse_device_descriptor(descriptor, 18, device, protocol_speed)) {
+                    ehci_logs::error("device descriptor parse failed");
+
+                    return false;
+                }
+
+                ehci_logs::info("device vid=%x pid=%x class=%u", device.vendor_id,
+                                device.product_id, device.device_class);
+
+                zero_bytes(descriptor, descriptor_bytes);
+
+                result = control(address, max_packet, get_configuration_request(),
+                                 descriptor, 9, true);
+
+                if (!result.completed || result.failed || result.transferred < 9) {
+                    ehci_logs::error("configuration header failed");
+
+                    return false;
+                }
+
+                const uint16_t total = le16(descriptor + 2);
+
+                if (total < 9 || total > descriptor_bytes) {
+                    ehci_logs::error("configuration length %u unsupported", total);
+
+                    return false;
+                }
+
+                zero_bytes(descriptor, descriptor_bytes);
+
+                result =
+                    control(address, max_packet,
+                            get_descriptor_request(descriptor_configuration, 0, total),
+                            descriptor, total, true);
+
+                // The parsed model is large; the boot thread's kernel stack is
+                // 64 KiB, so keep it in module BSS instead of a stack frame.
+                static configuration_model configuration{};
+
+                if (!result.completed || result.failed ||
+                    !parse_configuration_descriptor(descriptor, total, configuration)) {
+                    ehci_logs::error("configuration parse failed");
+
+                    return false;
+                }
+
+                result = control(address, max_packet,
+                                 set_configuration_request(configuration.value), nullptr,
+                                 0, false);
+
+                if (!result.completed || result.failed) {
+                    ehci_logs::error("set configuration failed");
+
+                    return false;
+                }
+
+                ehci_logs::info("device configured interfaces=%u",
+                                configuration.interface_descriptors);
+
+                active_address_    = address;
+                active_max_packet_ = max_packet;
+
+                for (unsigned index = 0; index < configuration.interface_descriptors;
+                     ++index) {
+                    const interface_model& item = configuration.interfaces[index];
+
+                    if (item.interface_class != hid::class_hid)
+                        continue;
+
+                    active_interface_ = item;
+
+                    if (!publish_hid_function(port, item)) {
+                        ehci_logs::error("HID function publish failed");
+
+                        return true;
+                    }
+
+                    if (!bind_function()) {
+                        ehci_logs::error("HID class bind failed");
+
+                        return true;
+                    }
+
+                    ehci_logs::info("HID class bound interface=%u", item.number);
+
+                    return true;
+                }
+
+                // Mass storage has no Astia class driver: exercise one
+                // bulk-only INQUIRY so the bulk data path is covered too.
+                for (unsigned index = 0; index < configuration.interface_descriptors;
+                     ++index) {
+                    const interface_model& item = configuration.interfaces[index];
+
+                    if (item.interface_class != 8) // mass storage
+                        continue;
+
+                    const endpoint_model* bulk_in  = nullptr;
+                    const endpoint_model* bulk_out = nullptr;
+
+                    for (unsigned e = 0; e < item.endpoint_count; ++e) {
+                        const endpoint_model& endpoint = item.endpoints[e];
+
+                        if (endpoint.type != transfer_type::bulk)
+                            continue;
+
+                        if (endpoint.in && bulk_in == nullptr)
+                            bulk_in = &endpoint;
+                        else if (!endpoint.in && bulk_out == nullptr)
+                            bulk_out = &endpoint;
+                    }
+
+                    if (bulk_in == nullptr || bulk_out == nullptr)
+                        continue;
+
+                    if (bot_inquiry(address, *bulk_in, *bulk_out))
+                        ehci_logs::info("mass-storage bulk path ok");
+
+                    return true;
+                }
+
+                ehci_logs::info("no class driver for the attached device");
+
+                return true;
+            }
+
+            // ---- USB function publication and class binding ----
+
+            void detach_function() {
+                if (active_function_.valid()) {
+                    (void) astia::hw::drivers().unbind_sync(active_function_);
+
+                    active_function_ = {};
+                }
+
+                if (function_node_) {
+                    function_node_->detach();
+
+                    function_node_ = {};
+                }
+
+                if (usb_node_) {
+                    usb_node_->detach();
+
+                    usb_node_ = {};
+                }
+            }
+
+            bool publish_hid_function(uint8_t port, const interface_model& item) {
+                detach_function();
+
+                usb_node_ = astia::hw::make_usb_device("usb:ehci", next_usb_identity_++);
+
+                if (!usb_node_ || !usb_bus().add_child(usb_node_)) {
+                    usb_node_ = {};
+
+                    return false;
+                }
+
+                function_node_ =
+                    astia::hw::make_usb_function("usb:ehci:f0", usb_node_->identity(),
+                                                 astia::hw::usb_function_kind::hid);
+                if (!function_node_) {
+                    detach_function();
+
+                    return false;
+                }
+
+                // Store the function_host subobject, not the most-derived
+                // controller: class drivers cast the opaque context straight
+                // to function_host* and a secondary base needs the
+                // adjustment.
+                function_node_->context(static_cast<function_host*>(this));
+                function_node_->argument(static_cast<astia::u64>(port));
+
+                function_node_->interface_class    = item.interface_class;
+                function_node_->interface_subclass = item.interface_subclass;
+                function_node_->interface_protocol = item.interface_protocol;
+
+                if (!usb_node_->add_child(function_node_)) {
+                    function_node_ = {};
+
+                    detach_function();
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            bool bind_function() {
+                active_function_ = {};
+
+                if (!function_node_)
+                    return false;
+
+                astia::mm::shptr<astia::hw::device_info> candidate(function_node_);
+
+                // module_main runs on the boot thread before there is a
+                // process, so the thread-context adapter cannot be used
+                // (-ESRCH).  The class driver's start path is synchronous,
+                // so drive the binding coroutine here directly.
+                auto operation = astia::hw::drivers().bind_device(
+                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
+                    active_function_);
+
+                unsigned spins = 0;
+
+                while (!operation.done() && operation.resume() && ++spins < 1000000) {
+                }
+
+                if (!operation.done()) {
+                    ehci_logs::error("bind did not finish");
+
+                    return false;
+                }
+
+                const astia::i64* bound = operation.value();
+
+                if (bound == nullptr || *bound != 0) {
+                    ehci_logs::error("bind result=%d",
+                                     bound != nullptr ? static_cast<int>(*bound) : -1);
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            /// Class-driver start callback: the HID driver's start() asks the
+            /// controller to bring the function it matched up.  The bring-up
+            /// keeps to class control transfers (boot protocol selection and
+            /// one input report), which run synchronously during boot.
+            int host_start_function(int protocol, uint8_t port) override {
+                (void) port;
+
+                // The HID class driver is the only class registered by this
+                // module and its protocol enum starts at zero.
+                if (protocol != 0)
+                    return -95;
+
+                const setup_packet boot_protocol{0x21, 0x0b, 0, active_interface_.number,
+                                                 0};
+                transfer_result    request = control(active_address_, active_max_packet_,
+                                                     boot_protocol, nullptr, 0, false);
+
+                if (!request.completed || request.failed) {
+                    ehci_logs::info("boot protocol request failed");
+
+                    return -95;
+                }
+
+                // A finite idle rate makes the keyboard produce a report even
+                // when its state is unchanged, so the interrupt poll below
+                // completes instead of NAKing forever on an idle device.
+                const setup_packet set_idle{0x21, 0x0a, static_cast<uint16_t>(10 << 8),
+                                            active_interface_.number, 0};
+                request = control(active_address_, active_max_packet_, set_idle, nullptr,
+                                  0, false);
+
+                if (!request.completed || request.failed) {
+                    ehci_logs::info("idle rate request failed");
+
+                    return -95;
+                }
+
+                const uint8_t* report =
+                    static_cast<const uint8_t*>(page(descriptor_page));
+
+                zero_bytes(const_cast<uint8_t*>(report), 8);
+
+                const setup_packet get_report{0xa1, 0x01, static_cast<uint16_t>(0x0100),
+                                              active_interface_.number, 8};
+
+                request = control(active_address_, active_max_packet_, get_report,
+                                  const_cast<uint8_t*>(report), 8, true);
+
+                if (!request.completed || request.failed || request.transferred < 8) {
+                    ehci_logs::info("input report request failed");
+
+                    return -95;
+                }
+
+                hid::boot_report decoded{};
+
+                if (hid::decode_boot_report(report, 8, decoded) !=
+                    hid::report_status::accepted) {
+                    ehci_logs::info("input report malformed");
+
+                    return -95;
+                }
+
+                ehci_logs::info("HID report modifiers=%x keys=%x %x %x %x %x %x",
+                                decoded.modifiers, decoded.keys[0], decoded.keys[1],
+                                decoded.keys[2], decoded.keys[3], decoded.keys[4],
+                                decoded.keys[5]);
+
+                // The interrupt endpoint is the steady-state path: poll one
+                // report through the periodic schedule as well.
+                const endpoint_model* interrupt =
+                    hid::interrupt_in_endpoint(active_interface_);
+
+                if (interrupt == nullptr)
+                    return 0;
+
+                uint8_t* interrupt_report = static_cast<uint8_t*>(page(data_page));
+
+                zero_bytes(interrupt_report, 8);
+
+                if (!interrupt_in(active_address_, interrupt->number,
+                                  interrupt->max_packet_size, interrupt->interval,
+                                  interrupt_report, 8)) {
+                    ehci_logs::info("interrupt transfer failed");
+
+                    return 0;
+                }
+
+                hid::boot_report interrupt_model{};
+
+                if (hid::decode_boot_report(interrupt_report, 8, interrupt_model) ==
+                    hid::report_status::accepted) {
+                    ehci_logs::info(
+                        "interrupt report modifiers=%x keys=%x %x %x %x %x %x",
+                        interrupt_model.modifiers, interrupt_model.keys[0],
+                        interrupt_model.keys[1], interrupt_model.keys[2],
+                        interrupt_model.keys[3], interrupt_model.keys[4],
+                        interrupt_model.keys[5]);
+                }
+
+                return 0;
+            }
+
+            void host_stop_function(int protocol) override {
+                (void) protocol;
+
+                detach_function();
+            }
+
+            volatile uint8_t*                         base_ = nullptr;
+            volatile uint8_t*                         op_   = nullptr;
+            astia::mm::dma_buffer                     memory_{};
+            astia::mm::shptr<astia::hw::usb_device>   usb_node_{};
+            astia::mm::shptr<astia::hw::usb_function> function_node_{};
+            astia::hw::device_handle                  active_function_{};
+            interface_model                           active_interface_{};
+            unsigned                                  ports_              = 0;
+            unsigned                                  qtd_index_          = 0;
+            uint8_t                                   next_address_       = 1;
+            uint8_t                                   speed_              = speed_high;
+            uint8_t                                   active_address_     = 0;
+            uint8_t                                   active_max_packet_  = 64;
+            astia::u32                                next_usb_identity_  = 0;
+            bool                                      bulk_in_toggle_     = false;
+            bool                                      bulk_out_toggle_    = false;
+            bool                                      interrupt_toggle_   = false;
+            bool                                      port_power_control_ = false;
+        };
+    } // namespace
+
+    int probe_sun4i() {
+        // The class binding stores a function_host pointer in the USB
+        // topology, which outlives this call: the controller must live in
+        // module BSS, not on the stack of the probe.
+        alignas(controller) static unsigned char storage[sizeof(controller)];
+        static controller*                       instance = nullptr;
+
+        if (instance == nullptr)
+            instance = new (storage) controller;
+
+        if (!instance->start(sun4i_ehci0_base)) {
+            ehci_logs::error("EHCI0 unavailable");
+
+            return -1;
+        }
+
+        const int found = instance->enumerate_ports();
+
+        ehci_logs::info("enumeration finished devices=%d", found);
+
+        return found;
+    }
+} // namespace astia::usb::ehci

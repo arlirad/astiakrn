@@ -135,6 +135,45 @@ RAM buffer in QEMU. The register writes themselves are still untested on
 hardware, the panel's sync polarity is unverified, and the backlight control
 is unknown.
 
+## USB host (EHCI)
+
+The A10 carries two EHCI/OHCI pairs. `usb.km` includes an EHCI 1.0 host
+driver (`modules/usb/ehci.cpp`) that runs the asynchronous schedule for
+control and bulk transfers and the periodic schedule for interrupt
+transfers. `usb_protocol.hpp` does the descriptor parsing, and the HID class
+driver binds through the shared `function_host` interface, so the same class
+driver runs on xHCI and EHCI hosts.
+
+| Block         | Base          | IRQ |
+| ------------- | ------------- | --- |
+| EHCI0 / OHCI0 | `0x01c14000` / `0x01c14400` | 39 / 64 |
+| EHCI1 / OHCI1 | `0x01c1c000` / `0x01c1c400` | 40 / 65 |
+
+The bring-up probes EHCI0 directly: the A10 has no PCI host bridge and the
+device window is identity-mapped. It polls the controller status instead of
+taking the INTC line, so no interrupt routing is needed yet. DMA buffers are
+kernel frames; the Cortex-A8 data cache is cleaned before the controller
+reads a descriptor or buffer and invalidated before the CPU reads completion
+status.
+
+QEMU's `cubieboard` machine models the EHCI/OHCI pairs, so the whole path
+runs in emulation:
+
+```sh
+modules/usb/run-ehci-qemu.sh build/sun4i-a10-generic/src/astiakrn \
+    build/sun4i-a10-generic/modules/usb/usb.km
+```
+
+The script wraps the kernel as a uImage (QEMU only loads an initrd and passes
+ATAGS for Linux-format images), boots it with a `usb-kbd` on EHCI, requires
+enumeration, HID binding and completed control and interrupt transfers, then
+boots again with a `usb-storage` device and requires a bulk-only INQUIRY
+round trip.
+
+The CCU gates, USB PHY and VBUS control are not programmed yet; QEMU does not
+model them. On hardware they are the next step before the tablet's WiFi
+module (EHCI1 / PHY2) can be used.
+
 ## Hardware notes
 
 The plugged-in tablet (A10, exDroid 4.0.3, rooted adb shell) is NAND-only with

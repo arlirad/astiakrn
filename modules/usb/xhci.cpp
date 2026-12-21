@@ -20,6 +20,7 @@
 #include <astia/proc/thread.hpp>
 
 #include "ecm.hpp"
+#include "ehci.hpp"
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
 #include "ncm.hpp"
@@ -186,7 +187,7 @@ namespace astia::usb::xhci {
             ecm,
         };
 
-        class controller final : public enumeration_transport {
+        class controller final : public enumeration_transport, public function_host {
             astia::hw::pci_device*    pci_ = nullptr;
             mmio                      common_{};
             mmio                      doorbells_{};
@@ -2750,7 +2751,10 @@ namespace astia::usb::xhci {
                     return false;
                 }
 
-                function_node_->context(this);
+                // The class drivers cast this opaque pointer straight to
+                // function_host*: store that subobject, not the most-derived
+                // controller (a secondary base sits at a nonzero offset).
+                function_node_->context(static_cast<function_host*>(this));
                 // The argument is opaque to the core: low byte is the port,
                 // next byte is the function protocol the driver matches on.
                 function_node_->argument(static_cast<astia::u64>(port) |
@@ -2857,6 +2861,16 @@ namespace astia::usb::xhci {
                     deactivate_keyboard();
                 else
                     detach_network();
+            }
+
+            // function_host: the controller-neutral interface the shared
+            // class drivers use.
+            int host_start_function(int protocol, uint8_t port) override {
+                return static_cast<int>(start_function(protocol, port));
+            }
+
+            void host_stop_function(int protocol) override {
+                stop_function(protocol);
             }
 
             private:
@@ -3665,12 +3679,12 @@ namespace astia::usb::xhci {
             start(const astia::hw::device_info& device) override {
                 const auto& function =
                     static_cast<const astia::hw::usb_function&>(device);
-                auto* self = static_cast<controller*>(function.context());
+                auto* self = static_cast<function_host*>(function.context());
 
                 if (self == nullptr)
                     co_return -ENODEV;
 
-                co_return self->start_function(
+                co_return self->host_start_function(
                     static_cast<int>(_protocol),
                     static_cast<astia::u8>(function.argument() & 0xffu));
             }
@@ -3691,10 +3705,10 @@ namespace astia::usb::xhci {
                 const auto& function =
                     static_cast<const astia::hw::usb_function&>(device);
 
-                auto* self = static_cast<controller*>(function.context());
+                auto* self = static_cast<function_host*>(function.context());
 
                 if (self != nullptr)
-                    self->stop_function(static_cast<int>(_protocol));
+                    self->host_stop_function(static_cast<int>(_protocol));
             }
 
             const char*                  _name;
@@ -3822,6 +3836,14 @@ astia::core::task<void> module_main() {
             astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
+
+#if defined(ASTIA_USB_EHCI_SUN4I)
+    // The A10 has no PCI host bridge: its EHCI controllers live in the
+    // identity-mapped platform window, so the bring-up probes them directly
+    // instead of waiting for a PCI function to match.  The definition is only
+    // set for the sun4i port: on the ARMv7 virt target 0x01c14000 is unmapped.
+    (void) astia::usb::ehci::probe_sun4i();
+#endif
 
     co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
 }
