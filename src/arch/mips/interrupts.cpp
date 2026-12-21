@@ -121,6 +121,11 @@ namespace astia::arch {
     }
 
     void load_interrupts() {
+        // EntryLo.XI is only writable when PageGrain.XIE is set; the write is
+        // ignored on implementations without the Release 3 protection bits.
+        mips::cp0::write_page_grain(mips::cp0::read_page_grain() |
+                                    mips::cp0::page_grain_xie);
+
         // Program EBase before clearing BEV: with BEV clear the CPU vectors
         // through EBase immediately, so it must already point at the image.
         mips::cpu::write_ebase(mips::exception::kernel_exception_base);

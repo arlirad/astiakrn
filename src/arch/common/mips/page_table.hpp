@@ -38,11 +38,12 @@ namespace astia::arch::mips {
     inline constexpr u32 level2_entries     = 512;
 
     /// Software PTE flags (not the hardware EntryLo encoding).
-    inline constexpr u64 pte_present   = 1ull << 0;
-    inline constexpr u64 pte_writable  = 1ull << 1;
-    inline constexpr u64 pte_user      = 1ull << 2;
-    inline constexpr u64 pte_device    = 1ull << 3;
-    inline constexpr u64 pte_flag_mask = 0xfffull;
+    inline constexpr u64 pte_present    = 1ull << 0;
+    inline constexpr u64 pte_writable   = 1ull << 1;
+    inline constexpr u64 pte_user       = 1ull << 2;
+    inline constexpr u64 pte_device     = 1ull << 3;
+    inline constexpr u64 pte_no_execute = 1ull << 4;
+    inline constexpr u64 pte_flag_mask  = 0xfffull;
     inline constexpr u64 pte_physical_mask =
         ((1ull << pte_physical_bits) - 1) & ~page_mask;
 

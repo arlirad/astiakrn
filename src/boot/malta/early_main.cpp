@@ -1,3 +1,4 @@
+#include <astia/arch/mips/cp0.hpp>
 #include <astia/common.hpp>
 #include <astia/hw/uart16550.hpp>
 
@@ -92,6 +93,11 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
     console.write(" vectors=0x");
     console.write_hex(reinterpret_cast<u64>(__vector_table), 16);
     console.write_line("");
+
+    // EntryLo.XI is honoured only when PageGrain.XIE is set; the bit is
+    // ignored on implementations without the Release 3 protection bits.
+    astia::arch::mips::cp0::write_page_grain(astia::arch::mips::cp0::read_page_grain() |
+                                             astia::arch::mips::cp0::page_grain_xie);
 
     if ((status & ((1u << 2) | (1u << 22))) != 0) {
         console.write_line("cp0: error ERL/BEV still set");
