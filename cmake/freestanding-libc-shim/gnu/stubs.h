@@ -9,3 +9,5 @@
  * library.
  */
 #pragma once
+
+/* Intentionally empty: this is a freestanding shim, not a bug to fix. */
