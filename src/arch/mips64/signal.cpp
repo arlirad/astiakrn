@@ -10,6 +10,29 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/user_layout.hpp>
 
+#include <cstddef>
+
+// restore_signal() reinterprets the saved signal context as the n64 syscall
+// image, so the first 25 words of astia_mips64_signal_context_t must match
+// the syscall_return layout field for field; the bookkeeping words follow.
+static_assert(sizeof(astia_mips64_signal_context_t) == 28 * sizeof(astia::u64));
+static_assert(offsetof(astia_mips64_signal_context_t, mode) == 0);
+static_assert(offsetof(astia_mips64_signal_context_t, v0) == 8);
+static_assert(offsetof(astia_mips64_signal_context_t, a0) == 24);
+static_assert(offsetof(astia_mips64_signal_context_t, arg4) == 56);
+static_assert(offsetof(astia_mips64_signal_context_t, epc) == 72);
+static_assert(offsetof(astia_mips64_signal_context_t, status) == 80);
+static_assert(offsetof(astia_mips64_signal_context_t, sp) == 88);
+static_assert(offsetof(astia_mips64_signal_context_t, callee) == 96);
+static_assert(offsetof(astia_mips64_signal_context_t, fp) == 160);
+static_assert(offsetof(astia_mips64_signal_context_t, ra) == 168);
+static_assert(offsetof(astia_mips64_signal_context_t, hi) == 176);
+static_assert(offsetof(astia_mips64_signal_context_t, lo) == 184);
+static_assert(offsetof(astia_mips64_signal_context_t, userlocal) == 192);
+static_assert(offsetof(astia_mips64_signal_context_t, blocked) == 200);
+static_assert(offsetof(astia_mips64_signal_context_t, flags) == 208);
+static_assert(offsetof(astia_mips64_signal_context_t, fault_epc) == 216);
+
 namespace astia::arch {
     namespace {
         constexpr u64 signal_context_alt_stack = 1u << 0;
