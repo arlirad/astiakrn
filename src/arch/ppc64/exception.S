@@ -136,10 +136,18 @@ __ppc64_vector_data_storage:
 
     /* A fatal default action only marks the thread for kill during the C
        dispatch.  Run the exit here, at the exception-return boundary and
-       never inside the handler.  The call runs on the thread's kernel
-       stack, not on this per-CPU exception stack: a context switched out
-       from the exception stack would leave its saved frame where the next
-       exception on this CPU reuses it (see the decrementer handler). */
+       never inside the handler.  The call needs a stack below every live
+       frame: a kernel context may have been interrupted mid-syscall with
+       its frame at [top-1024, top), so resume its own r1; a user context
+       has no kernel frame, so start a syscall frame size below the thread's
+       stack top. */
+    mfsrr1 12
+    andi. 12, 12, 0x4000
+    bne 6f
+    ld 1, 200(1) /* interrupted kernel r1 */
+    bl astia_ppc64_exception_exit
+    b 7f
+6:
     mfspr 12, 1023
     rlwinm 12, 12, 0, 24, 31
     sldi 12, 12, 3
@@ -148,9 +156,9 @@ __ppc64_vector_data_storage:
     ld 12, 0(12)
     cmpdi 12, 0
     beq 4f
-    /* r1 keeps the exception frame until the thread stack is known good. */
-    mr 1, 12
+    addi 1, 12, -1024
     bl astia_ppc64_exception_exit
+7:
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
     addi 1, 1, -512
