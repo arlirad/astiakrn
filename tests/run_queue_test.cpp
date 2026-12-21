@@ -465,3 +465,41 @@ ASTIA_TEST(run_queue_deferred_wakes_are_fifo) {
     ASTIA_CHECK(values.take_deferred_wake() == &second);
     ASTIA_CHECK(values.take_deferred_wake() == nullptr);
 }
+
+ASTIA_TEST(run_queue_placement_keeps_a_stale_wakeup_behind_the_epoch) {
+    queue values;
+    item  running;
+    item  stale;
+
+    running.vruntime = 100000;
+    stale.vruntime   = 10;
+
+    u32 inserted = 0;
+
+    insert(values, running, inserted);
+
+    // The thread that has been running advanced this CPU's virtual clock:
+    // everything that wakes now belongs to that epoch, not to the one the
+    // sleeper left.
+    values.advance_min_vruntime(100000);
+
+    insert(values, stale, inserted);
+
+    const eligible ready{};
+
+    // Without placement the sleeper's stale vruntime (10) jumps ahead of the
+    // running thread and monopolises the CPU until it has caught up; placed,
+    // it ties with the epoch and loses the tie to the already waiting thread.
+    ASTIA_CHECK(values.pick(ready) == &running);
+    ASTIA_CHECK(values.pick(ready) == &stale);
+    ASTIA_CHECK(values.pick(ready) == nullptr);
+}
+
+ASTIA_TEST(run_queue_min_vruntime_never_rewinds) {
+    queue values;
+
+    values.advance_min_vruntime(500);
+    values.advance_min_vruntime(100);
+
+    ASTIA_CHECK(values.min_vruntime() == 500);
+}

@@ -30,6 +30,17 @@ namespace astia::proc {
             return _queue.size();
         }
 
+        u64 min_vruntime() const {
+            return _queue.min_vruntime();
+        }
+
+        /// Move this CPU's virtual clock to the running thread's vruntime.
+        /// Called by the scheduler after charging the current thread, so a
+        /// later wakeup is placed in the epoch that is actually executing.
+        void advance_min_vruntime(u64 running_vruntime) {
+            _queue.advance_min_vruntime(running_vruntime);
+        }
+
         bool empty() const {
             return _queue.empty();
         }

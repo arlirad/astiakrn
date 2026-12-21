@@ -499,6 +499,21 @@ namespace astia::proc::scheduler {
                 current->charge_runtime(nice_charge(current->nice()));
 
             current->charge_cpu_tick(from_user);
+
+            // Keep this CPU's virtual clock at the running epoch.  Woken
+            // threads are placed relative to it, so a sleeper cannot start
+            // from a stale vruntime and run for a whole epoch before the
+            // thread that was actually running gets its next turn.  The
+            // idle thread is not part of the fair set: its vruntime must not
+            // drag the clock forward while nothing runs.
+            const u32 index = arch::cpu::current_index();
+
+            if (!current->idle() && index < max_cpu_count &&
+                cpus[index].status == cpu_state::lifecycle::online) {
+                arch::interrupt_spinlock_guard guard(cpus[index].lock);
+
+                cpus[index].queue.advance_min_vruntime(current->vruntime());
+            }
         }
 
         // The timer handler must not switch stacks from inside IRQ dispatch.
@@ -523,6 +538,13 @@ namespace astia::proc::scheduler {
 
         if (gate_open && previous->sched_class() == scheduling_class::normal)
             previous->charge_runtime(nice_charge(previous->nice()));
+
+        // A yield is an epoch boundary too: the thread leaves the CPU here.
+        if (!previous->idle()) {
+            arch::interrupt_spinlock_guard guard(cpus[cpu_index].lock);
+
+            cpus[cpu_index].queue.advance_min_vruntime(previous->vruntime());
+        }
 
         sys::io_process_deferred_ready();
 
