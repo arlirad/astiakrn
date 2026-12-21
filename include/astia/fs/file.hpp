@@ -154,7 +154,11 @@ namespace astia::fs {
         }
 
         /// Resolve the weak self handle into a retained reference, or an
-        /// empty pointer when the owning reference is already gone.
+        /// empty pointer when the owning reference is already gone.  The
+        /// handle is bound by open_file(); a file object constructed
+        /// directly (tests, early boot) has no self reference until
+        /// bind_self() is called, so capability users must tolerate an
+        /// empty result instead of assuming event delivery.
         mm::shptr<file> self_reference() const {
             arch::interrupt_spinlock_guard guard(_self_lock);
 
