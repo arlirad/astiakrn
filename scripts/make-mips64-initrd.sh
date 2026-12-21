@@ -4,7 +4,7 @@
 #   make-mips64-initrd.sh <output.cpio>
 #
 # The archive is a newc/cpio image carrying a freestanding /sbin/init (by
-# default the yielding stub src/boot/malta/fixtures/init_stub.S; set
+# default the yielding stub src/boot/malta/arch/mips64/fixtures/init_stub.S; set
 # ASTIA_INIT_SOURCE to use another fixture, e.g. fault_init.S), plus the /dev
 # and /tmp mount points the kernel expects.  The init ELF is linked at the port's user
 # image base, read from include/arch/mips64/astia/arch/user_layout.hpp.
@@ -23,7 +23,7 @@ fi
 
 output="$1"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-stub="${ASTIA_INIT_SOURCE:-${root}/src/boot/malta/fixtures/init_stub.S}"
+stub="${ASTIA_INIT_SOURCE:-${root}/src/boot/malta/arch/mips64/fixtures/init_stub.S}"
 layout="${root}/include/arch/mips64/astia/arch/user_layout.hpp"
 cc="${CC:-clang}"
 march="${MARCH:-mips64r2}"

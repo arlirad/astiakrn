@@ -230,7 +230,7 @@ window needs - and seeds the boot spill LIFO with the flushed window images.
 ## Lance Ethernet
 
 The generic sun4m kernel drives the on-board AMD Lance behind the LEDMA SBus
-DMA controller (`src/plat/sparc-sun4m/lance.cpp`). The Lance register pair is
+DMA controller (`src/plat/sun4m/arch/sparc/lance.cpp`). The Lance register pair is
 at `0x78c00000` (RDP at +0, RAP at +2), the LEDMA registers are the four
 32-bit words at `0x78400010`, and the IOMMU is at `0x10000000`; the Lance DMA
 request is Slavio source 16, routed to level 6. The driver owns the IOMMU

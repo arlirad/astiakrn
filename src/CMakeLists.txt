@@ -36,8 +36,8 @@ if (ARCH STREQUAL "sparc64")
     add_subdirectory(lib)
     add_subdirectory(arch)
     add_subdirectory(dbg)
-    add_subdirectory(plat/sparc64-sun4u)
-    add_subdirectory(boot/sparc64-sun4u)
+    add_subdirectory(plat/sun4u)
+    add_subdirectory(boot/sun4u)
     return()
 endif ()
 
@@ -273,8 +273,8 @@ if (ARCH STREQUAL "i686")
             "Build the generic kernel graph for i686 (link work in progress)" OFF)
 
     add_subdirectory(arch)
-    add_subdirectory(plat/i686-pc)
-    add_subdirectory(boot/i686-pc)
+    add_subdirectory(plat/pc)
+    add_subdirectory(boot/pc)
 
     if (NOT ASTIA_I686_GENERIC)
         return()
@@ -368,8 +368,8 @@ if (ARCH STREQUAL "mips")
             "Build the generic kernel graph for MIPS (link work in progress)" OFF)
 
     add_subdirectory(arch)
-    add_subdirectory(plat/mips-malta)
-    add_subdirectory(boot/mips-malta)
+    add_subdirectory(plat/malta)
+    add_subdirectory(boot/malta)
 
     if (NOT ASTIA_MIPS_GENERIC)
         return()
@@ -532,7 +532,7 @@ if (ARCH STREQUAL "ppc")
     add_subdirectory(arch)
     add_subdirectory(dbg)
     add_subdirectory(plat/ppc-e500)
-    add_subdirectory(boot/ppc-virt)
+    add_subdirectory(boot/virt)
 
     if (NOT ASTIA_PPC_GENERIC)
         return()
@@ -541,7 +541,7 @@ if (ARCH STREQUAL "ppc")
     # Generic kernel graph.  The sources compile for 32-bit big-endian
     # PowerPC; the arch-contract surface (page_map over TLB1, decrementer
     # timer, 16550 console, ppc context switch) lives in src/arch/ppc and
-    # src/boot/ppc-virt.
+    # src/boot/virt/arch/ppc.
     add_subdirectory(net)
     add_subdirectory(io)
     add_subdirectory(ipc)
@@ -756,8 +756,8 @@ endif ()
 if (ARCH STREQUAL "sparc")
     add_subdirectory(lib)
     add_subdirectory(arch)
-    add_subdirectory(plat/sparc-sun4m)
-    add_subdirectory(boot/sparc-sun4m)
+    add_subdirectory(plat/sun4m)
+    add_subdirectory(boot/sun4m)
 
     option(ASTIA_SPARC_GENERIC "Build the generic kernel graph for SPARC" OFF)
     if (NOT ASTIA_SPARC_GENERIC)

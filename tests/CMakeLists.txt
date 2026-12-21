@@ -352,7 +352,7 @@ astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_ppc_fdt_test ppc_fdt_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/ppc-virt/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/ppc/fdt.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_ppc_fdt_test "boot;fdt;ppc;host;deterministic")
 astia_add_host_test(astia_armv7_fdt_test armv7_fdt_test.cpp
@@ -413,10 +413,9 @@ astia_add_test_label(astia_riscv64_page_map_publish_test
         "riscv64;page_map;host;deterministic")
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/arch/sparc/timer.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc/timer.cpp)
 target_include_directories(astia_sparc_timer_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/arch/sparc)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc)
 astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_test.cpp)
 target_include_directories(astia_sparc_context_registry_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)

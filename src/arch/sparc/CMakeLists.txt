@@ -16,7 +16,7 @@ target_include_directories(arch_sparc PUBLIC
 # after this directory; a -D value is a cache entry visible here already).
 if (ASTIA_SPARC_GENERIC)
     target_include_directories(arch_sparc PRIVATE
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc
             ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
     )
 

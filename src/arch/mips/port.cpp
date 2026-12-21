@@ -22,7 +22,7 @@
 #include <astia/dbg/panic_report.hpp>
 #include <astia/mm/heap.hpp>
 
-#include "../../plat/mips-malta/malta_uart.hpp"
+#include "../../plat/malta/arch/mips/malta_uart.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "timer.hpp"

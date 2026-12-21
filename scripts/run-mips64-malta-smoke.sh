@@ -177,7 +177,7 @@ if [[ -n "$initrd" ]]; then
 fi
 
 # Optional faulting-init stage: ASTIA_MIPS64_FAULT_INITRD points at an initrd
-# whose /sbin/init faults on purpose (src/boot/malta/fixtures/fault_init.S).
+# whose /sbin/init faults on purpose (src/boot/malta/arch/mips64/fixtures/fault_init.S).
 # The signal path must terminate it with a signal status instead of halting
 # the machine.
 if [[ -n "$fault_initrd" ]]; then

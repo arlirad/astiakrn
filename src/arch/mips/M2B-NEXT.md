@@ -21,7 +21,7 @@ Known evidence:
 
 ## Exact next step
 
-1. In `kernel/src/boot/mips-malta/generic_boot.cpp`, in the syscall branch:
+1. In `kernel/src/boot/malta/arch/mips/generic_boot.cpp`, in the syscall branch:
    - after `syscall_entry_capture(...)`, print the `ra` field of the image
      (add a small debug accessor to `syscall_return` or reinterpret the
      overlay in the boot TU);
