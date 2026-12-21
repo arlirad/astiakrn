@@ -1,0 +1,24 @@
+/dts-v1/;
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+    model = "Allwinner A10 (sun4i)";
+    compatible = "allwinner,a10";
+
+    chosen {
+        /* Astia-specific options (for example --init /bin/sh) go here.
+           linux,initrd-start/end are filled in at boot from the actually
+           loaded initrd size. */
+    };
+
+    memory@40000000 {
+        device_type = "memory";
+        reg = <0x40000000 0x40000000>;
+    };
+
+    uart@1c28000 {
+        compatible = "snps,dw-apb-uart";
+        reg = <0x01c28000 0x400>;
+    };
+};
