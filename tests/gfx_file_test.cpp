@@ -951,6 +951,63 @@ ASTIA_TEST(gfx_sync_mapping_rejects_a_missing_region) {
     ASTIA_CHECK(*task.value() == -EINVAL);
 }
 
+ASTIA_TEST(gfx_export_installs_a_mappable_descriptor) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    gfx_fd_export request{};
+
+    request.buffer.handle = info.handle;
+
+    // Without an installer the request is refused, not silently dropped.
+    astia::gfx::set_descriptor_ops({});
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_EXPORT_BUFFER, request) == -ENOSYS);
+
+    struct captured_descriptor {
+        astia::mm::shptr<astia::fs::file> file{};
+        astia::u32                        status = 0;
+    } captured;
+
+    astia::gfx::descriptor_ops ops{};
+
+    ops.context = &captured;
+    ops.install = [](void* context, const astia::mm::shptr<astia::fs::file>& file,
+                     astia::u32 status) {
+        auto* state = static_cast<captured_descriptor*>(context);
+
+        state->file   = file;
+        state->status = status;
+
+        return 42;
+    };
+
+    astia::gfx::set_descriptor_ops(ops);
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_EXPORT_BUFFER, request) == 0);
+    ASTIA_CHECK(request.fd == 42);
+    ASTIA_CHECK(captured.file.get() != nullptr);
+    ASTIA_CHECK(captured.status ==
+                static_cast<astia::u32>(astia::fs::open_file_status_flags::readwrite));
+
+    auto contract = captured.file->as_mappable();
+
+    ASTIA_CHECK(contract);
+
+    astia::mm::phys_region* region = contract->memory_region();
+
+    ASTIA_CHECK(region != nullptr);
+    ASTIA_CHECK(captured.file->size() > 0);
+
+    region->release_ref();
+
+    captured.file = {};
+
+    astia::gfx::set_descriptor_ops({});
+}
+
 ASTIA_TEST(gfx_node_registers_as_root_only_character_device) {
     fixture f;
 
