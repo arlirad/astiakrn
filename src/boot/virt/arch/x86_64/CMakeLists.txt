@@ -4,7 +4,7 @@ add_library(boot_virt STATIC
         efi.cpp
         pvh.cpp
         multiboot2.cpp
-        ../init.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp
         init.cpp
 )
 

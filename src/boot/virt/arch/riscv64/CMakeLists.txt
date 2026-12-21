@@ -6,18 +6,17 @@
 if (NOT ASTIA_RISCV64_GENERIC)
 add_executable(astia_riscv64_bringup
         early_main.cpp
-        arch/riscv64/exception.cpp
+        exception.cpp
         fdt.cpp
-        arch/riscv64/irq.cpp
+        irq.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
 )
 
 target_include_directories(astia_riscv64_bringup PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/arch/riscv64
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv64-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/riscv64
 )
 
 target_link_libraries(astia_riscv64_bringup PRIVATE arch_riscv64 plat_riscv64_virt
@@ -54,7 +53,7 @@ if (ASTIA_RISCV64_GENERIC)
     target_include_directories(boot_riscv64_virt PUBLIC
             ${ASTIA_KERNEL_SOURCE_DIR}/include
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv64
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv64-virt
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/riscv64
     )
 
     target_link_libraries(boot_riscv64_virt PUBLIC arch_riscv64 plat_riscv64_virt

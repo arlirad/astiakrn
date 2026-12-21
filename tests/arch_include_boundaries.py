@@ -273,7 +273,7 @@ def self_test():
         ("include/astia/arch/aarch64/user_layout.hpp", "aarch64"),
         ("include/arch/x86_64/astia/arch/interrupt_frame.hpp", "x86_64"),
         ("src/arch/aarch64/port.cpp", "aarch64"),
-        ("src/boot/aarch64-virt/kmain.cpp", "aarch64"),
+        ("src/boot/virt/arch/aarch64/kmain.cpp", "aarch64"),
         ("src/test/selftest_x86_64.cpp", "x86_64"),
         ("include/astia/arch/cpu.hpp", None),
         ("src/proc/scheduler.cpp", None),

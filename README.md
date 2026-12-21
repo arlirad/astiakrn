@@ -107,7 +107,7 @@ directory) so the generated `compile_commands.json` is refreshed.
 The supported x86_64 kernel target is `ARCH=x86_64` with `PLATFORM=virt` or
 `pc` and `BOOT=virt`. The AArch64 target is the QEMU `virt` early-boot stage
 (`ARCH=aarch64 PLATFORM=virt BOOT=virt`): it builds `astiakrn` from
-`src/arch/aarch64`, `src/plat/aarch64-virt`, and `src/boot/aarch64-virt`, then
+`src/arch/aarch64`, `src/plat/virt/arch/aarch64`, and `src/boot/virt/arch/aarch64`, then
 returns before the generic kernel graph. See
 [`docs/aarch64-virt-boot.md`](../docs/aarch64-virt-boot.md) for the stage
 boundary and remaining gaps.
