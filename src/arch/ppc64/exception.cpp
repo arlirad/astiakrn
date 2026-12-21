@@ -1,4 +1,5 @@
 #include <astia/arch/ppc64/exception.hpp>
+#include <astia/arch/ppc64/page_map.hpp>
 
 namespace astia::arch::ppc64 {
     namespace {
@@ -111,6 +112,12 @@ namespace astia::arch::ppc64 {
         asm volatile("mfmsr %0" : "=r"(msr));
 
         state.msr = msr;
+
+        // A fatal segment/DSI interrupt is usually an SLB state problem:
+        // record what the hardware holds and what the root tables expect
+        // before halting.
+        if (vector == 0x300 || vector == 0x380 || vector == 0x400 || vector == 0x480)
+            debug_dump_slb_state();
 
         if (reporter != nullptr)
             reporter(state);

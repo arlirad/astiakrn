@@ -41,4 +41,8 @@ namespace astia::arch::ppc64 {
     /// this CPU's SLB.  False when `ea` is not a user address, no user
     /// address space is active, or the SLB has no user slot left.
     bool ensure_user_segment(u64 ea);
+
+    /// Dump this CPU's hardware SLB and the kernel/active root segment
+    /// tables to the panic log.  Diagnostic for a fatal segment miss.
+    void debug_dump_slb_state();
 } // namespace astia::arch::ppc64

@@ -13,6 +13,7 @@
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/log.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -939,6 +940,54 @@ namespace astia::arch {
                 return invalid_root_index;
 
             return static_cast<u32>(root - roots);
+        }
+
+        void debug_dump_slb_state() {
+            for (u32 index = 0; index < 32; ++index) {
+                u64 esid = 0;
+                u64 vsid = 0;
+
+                asm volatile("slbmfee %0, %1" : "=r"(esid) : "r"(index));
+                asm volatile("slbmfev %0, %1" : "=r"(vsid) : "r"(index));
+
+                if ((esid & 0x08000000) == 0)
+                    continue;
+
+                astia::log::print(astia::log::level::panic,
+                                  "ppc64: slb[%u] esid=%llx vsid=%llx", index,
+                                  esid & segment_mask, vsid >> 12);
+            }
+
+            const auto dump_root = [](const char* label, const root_table* value) {
+                if (value == nullptr || !value->used) {
+                    astia::log::print(astia::log::level::panic,
+                                      "ppc64: %s root=none", label);
+
+                    return;
+                }
+
+                astia::log::print(astia::log::level::panic,
+                                  "ppc64: %s root count=%u next-slb=%u", label,
+                                  value->count, value->next_user_slb);
+
+                for (u32 index = 0; index < value->count; ++index) {
+                    const segment& entry = value->segments[index];
+
+                    if (!entry.used)
+                        continue;
+
+                    astia::log::print(
+                        astia::log::level::panic,
+                        "ppc64:   seg[%u] esid=%llx vsid=%llx slb=%u inst=%u", index,
+                        entry.esid, entry.vsid, entry.slb_index,
+                        static_cast<u32>(entry.slb_installed));
+                }
+            };
+
+            dump_root("kernel",
+                      kernel_map_storage.valid() ? root_of(kernel_map_storage)
+                                                 : nullptr);
+            dump_root("active", active_root());
         }
 
         bool ensure_user_segment(u64 ea) {
