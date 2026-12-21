@@ -364,6 +364,12 @@ namespace astia::arch {
         const u64 span         = offset + size;
         const u64 mapped_bytes = page_align_up(span);
 
+        // `physical` is the PCI bus address taken from the BAR.  The Sabre
+        // maps the whole PCI memory space into CPU physical space at
+        // pci_mem_base, so the page table is filled with the CPU-side
+        // address while the reservation stays keyed by the PCI address.
+        const u64 cpu_base = astia::plat::sparc64_sun4u::pci_mem_base + base;
+
         u64 virtual_base = mmio_find_free(mapped_bytes);
         if (virtual_base == 0)
             return false;
@@ -373,7 +379,7 @@ namespace astia::arch {
             return false;
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
-            if (!map->map_4k(virtual_base + page, base + page,
+            if (!map->map_4k(virtual_base + page, cpu_base + page,
                              mmio_device_page_flags())) {
                 for (u64 done = 0; done < page; done += mm::page_size)
                     (void) map->unmap(virtual_base + done);

@@ -20,6 +20,11 @@ namespace astia::plat::sparc64_sun4u {
     inline constexpr astia::u64 sabre_pci_config_base = 0x1fe01000000;
     inline constexpr astia::u64 sabre_pci_io_base     = 0x1fe02000000;
 
+    // The Sabre maps the whole PCI memory space into CPU physical space at
+    // this base (QEMU sun4u PBM_MEM_BASE): a BAR address A is at CPU address
+    // pci_mem_base + A.
+    inline constexpr astia::u64 pci_mem_base = 0x1ff00000000;
+
     // OpenBIOS programs the CPU clock at 100 MHz; %tick counts CPU clocks.
     inline constexpr astia::u64 tick_hz = 100000000;
 
