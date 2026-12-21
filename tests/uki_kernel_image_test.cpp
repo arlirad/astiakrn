@@ -1,4 +1,4 @@
-#include "efi/uki/kernel_image.hpp"
+#include "boot/efi/uki/kernel_image.hpp"
 #include "test.hpp"
 
 #include <algorithm>
