@@ -218,6 +218,27 @@ ASTIA_TEST(thread_arm_wait_ignoring_cancellation_arms) {
     ASTIA_CHECK(resumed);
 }
 
+// Two wakes in a row: the first hands the continuation to the scheduler and
+// the second finds nothing armed, so it must be remembered for the next arm
+// instead of being dropped.
+ASTIA_TEST(thread_second_wake_is_remembered_for_the_next_arm) {
+    astia::proc::thread value(nullptr, 12);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    ASTIA_CHECK(value.arm_park_unless_cancelled(pending.handle));
+    ASTIA_CHECK(value.wake_wait());
+    ASTIA_CHECK(!value.wake_wait());
+
+    value.resume_pending();
+    ASTIA_CHECK(resumed);
+
+    ASTIA_CHECK(!value.arm_park_unless_cancelled(pending.handle));
+    ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
+}
+
 // A wake that lands before the waiter publishes its continuation (another
 // CPU, a signal delivered between the state scan and the arm) must not be
 // lost: the arm refuses to park once, the loop re-scans, and the next arm
