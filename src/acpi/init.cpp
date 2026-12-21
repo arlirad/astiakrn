@@ -34,7 +34,14 @@ namespace astia::acpi {
         using logs                    = astia::log::context<"acpi">;
         constexpr u64 identity_window = 1_gib;
 
-        detail::table_set   tables{};
+        // Function-local so the kernel keeps no .init_array entry for the
+        // destructor registration: the table set lives for the whole kernel.
+        detail::table_set& tables() {
+            static detail::table_set value{};
+
+            return value;
+        }
+
         detail::interpreter interpreter{};
         detail::s5_plan     s5{};
         detail::reset_plan  reset{};
@@ -163,7 +170,7 @@ namespace astia::acpi {
         void configure_ecam() {
             detail::table source{};
 
-            if (!tables.find(detail::mcfg_signature, 0, source)) {
+            if (!tables().find(detail::mcfg_signature, 0, source)) {
                 logs::info("MCFG absent; PCI config uses legacy CF8/CFC");
 
                 return;
@@ -465,19 +472,19 @@ namespace astia::acpi {
             }
 
             if (!detail::discover(access, rsdp_address,
-                                  {nullptr, heap_allocate, heap_release}, tables)) {
-                if (tables.valid_rsdp)
+                                  {nullptr, heap_allocate, heap_release}, tables())) {
+                if (tables().valid_rsdp)
                     validated_rsdp = rsdp_address;
 
-                logs::info("rejected (%s)", detail::error_text(tables.error));
+                logs::info("rejected (%s)", detail::error_text(tables().error));
 
                 co_return astia::error_t::enone;
             }
 
             validated_rsdp = rsdp_address;
 
-            for (usz i = 0; i < tables.inventory_count; ++i) {
-                const detail::inventory_entry& entry = tables.inventory[i];
+            for (usz i = 0; i < tables().inventory_count; ++i) {
+                const detail::inventory_entry& entry = tables().inventory[i];
 
                 logs::info("table %c%c%c%c length=%u revision=%u",
                            static_cast<char>(entry.signature & 0xFF),
@@ -489,7 +496,7 @@ namespace astia::acpi {
 
             detail::table hpet_table{};
 
-            if (tables.find(detail::signature("HPET"), 0, hpet_table) &&
+            if (tables().find(detail::signature("HPET"), 0, hpet_table) &&
                 detail::parse_hpet(hpet_table, hpet_value)) {
                 logs::info("HPET base=%llx min_tick=%u revision=%u",
                            static_cast<unsigned long long>(hpet_value.base),
@@ -506,7 +513,7 @@ namespace astia::acpi {
 
             detail::power_error reset_error = detail::power_error::none;
 
-            if (detail::build_reset_plan(tables, reset, reset_error)) {
+            if (detail::build_reset_plan(tables(), reset, reset_error)) {
                 reset_ready = true;
 
                 logs::info("reset ready value=%u address=%llx",
@@ -520,7 +527,7 @@ namespace astia::acpi {
 
             interpreter.set_region_io({nullptr, read_region, write_region});
 
-            if (!interpreter.build(tables)) {
+            if (!interpreter.build(tables())) {
                 logs::info("AML rejected (%s)",
                            detail::aml_error_text(interpreter.error()));
 
@@ -531,7 +538,7 @@ namespace astia::acpi {
 
             detail::power_error error = detail::power_error::none;
 
-            if (!detail::build_s5_plan(tables, interpreter, s5, error)) {
+            if (!detail::build_s5_plan(tables(), interpreter, s5, error)) {
                 logs::info("S5 unavailable (%s)", detail::power_error_text(error));
 
                 co_return astia::error_t::enone;

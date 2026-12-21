@@ -100,7 +100,11 @@ jobs:
               paths="${paths:+$paths:}$dir"
             fi
           done
-          echo "CPLUS_INCLUDE_PATH=$paths" >> "$GITHUB_ENV"
+          # The host libstdc++ headers reach glibc's <features.h>, whose
+          # companions (bits/wordsize.h, gnu/stubs.h) only resolve correctly
+          # through the freestanding shim: the host ones key on the host ABI
+          # and ask for gnu/stubs-32.h on 32-bit targets.
+          echo "CPLUS_INCLUDE_PATH=$paths:$GITHUB_WORKSPACE/cmake/freestanding-libc-shim:/usr/include/$(g++ -dumpmachine)" >> "$GITHUB_ENV"
           echo "C_INCLUDE_PATH=/usr/include:/usr/include/$(g++ -dumpmachine)" >> "$GITHUB_ENV"
 
       - name: Run clang-tidy on changed sources

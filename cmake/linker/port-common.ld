@@ -130,6 +130,12 @@ SECTIONS
         __init_array_end = .;
     } :data
 
+    /* A port whose entry does not run C++ static constructors opts in with
+       ASTIA_ASSERT_NO_INIT_ARRAY: a new dynamic initializer then fails the
+       link instead of leaving zero-initialized state at runtime (astiakrn#419). */
+    ASSERT(!DEFINED(ASTIA_ASSERT_NO_INIT_ARRAY) || SIZEOF(.init_array) == 0,
+           "the kernel does not run C++ static constructors (astiakrn#419)")
+
     .bss (NOLOAD) : ALIGN(16)
     {
         __bss_start = .;
