@@ -255,4 +255,10 @@ namespace astia::gfx {
 
         core::wait_queue _event_waiters;
     };
+
+    /// Publish `/dev/<name>` for `file`.  Root-only (0600) display control:
+    /// the node is readable for the event stream, pollable and ioctlable.
+    /// `handle` optionally returns the registry handle for unregistration.
+    long register_gfx_node(gfx_file& file, const char* name,
+                           fs::device_node_handle* handle = nullptr);
 } // namespace astia::gfx
