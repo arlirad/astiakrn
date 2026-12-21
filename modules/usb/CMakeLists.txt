@@ -119,6 +119,55 @@ add_custom_command(
 
 add_custom_target(usb_ohci_test_module DEPENDS ${ASTIA_USB_OHCI_TEST_OBJECT})
 
+# UHCI QEMU keyboard module: the same drivers, but the UHCI host stays in its
+# probe for one bounded poll window so the timer-driven interrupt endpoint can
+# run before the runtime fixture exits.  Production code has no such wait.
+set(ASTIA_USB_UHCI_TEST_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/uhci.qemu-test.o)
+astia_add_module_object(
+        OUTPUT ${ASTIA_USB_UHCI_TEST_OBJECT}
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/uhci.cpp
+        COMPILE_OPTIONS
+                -DASTIA_UHCI_QEMU_TEST=1
+                -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
+                -fno-exceptions -fno-rtti -fno-threadsafe-statics
+                -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
+                -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
+                -DASTIA_MODULE_ET_REL=1 ${ASTIA_USB_PLATFORM_FLAGS}
+                ${ASTIA_USB_PLATFORM_INCLUDES}
+                -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ecm.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
+                ${ASTIA_USB_ABI_HEADERS}
+        COMMENT "Compiling USB UHCI QEMU test driver")
+
+set(ASTIA_USB_UHCI_TEST_MODULE ${CMAKE_CURRENT_BINARY_DIR}/usb-uhci-test.km)
+add_custom_command(
+        OUTPUT ${ASTIA_USB_UHCI_TEST_MODULE}
+        COMMAND ${CMAKE_LINKER} -r
+                ${ASTIA_USB_XHCI_OBJECT}
+                ${ASTIA_USB_EHCI_OBJECT}
+                ${ASTIA_USB_OHCI_OBJECT}
+                ${ASTIA_USB_UHCI_TEST_OBJECT}
+                -o ${ASTIA_USB_UHCI_TEST_MODULE}
+        DEPENDS ${ASTIA_USB_XHCI_OBJECT}
+                ${ASTIA_USB_EHCI_OBJECT}
+                ${ASTIA_USB_OHCI_OBJECT}
+                ${ASTIA_USB_UHCI_TEST_OBJECT}
+        COMMENT "Linking USB UHCI QEMU test module"
+        VERBATIM)
+add_custom_target(usb_uhci_test_module DEPENDS ${ASTIA_USB_UHCI_TEST_MODULE})
+
 
 set(ASTIA_USB_FAILURE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km)
 astia_add_module_object(
@@ -339,7 +388,7 @@ if(ASTIA_BUILD_TESTS)
                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-uhci-qemu.sh)
         set_tests_properties(usb_uhci_qemu_enumeration PROPERTIES
                 LABELS "module;usb;uhci;qemu;deterministic"
-                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts"
+                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts;ASTIA_USB_MODULE_TARGET=usb_uhci_test_module;ASTIA_USB_MODULE=${ASTIA_USB_UHCI_TEST_MODULE}"
                 FIXTURES_REQUIRED astia-qemu-artifacts
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
         add_test(NAME usb_xhci_qemu_enumeration

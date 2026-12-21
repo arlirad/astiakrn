@@ -57,20 +57,26 @@ through the pool, and a timed-out transfer is quarantined by stopping the
 controller, waiting for it to halt, detaching the queue, and restarting, so no
 slot is reused while the controller might still own it. Port reset follows the
 USB 2.0 root-port sequence: UHCI has no software port power switch, so the
-reset signal is driven for 20 ms, the EOP is allowed to finish, the change bits
-are cleared, the port is enabled, and the device gets its 10 ms recovery time.
+connection is debounced for 100 ms, the reset signal is driven for 20 ms, the
+EOP is allowed to finish, the change bits are cleared, the device gets its
+10 ms recovery time, and the port is enabled afterwards.
 
 Enumeration reuses `usb_protocol.hpp` and publishes a boot-keyboard interface as
 a `usb_function`, which the shared HID class driver binds through
-`function_host`. The first slice covers controller bring-up, enumeration,
-control transfers and HID binding; the interrupt endpoint poll, bulk transfers
-and the mass-storage path follow. On platforms where a companion EHCI shares
-the root ports, port ownership (the EHCI `POWNER` bit) is the EHCI driver's
-handoff to make before UHCI probes; this module has no PCI EHCI driver, and the
-A10 EHCI bindings do not share Intel companion ports. `run-uhci-qemu.sh` boots
-the module on QEMU's `piix3-usb-uhci` with a full-speed keyboard and requires
-the controller-ready, port-enabled, configured, HID-report and class-bound
-lines from the serial log.
+`function_host`. The interrupt endpoint is the steady-state path: a persistent
+interrupt IN TD stays published on the interrupt queue, so the controller
+retries a NAK every frame, and a timer callback at the endpoint interval
+decodes retired reports through `hid::boot_keyboard` into the input core. The
+data toggle follows the USB short-packet rule, and the queue element is
+terminated with a read-back handshake before it is republished. On platforms
+where a companion EHCI shares the root ports, port ownership (the EHCI `POWNER`
+bit) is the EHCI driver's handoff to make before UHCI probes; this module has no
+PCI EHCI driver, and the A10 EHCI bindings do not share Intel companion ports.
+`run-uhci-qemu.sh` boots the module on QEMU's `piix3-usb-uhci` with a full-speed
+keyboard, injects a held key through the monitor, and requires the
+controller-ready, port-enabled, configured, HID-report, interrupt-report and
+class-bound lines from the serial log. Bulk transfers and the mass-storage path
+follow.
 
 Build the ET_REL object and host tests with CMake. The host test includes a
 synthetic xHCI register image and exercises setup, TRB, ring, cancellation,
