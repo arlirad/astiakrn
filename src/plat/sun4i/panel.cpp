@@ -39,7 +39,15 @@ namespace astia::plat::sun4i::panel {
             const u64 wait  = static_cast<u64>(milliseconds) * 1000000u;
             const u64 start = astia::arch::timer_ns();
 
-            while (astia::arch::timer_ns() - start < wait) {
+            // Some boot flows reach the panel before the arch timer step.  If
+            // the source never advances the loop would never end, so bound it:
+            // a dead timer costs one bounded spin, a live one is unaffected.
+            constexpr u32 max_spins = 200000000;
+
+            for (u32 spins = 0; astia::arch::timer_ns() - start < wait; ++spins) {
+                if (spins >= max_spins)
+                    break;
+
                 astia::arch::cpu::relax();
             }
         }
@@ -50,6 +58,7 @@ namespace astia::plat::sun4i::panel {
         constexpr u32 power_settle_ms     = 20;
         constexpr u32 raster_settle_ms    = 20;
         constexpr u32 backlight_settle_ms = 10;
+        constexpr u32 raster_to_power_ms  = 20; // t4: raster stopped -> VDD off
         constexpr u32 power_off_settle_ms = 20;
 
         volatile u32* reg(u64 base, u32 offset) {
@@ -162,6 +171,10 @@ namespace astia::plat::sun4i::panel {
     }
 
     void disable() {
+        // t4: the raster has already stopped, but the panel's own charge
+        // needs a frame time to collapse before VDD goes away.
+        delay_ms(raster_to_power_ms);
+
         set_data(pio_bank_h, power_pin, false);
 
         delay_ms(power_off_settle_ms);
