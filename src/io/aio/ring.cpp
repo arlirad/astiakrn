@@ -418,7 +418,8 @@ namespace astia::io::aio::ring {
                 !transaction.map_4k(base + offset, phys & ~mm::page_mask,
                                     mm::mapping_flags::present |
                                         mm::mapping_flags::writable |
-                                        mm::mapping_flags::user))
+                                        mm::mapping_flags::user |
+                                        mm::mapping_flags::no_execute))
                 return -ENOMEM;
         }
 
