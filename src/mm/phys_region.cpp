@@ -239,6 +239,17 @@ namespace astia::mm {
         return share_range(0, _pages);
     }
 
+    bool phys_region::retain_ref() {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        if (_refs == ~u32{0})
+            return false;
+
+        ++_refs;
+
+        return true;
+    }
+
     u32 phys_region::references() {
         arch::interrupt_spinlock_guard guard(_lock);
 

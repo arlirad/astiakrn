@@ -4,6 +4,10 @@
 #include <astia/common.hpp>
 #include <astia/optional.hpp>
 
+namespace astia::mm {
+    class phys_region;
+}
+
 namespace astia::gfx {
     enum class surface_usage : u32 {
         none            = 0,
@@ -229,6 +233,15 @@ namespace astia::gfx {
 
         /// Return the surface to the device.  Called by ~surface().
         virtual void release_surface(u32 handle) = 0;
+
+        /// Backing frames of a surface, for sharing it with userspace.
+        /// Borrowed: the caller takes its own reference while it lives.
+        /// A device whose surfaces are not frame-backed returns nullptr.
+        virtual mm::phys_region* surface_region(u32 handle) {
+            (void) handle;
+
+            return nullptr;
+        }
 
         /// Copy a rectangle between two surfaces.  The default is a CPU row
         /// copy through the surface mappings; a GPU driver may override it.

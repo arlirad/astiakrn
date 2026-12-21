@@ -160,6 +160,9 @@ namespace astia::fs::filesystems {
         }
 
         mm::phys_region* memory_region() override {
+            if (_storage == nullptr || !_storage->retain_ref())
+                return nullptr;
+
             return _storage;
         }
 
