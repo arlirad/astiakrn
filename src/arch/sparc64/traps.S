@@ -983,6 +983,10 @@ c_trap:
     sethi %hi(active_kernel_stack_top), %g3
     or    %g3, %lo(active_kernel_stack_top), %g3
     ldx   [%g3], %g3
+    /* 0x87f = the 0x7ff V9 bias plus the 128-byte entry-window save area.
+       stack_top is 16-byte aligned (heap alignment 16), so %sp is 1 mod 16:
+       exactly the ABI's biased stack pointer, the same value
+       context_prepare_kernel and the ring-3 trampoline install. */
     sub   %g3, 0x87f, %g3
     mov   %g3, %sp
     mov   %g2, %o0
