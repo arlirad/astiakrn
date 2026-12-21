@@ -10,8 +10,18 @@ namespace astia::arch::ppc {
     inline constexpr u32 msr_recoverable        = 1u << 1;  // RI
     inline constexpr u32 msr_data_space         = 1u << 4;  // DS
     inline constexpr u32 msr_instruction_space  = 1u << 5;  // IS
+    inline constexpr u32 msr_debug_interrupt    = 1u << 9;  // DE
     inline constexpr u32 msr_problem_state      = 1u << 14; // PR
     inline constexpr u32 msr_external_interrupt = 1u << 15; // EE
+    inline constexpr u32 msr_critical_interrupt = 1u << 17; // CE
+
+    /// Every software-maskable interrupt class.  MSR[EE] alone gates the
+    /// external input and the decrementer; a critical input (CE) or debug
+    /// interrupt (DE) still arrives with EE clear, so code that must not be
+    /// interrupted (the 64-bit atomic fallback's two-word access) closes all
+    /// three - the same set the exception vectors mask on entry.
+    inline constexpr u32 msr_software_maskable =
+        msr_external_interrupt | msr_critical_interrupt | msr_debug_interrupt;
 
     /// Bits a problem-state image must carry: problem state, both
     /// translation-space selects (the user TLB1 windows are tagged space 1),

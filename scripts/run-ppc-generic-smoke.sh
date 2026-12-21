@@ -2113,6 +2113,7 @@ run_case() {
     port_require_pattern 'ppc32 tls: main and thread copies ok'
     # The timer preempts the busy loop under the process PID.
     port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
+    port_require_pattern 'sched: timer interrupt scope ok'
     # context_prepare_user_start entered a second user thread with the argument
     # the creator passed, on the creator's stack; it exited through thread_exit.
     port_require_pattern 'thread: ppc32 user thread running'
