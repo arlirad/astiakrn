@@ -240,8 +240,9 @@ namespace astia::usb::uhci {
         ///
         /// A STALL is different: the endpoint is halted until the host clears
         /// the halt with a control request, which this poll (timer context)
-        /// cannot issue.  The endpoint is given up at once, with the toggle
-        /// back at DATA0 for a later restart after the halt is cleared.
+        /// cannot issue.  The endpoint is given up at once, counting the one
+        /// real failure, with the toggle back at DATA0 for a later restart
+        /// after the halt is cleared.
         interrupt_action step(uint32_t status, uint16_t max_packet, unsigned capacity,
                               unsigned failure_limit = interrupt_failure_limit) {
             if (td_active(status)) {
@@ -254,8 +255,9 @@ namespace astia::usb::uhci {
             length      = 0;
 
             if ((status & status_stalled) != 0) {
-                toggle   = false;
-                failures = failure_limit;
+                toggle = false;
+
+                ++failures;
 
                 return interrupt_action::give_up;
             }
