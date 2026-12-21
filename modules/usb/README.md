@@ -1,8 +1,9 @@
-# USB host stack: xHCI and EHCI
+# USB host stack: xHCI, EHCI and OHCI
 
 This directory contains a bounded C++ USB host stack and ET_REL host drivers
-for xHCI (PCI) and EHCI (Allwinner A10 platform MMIO). `usb_protocol.hpp` owns
-the typed host-side USB model: little-endian
+for xHCI (PCI), EHCI (Allwinner A10 platform MMIO) and OHCI (Allwinner A10
+platform MMIO). `usb_protocol.hpp` owns the typed host-side USB model:
+little-endian
 descriptor decoding, bounded configuration parsing, HID descriptor validation,
 interface and endpoint validation, enumeration state transitions,
 generation-checked transfer lifetime, standard setup requests, and a fixed-size
@@ -69,6 +70,31 @@ modules/usb/run-ehci-qemu.sh build/sun4i-a10-generic/src/astiakrn \
 
 The A10 CCU gates, USB PHY and VBUS control are not programmed yet; QEMU does
 not model them, so they are the next step for the hardware tablet.
+
+## OHCI (Allwinner A10)
+
+`ohci.hpp` and `ohci.cpp` add an OHCI 1.0 host controller driver for the
+Allwinner A10, the full/low-speed companion of the EHCI controllers. It
+programs the root hub ports, builds endpoint and transfer descriptor chains
+for control, bulk and interrupt transfers, runs the periodic schedule through
+the 32-entry HCCA interrupt table, and publishes HID functions through the
+shared `function_host` interface. Completion is polled through the done queue
+and each descriptor's condition code, and the Cortex-A8 cache maintenance
+matches the EHCI driver.
+
+The driver brings up OHCI1. The EHCI driver claims the ports of every
+controller it starts with `CONFIGFLAG=1`, so a shared boot leaves the companion
+without devices until a port-ownership handoff is implemented. The QEMU harness
+therefore uses `usb-ohci-test.km`, a module build with `ASTIA_USB_OHCI_TEST`
+that skips the EHCI probe: `run-ohci-qemu.sh` attaches a full-speed keyboard
+and a mass-storage device to the second USB pair (`usb-bus.1`) and requires the
+same HID binding, control/interrupt transfers and bulk-only INQUIRY round trip
+as the EHCI harness:
+
+```sh
+modules/usb/run-ohci-qemu.sh build/sun4i-a10-generic/src/astiakrn \
+    build/sun4i-a10-generic/modules/usb/usb.km
+```
 
 ## Android USB tethering
 

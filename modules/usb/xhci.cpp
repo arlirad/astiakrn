@@ -24,6 +24,7 @@
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
 #include "ncm.hpp"
+#include "ohci.hpp"
 #include "rndis.hpp"
 #include "usb_bus.hpp"
 
@@ -3837,12 +3838,18 @@ astia::core::task<void> module_main() {
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
 
-#if defined(ASTIA_USB_EHCI_SUN4I)
+#if defined(ASTIA_USB_EHCI_SUN4I) && !defined(ASTIA_USB_OHCI_TEST)
     // The A10 has no PCI host bridge: its EHCI controllers live in the
     // identity-mapped platform window, so the bring-up probes them directly
     // instead of waiting for a PCI function to match.  The definition is only
     // set for the sun4i port: on the ARMv7 virt target 0x01c14000 is unmapped.
+    // The OHCI QEMU harness build skips this probe so the companion ports stay
+    // routed to OHCI.
     (void) astia::usb::ehci::probe_sun4i();
+#endif
+
+#if defined(ASTIA_USB_OHCI_SUN4I)
+    (void) astia::usb::ohci::probe_sun4i();
 #endif
 
     co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
