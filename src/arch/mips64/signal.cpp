@@ -10,6 +10,8 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/user_layout.hpp>
 
+#include "context.hpp"
+
 #include <cstddef>
 
 // restore_signal() reinterprets the saved signal context as the n64 syscall
@@ -41,6 +43,9 @@ namespace {
      * is soft-float, so CU1 is opened only around the transfers and the
      * previous Status is restored immediately. */
     void save_fp_tail(astia_mips64_signal_context_t& out) {
+        if (astia::arch::astia_mips64_fpu_present == 0)
+            return;
+
         astia::u64 status = 0;
 
         __asm__ volatile("mfc0 %0, $12" : "=r"(status));
@@ -104,6 +109,9 @@ namespace {
     }
 
     void restore_fp_tail(const astia_mips64_signal_context_t& in) {
+        if (astia::arch::astia_mips64_fpu_present == 0)
+            return;
+
         astia::u64 status = 0;
 
         __asm__ volatile("mfc0 %0, $12" : "=r"(status));

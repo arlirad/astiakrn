@@ -1,3 +1,4 @@
+#include <astia/arch/context.hpp>
 #include <astia/arch/mips/cp0.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
@@ -6,7 +7,8 @@
 #include "board.hpp"
 #include "dev/console.hpp"
 
-extern "C" void kmain_entry(void* start_info);
+extern "C" void       kmain_entry(void* start_info);
+extern "C" astia::u32 astia_mips64_fpu_present;
 
 namespace {
     using namespace astia;
@@ -188,6 +190,16 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
 
     // Boot logs must be visible even if a later init step fails.
     (void) dev::register_console("/dev/console", &early_console);
+
+    // CP1 is optional: the switch must not touch FP registers without it.
+    {
+        const u32 config1 = arch::mips::cp0::read_config1();
+
+        astia_mips64_fpu_present = (config1 & 1u) != 0 ? 1u : 0u;
+
+        if (astia_mips64_fpu_present == 0)
+            uart_line("cp0: no CP1 unit; FP context switching disabled");
+    }
 
     // EntryLo.XI (non-executable mappings) is honoured only when
     // PageGrain.XIE is set.  Enable it only when the CPU advertises the
