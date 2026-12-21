@@ -5,6 +5,8 @@
 #include "trap_frame_defs.h"
 
 extern "C" volatile astia::u64 miss_debug[16];
+extern "C" volatile astia::u64 spill_depth_max;
+extern "C" volatile astia::u64 spill_violation_count;
 
 #ifdef ASTIA_SPARC64_GENERIC
 namespace astia::arch {
@@ -81,6 +83,8 @@ namespace astia::arch::sparc64 {
         field("miss_target", miss_debug[1]);
         field("miss_tag0", miss_debug[2]);
         field("miss_tag1", miss_debug[3]);
+        field("spill_max", spill_depth_max);
+        field("spill_viol", spill_violation_count);
         field("tnpc", frame->tnpc);
         field("tstate", frame->tstate);
         field("sp", frame->sp);

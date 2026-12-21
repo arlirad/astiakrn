@@ -107,9 +107,32 @@
     sllx  %g3, 3, %g3
     add   %g3, %g1, %g3
     stxa  %g2, [%g3] 0x15
+    /* Debug high-water mark (after the store: %g3/%g4 are dead here and %g5
+       holds the last image address, so the delta is recomputed): a leak
+       shows as a depth climbing to capacity long before the containment
+       redirect fires. */
+    sethi %hi(spill_depth_max), %g4
+    or    %g4, %lo(spill_depth_max), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g3
+    or    %g3, %lo(KERNEL_LOAD_DELTA), %g3
+    sub   %g4, %g3, %g4
+    ldxa  [%g4] 0x15, %g3
+    cmp   %g2, %g3
+    ble   7f
+    nop
+    stxa  %g2, [%g4] 0x15
+7:
     ba    8f
     nop
 9:
+    /* Record the violation before containing it, so a report can tell a
+       leak (depth at capacity) from a one-off. */
+    sethi %hi(spill_violation_count), %g3
+    or    %g3, %lo(spill_violation_count), %g3
+    sub   %g3, %g5, %g3
+    ldxa  [%g3] 0x15, %g4
+    add   %g4, 1, %g4
+    stxa  %g4, [%g3] 0x15
     SPILL_FLAG
     SPILL_CONTAIN
 8:
@@ -125,6 +148,12 @@
     cmp   %g2, 0
     bg    9f
     nop
+    sethi %hi(spill_violation_count), %g3
+    or    %g3, %lo(spill_violation_count), %g3
+    sub   %g3, %g5, %g3
+    ldxa  [%g3] 0x15, %g4
+    add   %g4, 1, %g4
+    stxa  %g4, [%g3] 0x15
     SPILL_FLAG
     SPILL_CONTAIN
     mov   %g0, %l0

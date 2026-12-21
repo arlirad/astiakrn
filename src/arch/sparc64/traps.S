@@ -63,6 +63,28 @@ astia_sparc64_trap_table:
     nop
     .endm
 
+    /* Walk the register ring back to the window named by `target` (a %g
+       register holding a CWP).  An async C door returns without unwinding
+       its SAVEs, so the ring can sit in a later window than the trap entered
+       in; RESTORE moves the windows the way the hardware does and an
+       exhausted ring traps to the fill handler, which refills from the LIFO.
+       A direct %cwp write does not achieve this (astiakrn#1114).
+
+       Clobbers %g5 and writes %o0 (RESTORE's destination register). */
+    .macro UNWIND_TO target
+    rdpr  %cwp, %g5
+    cmp   %g5, \target
+    be    8\@f
+    nop
+9\@:
+    restore %g0, %g0, %g0
+    rdpr  %cwp, %g5
+    cmp   %g5, \target
+    bne   9\@b
+    nop
+8\@:
+    .endm
+
     /* Append {kind, cwp, %sp, %i7} of one window spill (kind 0) or fill
        (kind 1) to a ring in .data.  %sp is the window's own stack pointer:
        a fill must read from the same address its spill wrote to.  Bypass
@@ -1006,6 +1028,11 @@ c_trap:
     ba    1b
     nop
 2:
+    /* Unwind to the interrupted window before retrying: the C dispatcher
+       may have returned in a different window than the trap entered in. */
+    rdpr  %tstate, %g4
+    and   %g4, 0x7, %g4
+    UNWIND_TO %g4
     retry
 
 #ifdef ASTIA_SPARC64_GENERIC
@@ -1084,22 +1111,11 @@ syscall_entry:
     sub   %g2, 0x100, %g2
     /* The async C door returns without unwinding its SAVEs, so the ring may
        sit in a later window than the trap entered in - and the %o restore
-       below is only correct in the entry window.  Walk back with RESTORE,
-       which moves the windows properly and refills from the LIFO when the
-       ring is exhausted (a direct %cwp write does not, astiakrn#1114). */
-    ldx   [%g2 + SYSCALL_IMAGE_TSTATE], %g3
-    and   %g3, 0x7, %g5
-    rdpr  %cwp, %g4
-    cmp   %g4, %g5
-    be    8f
-    nop
-9:
-    restore %g0, %g0, %g0
-    rdpr  %cwp, %g4
-    cmp   %g4, %g5
-    bne   9b
-    nop
-8:
+       below is only correct in the entry window.  Unwind to the window the
+       resume image will select. */
+    ldx   [%g2 + SYSCALL_IMAGE_TSTATE], %g4
+    and   %g4, 0x7, %g4
+    UNWIND_TO %g4
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x00], %o0
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x08], %o1
     ldx   [%g2 + SYSCALL_IMAGE_O + 0x10], %o2
@@ -1244,6 +1260,17 @@ boot_spill_state:
     /* Set when a spill LIFO overflowed or underflowed. */
     .globl spill_ring_fault
 spill_ring_fault:
+    .xword 0
+
+    /* Debug counters for the spill LIFO: the deepest per-window depth ever
+       seen and the number of overflow/underflow containments.  Reported by
+       the C trap dispatcher; they never gate the handler. */
+    .balign 8
+    .globl spill_depth_max
+spill_depth_max:
+    .xword 0
+    .globl spill_violation_count
+spill_violation_count:
     .xword 0
 
     .globl miss_debug
