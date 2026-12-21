@@ -39,10 +39,18 @@ namespace astia::dev {
 
         private:
         bool create_scanout();
+        bool prepare_scratch();
+        void release_scratch();
+
+        static bool rebind_to_scratch(void* context);
+        static bool rebind_to_scanout(void* context);
 
         gfx::scanout           _scanout{};
         psf_font               _font{};
         boot::framebuffer_info _info{};
+        gfx::canvas            _scratch_canvas{};
+        u64                    _scratch_frame  = 0;
+        usz                    _scratch_pages  = 0;
         u32                    _visible_height = 0;
         bool                   _ready          = false;
     };

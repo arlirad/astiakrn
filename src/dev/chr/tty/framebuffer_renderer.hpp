@@ -10,6 +10,10 @@ namespace astia::dev {
         public:
         bool attach(const gfx::canvas& canvas, const psf_font& font, u32 visible_height,
                     u32 ring_rows = 0);
+        /// Point at a new canvas without touching the cell grid, cursor or
+        /// escape state.  Used when the display is handed to a userspace
+        /// master: the renderer keeps parsing output into its cells.
+        bool rebind(const gfx::canvas& canvas);
         void detach();
 
         using pan_callback = void (*)(void* context, usz offset);

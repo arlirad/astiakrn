@@ -81,15 +81,9 @@ namespace astia::dev {
                 _renderer.set_visible(visible);
             }
 
-            /// Release the canvas view for a display handoff.
-            void suspend() {
-                _renderer.set_visible(false);
-                _renderer.detach();
-            }
-
-            /// Rebind to the (possibly recreated) canvas.
-            void resume() {
-                (void) _display.attach(_renderer);
+            /// Rebind to another canvas without losing the text grid.
+            bool rebind(const gfx::canvas& canvas) {
+                return _renderer.rebind(canvas);
             }
 
             private:
@@ -180,15 +174,7 @@ namespace astia::dev {
         return true;
     }
 
-    void virtual_terminal_suspend_display() {
-        for (u32 index = 0; index < manager.count; ++index) {
-            vt_backend* backend = manager.slots[index].backend;
-            if (backend != nullptr)
-                backend->suspend();
-        }
-    }
-
-    void virtual_terminal_resume_display() {
+    void virtual_terminal_rebind_display(const gfx::canvas& canvas, bool show_active) {
         const u32 active =
             astia::atomic_ref<u32>(manager.active).load(astia::memory_order::acquire);
 
@@ -197,8 +183,8 @@ namespace astia::dev {
             if (backend == nullptr)
                 continue;
 
-            backend->resume();
-            backend->set_visible(index == active);
+            (void) backend->rebind(canvas);
+            backend->set_visible(show_active && index == active);
         }
     }
 

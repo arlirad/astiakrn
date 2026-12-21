@@ -115,6 +115,19 @@ namespace astia::dev {
         return true;
     }
 
+    bool framebuffer_renderer::rebind(const gfx::canvas& canvas) {
+        if (_font == nullptr || canvas.pixels == nullptr || canvas.pitch == 0 ||
+            canvas.width < _columns * 8 || canvas.height < _rows * _font->glyph_height())
+            return false;
+
+        _pixels       = static_cast<volatile u8*>(canvas.pixels);
+        _canvas       = canvas;
+        _row_bytes    = static_cast<usz>(canvas.pitch) * _font->glyph_height();
+        _cursor_drawn = false;
+
+        return true;
+    }
+
     void framebuffer_renderer::detach() {
         _pixels        = nullptr;
         _font          = nullptr;

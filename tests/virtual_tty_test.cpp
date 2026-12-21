@@ -144,3 +144,37 @@ ASTIA_TEST(virtual_tty_ioctl_owns_foreground_group) {
     ASTIA_CHECK(tty.ioctl(TIOCGPGRP, &group, sizeof(group)) == 0);
     ASTIA_CHECK(group == 23);
 }
+
+ASTIA_TEST(console_handoff_gates_backend_flushes) {
+    // Process-lifetime backend: selecting it changes global console state
+    // for the rest of this test binary, so it must not be a stack object.
+    struct counting_backend final : astia::dev::console_backend {
+        bool write_byte(astia::u8) override {
+            return true;
+        }
+
+        void flush() override {
+            ++flushes;
+        }
+
+        astia::u32 flushes = 0;
+    };
+
+    static counting_backend backend;
+
+    ASTIA_CHECK(astia::dev::select_console_backend(&backend));
+
+    const astia::u32 before = backend.flushes;
+
+    astia::dev::console_flush();
+    ASTIA_CHECK(backend.flushes == before + 1);
+
+    ASTIA_CHECK(astia::dev::console_handoff_suspend(nullptr, nullptr));
+    ASTIA_CHECK(!astia::dev::console_handoff_suspend(nullptr, nullptr));
+    astia::dev::console_flush();
+    ASTIA_CHECK(backend.flushes == before + 1);
+
+    astia::dev::console_handoff_resume(nullptr, nullptr);
+    astia::dev::console_flush();
+    ASTIA_CHECK(backend.flushes == before + 2);
+}
