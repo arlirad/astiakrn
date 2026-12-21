@@ -111,7 +111,7 @@ namespace astia::arch {
         if (value == nullptr || image == nullptr)
             return false;
 
-        constexpr usz image_words = 25;
+        constexpr usz image_words = 26;
         constexpr usz image_bytes = image_words * sizeof(u64);
         constexpr usz guard_bytes = 64;
 
@@ -133,6 +133,9 @@ namespace astia::arch {
         }
 
         *value = context{};
+
+        // The parent is running: its CP1 state is live, not in the context.
+        context_save_fp(value);
 
         value->s0 = reinterpret_cast<u64>(staged);
         value->sp =

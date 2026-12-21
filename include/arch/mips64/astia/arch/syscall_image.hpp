@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/mips/cp0.hpp>
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -76,6 +77,10 @@ namespace astia::arch {
 
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
+
+            // The CP1 tail lives past the syscall image: restore it from the
+            // full context, not from raw_.
+            astia_mips64_restore_signal_fp(storage);
 
             return static_cast<i64>(raw_.v0);
         }
