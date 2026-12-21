@@ -720,7 +720,11 @@ namespace astia::core {
         // 32-bit CAS stays lock-free on every target (RV32 has no 64-bit AMO,
         // so atomic<u64> would take a libatomic lock that an interrupt could
         // deadlock against).  On LP64 a 64-bit head is used.
-#if UINTPTR_MAX == 0xffffffffu
+        // Use the compiler's pointer-size builtin, not UINTPTR_MAX: the
+        // latter is a <cstdint> macro that is not defined in every
+        // translation unit, so different TUs could disagree on the head type
+        // (an ODR violation that made 32- and 64-bit CASes share one head).
+#if __SIZEOF_POINTER__ == 4
         using frame_head_type = u32;
 
         static constexpr u32 frame_head_index_bits = 6;
@@ -729,6 +733,8 @@ namespace astia::core {
 
         static constexpr u32 frame_head_index_bits = 32;
 #endif
+        static_assert(sizeof(frame_head_type) == sizeof(void*),
+                      "the frame-pool head must match the pointer width");
         static constexpr frame_head_type frame_head_index_mask =
             (frame_head_type{1} << frame_head_index_bits) - 1;
 

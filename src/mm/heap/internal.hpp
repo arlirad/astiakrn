@@ -19,9 +19,12 @@ namespace astia::mm::heap::detail {
         u32    magic; // identifies a live header for O(1) free
         bool   free;
 
-#if UINTPTR_MAX != UINT64_MAX
         // On 32-bit targets the fields above add up to 20 bytes; pad the
         // header back to the 16-byte multiple the payload alignment relies on.
+        // Branch on the compiler's pointer-size builtin: UINTPTR_MAX comes
+        // from <cstdint> and is not defined in every translation unit, which
+        // would give different TUs different block layouts.
+#if __SIZEOF_POINTER__ != 8
         u32 padding[3];
 #endif
     };
