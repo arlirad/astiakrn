@@ -61,6 +61,10 @@ namespace {
         void wake_next(fake_thread* value) {
             next = value;
         }
+
+        bool has_pending_resume() const {
+            return pending;
+        }
     };
 
     using queue_type = runnable_queue<fake_thread, 4>;

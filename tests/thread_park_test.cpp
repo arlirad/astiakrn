@@ -8,6 +8,7 @@
 
 #include "support/test.hpp"
 #include "thread.hpp"
+#include "wake_policy.hpp"
 
 #include <coroutine>
 #include <cstdlib>
@@ -215,6 +216,38 @@ ASTIA_TEST(thread_arm_wait_ignoring_cancellation_arms) {
 
     value.resume_pending();
 
+    ASTIA_CHECK(resumed);
+}
+
+// A parked thread whose state word was left at running (a stale wake) must
+// still get a run slot when a resume is queued for it: the "already
+// dispatched" shortcut would otherwise strand it forever.
+ASTIA_TEST(thread_wake_of_parked_running_thread_still_admits) {
+    astia::proc::thread value(nullptr, 13);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    ASTIA_CHECK(value.arm_park_unless_cancelled(pending.handle));
+    value.request_resume(pending.handle);
+    value.state(astia::proc::thread_state::running);
+    ASTIA_CHECK(value.has_pending_resume());
+
+    bool admitted = false;
+
+    const bool woken =
+        astia::proc::wake_thread(&value, [&admitted](astia::proc::thread*) {
+            admitted = true;
+
+            return true;
+        });
+
+    ASTIA_CHECK(woken);
+    ASTIA_CHECK(admitted);
+    ASTIA_CHECK(value.state() == astia::proc::thread_state::runnable);
+
+    value.resume_pending();
     ASTIA_CHECK(resumed);
 }
 
