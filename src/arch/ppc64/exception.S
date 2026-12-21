@@ -439,6 +439,72 @@ __ppc64_syscall_entry:
     std 0, 656(1)
     std 13, 664(1)        /* user thread pointer: restored last */
 
+    /* syscall_return image at 160 (layout pinned in syscall_image.hpp).
+       The return path above restores from this frame, not from the image,
+       but fork hands the image to context_prepare_fork so the child
+       inherits the parent's user state.  r0 is scratch here: every live
+       value it could hold is already stored above. */
+    li 0, 0
+    std 0, 160(1)         /* mode = ordinary */
+    std 14, 240(1)
+    std 15, 248(1)
+    std 16, 256(1)
+    std 17, 264(1)
+    std 18, 272(1)
+    std 19, 280(1)
+    std 20, 288(1)
+    std 21, 296(1)
+    std 22, 304(1)
+    std 23, 312(1)
+    std 24, 320(1)
+    std 25, 328(1)
+    std 26, 336(1)
+    std 27, 344(1)
+    std 28, 352(1)
+    std 29, 360(1)
+    std 30, 368(1)
+    std 31, 376(1)
+    ld 0, 536(1)
+    std 0, 168(1)         /* r3 */
+    ld 0, 544(1)
+    std 0, 176(1)         /* r4 */
+    ld 0, 552(1)
+    std 0, 184(1)         /* r5 */
+    ld 0, 560(1)
+    std 0, 192(1)         /* r6 */
+    ld 0, 568(1)
+    std 0, 200(1)         /* r7 */
+    ld 0, 576(1)
+    std 0, 208(1)         /* r8 */
+    ld 0, 648(1)
+    std 0, 216(1)         /* srr0 */
+    ld 0, 656(1)
+    std 0, 224(1)         /* srr1 */
+    ld 0, 520(1)
+    std 0, 232(1)         /* sp */
+    ld 0, 624(1)
+    std 0, 384(1)         /* lr */
+    ld 0, 528(1)
+    std 0, 392(1)         /* r2 */
+    ld 0, 616(1)
+    std 0, 400(1)         /* cr */
+    ld 0, 512(1)
+    std 0, 408(1)         /* r0 */
+    ld 0, 584(1)
+    std 0, 416(1)         /* r9 */
+    ld 0, 592(1)
+    std 0, 424(1)         /* r10 */
+    ld 0, 600(1)
+    std 0, 432(1)         /* r11 */
+    ld 0, 608(1)
+    std 0, 440(1)         /* r12 */
+    ld 0, 640(1)
+    std 0, 448(1)         /* xer */
+    ld 0, 632(1)
+    std 0, 456(1)         /* ctr */
+    ld 0, 664(1)
+    std 0, 464(1)         /* r13 */
+
     /* The C++ dispatcher addresses globals through the kernel TOC. */
     lis 2, .TOC.@ha
     addi 2, 2, .TOC.@l

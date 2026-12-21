@@ -17,7 +17,7 @@ namespace astia::arch {
     /// Return-side register image of a ring-3 caller on ppc64.
     class syscall_return {
         public:
-        static constexpr usz bytes = 30 * sizeof(u64);
+        static constexpr usz bytes = 39 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -77,6 +77,16 @@ namespace astia::arch {
             u64 callee[18]; // r14..r31
             u64 lr;
             u64 r2;
+            /// The rest of the caller's integer state that fork must hand
+            /// the child: CR, the volatile GPRs the argument window does not
+            /// cover, XER/CTR and the ELFv2 thread pointer.  The byte order
+            /// is pinned against the stores in exception.S.
+            u64 cr;
+            u64 r0;
+            u64 r9, r10, r11, r12;
+            u64 xer;
+            u64 ctr;
+            u64 r13;
         };
 
         static_assert(sizeof(layout) == bytes);
