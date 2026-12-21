@@ -1,0 +1,162 @@
+#include "../uhci.hpp"
+
+#include <cassert>
+#include <stdint.h>
+
+using namespace astia::usb::uhci;
+
+namespace {
+    void test_layout() {
+        assert(__builtin_offsetof(queue_head, link) == 0);
+        assert(__builtin_offsetof(queue_head, element) == 4);
+
+        assert(__builtin_offsetof(transfer_descriptor, link) == 0);
+        assert(__builtin_offsetof(transfer_descriptor, status) == 4);
+        assert(__builtin_offsetof(transfer_descriptor, token) == 8);
+        assert(__builtin_offsetof(transfer_descriptor, buffer) == 12);
+
+        // The controller requires 16-byte alignment of both structures; the
+        // queue head itself is only two dwords.
+        assert(sizeof(queue_head) == 8);
+        assert(sizeof(transfer_descriptor) == 16);
+    }
+
+    void test_link_pointers() {
+        // A terminated schedule entry has only the T bit.
+        assert(link_terminate == 1u);
+        // A queue head link keeps the Q bit over a 16-byte-aligned address.
+        assert(link_to_queue_head(0x12345000) == 0x12345002u);
+        assert(link_to_queue_head(0x1234500f) == 0x12345002u);
+        // A TD link drops the control bits of a stale pointer.
+        assert(link_to_transfer_descriptor(0x12345003) == 0x12345000u);
+        assert(link_queue_head == 2u);
+        assert(link_depth_first == 4u);
+    }
+
+    void test_token_encoding() {
+        const uint32_t setup = make_token(pid_setup, 0, 0, false, 8);
+
+        assert(token_pid(setup) == pid_setup);
+        assert(token_length(setup) == 8);
+        assert(!token_data_toggle(setup));
+        assert((setup & token_address_mask) == 0);
+        assert((setup & token_endpoint_mask) == 0);
+
+        const uint32_t in = make_token(pid_in, 3, 2, true, 64);
+
+        assert(token_pid(in) == pid_in);
+        assert(token_length(in) == 64);
+        assert(token_data_toggle(in));
+        assert(((in & token_address_mask) >> token_address_shift) == 3);
+        assert(((in & token_endpoint_mask) >> token_endpoint_shift) == 2);
+
+        // Zero-length stages store the all-ones length and decode back to 0.
+        const uint32_t status = make_token(pid_out, 1, 0, true, 0);
+
+        assert(token_length(status) == 0);
+        assert(((status & token_length_mask) >> token_length_shift) == 0x7ffu);
+
+        // The address field is seven bits wide.
+        assert(((make_token(pid_in, 0xff, 0, false, 1) & token_address_mask) >>
+                token_address_shift) == 0x7fu);
+    }
+
+    void test_status_helpers() {
+        const uint32_t active = make_td_status(false);
+
+        assert(td_active(active));
+        assert(!td_failed(active));
+        assert((active & status_error_count_mask) == status_error_count_mask);
+
+        const uint32_t low_speed = make_td_status(true, true, true);
+
+        assert((low_speed & status_low_speed) != 0);
+        assert((low_speed & status_complete) != 0);
+        assert((low_speed & status_short_packet) != 0);
+
+        // A retired TD carries the actual length and clears Active.
+        uint32_t done = active & ~status_active;
+
+        done |= 8u - 1u;
+
+        assert(!td_active(done));
+        assert(!td_failed(done));
+        assert(actual_length(done) == 8);
+
+        // Zero bytes is the wrapped all-ones field.
+        assert(actual_length(status_actual_length_mask) == 0);
+
+        // Every error bit fails the TD.
+        assert(td_failed(done | status_stalled));
+        assert(td_failed(done | status_crc_error));
+        assert(td_failed(done | status_babble));
+        assert(td_failed(done | status_buffer_error));
+        assert(td_failed(done | status_bitstuff_error));
+
+        // NAK and a short packet are not failures: the TD stays or retires
+        // without an error.
+        assert(!td_failed(done | status_nak));
+        assert(td_active(active | status_nak));
+    }
+
+    void test_register_map() {
+        assert(reg_command == 0x00);
+        assert(reg_status == 0x02);
+        assert(reg_interrupt == 0x04);
+        assert(reg_frame_number == 0x06);
+        assert(reg_frame_list_base == 0x08);
+        assert(reg_port_status == 0x10);
+        assert(port_status_stride == 2);
+        assert((status_write_to_clear & status_halted) == 0);
+        assert((port_write_to_clear & port_connected) == 0);
+        assert(frame_list_entries * sizeof(uint32_t) == 4096);
+    }
+
+    void test_fill_helpers() {
+        queue_head head{};
+
+        fill_queue_head(head, link_to_queue_head(0x2000), link_terminate);
+
+        assert(head.link == 0x2002u);
+        assert(head.element == link_terminate);
+
+        transfer_descriptor entry{};
+
+        fill_transfer_descriptor(entry, link_terminate, make_td_status(false),
+                                 make_token(pid_setup, 0, 0, false, 8), 0x3000);
+        assert(entry.link == link_terminate);
+        assert(td_active(entry.status));
+        assert(token_pid(entry.token) == pid_setup);
+        assert(entry.buffer == 0x3000);
+    }
+
+    void test_data_toggle_advance() {
+        // A short packet ends the sequence and keeps the toggle.
+        assert(!advance_toggle(false, 31, 64));
+        assert(advance_toggle(true, 36, 64));
+        // A full packet flips it, and so does every even packet run.
+        assert(advance_toggle(false, 64, 64));
+        assert(!advance_toggle(true, 64, 64));
+        assert(!advance_toggle(false, 128, 64));
+        assert(advance_toggle(true, 128, 64));
+        // Nothing moved, or no packet size: the toggle is unchanged.
+        assert(!advance_toggle(false, 0, 64));
+        assert(advance_toggle(true, 0, 64));
+        assert(!advance_toggle(false, 8, 0));
+        // A control data stage that is an even number of packets keeps it.
+        assert(advance_toggle(true, 64, 8));
+        assert(!advance_toggle(true, 72, 8));
+    }
+} // namespace
+
+int main() {
+    test_layout();
+    test_link_pointers();
+    test_token_encoding();
+    test_status_helpers();
+    test_register_map();
+    test_fill_helpers();
+    test_data_toggle_advance();
+
+    return 0;
+}

@@ -5,3 +5,7 @@ match:
     class: 0x0c
     subclass: 0x03
     prog-if: 0x30
+  - bus: pci
+    class: 0x0c
+    subclass: 0x03
+    prog-if: 0x00

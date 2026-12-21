@@ -13,7 +13,7 @@ set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
-set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp ohci.cpp)
+set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp ohci.cpp uhci.cpp)
 set(ASTIA_USB_OBJECTS)
 
 # The EHCI/OHCI probes target the A10's controller window, which only the
@@ -51,6 +51,7 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
                     ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
@@ -138,6 +139,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
@@ -239,6 +241,18 @@ astia_add_host_unit(
 
 add_custom_target(usb_ohci_unit_target ALL DEPENDS ${ASTIA_USB_OHCI_UNIT})
 
+set(ASTIA_USB_UHCI_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_uhci_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_USB_UHCI_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/uhci_test.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp)
+
+add_custom_target(usb_uhci_unit_target ALL DEPENDS ${ASTIA_USB_UHCI_UNIT})
+
 find_program(ASTIA_USB_QEMU qemu-system-x86_64)
 find_program(ASTIA_USB_CPIO cpio)
 find_program(ASTIA_USB_GRUB_FILE grub-file)
@@ -293,6 +307,9 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME usb_ohci_unit COMMAND ${ASTIA_USB_OHCI_UNIT})
     astia_add_test_label(usb_ohci_unit "module;usb;ohci;host;deterministic")
     astia_add_test_label(usb_ohci_unit "sanitizer-host")
+    add_test(NAME usb_uhci_unit COMMAND ${ASTIA_USB_UHCI_UNIT})
+    astia_add_test_label(usb_uhci_unit "module;usb;uhci;host;deterministic")
+    astia_add_test_label(usb_uhci_unit "sanitizer-host")
     add_test(NAME usb_xhci_probe_stack_usage
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/probe_stack_usage.py
@@ -318,6 +335,13 @@ if(ASTIA_BUILD_TESTS)
             LABELS "module;usb;xhci;host;deterministic")
     astia_add_test_label(usb_xhci_stop_quarantine_policy "sanitizer-host-support")
     if(ASTIA_MODULE_QEMU)
+        add_test(NAME usb_uhci_qemu_enumeration
+                COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-uhci-qemu.sh)
+        set_tests_properties(usb_uhci_qemu_enumeration PROPERTIES
+                LABELS "module;usb;uhci;qemu;deterministic"
+                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts"
+                FIXTURES_REQUIRED astia-qemu-artifacts
+                RESOURCE_LOCK "astia-qemu;astia-build-tree")
         add_test(NAME usb_xhci_qemu_enumeration
                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
         set_tests_properties(usb_xhci_qemu_enumeration PROPERTIES
@@ -365,6 +389,13 @@ add_custom_target(usb_qemu_capability_smoke
 
 add_custom_target(usb_qemu_keyboard_vga_smoke
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-keyboard-vga-smoke.sh
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
+
+add_custom_target(usb_qemu_uhci_smoke
+        COMMAND ${CMAKE_COMMAND} -E env
+                ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts
+                ${CMAKE_CURRENT_SOURCE_DIR}/run-uhci-qemu.sh
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)
 
