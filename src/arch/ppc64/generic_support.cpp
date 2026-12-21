@@ -358,8 +358,12 @@ namespace astia::arch {
         frame->gpr[3] = signo;
         frame->gpr[4] = info;
         frame->gpr[5] = context;
-        frame->lr     = restorer;
-        frame->srr0   = handler;
+        // ELFv2 global entry derives r2 (TOC) from r12; a handler reached
+        // through a function pointer is a global entry, so leave the target
+        // there exactly as context_prepare_user_start does for first entry.
+        frame->gpr[12] = handler;
+        frame->lr      = restorer;
+        frame->srr0    = handler;
     }
 
     bool register_user_fault_handler(user_fault_handler handler) {
@@ -531,6 +535,7 @@ namespace astia::arch {
             slots.r3   = frame.gpr[3];
             slots.r4   = frame.gpr[4];
             slots.r5   = frame.gpr[5];
+            slots.r12  = frame.gpr[12];
             slots.sp   = frame.gpr[1];
             slots.lr   = frame.lr;
             slots.srr0 = frame.srr0;
