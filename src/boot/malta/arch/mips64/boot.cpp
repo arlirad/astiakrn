@@ -153,6 +153,7 @@ namespace {
 
     extern "C" const char __text_start[];
     extern "C" const char __text_end[];
+    extern "C" u64        astia_mips64_kernel_stack_top;
 
     /// Weak hook from the task frame guard: dump the frame words and halt.
     void frame_guard_report(const void* frame) {
@@ -188,6 +189,7 @@ namespace {
         }
 
         uart_hex(return_address, 16);
+
         uart[0] = '\n';
 
         const u64 text_begin = reinterpret_cast<u64>(__text_start);
@@ -195,9 +197,17 @@ namespace {
 
         const auto* stack = reinterpret_cast<const u64*>(stack_pointer);
 
+        // Bound the scan to the current kernel stack when it is known: the
+        // stack grows down from its top, so anything above is other memory.
+        const u64 stack_top = astia_mips64_kernel_stack_top;
+
         u32 printed = 0;
 
         for (usz index = 0; index < 2048 && printed < 24; ++index) {
+            if (stack_top > stack_pointer &&
+                stack_pointer + index * sizeof(u64) >= stack_top)
+                break;
+
             const u64 value = stack[index];
 
             if (value < text_begin || value >= text_end)
@@ -208,6 +218,7 @@ namespace {
             }
 
             uart_hex(value, 16);
+
             uart[0] = '\n';
 
             ++printed;
