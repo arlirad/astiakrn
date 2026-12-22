@@ -78,6 +78,9 @@ if(ASTIA_BUILD_TESTS)
             virtio_blk_unit_target
             wifi_unit_target
             wifi_wpa2_unit_target
+            rtl8188cu_chip_unit_target
+            rtl8188cu_firmware_unit_target
+            rtl8188cu_loader_unit_target
             intel8265_unit_target
             intel8265_transport_unit_target
             intel8265_firmware_loader_unit_target
