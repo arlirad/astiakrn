@@ -144,7 +144,11 @@ __ppc64_vector_data_storage:
     mfsrr1 12
     andi. 12, 12, 0x4000
     bne 6f
+    /* 288 bytes below r1 are the interrupted leaf's red zone and the
+       next 64 its caller-provided parameter area; step past both so this
+       callee cannot touch them. */
     ld 1, 200(1) /* interrupted kernel r1 */
+    addi 1, 1, -384
     bl astia_ppc64_exception_exit
     b 7f
 6:
@@ -791,7 +795,11 @@ __ppc64_syscall_entry:
        consumed on this return path yet. */
     ld 0, 160(1)
     cmpdi 0, 0
-    bne .Lresume_done
+    beq .Lexec_resume
+    cmpdi 0, 1
+    beq .Lsignal_resume
+    b .Lresume_done
+.Lexec_resume:
     ld 0, 216(1)
     ld 9, 648(1)
     cmpld 0, 9
@@ -804,6 +812,28 @@ __ppc64_syscall_entry:
     std 0, 656(1)
     ld 0, 232(1)
     std 0, 520(1)
+    b .Lresume_done
+.Lsignal_resume:
+    /* Signal delivery (mode 1): the image carries the handler entry.  Keep
+       the interrupted srr1 (the user MSR) - enter_signal leaves it zero.
+       r12 = handler because an ELFv2 global entry derives the TOC from it.
+       The interrupted r12 moves to slot 480 first: the C context does not
+       carry it, so sigreturn restores it from there. */
+    ld 0, 608(1)
+    std 0, 480(1)
+    ld 0, 216(1)
+    std 0, 648(1)         /* srr0 = handler */
+    std 0, 608(1)         /* r12 = handler */
+    ld 0, 384(1)
+    std 0, 624(1)         /* lr = restorer */
+    ld 0, 232(1)
+    std 0, 520(1)         /* sp = handler stack */
+    ld 0, 168(1)
+    std 0, 536(1)         /* r3 = signo */
+    ld 0, 176(1)
+    std 0, 544(1)         /* r4 = info */
+    ld 0, 184(1)
+    std 0, 552(1)         /* r5 = context */
 .Lresume_done:
 
     /* Last chance to catch a crossed context before rfid: srr0/srr1 must
@@ -812,6 +842,12 @@ __ppc64_syscall_entry:
     ld 4, 656(1)
     bl astia_ppc64_check_return
     bl astia_reschedule_if_needed
+    /* sigreturn (mode 2): restore_signal() filled the image from the
+       validated user frame, so rebuild every register from it and return
+       straight to user mode. */
+    ld 0, 160(1)
+    cmpdi 0, 2
+    beq .Lsigreturn
     ld 0, 616(1)
     mtcrf 0xff, 0
     cmpdi 3, 0
@@ -845,6 +881,58 @@ __ppc64_syscall_entry:
     mtsrr1 0
     ld 13, 664(1)
     ld 1, 520(1)
+    rfid
+.Lsigreturn:
+    /* Image layout: 160 mode, 168..208 r3..r8, 216 srr0, 224 srr1,
+       232 sp, 240..376 r14..r31, 384 lr, 392 r2, 400 cr, 408 r0,
+       416..440 r9..r12, 448 xer, 456 ctr, 464 r13. */
+    /* The C context covers mode..r2; the frame slots keep the interrupted
+       values of the registers it does not carry (CR and the volatile GPRs),
+       and r12 comes from the stash the delivery made. */
+    ld 0, 616(1)
+    mtcrf 0xff, 0
+    ld 0, 640(1)
+    mtxer 0
+    ld 0, 632(1)
+    mtctr 0
+    ld 0, 384(1)
+    mtlr 0
+    ld 2, 392(1)
+    ld 3, 168(1)
+    ld 4, 176(1)
+    ld 5, 184(1)
+    ld 6, 192(1)
+    ld 7, 200(1)
+    ld 8, 208(1)
+    ld 9, 584(1)
+    ld 10, 592(1)
+    ld 11, 600(1)
+    ld 12, 480(1)
+    ld 13, 664(1)
+    ld 0, 216(1)
+    mtsrr0 0
+    ld 0, 224(1)
+    mtsrr1 0
+    ld 14, 240(1)
+    ld 15, 248(1)
+    ld 16, 256(1)
+    ld 17, 264(1)
+    ld 18, 272(1)
+    ld 19, 280(1)
+    ld 20, 288(1)
+    ld 21, 296(1)
+    ld 22, 304(1)
+    ld 23, 312(1)
+    ld 24, 320(1)
+    ld 25, 328(1)
+    ld 26, 336(1)
+    ld 27, 344(1)
+    ld 28, 352(1)
+    ld 29, 360(1)
+    ld 30, 368(1)
+    ld 31, 376(1)
+    ld 0, 512(1)
+    ld 1, 232(1)
     rfid
     .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
 #endif
