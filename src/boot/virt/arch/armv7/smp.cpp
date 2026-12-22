@@ -256,8 +256,7 @@ namespace astia::boot::armv7::virt::smp {
         };
 
         // The MMU enable must not have disturbed the vector base.
-        if (arch::armv7::cpu::read_vector_base() !=
-            reinterpret_cast<u32>(__vector_table))
+        if (arch::armv7::cpu::read_vector_base() != reinterpret_cast<u32>(__vector_table))
             failed(arch::armv7::smp::bringup_state::vector_base_failed);
 
         if (!arch::armv7::gicv2::initialize_cpu_interface(context->gic_cpu_interface))
