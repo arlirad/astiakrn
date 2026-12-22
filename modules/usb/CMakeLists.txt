@@ -13,7 +13,7 @@ set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
-set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp ohci.cpp uhci.cpp)
+set(ASTIA_USB_SOURCES xhci.cpp ehci.cpp ohci.cpp uhci.cpp musb.cpp)
 set(ASTIA_USB_OBJECTS)
 
 # The EHCI/OHCI probes target the A10's controller window, which only the
@@ -22,7 +22,7 @@ set(ASTIA_USB_PLATFORM_FLAGS)
 set(ASTIA_USB_PLATFORM_INCLUDES)
 if(ARCH STREQUAL "armv7" AND PLATFORM STREQUAL "sun4i")
     list(APPEND ASTIA_USB_PLATFORM_FLAGS -DASTIA_USB_EHCI_SUN4I=1
-            -DASTIA_USB_OHCI_SUN4I=1)
+            -DASTIA_USB_OHCI_SUN4I=1 -DASTIA_USB_MUSB_SUN4I=1)
     list(APPEND ASTIA_USB_PLATFORM_INCLUDES
             -I${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i)
 endif()
@@ -50,6 +50,7 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
                     ${CMAKE_CURRENT_SOURCE_DIR}/ecm.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
+                    ${CMAKE_CURRENT_SOURCE_DIR}/musb.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_toggle.hpp

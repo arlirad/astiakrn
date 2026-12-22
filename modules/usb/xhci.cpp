@@ -23,6 +23,7 @@
 #include "ehci.hpp"
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
+#include "musb.hpp"
 #include "ncm.hpp"
 #include "ohci.hpp"
 #include "rndis.hpp"
@@ -3862,6 +3863,13 @@ astia::core::task<void> module_main() {
 
 #if defined(ASTIA_USB_OHCI_SUN4I)
     (void) astia::usb::ohci::probe_sun4i();
+#endif
+
+#if defined(ASTIA_USB_MUSB_SUN4I)
+    // The A10 OTG controller is MUSB behind the same platform window.  Bring
+    // up the peripheral side, enumerate as a CDC-ACM device and service it
+    // from the controller's own interrupt line.
+    (void) astia::usb::musb::start();
 #endif
 
     // UHCI is an I/O-port controller with its own driver registration; it is

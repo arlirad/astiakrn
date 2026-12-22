@@ -1,5 +1,8 @@
+#include <astia/arch/interrupts.hpp>
+
 #include "board.hpp"
 #include "sun4i_ccu.hpp"
+#include "sun4i_intc.hpp"
 #include "sun4i_usb.hpp"
 
 // Sources: A10 User Manual "USB", mainline phy-sun4i-usb.c and the U-Boot
@@ -126,3 +129,18 @@ namespace astia::plat::sun4i::usb {
     void initialize() {}
 #endif
 } // namespace astia::plat::sun4i::usb
+
+namespace astia::dev {
+    bool otg_irq_attach(astia::arch::irq_handler handler) {
+        if (handler == nullptr)
+            return false;
+
+        if (!astia::arch::register_irq_handler(
+                static_cast<astia::u8>(astia::plat::sun4i::usb_otg_irq), handler))
+            return false;
+
+        astia::plat::sun4i::intc::enable(astia::plat::sun4i::usb_otg_irq);
+
+        return true;
+    }
+} // namespace astia::dev
