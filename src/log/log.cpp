@@ -249,9 +249,8 @@ namespace astia::log::detail {
         /// Drain the pending buffers through the early console backend, which
         /// exists before any process can own a file descriptor. Bytes the
         /// backend does not accept stay queued for a later emit.
-        void flush_console() {
-            record_guard guard{false};
-
+        /// The record lock must already be held by the caller.
+        void drain_console_locked() {
             for (u32 slot = 0; slot < 2; ++slot) {
                 const u32 count   = pending_count[slot];
                 u32       written = 0;
@@ -275,6 +274,12 @@ namespace astia::log::detail {
             }
 
             dev::console_flush();
+        }
+
+        void flush_console() {
+            record_guard guard{false};
+
+            drain_console_locked();
         }
     } // namespace
 
@@ -310,7 +315,11 @@ namespace astia::log::detail {
 
         auto stream = stream_for(severity);
         if (!stream) {
+            // Kernel context has no safe stream (see kernel_context()), but the
+            // record must not be lost: the console backend is always safe, so
+            // drain the pending buffers there while the record lock is held.
             buffer(severity, data, length);
+            drain_console_locked();
 
             return;
         }
