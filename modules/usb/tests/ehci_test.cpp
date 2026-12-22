@@ -97,7 +97,8 @@ namespace {
         assert((characteristics & qh_control_endpoint) != 0);
         assert((characteristics & qh_head_reclaim) != 0);
         assert((characteristics & qh_dtc) != 0);
-        assert(head.capabilities == 0);
+        assert(((characteristics >> qh_nak_reload_shift) & 0xfu) == qh_nak_reload);
+        assert(head.capabilities == qh_multiplier);
 
         idle_qh(head);
 
