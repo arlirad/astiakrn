@@ -20,6 +20,10 @@ A manifest describes what the module can be loaded for:
         class: 0x01
         subclass: 0x08
         prog-if: 0x02
+      - bus: usb
+        vendor: 0x0bda
+        device: 0x8176
+        class: 0xff
       - modalias: "pci:v*d*sv*sd*bc01sc08i02"
 
 ``match`` entries are alternatives.  Omitted fields are wildcards; ``modalias``
@@ -296,7 +300,9 @@ def _match(entry, where: str) -> dict:
         if field in entry:
             result[field] = _integer(entry[field], f"{where}.{field}", 0, 0xFF)
 
-    if bus != "pci" and len(result) != 1:
+    # PCI and USB devices carry structured ids; platform devices are only
+    # distinguished by the bus itself.
+    if bus == "platform" and len(result) != 1:
         raise ManifestError(f"{where}: only bus is supported for {bus}")
 
     return result
