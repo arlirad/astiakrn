@@ -146,17 +146,6 @@ namespace astia::plat::sun4i::axp209 {
             return value;
         }
 
-        bool write_register(u8 reg, u8 value) {
-            start_condition();
-
-            const bool ok = write_byte(static_cast<u8>(axp_address << 1)) &&
-                            write_byte(reg) && write_byte(value);
-
-            stop_condition();
-
-            return ok;
-        }
-
         bool read_register(u8 reg, u8& value) {
             start_condition();
 
@@ -212,27 +201,5 @@ namespace astia::plat::sun4i::axp209 {
         }
 
         return result;
-    }
-
-    bool set_output(u8 mask, bool enabled) {
-        ccu::enable_pio();
-
-        u8 value = 0;
-
-        if (!read_register(0x12, value))
-            return false;
-
-        const u8 wanted =
-            enabled ? static_cast<u8>(value | mask) : static_cast<u8>(value & ~mask);
-
-        if (wanted != value && !write_register(0x12, wanted))
-            return false;
-
-        u8 readback = 0;
-
-        if (!read_register(0x12, readback))
-            return false;
-
-        return (readback & mask) == (enabled ? mask : 0);
     }
 } // namespace astia::plat::sun4i::axp209
