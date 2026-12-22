@@ -15,15 +15,16 @@
 // drivers/phy/allwinner/phy-sun4i-usb.c.
 //
 // PHY0 is the OTG PHY.  Unlike PHY1/PHY2 (the two EHCI host ports) it needs
-// its own 45 ohm calibration, and it is routed to either MUSB or the
-// EHCI/OHCI0 pair by OTGCTL bit 0 in the PHY block.  The tablet's only
-// external USB port is this one: a peripheral-mode MUSB function gives it a
-// debug console that does not need the LCD.
+// its own 45 ohm calibration.  The A10 has no PHY0 dual-route register - that
+// exists only from the A31 on - so the OTG PHY belongs to MUSB and there is no
+// routing bit to program.  The tablet's only external USB port is this one: a
+// peripheral-mode MUSB function gives it a debug console that does not need
+// the LCD.
 //
-// The controller is serviced from a timer-backed polled interrupt.  The USB
-// interrupt line (IRQ 38) is not routed to module code yet; at 1 ms the
-// control endpoint still answers every host retry, and the one timing-
-// critical step (SET_ADDRESS) spins on the status stage before replying.
+// The controller is serviced from its own interrupt line (IRQ 38 on the A10),
+// attached through the platform's OTG hook.  EP0 transfers use bounded waits
+// inside the handler: the host polls a control endpoint within microseconds,
+// and a timeout is logged rather than wedging the IRQ.
 namespace astia::usb::musb {
     namespace {
         using musb_logs = astia::log::context<"usb">::child<"musb">;
@@ -302,8 +303,8 @@ namespace astia::usb::musb {
             u8  _out_buffer[ep0_packet]{};
             u32 _out_expected = 0;
 
-            u8   _address         = 0;
-            bool _address_pending = false;
+            u8   _address      = 0;
+            bool _host_attached = false;
 
             bool _configured      = false;
             bool _notify_pending  = false;
@@ -317,22 +318,27 @@ namespace astia::usb::musb {
             // Dropping D+ is the only re-enumeration a peripheral can force.
             const u8 inherited_power = read8(reg_power);
 
+            _host_attached =
+                (read8(reg_devctl) & devctl_vbus) == devctl_vbus;
+
             write8(reg_power, static_cast<u8>(inherited_power & ~power_softconn));
             *at<u32>(musb_base + reg_iscr) &= ~iscr_dpdm_pullup;
             wait_pit_ticks(2400000u); // 100 ms off
 
-            // PHY0 is already configured by the loader (U-Boot runs its MUSB
-            // gadget before jumping here).  Re-running the bit-bang sequence
-            // while the host is attached leaves the PHY unable to re-assert
-            // D+, so keep it off unless a cold bring-up needs it.
-            constexpr bool initialize_otg_phy = false;
-
-            if (initialize_otg_phy)
+            // PHY0 is already configured by the loader when a host has been
+            // talking to the fastboot gadget (U-Boot runs its own MUSB gadget
+            // before jumping here).  Re-running the bit-bang sequence while
+            // the host is attached leaves the PHY unable to re-assert D+,
+            // so only a cold port - no VBUS at entry - is initialised here.
+            if (!_host_attached)
                 bring_up_otg();
 
-            musb_logs::info("otg phy otgctl=%x devctl=%x",
-                            static_cast<unsigned>(*at<u32>(phy_base + phy_otgctl)),
-                            static_cast<unsigned>(read8(reg_devctl)));
+            const u8 devctl = read8(reg_devctl);
+
+            musb_logs::info("otg devctl=%x", static_cast<unsigned>(devctl));
+
+            if ((devctl & devctl_hm) != 0)
+                musb_logs::info("otg host-mode cable (A device)");
 
             // The core must be reachable before anything is programmed: a
             // read of the indexed capability registers is the probe.
@@ -341,7 +347,6 @@ namespace astia::usb::musb {
             const u8 epinfo     = read8(reg_epinfo);
             const u8 raminfo    = read8(reg_raminfo);
             const u8 configdata = read8(reg_configdata);
-            const u8 devctl     = read8(reg_devctl);
 
             musb_logs::info("otg devctl=%x epinfo=%x raminfo=%x config=%x",
                             static_cast<unsigned>(devctl),
@@ -441,11 +446,10 @@ namespace astia::usb::musb {
         void gadget::handle_reset() {
             write8(reg_faddr, 0);
 
-            _address         = 0;
-            _address_pending = false;
-            _configured      = false;
-            _out_expected    = 0;
-            _notify_pending  = false;
+            _address      = 0;
+            _configured   = false;
+            _out_expected = 0;
+            _notify_pending = false;
 
             select_ep(0);
 
@@ -903,14 +907,22 @@ namespace astia::usb::musb {
 
         gadget g_gadget;
 
-        // No lock across the OTG interrupt: the interrupt controller already
-        // serialises it, and re-entering a spinlock from the tty wake path
-        // (task context) while the service runs could wedge the wake.
+        // Serialises controller access between the OTG interrupt and the tty
+        // wake hook, which runs in task context from tty_flush_output() and
+        // from a read that frees input space.  Both callers use the
+        // interrupt-safe guard: in the IRQ path it observes that interrupts
+        // are already masked and leaves them masked.
+        astia::core::spinlock g_lock;
+
         void acm_wake(void*) {
+            astia::arch::interrupt_spinlock_guard guard(g_lock);
+
             g_gadget.pump();
         }
 
         void musb_irq_entry() {
+            astia::arch::interrupt_spinlock_guard guard(g_lock);
+
             g_gadget.service();
         }
     } // namespace

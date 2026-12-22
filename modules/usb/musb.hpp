@@ -52,6 +52,7 @@ namespace astia::usb::musb {
     constexpr u8 devctl_bdevice = 0x80;
     constexpr u8 devctl_fsdev   = 0x40;
     constexpr u8 devctl_vbus    = 0x18;
+    constexpr u8 devctl_hm      = 0x04;
     constexpr u8 devctl_session = 0x01;
 
     // ---- INTRUSB ----
@@ -116,9 +117,6 @@ namespace astia::usb::musb {
     constexpr u32 iscr_force_id    = 14; // 2 bits: 3 = force ID high (B device)
     constexpr u32 iscr_force_vbus  = 12; // 2 bits: 3 = force VBUS valid
     constexpr u32 iscr_change_bits = (1u << 4) | (1u << 5) | (1u << 6);
-
-    constexpr u32 phy_otgctl        = 0x20;
-    constexpr u32 otgctl_route_musb = 1u << 0;
 
     /// Bring up PHY0/the OTG clock, configure the MUSB core for the
     /// CDC-ACM gadget and connect to the host.  Returns false when the
