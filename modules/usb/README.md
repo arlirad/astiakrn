@@ -74,15 +74,29 @@ packet) and the endpoint is only dropped after consecutive errors; a stalled
 endpoint is dropped at once, because clearing its halt needs a control
 transfer the poll context cannot issue. A HID interface without an
 interrupt IN endpoint still binds, through control transfers, but delivers no
-key events. On platforms
+key events.
+
+The bulk queue carries mass-storage traffic. Bulk-Only Transport runs the
+31-byte CBW, the optional data stage and the 13-byte CSW over the same
+endpoints: the data toggle is per endpoint and persists across the phases and
+across commands (USB 2.0 §8.6.1), flipping after every successful packet -
+short or not - and only a cleared halt re-seeds it. A failed sequence recovers
+with the class reset plus endpoint-halt clears.
+Bulk packets are submitted one TD at a time because an IN TD's real length
+decides the next toggle; a short packet ends the stage. INQUIRY and READ
+CAPACITY bring the disk up, and it is registered as a `blkdev` node
+(`/dev/usbstor%`) with its partition table published, so READ(10)/WRITE(10)
+runs are served through the block layer. On platforms
 where a companion EHCI shares the root ports, port ownership (the EHCI `POWNER`
 bit) is the EHCI driver's handoff to make before UHCI probes; this module has no
 PCI EHCI driver, and the A10 EHCI bindings do not share Intel companion ports.
-`run-uhci-qemu.sh` boots the module on QEMU's `piix3-usb-uhci` with a full-speed
-keyboard, injects a held key through the monitor, and requires the
-controller-ready, port-enabled, configured, HID-report, interrupt-report and
-class-bound lines from the serial log. Bulk transfers and the mass-storage path
-follow.
+`run-uhci-qemu.sh` boots the module on QEMU's `piix3-usb-uhci` in two modes: a
+full-speed keyboard, where it injects a held key through the monitor and
+requires the controller-ready, port-enabled, configured, HID-report,
+interrupt-report and class-bound lines; and a USB mass-storage disk, where it
+requires the bulk-only inquiry, capacity and block-device registration with the
+partition table scanned through READ(10), plus a WRITE(10)/READ(10) round trip
+on a scratch sector.
 
 Build the ET_REL object and host tests with CMake. The host test includes a
 synthetic xHCI register image and exercises setup, TRB, ring, cancellation,

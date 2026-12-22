@@ -201,16 +201,18 @@ namespace astia::usb::uhci {
 
     /// The endpoint's data toggle after `transferred` bytes moved.
     ///
-    /// USB 2.0 section 8.6.1: every max-sized packet flips DATA0/DATA1 while a
-    /// short packet ends the sequence, so the receiver keeps the toggle it
-    /// expected for the next phase.
+    /// USB 2.0 section 8.6.1: the toggle flips after every successful packet,
+    /// short or not - a short packet is still a successful transaction.  The
+    /// packet count is the ceiling of the byte count over the packet size.
     constexpr bool advance_toggle(bool toggle, uint32_t transferred,
                                   uint16_t max_packet) {
-        if (transferred == 0 || max_packet == 0 || transferred % max_packet != 0)
+        if (transferred == 0 || max_packet == 0)
             return toggle;
 
-        // One flip per complete packet; an even count lands on the same bit.
-        return ((transferred / max_packet) & 1u) != 0 ? !toggle : toggle;
+        const uint32_t packets = (transferred + max_packet - 1) / max_packet;
+
+        // One flip per packet; an even count lands on the same bit.
+        return (packets & 1u) != 0 ? !toggle : toggle;
     }
 
     /// Consecutive failed interrupt transfers before the endpoint is dropped.
@@ -299,6 +301,27 @@ namespace astia::usb::uhci {
     constexpr bool terminate_retry(uint32_t readback, unsigned attempts,
                                    unsigned limit = terminate_attempts) {
         return readback != link_terminate && attempts < limit;
+    }
+
+    // ---- SCSI command blocks ----
+    constexpr uint8_t scsi_read10  = 0x28;
+    constexpr uint8_t scsi_write10 = 0x2a;
+
+    /// Build a READ(10)/WRITE(10) command block.  LBA and transfer length are
+    /// big-endian fields at bytes 2..5 and 7..8.
+    inline void make_rw10_command(uint8_t command[10], uint32_t lba, unsigned blocks,
+                                  bool write) {
+        for (unsigned i = 0; i < 10; ++i) {
+            command[i] = 0;
+        }
+
+        command[0] = write ? scsi_write10 : scsi_read10;
+        command[2] = static_cast<uint8_t>(lba >> 24);
+        command[3] = static_cast<uint8_t>(lba >> 16);
+        command[4] = static_cast<uint8_t>(lba >> 8);
+        command[5] = static_cast<uint8_t>(lba);
+        command[7] = static_cast<uint8_t>(blocks >> 8);
+        command[8] = static_cast<uint8_t>(blocks);
     }
 
     /// Register the UHCI PCI driver with the kernel driver registry.  Returns

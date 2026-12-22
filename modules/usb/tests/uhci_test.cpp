@@ -131,14 +131,18 @@ namespace {
     }
 
     void test_data_toggle_advance() {
-        // A short packet ends the sequence and keeps the toggle.
-        assert(!advance_toggle(false, 31, 64));
-        assert(advance_toggle(true, 36, 64));
+        // A short packet is a successful packet, so it flips the toggle too.
+        assert(advance_toggle(false, 31, 64));
+        assert(!advance_toggle(true, 36, 64));
+        assert(advance_toggle(false, 1, 8));
         // A full packet flips it, and so does every even packet run.
         assert(advance_toggle(false, 64, 64));
         assert(!advance_toggle(true, 64, 64));
         assert(!advance_toggle(false, 128, 64));
         assert(advance_toggle(true, 128, 64));
+        // Two packets (the second short) land back on the same bit.
+        assert(!advance_toggle(false, 9, 8));
+        assert(advance_toggle(true, 9, 8));
         // Nothing moved, or no packet size: the toggle is unchanged.
         assert(!advance_toggle(false, 0, 64));
         assert(advance_toggle(true, 0, 64));
@@ -163,18 +167,18 @@ namespace {
         assert(state.toggle);
         assert(state.length == 8);
 
-        // A short packet ends the sequence and keeps the toggle.
+        // A short packet still flips: one successful packet.
         done = (make_td_status(false) & ~status_active) | (4u - 1u);
 
         assert(state.step(done, 8, 8) == interrupt_action::report);
-        assert(state.toggle);
+        assert(!state.toggle);
         assert(state.length == 4);
 
-        // A zero-length packet keeps it as well.
+        // A zero-length packet moves nothing, so the toggle stays.
         done = (make_td_status(false) & ~status_active) | status_actual_length_mask;
 
         assert(state.step(done, 8, 8) == interrupt_action::report);
-        assert(state.toggle);
+        assert(!state.toggle);
         assert(state.length == 0);
 
         // The report length is clamped to the buffer.
@@ -227,6 +231,22 @@ namespace {
         // The handshake gives up at the limit.
         assert(!terminate_retry(link_to_transfer_descriptor(0x2000), terminate_attempts));
     }
+
+    void test_rw10_command() {
+        uint8_t command[10]{};
+
+        make_rw10_command(command, 0x12345678, 0x0102, false);
+        assert(command[0] == scsi_read10);
+        assert(command[2] == 0x12 && command[3] == 0x34 && command[4] == 0x56 &&
+               command[5] == 0x78);
+        assert(command[7] == 0x01 && command[8] == 0x02);
+        assert(command[1] == 0 && command[6] == 0 && command[9] == 0);
+
+        make_rw10_command(command, 0xffffffff, 0xffff, true);
+        assert(command[0] == scsi_write10);
+        assert(command[2] == 0xff && command[5] == 0xff);
+        assert(command[7] == 0xff && command[8] == 0xff);
+    }
 } // namespace
 
 int main() {
@@ -239,6 +259,7 @@ int main() {
     test_data_toggle_advance();
     test_interrupt_state();
     test_terminate_handshake();
+    test_rw10_command();
 
     return 0;
 }
