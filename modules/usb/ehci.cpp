@@ -55,6 +55,7 @@ namespace astia::usb::ehci {
         constexpr unsigned qh_bulk_slot       = 1;
         constexpr unsigned qh_list_slot       = 3;
         constexpr unsigned qh_interrupt_slot  = 2;
+        constexpr unsigned qh_spare_slot      = 4;
         constexpr unsigned qh_stride          = 128; // qh is 96 bytes with padding
         constexpr unsigned descriptor_bytes   = 4096;
         constexpr unsigned frame_list_entries = 1024;
@@ -185,10 +186,11 @@ namespace astia::usb::ehci {
                 base_ = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
 
                 // The A10 has no IOMMU and the descriptors store 32-bit
-                // addresses: keep every DMA buffer below 4 GiB.
-                // The A10 EHCI reports a Host System Error when its
-                // descriptors sit near the top of DRAM, so keep the DMA
-                // buffer in the lower half while bringing the controller up.
+                // addresses: keep every DMA buffer below 4 GiB.  Descriptor
+                // placement has only been validated with buffers in the lower
+                // half of DRAM on the A10 (a Host System Error was observed
+                // with them at the very top), so cap at 2 GiB - a conservative
+                // placement that any 32-bit EHCI accepts.
                 constexpr astia::u64 dma_physical_limit = 0x50000000;
 
                 if (!memory_.allocate(memory_pages, true, dma_physical_limit)) {
@@ -232,8 +234,6 @@ namespace astia::usb::ehci {
                     (void) power_port(port);
 
                     const uint32_t value = reg32(op_, op_portsc + (port - 1) * 4);
-
-                    ehci_logs::info("port %u status=0x%x", port, value);
 
                     if ((value & port_connected) == 0 || (value & port_owner) != 0)
                         continue;
@@ -367,7 +367,7 @@ namespace astia::usb::ehci {
                 // controller a valid frame list: the A10 EHCI raises a Host
                 // System Error on the first async fetch if it prefetches a
                 // null periodic base.  Every entry points at one inactive QH.
-                qh* const spare = queue_head(2);
+                qh* const spare = queue_head(qh_spare_slot);
 
                 configure_qh(*spare, 0, 0, 64, speed_high, false, false);
                 idle_qh(*spare);
@@ -885,8 +885,10 @@ namespace astia::usb::ehci {
 
                 head->horizontal = link_terminate;
                 // High speed leaves the S-mask clear (the frame list encodes
-                // the poll rate); full/low speed selects microframe 0.
-                head->capabilities = speed_ == speed_high ? 0u : 1u;
+                // the poll rate); full/low speed selects microframe 0.  Keep
+                // the multiplier configure_qh() programmed: the A10 never
+                // services a queue head whose multiplier field is zero.
+                head->capabilities = qh_multiplier | (speed_ == speed_high ? 0u : 1u);
 
                 idle_qh(*head);
 
