@@ -70,6 +70,12 @@ elseif (ARCH STREQUAL "sparc")
     set(ASTIA_TTV0_FONT_ARCH sparc)
     set(ASTIA_TTV0_FONT_FORMAT elf32-sparc)
 
+elseif (ARCH STREQUAL "sparc64")
+    # The host llvm-objcopy has no SPARC backend; the port's GNU objcopy does.
+    set(ASTIA_TTV0_OBJCOPY ${CMAKE_OBJCOPY})
+    set(ASTIA_TTV0_FONT_ARCH sparc)
+    set(ASTIA_TTV0_FONT_FORMAT elf64-sparc)
+
     set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
     add_custom_command(
             OUTPUT ${ASTIA_TTV0_FONT_OBJECT}

@@ -556,6 +556,21 @@ namespace astia::elf::loader {
                     }
 
                     break;
+                case em_sparcv9:
+                    switch (reloc) {
+                    case r_sparc_none:
+                    case r_sparc_wdisp30:
+                    case r_sparc_64:
+                    case r_sparc_h44:
+                    case r_sparc_m44:
+                    case r_sparc_l44:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
                 case em_ppc:
                     switch (reloc) {
                     case r_ppc_none:

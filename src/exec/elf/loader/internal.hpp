@@ -32,9 +32,13 @@
 #else
 #define ASTIA_ELF_MIPS_XLEN 32
 #endif
-#elif defined(__sparc__) && !defined(__sparc_v9__) && !defined(__arch64__)
+#elif defined(__sparc__)
 #define ASTIA_ELF_SPARC 1
+#if defined(__sparc_v9__) || defined(__arch64__)
+#define ASTIA_ELF_SPARC_XLEN 64
+#else
 #define ASTIA_ELF_SPARC_XLEN 32
+#endif
 #elif defined(__powerpc64__) || defined(__powerpc__)
 #define ASTIA_ELF_PPC 1
 #endif
@@ -66,6 +70,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 et_exec    = 2;
     inline constexpr u16 et_dyn     = 3;
     inline constexpr u16 em_sparc   = 2;
+    inline constexpr u16 em_sparcv9 = 43;
     inline constexpr u16 em_i386    = 3;
     inline constexpr u16 em_mips    = 8;
     inline constexpr u16 em_arm     = 40;
@@ -98,7 +103,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_native_none     = 0; // R_MIPS_NONE
     inline constexpr u32 r_native_relative = 3; // R_MIPS_REL32
 #elif defined(ASTIA_ELF_SPARC)
-    inline constexpr u16 em_native = em_sparc;
+    inline constexpr u16 em_native = ASTIA_ELF_SPARC_XLEN == 64 ? em_sparcv9 : em_sparc;
     inline constexpr u8  elfclass_native =
         ASTIA_ELF_SPARC_XLEN == 32 ? elfclass32 : elfclass64;
     inline constexpr u32 r_native_none     = 0;  // R_SPARC_NONE
@@ -202,6 +207,13 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_386_got32    = 3;
     inline constexpr u32 r_386_plt32    = 4;
     inline constexpr u32 r_386_relative = 8;
+
+    // SPARC V9 relocation types; the numbers shared with V8 are listed in
+    // the SPARC block below.
+    inline constexpr u32 r_sparc_64  = 32;
+    inline constexpr u32 r_sparc_h44 = 50;
+    inline constexpr u32 r_sparc_m44 = 51;
+    inline constexpr u32 r_sparc_l44 = 52;
 
     // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).
     inline constexpr u32 r_aarch64_none               = 256;
