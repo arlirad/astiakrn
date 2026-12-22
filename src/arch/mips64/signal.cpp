@@ -303,22 +303,23 @@ namespace astia::arch {
     // return image.  The image layout is the one in syscall_image.hpp.
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 lr,
-                               u64 t9) {
+                               u64 t9, u64 userlocal) {
         auto& raw = image.raw_;
 
         raw = {};
 
-        raw.mode   = static_cast<u64>(return_mode::ordinary);
-        raw.a0     = args[0];
-        raw.a1     = args[1];
-        raw.a2     = args[2];
-        raw.a3     = args[3];
-        raw.arg4   = args[4];
-        raw.arg5   = args[5];
-        raw.epc    = epc;
-        raw.status = status;
-        raw.sp     = sp;
-        raw.t9     = t9;
+        raw.mode      = static_cast<u64>(return_mode::ordinary);
+        raw.a0        = args[0];
+        raw.a1        = args[1];
+        raw.a2        = args[2];
+        raw.a3        = args[3];
+        raw.arg4      = args[4];
+        raw.arg5      = args[5];
+        raw.epc       = epc;
+        raw.status    = status;
+        raw.sp        = sp;
+        raw.t9        = t9;
+        raw.userlocal = userlocal;
 
         for (u32 index = 0; index < 8; ++index) {
             raw.callee[index] = callee[index];
@@ -330,19 +331,20 @@ namespace astia::arch {
 
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
                               u64& sp, u64* callee, u64& fp, u64& lr, u64& t9,
-                              i64 result) {
+                              u64& userlocal, i64 result) {
         const auto& raw = image.raw_;
 
-        args[0] = raw.a0;
-        args[1] = raw.a1;
-        args[2] = raw.a2;
-        args[3] = raw.a3;
-        args[4] = raw.arg4;
-        args[5] = raw.arg5;
-        epc     = raw.epc;
-        status  = raw.status;
-        sp      = raw.sp;
-        t9      = raw.t9;
+        args[0]   = raw.a0;
+        args[1]   = raw.a1;
+        args[2]   = raw.a2;
+        args[3]   = raw.a3;
+        args[4]   = raw.arg4;
+        args[5]   = raw.arg5;
+        epc       = raw.epc;
+        status    = raw.status;
+        sp        = raw.sp;
+        t9        = raw.t9;
+        userlocal = raw.userlocal;
 
         for (u32 index = 0; index < 8; ++index) {
             callee[index] = raw.callee[index];
