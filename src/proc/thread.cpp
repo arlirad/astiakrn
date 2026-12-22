@@ -435,6 +435,19 @@ namespace astia::proc {
             return false;
         }
 
+        // A continuation already queued for this thread (a wake that landed
+        // between the caller's last drain and this arm) must not be stranded
+        // behind a park: the only drain point is the wait_park loop, which
+        // the futex/signal paths do not go through.  Refuse and let the
+        // caller continue; the queued continuation stays owned by its
+        // originator and is drained at the next wait_park, exactly like
+        // park_unless_woken() and arm_park_unless_cancelled() (#1155).
+        if (_pending_resume_count != 0) {
+            _async_wait_handle = {};
+
+            return false;
+        }
+
         return true;
     }
 
