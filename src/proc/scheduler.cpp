@@ -521,7 +521,10 @@ namespace astia::proc::scheduler {
 
         const bool gate_open = gate.was_open();
 
-        if (gate_open && previous->sched_class() == scheduling_class::normal)
+        // Charge every requeue, not only gate-open ones: a thread that yields
+        // involuntarily (IRQ) with an uncharged vruntime would otherwise be
+        // picked straight back and monopolise the queue.
+        if (previous->sched_class() == scheduling_class::normal)
             previous->charge_runtime(nice_charge(previous->nice()));
 
         sys::io_process_deferred_ready();
