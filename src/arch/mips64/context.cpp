@@ -189,11 +189,20 @@ namespace astia::arch {
                                       u64 argument) {
         *value = context{};
 
+        // A fresh context runs in kernel mode with interrupts masked, but it
+        // must keep the platform's interrupt mask lines: the idle thread is
+        // entered this way, and with Status.IM cleared the timer interrupt
+        // could never leave the halt below it (the clock freezes and every
+        // park sleep stalls forever - #951).
+        u32 status = 0;
+
+        __asm__ volatile("mfc0 %0, $12" : "=r"(status));
+
         value->s0     = entry;
         value->s1     = argument;
         value->sp     = stack_top & ~static_cast<u64>(0xf);
         value->ra     = reinterpret_cast<u64>(&astia_mips64_context_bootstrap);
-        value->status = 0; // Kernel mode, interrupts masked.
+        value->status = status & mips::cp0::status_im_mask;
 
         return true;
     }
