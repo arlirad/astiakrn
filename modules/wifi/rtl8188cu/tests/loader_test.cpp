@@ -65,6 +65,7 @@ int main() {
         for (astia::usz index = 0; index < sizeof raw; ++index) {
             if (io.firmware[index] != raw[index]) {
                 same = false;
+
                 break;
             }
         }
@@ -85,6 +86,7 @@ int main() {
         check(make_image(raw, sizeof raw, image), "checksum image built");
 
         fake_register_io io;
+
         io.report_checksum = false;
 
         fake_delay      wait;
@@ -105,6 +107,7 @@ int main() {
         check(make_image(raw, sizeof raw, image), "ready image built");
 
         fake_register_io io;
+
         io.report_ready = false;
 
         fake_delay      wait;

@@ -53,7 +53,6 @@ namespace astia::rtl8188cu::test {
 
             for (usz index = 0; index < length; ++index) {
                 const u32 at = address + static_cast<u32>(index);
-
                 if (at < register_max)
                     registers[at] = source[index];
 

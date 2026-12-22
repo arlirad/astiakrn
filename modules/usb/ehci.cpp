@@ -880,10 +880,10 @@ namespace astia::usb::ehci {
                 }
 
                 // Vendor and product strings start at byte 8 (8 bytes each).
-                const uint32_t vendor  = static_cast<uint32_t>(buffer[8]) |
-                                         (static_cast<uint32_t>(buffer[9]) << 8) |
-                                         (static_cast<uint32_t>(buffer[10]) << 16) |
-                                         (static_cast<uint32_t>(buffer[11]) << 24);
+                const uint32_t vendor = static_cast<uint32_t>(buffer[8]) |
+                                        (static_cast<uint32_t>(buffer[9]) << 8) |
+                                        (static_cast<uint32_t>(buffer[10]) << 16) |
+                                        (static_cast<uint32_t>(buffer[11]) << 24);
                 const uint32_t product = static_cast<uint32_t>(buffer[16]) |
                                          (static_cast<uint32_t>(buffer[17]) << 8) |
                                          (static_cast<uint32_t>(buffer[18]) << 16) |
@@ -930,12 +930,13 @@ namespace astia::usb::ehci {
                 astia::core::spinlock_guard guard(transfer_lock_);
 
                 return interrupt_in_locked(address, endpoint, max_packet, interval, data,
-                                           length, transferred);
+                                           length, transferred, interrupt_toggle_);
             }
 
             bool interrupt_in_locked(uint8_t address, uint8_t endpoint,
                                      uint16_t max_packet, uint8_t interval, void* data,
-                                     uint16_t length, uint32_t& transferred) {
+                                     uint16_t length, uint32_t& transferred,
+                                     bool& toggle) {
                 transferred = 0;
                 qtd_index_  = 0;
 
@@ -945,8 +946,7 @@ namespace astia::usb::ehci {
                     return false;
 
                 fill_qtd(*entry, link_terminate, link_terminate,
-                         make_token(pid_in, length, interrupt_toggle_),
-                         physical_address(data));
+                         make_token(pid_in, length, toggle), physical_address(data));
 
                 qh* head = queue_head(qh_interrupt_slot);
 
@@ -1005,8 +1005,7 @@ namespace astia::usb::ehci {
                 const uint32_t remaining = token_remaining(entry->token);
 
                 transferred = length > remaining ? length - remaining : 0;
-                interrupt_toggle_ =
-                    advance_data_toggle(interrupt_toggle_, transferred, max_packet);
+                toggle      = advance_data_toggle(toggle, transferred, max_packet);
 
                 return true;
             }
@@ -1340,6 +1339,7 @@ namespace astia::usb::ehci {
                 function_node_->context(static_cast<function_host*>(this));
                 function_node_->host(host);
                 function_node_->argument(static_cast<astia::u64>(port) | (protocol << 8));
+
                 function_node_->vendor_id          = vendor;
                 function_node_->product_id         = product;
                 function_node_->interface_class    = item.interface_class;
@@ -1543,6 +1543,7 @@ namespace astia::usb::ehci {
                     break;
                 default:
                     out.type = astia::hw::usb_transfer_type::control;
+
                     break;
                 }
 
@@ -1574,6 +1575,8 @@ namespace astia::usb::ehci {
             }
 
             astia::i64 bulk(uint8_t address, void* data, astia::usz length) override {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
                 const endpoint_model* endpoint = endpoint_for(address);
 
                 if (endpoint == nullptr || length > 0xffffu ||
@@ -1582,9 +1585,9 @@ namespace astia::usb::ehci {
 
                 bool& toggle = function_toggle(address);
 
-                const transfer_result result =
-                    bulk(active_address_, endpoint->number, endpoint->max_packet_size,
-                         data, static_cast<uint16_t>(length), endpoint->in, toggle);
+                const transfer_result result = bulk_locked(
+                    active_address_, endpoint->number, endpoint->max_packet_size, data,
+                    static_cast<uint16_t>(length), endpoint->in, toggle);
 
                 if (!result.completed || result.failed)
                     return -5;
@@ -1595,6 +1598,8 @@ namespace astia::usb::ehci {
             /// Interrupt IN only: the endpoint must be an IN endpoint.
             astia::i64 interrupt(uint8_t address, void* data,
                                  astia::usz length) override {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
                 const endpoint_model* endpoint = endpoint_for(address);
 
                 if (endpoint == nullptr || !endpoint->in || length > 0xffffu ||
@@ -1603,9 +1608,10 @@ namespace astia::usb::ehci {
 
                 uint32_t transferred = 0;
 
-                if (!interrupt_in(active_address_, endpoint->number,
-                                  endpoint->max_packet_size, endpoint->interval, data,
-                                  static_cast<uint16_t>(length), transferred))
+                if (!interrupt_in_locked(active_address_, endpoint->number,
+                                         endpoint->max_packet_size, endpoint->interval,
+                                         data, static_cast<uint16_t>(length), transferred,
+                                         function_toggle(address)))
                     return -5;
 
                 return static_cast<astia::i64>(transferred);
@@ -1650,8 +1656,9 @@ namespace astia::usb::ehci {
             }
 
             void reset_function_toggles() {
-                for (endpoint_toggle& entry : function_toggles_)
+                for (endpoint_toggle& entry : function_toggles_) {
                     entry = {};
+                }
             }
 
             volatile uint8_t*                         base_ = nullptr;

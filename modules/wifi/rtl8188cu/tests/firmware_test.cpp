@@ -55,7 +55,9 @@ int main() {
 
         put_u16(raw, 0, 0x88c0);
         put_u16(raw, 4, 0x1234);
+
         raw[6] = 7;
+
         put_u16(raw, 12, 5000);
 
         firmware_image image;

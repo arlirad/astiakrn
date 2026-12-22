@@ -324,6 +324,7 @@ namespace astia::rtl8188cu {
         }
 
         _io.close();
+
         _host = nullptr;
     }
 
