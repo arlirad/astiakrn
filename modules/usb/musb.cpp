@@ -220,7 +220,7 @@ namespace astia::usb::musb {
         void wait_pit_ticks(u32 ticks) {
             const u32 start = *at<u32>(pit_base + pit_timer1_cur);
 
-            for (;;) {
+            while (true) {
                 const u32 now = *at<u32>(pit_base + pit_timer1_cur);
 
                 if (start - now >= ticks)
@@ -267,6 +267,7 @@ namespace astia::usb::musb {
             *ccu_reg(ccu_ahb_gate0) |= ahb_gate0_otg;
             *ccu_reg(ccu_usb_clock_reset) |= usb_clock_phy;
             *ccu_reg(ccu_usb_clock_reset) &= ~usb_reset_phy0;
+
             settle();
 
             // PHY0: 45 ohm calibration (OTG-specific), transmit magnitude and
@@ -377,7 +378,9 @@ namespace astia::usb::musb {
             _host_attached = (read8(reg_devctl) & devctl_vbus) == devctl_vbus;
 
             write8(reg_power, static_cast<u8>(inherited_power & ~power_softconn));
+
             *at<u32>(musb_base + reg_iscr) &= ~iscr_dpdm_pullup;
+
             wait_pit_ticks(2400000u); // 100 ms off
 
             // PHY0 is already configured by the loader when a host has been
@@ -440,6 +443,7 @@ namespace astia::usb::musb {
 
                 while (size > 8) {
                     size >>= 1;
+
                     ++code;
                 }
 
@@ -474,6 +478,7 @@ namespace astia::usb::musb {
 
             // Connect: re-assert the pull-up now that the core is ready.
             *at<u32>(musb_base + reg_iscr) |= iscr_dpdm_pullup;
+
             write8(reg_power, static_cast<u8>(read8(reg_power) | power_softconn));
             wait_pit_ticks(480000u); // 20 ms on
 
@@ -492,6 +497,7 @@ namespace astia::usb::musb {
             u8 power = read8(reg_power);
 
             power &= ~power_softconn;
+
             write8(reg_power, power);
         }
 
@@ -575,6 +581,7 @@ namespace astia::usb::musb {
 
             if ((csr & csr0_sentstall) != 0) {
                 write16(reg_txcsr, static_cast<u16>(csr & ~csr0_sentstall));
+
                 _out_expected = 0;
 
                 return;
@@ -583,6 +590,7 @@ namespace astia::usb::musb {
             if ((csr & csr0_setupend) != 0) {
                 // A new SETUP aborted the previous transfer.
                 write16(reg_txcsr, csr0_svdsetupend);
+
                 _out_expected = 0;
                 csr           = read16(reg_txcsr);
             }
@@ -651,7 +659,7 @@ namespace astia::usb::musb {
             bool zero_packet =
                 length != 0 && length % ep0_packet == 0 && length < _control_length;
 
-            for (;;) {
+            while (true) {
                 const u32 chunk = remaining > ep0_packet ? ep0_packet : remaining;
 
                 for (u32 i = 0; i < chunk; ++i) {
@@ -711,6 +719,7 @@ namespace astia::usb::musb {
         void gadget::ep0_stall() {
             select_ep(0);
             write16(reg_txcsr, csr0_sendstall);
+
             _out_expected = 0;
         }
 
@@ -732,34 +741,41 @@ namespace astia::usb::musb {
                 }
 
                 _address = static_cast<u8>(setup.value & 0x7f);
+
                 write8(reg_faddr, _address);
 
                 return;
             }
 
             if (standard && setup.request == request_get_descriptor) {
-                const u8  type = static_cast<u8>(setup.value >> 8);
+                const u8 type = static_cast<u8>(setup.value >> 8);
+
                 const u8* data = nullptr;
-                u32       size = 0;
+
+                u32 size = 0;
 
                 switch (type) {
                 case descriptor_device:
                     data = device_descriptor;
                     size = sizeof device_descriptor;
+
                     break;
                 case descriptor_config:
                     data = config_descriptor;
                     size = sizeof config_descriptor;
+
                     break;
                 case descriptor_string:
                     if ((setup.value & 0xff) == 0) {
                         data = language_descriptor;
                         size = sizeof language_descriptor;
                     }
+
                     break;
                 case descriptor_qualifier:
                     data = qualifier_descriptor;
                     size = sizeof qualifier_descriptor;
+
                     break;
                 default:
                     break;
@@ -820,6 +836,7 @@ namespace astia::usb::musb {
                 // The data stage follows the SETUP; release the endpoint and
                 // let the OUT packet arrive.
                 _out_expected = setup.length < ep0_packet ? setup.length : ep0_packet;
+
                 select_ep(0);
                 write16(reg_txcsr, csr0_svdrxpktrdy);
 
@@ -878,6 +895,7 @@ namespace astia::usb::musb {
 
         void gadget::deconfigure_endpoints() {
             _configured = false;
+
             write16(reg_intrtxe, 1);
             write16(reg_intrrxe, 0);
         }
@@ -896,6 +914,7 @@ namespace astia::usb::musb {
             }
 
             write16(reg_txcsr, txcsr_txpktrdy);
+
             _notify_pending = false;
         }
 
@@ -912,6 +931,7 @@ namespace astia::usb::musb {
 
             if (_tx_in_flight) {
                 _tx_in_flight = false;
+
                 dev::usb_acm_output_done();
             }
 
@@ -928,7 +948,9 @@ namespace astia::usb::musb {
 
             csr &= ~txcsr_underrun;
             csr |= txcsr_txpktrdy;
+
             write16(reg_txcsr, csr);
+
             _tx_in_flight = true;
         }
 
@@ -955,6 +977,7 @@ namespace astia::usb::musb {
 
             csr |= rxcsr_wzc;
             csr &= ~rxcsr_rxpktrdy;
+
             write16(reg_rxcsr, csr);
         }
 
