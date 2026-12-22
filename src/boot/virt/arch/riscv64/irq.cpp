@@ -5,7 +5,9 @@
 #include "timer.hpp"
 
 namespace astia::boot::riscv64::virt::irq {
-    u64 timer_ticks = 0;
+    // Written by the trap handler and polled from the WFI loop, so every access
+    // must reach memory instead of a register the compiler cached.
+    volatile u64 timer_ticks = 0;
 
     namespace {
         using namespace astia::plat::riscv64_virt;
@@ -27,7 +29,8 @@ namespace astia::boot::riscv64::virt::irq {
     }
 
     void handle_timer() {
-        ++timer_ticks;
+        // Assign rather than ++: incrementing a volatile is deprecated in C++20.
+        timer_ticks = timer_ticks + 1;
 
         if (console != nullptr) {
             console->write("irq: timer tick=0x");
