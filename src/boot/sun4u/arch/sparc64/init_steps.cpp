@@ -16,6 +16,7 @@
 #include "../../dev/console.hpp"
 #include "board.hpp"
 #include "sabre_intx.hpp"
+#include "timer.hpp"
 #include "trap_state.hpp"
 
 extern "C" char __image_end[];
@@ -300,6 +301,17 @@ namespace astia::boot::sparc64::sun4u {
         // their IRQ claims resolve to a real line instead of the polled
         // fallback.
         astia::arch::sparc64::install_sabre_intx();
+
+        // Arm the %tick compare.  Only the bring-up image used to do this, so
+        // in the generic kernel the tick never fired: the clock stayed at
+        // zero (every log line read 0.000000), the scheduler tick was never
+        // driven, and the entropy pool got no strong word - a blocking
+        // getrandom then spins forever (sshd hung before it could start).
+        astia::arch::sparc64::timer::set_pil(0);
+        astia::arch::sparc64::timer::set_interval(astia::plat::sparc64_sun4u::tick_hz /
+                                                  100);
+        astia::arch::sparc64::timer::arm();
+        astia::arch::sparc64::timer::enable_interrupts();
 
         // PCI BAR mapping needs the arch mapper: without it no driver can
         // own its device's MMIO window.
