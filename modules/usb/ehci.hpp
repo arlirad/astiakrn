@@ -214,6 +214,14 @@ namespace astia::usb::ehci {
     }
 
     // QH endpoint characteristics fields (dword 1).
+    constexpr unsigned qh_nak_reload_shift = 28;
+    constexpr uint32_t qh_nak_reload       = 8u;
+    // High-bandwidth pipe multiplier (dword 2, bits 31:30).  The A10 never
+    // completes a transaction - not even the SETUP stage to the root hub -
+    // when this field is zero, although EHCI says it only applies to
+    // high-bandwidth interrupt/isochronous endpoints.  U-Boot programs 1 for
+    // every queue head and its transfers work, so mirror that.
+    constexpr uint32_t qh_multiplier       = 1u << 30;
     constexpr unsigned qh_max_packet_shift = 16;
     constexpr uint32_t qh_control_endpoint = 1u << 27;
     constexpr uint32_t qh_head_reclaim     = 1u << 15;
@@ -229,12 +237,13 @@ namespace astia::usb::ehci {
                              uint16_t max_packet, uint8_t speed, bool control,
                              bool head) {
         entry.characteristics =
+            (qh_nak_reload << qh_nak_reload_shift) |
             ((static_cast<uint32_t>(max_packet) << qh_max_packet_shift) & 0x07ff0000u) |
             (control ? qh_control_endpoint : 0u) | (head ? qh_head_reclaim : 0u) |
             qh_dtc | (static_cast<uint32_t>(speed & 0x3u) << qh_speed_shift) |
             ((static_cast<uint32_t>(endpoint) & 0x0fu) << qh_endpoint_shift) |
             (static_cast<uint32_t>(address) & qh_address_mask);
-        entry.capabilities = 0;
+        entry.capabilities = qh_multiplier;
     }
 
     /// Put the queue head back into its idle state: no current transfer and no
