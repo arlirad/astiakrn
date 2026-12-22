@@ -245,6 +245,7 @@ namespace astia::gfx {
         // handoff there.
         bool _vt_busy             = false;
         bool _vt_pending          = false;
+        bool _vt_retry            = false;
         u32  _vt_pending_previous = 0;
         u32  _vt_pending_next     = 0;
 

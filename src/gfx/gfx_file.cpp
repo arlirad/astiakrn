@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 
@@ -15,6 +16,8 @@ namespace astia::gfx {
     } // namespace detail
 
     namespace {
+        using logs = log::context<"gfx">;
+
         constexpr u32 poll_in  = 0x001;
         constexpr u32 poll_err = 0x008;
 
@@ -192,7 +195,13 @@ namespace astia::gfx {
 
             _master    = &file;
             _master_vt = ~u32{0};
-            console    = _console;
+
+            // A request queued by the previous master must not run for
+            // this one.
+            _vt_pending = false;
+            _vt_retry   = false;
+
+            console = _console;
         }
 
         if (console != nullptr && !console->suspend_graphics()) {
@@ -251,6 +260,8 @@ namespace astia::gfx {
 
                 _master         = nullptr;
                 _master_vt      = ~u32{0};
+                _vt_pending     = false;
+                _vt_retry       = false;
                 _service_needed = false;
                 _flip_armed     = false;
 
@@ -403,11 +414,16 @@ namespace astia::gfx {
         if (!pending)
             return;
 
-        if (vt_switch_now(previous, next))
-            return;
+        if (vt_switch_now(previous, next)) {
+            arch::interrupt_spinlock_guard guard(_lock);
 
-        // Retry on the next service: a latch or armed flip finishes at the
-        // next vblank, which wakes this coroutine again.
+            _vt_retry = false;
+
+            return;
+        }
+
+        // Retry on the next service.  If a flip or latch is what blocked the
+        // switch, arm the vblank wake so the retry cannot be lost.
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
@@ -415,6 +431,8 @@ namespace astia::gfx {
                 _vt_pending          = true;
                 _vt_pending_previous = previous;
                 _vt_pending_next     = next;
+                _vt_retry =
+                    _latching || _pending.active || _flip_armed || _service_needed;
             }
         }
     }
@@ -598,6 +616,9 @@ namespace astia::gfx {
         }
 
         if (result != 0) {
+            logs::warning("unpark: scanout restore failed (%lld)",
+                          static_cast<long long>(result));
+
             // Drop any scanout built for a master that disappeared before
             // the console gets the display back.
             created = scanout{};
@@ -611,6 +632,8 @@ namespace astia::gfx {
 
         if (vblank_interrupt &&
             !_hardware.set_vblank_handler(&display::vblank_entry, this)) {
+            logs::warning("unpark: vblank handler restore failed");
+
             // The interrupt source worked when the master took the display,
             // so failing now is a real error: undo the unpark instead of
             // leaving a half-restored display.
@@ -687,6 +710,8 @@ namespace astia::gfx {
                 // Never dereference `file` here: it may be mid-destruction.
                 _master      = nullptr;
                 _master_vt   = ~u32{0};
+                _vt_pending  = false;
+                _vt_retry    = false;
                 _flip_armed  = false;
                 _armed_owner = {};
 
@@ -977,7 +1002,20 @@ namespace astia::gfx {
     }
 
     void display::vblank_interrupt() {
-        if (retire_vblank())
+        bool wake = retire_vblank();
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            // A deferred VT switch retries once per vblank: this is the only
+            // wake it can count on when a flip is in flight.
+            if (_vt_retry) {
+                _vt_retry = false;
+                wake      = true;
+            }
+        }
+
+        if (wake)
             _service_waiters.wake(vblank_service_event);
     }
 
@@ -1125,6 +1163,18 @@ namespace astia::gfx {
                 _console_active   = true;
                 console           = _console;
             }
+            else if (presented) {
+                // The plane latches SURF at the next vblank.  Record the
+                // armed flip under the same lock that ends the latch, so a
+                // VT switch cannot slip into the window and drop its
+                // completion event.
+                _flip_armed      = true;
+                _armed_sequence  = sequence;
+                _armed_ticket    = _completed_ticket;
+                _armed_owner     = owner;
+                _armed_user_data = user_data;
+                _armed_event     = event;
+            }
         }
 
         if (console != nullptr)
@@ -1136,19 +1186,7 @@ namespace astia::gfx {
                 file->push_event(GFX_EVENT_FLIP_COMPLETE, armed_seq, armed_user);
         }
 
-        if (presented) {
-            // The plane latches SURF at the next vblank: complete the flip
-            // then, not now (the blocking waiter waits for the same latch).
-            arch::interrupt_spinlock_guard guard(_lock);
-
-            _flip_armed      = true;
-            _armed_sequence  = sequence;
-            _armed_ticket    = _completed_ticket;
-            _armed_owner     = owner;
-            _armed_user_data = user_data;
-            _armed_event     = event;
-        }
-        else if (event) {
+        if (!presented && event) {
             // The weak owner keeps the file alive across the event push;
             // a file that died during the latch simply gets no event.
             mm::shptr<gfx_file> file = owner.lock();
