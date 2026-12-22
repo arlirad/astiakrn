@@ -102,6 +102,8 @@ namespace astia::arch {
 
 namespace astia::arch::armv7 {
     bool boot_random_seed_available() {
+        astia::arch::interrupt_spinlock_guard guard(boot_seed_lock);
+
         return boot_seed_count != 0;
     }
 
