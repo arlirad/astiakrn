@@ -257,16 +257,23 @@ namespace astia::usb::ohci {
 
     /// The endpoint's data toggle after `transferred` bytes moved.
     ///
-    /// USB 2.0 section 8.6.1: every max-sized packet flips DATA0/DATA1 while
-    /// the final short packet ends the sequence without a flip.  Complete
-    /// packets before the short one still count, so a 100-byte run on a
-    /// 64-byte endpoint flips once and then stops on the short packet.
+    /// USB 2.0 section 8.6.1: the transmitter flips the toggle after every
+    /// successfully acknowledged packet, including the final short packet.
+    /// A short packet ends the transfer but does not preserve the toggle -
+    /// it only does not *initialize* the sequence.  R1 review note on
+    /// astia#1170: the BOT IN stages and HID after a malformed report depend
+    /// on this.
     constexpr bool advance_toggle(bool toggle, uint32_t transferred,
                                   uint16_t max_packet) {
         if (max_packet == 0)
             return toggle;
 
-        return ((transferred / max_packet) & 1u) != 0 ? !toggle : toggle;
+        // Every started transfer sends at least one packet, so a zero-byte
+        // success is one zero-length packet.
+        const uint32_t packets =
+            transferred == 0 ? 1 : (transferred + max_packet - 1) / max_packet;
+
+        return (packets & 1u) != 0 ? !toggle : toggle;
     }
 
     /// Bytes a retired TD moved: the controller advanced the current buffer
