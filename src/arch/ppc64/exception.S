@@ -189,6 +189,12 @@ __ppc64_vector_data_storage:
     ld 0, 224(1)
     cmpdi 0, 0
     beq 3f
+    /* The repair-result test above clobbered CR0, and the interrupted
+       instruction's condition register is part of the user state a repaired
+       fault resumes with (the instruction after the faulting one may branch
+       on it).  Restore it again before returning. */
+    ld 0, 216(1)
+    mtcrf 0xff, 0
     /* Install SRR while r0 is still scratch, then restore the GPRs.  r1 is
        the frame base, so it is the very last load. */
     ld 0, 240(1)
@@ -292,6 +298,9 @@ __ppc64_vector_data_segment:
     ld 0, 224(1)
     cmpdi 0, 0
     beq 3f
+    /* The repair-result test clobbered CR0; restore the interrupted CR. */
+    ld 0, 216(1)
+    mtcrf 0xff, 0
     ld 0, 240(1)
     mtsrr0 0
     ld 0, 248(1)
@@ -390,6 +399,9 @@ __ppc64_vector_instruction_segment:
     ld 0, 224(1)
     cmpdi 0, 0
     beq 3f
+    /* The repair-result test clobbered CR0; restore the interrupted CR. */
+    ld 0, 216(1)
+    mtcrf 0xff, 0
     ld 0, 240(1)
     mtsrr0 0
     ld 0, 248(1)
