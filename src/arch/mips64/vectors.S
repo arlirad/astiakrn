@@ -73,7 +73,15 @@
        thread's kernel stack, and the ERET at the end of leave_frame would
        otherwise return to user with that thread's UserLocal. */
     .equ FRAME_USERLOCAL, 264
-    .equ FRAME_SIZE,    272
+    /* $gp and the CP1 register file are the same class of state: the kernel
+       keeps its own $gp in a resumed coroutine and context_switch swaps CP1
+       per thread, so neither is guaranteed to describe the interrupted user
+       context when leave_frame runs.  Carry both in the frame and put them
+       back before ERET. */
+    .equ FRAME_GP,      272
+    .equ FRAME_FCSR,    280
+    .equ FRAME_F0,      288
+    .equ FRAME_SIZE,    544
 
     /*
      * Reserve the frame on the right stack and save every register the
@@ -109,7 +117,7 @@
     dsll    $27, $27, 16
     ori     $27, $27, 0xf00d
     .set    canary_at, 0
-    .rept   34
+    .rept   35
     sd      $27, canary_at($29)
     .set    canary_at, canary_at + 8
     .endr
@@ -142,6 +150,7 @@
     sd      $30, FRAME_FP($29)
     sd      $31, FRAME_RA($29)
     sd      $26, FRAME_SP($29)
+    sd      $28, FRAME_GP($29)
     mfhi    $27
     sd      $27, FRAME_HI($29)
     mflo    $27
@@ -150,6 +159,59 @@
        thread's TLS pointer so leave_frame can put it back on return. */
     mfc0    $27, $4, 2
     sd      $27, FRAME_USERLOCAL($29)
+    /* CP1 is not banked either: a parked coroutine can complete on another
+       thread's context, whose CP1 context_switch restored from that thread.
+       Save the interrupted user register file (and FCSR) in the frame.
+       CU1 is opened only around the transfers; Status goes back afterwards. */
+    dla     $27, astia_mips64_fpu_present
+    lw      $27, 0($27)
+    beqz    $27, 2f
+    nop
+    mfc0    $27, $12
+    lui     $26, 0x2000
+    or      $26, $27, $26
+    mtc0    $26, $12
+    ehb
+    .set    hardfloat
+    .set    fp=64
+    sdc1    $f0,  FRAME_F0+0x00($29)
+    sdc1    $f1,  FRAME_F0+0x08($29)
+    sdc1    $f2,  FRAME_F0+0x10($29)
+    sdc1    $f3,  FRAME_F0+0x18($29)
+    sdc1    $f4,  FRAME_F0+0x20($29)
+    sdc1    $f5,  FRAME_F0+0x28($29)
+    sdc1    $f6,  FRAME_F0+0x30($29)
+    sdc1    $f7,  FRAME_F0+0x38($29)
+    sdc1    $f8,  FRAME_F0+0x40($29)
+    sdc1    $f9,  FRAME_F0+0x48($29)
+    sdc1    $f10, FRAME_F0+0x50($29)
+    sdc1    $f11, FRAME_F0+0x58($29)
+    sdc1    $f12, FRAME_F0+0x60($29)
+    sdc1    $f13, FRAME_F0+0x68($29)
+    sdc1    $f14, FRAME_F0+0x70($29)
+    sdc1    $f15, FRAME_F0+0x78($29)
+    sdc1    $f16, FRAME_F0+0x80($29)
+    sdc1    $f17, FRAME_F0+0x88($29)
+    sdc1    $f18, FRAME_F0+0x90($29)
+    sdc1    $f19, FRAME_F0+0x98($29)
+    sdc1    $f20, FRAME_F0+0xa0($29)
+    sdc1    $f21, FRAME_F0+0xa8($29)
+    sdc1    $f22, FRAME_F0+0xb0($29)
+    sdc1    $f23, FRAME_F0+0xb8($29)
+    sdc1    $f24, FRAME_F0+0xc0($29)
+    sdc1    $f25, FRAME_F0+0xc8($29)
+    sdc1    $f26, FRAME_F0+0xd0($29)
+    sdc1    $f27, FRAME_F0+0xd8($29)
+    sdc1    $f28, FRAME_F0+0xe0($29)
+    sdc1    $f29, FRAME_F0+0xe8($29)
+    sdc1    $f30, FRAME_F0+0xf0($29)
+    sdc1    $f31, FRAME_F0+0xf8($29)
+    cfc1    $26, $31
+    sw      $26, FRAME_FCSR($29)
+    .set    softfloat
+    mtc0    $27, $12
+    ehb
+2:
     /* The C entry reads EPC/Cause/Status back out of the frame: a syscall
        handler advances EPC and may rewrite it for signal delivery, and the
        delay-slot resume depends on Cause.BD.  Save them here or the mirror
@@ -190,6 +252,7 @@
     ld      $30, FRAME_FP($29)
     ld      $31, FRAME_RA($29)
     ld      $1, FRAME_AT($29)
+    ld      $28, FRAME_GP($29)
     ld      $27, FRAME_HI($29)
     mthi    $27
     ld      $27, FRAME_LO($29)
@@ -219,11 +282,63 @@
      * so reload the pair this frame saved before restoring the registers.
      */
     .macro leave_frame
-    /* UserLocal belongs to the thread this frame interrupted, not to the
-       context that happens to be running now: a parked syscall coroutine may
-       have been resumed (and completed) on another thread's kernel stack, so
-       the live register can hold that thread's TLS pointer - or zero, when it
-       resumed from idle.  Put the frame's value back before ERET. */
+    /* CP1 belongs to the thread this frame interrupted, not to the context
+       that happens to be running now: context_switch swaps the whole CP1
+       register file per thread, and a parked coroutine resumed on another
+       kernel stack would otherwise ERET into user with the resumer's FP
+       state.  Put the frame's register file back before ERET, opening CU1
+       only around the transfers. */
+    dla     $27, astia_mips64_fpu_present
+    lw      $27, 0($27)
+    beqz    $27, 3f
+    nop
+    mfc0    $27, $12
+    lui     $26, 0x2000
+    or      $26, $27, $26
+    mtc0    $26, $12
+    ehb
+    .set    hardfloat
+    .set    fp=64
+    ldc1    $f0,  FRAME_F0+0x00($29)
+    ldc1    $f1,  FRAME_F0+0x08($29)
+    ldc1    $f2,  FRAME_F0+0x10($29)
+    ldc1    $f3,  FRAME_F0+0x18($29)
+    ldc1    $f4,  FRAME_F0+0x20($29)
+    ldc1    $f5,  FRAME_F0+0x28($29)
+    ldc1    $f6,  FRAME_F0+0x30($29)
+    ldc1    $f7,  FRAME_F0+0x38($29)
+    ldc1    $f8,  FRAME_F0+0x40($29)
+    ldc1    $f9,  FRAME_F0+0x48($29)
+    ldc1    $f10, FRAME_F0+0x50($29)
+    ldc1    $f11, FRAME_F0+0x58($29)
+    ldc1    $f12, FRAME_F0+0x60($29)
+    ldc1    $f13, FRAME_F0+0x68($29)
+    ldc1    $f14, FRAME_F0+0x70($29)
+    ldc1    $f15, FRAME_F0+0x78($29)
+    ldc1    $f16, FRAME_F0+0x80($29)
+    ldc1    $f17, FRAME_F0+0x88($29)
+    ldc1    $f18, FRAME_F0+0x90($29)
+    ldc1    $f19, FRAME_F0+0x98($29)
+    ldc1    $f20, FRAME_F0+0xa0($29)
+    ldc1    $f21, FRAME_F0+0xa8($29)
+    ldc1    $f22, FRAME_F0+0xb0($29)
+    ldc1    $f23, FRAME_F0+0xb8($29)
+    ldc1    $f24, FRAME_F0+0xc0($29)
+    ldc1    $f25, FRAME_F0+0xc8($29)
+    ldc1    $f26, FRAME_F0+0xd0($29)
+    ldc1    $f27, FRAME_F0+0xd8($29)
+    ldc1    $f28, FRAME_F0+0xe0($29)
+    ldc1    $f29, FRAME_F0+0xe8($29)
+    ldc1    $f30, FRAME_F0+0xf0($29)
+    ldc1    $f31, FRAME_F0+0xf8($29)
+    lw      $26, FRAME_FCSR($29)
+    ctc1    $26, $31
+    .set    softfloat
+    mtc0    $27, $12
+    ehb
+3:
+    /* UserLocal belongs to the thread this frame interrupted too.  Put the
+       frame's value back before ERET. */
     ld      $27, FRAME_USERLOCAL($29)
     mtc0    $27, $4, 2
     ehb
