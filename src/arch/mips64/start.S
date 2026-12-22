@@ -22,8 +22,15 @@ _start:
     mtc0    $t0, $15, 1
     ehb
 
-    /* Kernel mode, no ERL/BEV, interrupts masked. */
-    mtc0    $zero, $12
+    /* Kernel mode, no ERL/BEV, interrupts masked - but keep the
+       address-size bits (KX/SX/UX) the CPU came up with: clearing them
+       forces 32-bit compatibility mode and a later port that needs
+       64-bit kernel addresses would lose them. */
+    mfc0    $t0, $12
+    li      $t1, 0x00400005      /* BEV | ERL | IE */
+    not     $t1, $t1
+    and     $t0, $t0, $t1
+    mtc0    $t0, $12
     ehb
 
     dla     $sp, __stack_top
