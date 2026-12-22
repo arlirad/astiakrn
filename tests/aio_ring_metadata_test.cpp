@@ -190,3 +190,38 @@ ASTIA_TEST(aio_ring_metadata_rejects_user_cursors_outside_cached_bounds) {
     ASTIA_CHECK(!fixture.layout.sq_cursors_ok(fixture.body));
     ASTIA_CHECK(fixture.canaries_intact());
 }
+
+ASTIA_TEST(aio_cq_notification_is_not_rearmed_for_the_same_completion) {
+    using astia::io::aio::ring::cq_notify_due;
+
+    bool pending     = false;
+    u32  ack         = 0;
+    u32  signaled    = 0;
+    u32  notify_tail = 0;
+
+    // Nothing in the CQ: no notification.
+    ASTIA_CHECK(!cq_notify_due(pending, ack, signaled, true, 0, 0, notify_tail));
+
+    // A completion appears: one notification, covering its CQ tail.
+    ASTIA_CHECK(cq_notify_due(pending, ack, signaled, true, 1, 5, notify_tail));
+
+    pending     = true;
+    signaled    = 1;
+    notify_tail = 5;
+
+    // The waiter acknowledged the generation but could not consume the CQE
+    // (it belongs to another thread): kicking io_submit() again must not
+    // advance the generation, or the futex word never lets the waiters
+    // sleep (astiakrn#1084).
+    ack = 1;
+
+    ASTIA_CHECK(!cq_notify_due(pending, ack, signaled, true, 1, 5, notify_tail));
+    ASTIA_CHECK(!pending);
+
+    // A new completion moves the tail past the signalled one: notify again.
+    ASTIA_CHECK(cq_notify_due(pending, ack, signaled, true, 1, 6, notify_tail));
+
+    // Neither a ring without an owner nor an empty CQ ever notifies.
+    ASTIA_CHECK(!cq_notify_due(pending, ack, signaled, false, 1, 7, notify_tail));
+    ASTIA_CHECK(!cq_notify_due(pending, ack, signaled, true, 0, 7, notify_tail));
+}
