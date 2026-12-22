@@ -276,14 +276,19 @@ namespace astia::boot::riscv64::fdt {
                 --depth_;
                 finish_node(depth_, value.path);
 
-                return true;
+                // A platform rejection stops the walk; result() reports the
+                // recorded error even though the node itself was well formed.
+                return platform_error_ == error::none;
             }
 
             /// Platform checks run after the walk; `walk_error` is the shared
             /// walker's result.
             [[nodiscard]] error result(astia::boot::fdt::error walk_error) {
-                if (walk_error == astia::boot::fdt::error::rejected)
+                if (platform_error_ != error::none)
                     return platform_error_;
+
+                if (walk_error == astia::boot::fdt::error::rejected)
+                    return error::bad_structure;
 
                 switch (walk_error) {
                 case astia::boot::fdt::error::none:
@@ -617,7 +622,7 @@ namespace astia::boot::riscv64::fdt {
             u32              pci_interrupt_map_length_  = 0;
             const u8*        pci_interrupt_mask_        = nullptr;
             u32              pci_interrupt_mask_length_ = 0;
-            error            platform_error_            = error::bad_structure;
+            error            platform_error_            = error::none;
             char             stdout_path_[virt::console_path_capacity]{};
         };
     } // namespace

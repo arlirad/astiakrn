@@ -355,6 +355,13 @@ target_include_directories(astia_riscv64_fdt_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/riscv64
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/riscv64)
 astia_add_test_label(astia_riscv64_fdt_test "boot;fdt;riscv64;host;deterministic")
+astia_add_host_test(astia_riscv64_fdt_error_test riscv64_fdt_error_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/riscv64/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+target_include_directories(astia_riscv64_fdt_error_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/arch/riscv64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/virt/arch/riscv64)
+astia_add_test_label(astia_riscv64_fdt_error_test "boot;fdt;riscv64;host;deterministic")
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
