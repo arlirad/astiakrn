@@ -21,6 +21,7 @@ set(ASTIA_WIFI_SOURCES
         rtl8188cu/mac_init.cpp
         rtl8188cu/phy_init.cpp
         rtl8188cu/transport.cpp
+        rtl8188cu/usb_data.cpp
         rtl8188cu/loader.cpp
         rtl8188cu/driver.cpp
         module_main.cpp)
@@ -38,6 +39,7 @@ set(ASTIA_WIFI_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/phy_init.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/phy_tables.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/transport.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/usb_data.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/loader.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/driver.hpp)
 
@@ -258,6 +260,22 @@ astia_add_host_unit(
 add_custom_target(rtl8188cu_efuse_unit_target ALL
         DEPENDS ${ASTIA_RTL8188CU_EFUSE_UNIT})
 
+set(ASTIA_RTL8188CU_USB_DATA_UNIT
+        ${CMAKE_CURRENT_BINARY_DIR}/rtl8188cu_usb_data_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_RTL8188CU_USB_DATA_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/usb_data_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/usb_data.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/usb_data.hpp)
+
+add_custom_target(rtl8188cu_usb_data_unit_target ALL
+        DEPENDS ${ASTIA_RTL8188CU_USB_DATA_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME wifi_unit COMMAND ${ASTIA_WIFI_UNIT})
     astia_add_test_label(wifi_unit "module;wifi;host;deterministic")
@@ -287,4 +305,8 @@ if(ASTIA_BUILD_TESTS)
 
     add_test(NAME rtl8188cu_efuse_unit COMMAND ${ASTIA_RTL8188CU_EFUSE_UNIT})
     astia_add_test_label(rtl8188cu_efuse_unit "module;wifi;host;deterministic")
+
+    add_test(NAME rtl8188cu_usb_data_unit
+            COMMAND ${ASTIA_RTL8188CU_USB_DATA_UNIT})
+    astia_add_test_label(rtl8188cu_usb_data_unit "module;wifi;host;deterministic")
 endif()

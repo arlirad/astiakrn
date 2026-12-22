@@ -142,6 +142,15 @@ namespace astia::rtl8188cu {
         if (!bring_up())
             co_return -EIO;
 
+        // The data path needs a usable address; without one there is nothing
+        // to attach to the network, so refuse the bind.
+        if (!valid_mac(_efuse.mac)) {
+            logs::error("no usable MAC address - not registering the radio");
+            detach();
+
+            co_return -ENODEV;
+        }
+
         if (!astia::wifi::register_device(_radio)) {
             detach();
 
