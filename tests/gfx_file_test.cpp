@@ -31,6 +31,11 @@ namespace astia::log::detail {
     void emit(level, const char*, astia::u32) {}
 } // namespace astia::log::detail
 
+// gfx_file.cpp notifies AIO poll waiters; the host test has no AIO ring.
+namespace astia::sys {
+    void io_device_ready_context(const astia::fs::file*) {}
+} // namespace astia::sys
+
 namespace {
     struct fake_timer {
         void* owner             = nullptr;
@@ -753,7 +758,7 @@ ASTIA_TEST(gfx_vt_switch_drops_a_stale_generation) {
     ASTIA_CHECK(f.console.resumes == 1);
 }
 
-ASTIA_TEST(gfx_vt_switch_retries_from_a_timer_without_a_vblank_interrupt) {
+ASTIA_TEST(gfx_vt_switch_parks_after_a_software_flip) {
     fixture f;
 
     f.device.accepts_vblank_handler = false;
@@ -768,6 +773,8 @@ ASTIA_TEST(gfx_vt_switch_retries_from_a_timer_without_a_vblank_interrupt) {
 
     f.device.present_supported = true;
 
+    // The software output completes the flip in the ioctl, so the switch has
+    // nothing to wait for and needs no retry timer.
     ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
 
     astia::arch::cpu::interrupt_enter();
@@ -778,57 +785,11 @@ ASTIA_TEST(gfx_vt_switch_retries_from_a_timer_without_a_vblank_interrupt) {
 
     host_timer = {};
 
-    // The service arms the plane flip, then the VT switch finds it blocked
-    // and falls back to the timer because there is no vblank interrupt.
     f.display.vblank();
 
-    ASTIA_CHECK(host_timer.arms == 1);
-    ASTIA_CHECK(host_timer.callback != nullptr);
-    ASTIA_CHECK(host_timer.delay == 10ull * 1000 * 1000);
-    ASTIA_CHECK(f.display.vt_timer_armed_for_test());
-    ASTIA_CHECK(f.console.resumes == 0);
-
-    fire_host_timer();
-
-    // The retry runs on the next vblank and now parks.
-    f.display.vblank();
-
+    ASTIA_CHECK(host_timer.arms == 0);
+    ASTIA_CHECK(!f.display.vt_timer_armed_for_test());
     ASTIA_CHECK(f.console.resumes == 1);
-    ASTIA_CHECK(!f.display.vt_timer_armed_for_test());
-}
-
-ASTIA_TEST(gfx_vt_switch_clears_the_retry_timer_on_master_change) {
-    fixture f;
-
-    f.device.accepts_vblank_handler = false;
-
-    take_master(f);
-
-    const gfx_buffer_info first = alloc(f);
-
-    ASTIA_CHECK(create_scanout(f, first) == 0);
-
-    const gfx_buffer_info second = alloc(f);
-
-    f.device.present_supported = true;
-
-    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
-
-    astia::arch::cpu::interrupt_enter();
-
-    ASTIA_CHECK(f.display.vt_switch(0, 1));
-
-    astia::arch::cpu::interrupt_exit();
-
-    host_timer = {};
-
-    f.display.vblank();
-
-    ASTIA_CHECK(f.display.vt_timer_armed_for_test());
-
-    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
-    ASTIA_CHECK(!f.display.vt_timer_armed_for_test());
-    ASTIA_CHECK(host_timer.disarms == 1);
 }
 
 ASTIA_TEST(gfx_vt_switch_reports_a_failed_scanout_restore) {
@@ -1080,6 +1041,32 @@ ASTIA_TEST(gfx_async_flip_completes_on_vblank) {
     ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
     ASTIA_CHECK(events[0].user_data == 7);
     ASTIA_CHECK(events[0].sequence == 1);
+}
+
+ASTIA_TEST(gfx_software_flip_completes_without_a_vblank) {
+    fixture f;
+
+    // No vblank interrupt, as on the boot framebuffer: the flip must still be
+    // serviced and deliver its event.
+    f.device.accepts_vblank_handler = false;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT, 9) == 0);
+
+    gfx_event events[2]{};
+
+    const astia::i64 bytes = read_events(f, events, 2);
+
+    ASTIA_CHECK(bytes == static_cast<astia::i64>(sizeof(gfx_event)));
+    ASTIA_CHECK(events[0].type == GFX_EVENT_FLIP_COMPLETE);
+    ASTIA_CHECK(events[0].user_data == 9);
 }
 
 ASTIA_TEST(gfx_pending_flip_makes_the_scanout_busy) {
