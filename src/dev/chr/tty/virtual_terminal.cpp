@@ -163,6 +163,12 @@ namespace astia::dev {
         if (index == previous)
             return true;
 
+        // A userspace display master is parked while its VT is left and
+        // unparked when it is entered again.  Refusing here defers the
+        // switch instead of hiding a VT that still owns the display.
+        if (!gfx::display_vt_switch(previous, index))
+            return false;
+
         if (manager.slots[previous].backend != nullptr)
             manager.slots[previous].backend->set_visible(false);
 
@@ -200,7 +206,10 @@ namespace astia::dev {
             if (number < 1 || static_cast<u32>(number - 1) >= manager.count)
                 return -EINVAL;
 
-            return virtual_terminal_switch(static_cast<u32>(number - 1)) ? 0 : -EINVAL;
+            // A refused switch is transient (a display handoff is in flight):
+            // report -EAGAIN so the caller retries instead of treating it as
+            // an invalid VT.
+            return virtual_terminal_switch(static_cast<u32>(number - 1)) ? 0 : -EAGAIN;
         }
 
         if (request == VT_GETSTATE) {

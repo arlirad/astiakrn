@@ -133,6 +133,15 @@ namespace astia::gfx {
                   u64& sequence);
         long wait_vblank(u64& sequence);
 
+        /// Virtual-terminal switch hook.  Leaving the VT that the master
+        /// owns the display on parks the master's scanout: the hardware
+        /// surface is released and the console takes the display back,
+        /// while the master keeps its buffer and event stream.  Entering
+        /// that VT again unparks it.  Returns false when the switch must be
+        /// deferred (a latch is in flight or the console cannot hand the
+        /// display back).
+        bool vt_switch(u32 previous, u32 next);
+
         /// Frames of the buffer currently scanned out, for mmap.  Borrowed;
         /// valid while the master keeps its scanout.
         mm::phys_region* scanout_region() const;
@@ -156,6 +165,24 @@ namespace astia::gfx {
         /// IRQ-safe state update shared by vblank() and vblank_interrupt().
         /// Returns true when a flip was retired and needs servicing.
         bool retire_vblank();
+
+        /// Serialized body of vt_switch().  Takes _vt_busy for its duration.
+        bool vt_switch_now(u32 previous, u32 next);
+
+        /// Run a VT request queued from interrupt context.  Called by the
+        /// service coroutine, which is task context.
+        void service_vt();
+
+        /// Release the scanout for a VT switch and keep the master's buffer.
+        bool park(u32 vt);
+
+        /// Recreate the scanout when the master's VT is entered again.
+        bool unpark();
+
+        /// Validate `desc` against the hardware mode, create the scanout and
+        /// present `buffer` into it.  The caller owns the locking around it.
+        long create_scanout_hardware(const mm::shptr<gfx_buffer>& buffer,
+                                     const gfx_scanout_desc& desc, scanout& created);
 
         /// Coroutine that runs service() whenever the interrupt half wakes
         /// it.  Owned by the display; started when master ownership begins.
@@ -191,6 +218,35 @@ namespace astia::gfx {
         bool                  _scanout_active = false;
         u32                   _scanout_height = 0;
         mm::shptr<gfx_buffer> _current{};
+
+        // A VT switch releases the scanout but keeps master ownership: the
+        // buffer waits here until its VT is entered again.
+        mm::shptr<gfx_buffer> _parked_buffer{};
+        u32                   _parked_vt     = ~u32{0};
+        u32                   _parked_height = 0;
+        bool                  _parked        = false;
+
+        // The console currently owns the visible display.  It is false while
+        // the master holds it, and true while parked or after an unpark that
+        // had nothing to restore.
+        bool _console_active = true;
+
+        // The hardware has a vblank interrupt source registered for this
+        // display.  Devices without one still complete blocking flips
+        // through wait_vblank(), but asynchronous events cannot be woken.
+        bool _vblank_interrupt = false;
+
+        // VT the master's display belongs to.  Learned from the first switch
+        // request after the master takes ownership; returning to it unparks.
+        u32 _master_vt = ~u32{0};
+
+        // One VT switch runs at a time.  A request from interrupt context is
+        // queued for the service coroutine instead of running the console
+        // handoff there.
+        bool _vt_busy             = false;
+        bool _vt_pending          = false;
+        u32  _vt_pending_previous = 0;
+        u32  _vt_pending_next     = 0;
 
         mm::shptr<gfx_buffer> _latch_buffer{};
         bool                  _latching         = false;
@@ -334,4 +390,8 @@ namespace astia::gfx {
     /// `handle` optionally returns the registry handle for unregistration.
     long register_gfx_node(gfx_file& file, const char* name,
                            fs::device_node_handle* handle = nullptr);
+
+    /// The display instance published by the `/dev/gfx` node, or nullptr
+    /// before bring-up.
+    display* primary_display();
 } // namespace astia::gfx

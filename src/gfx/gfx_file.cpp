@@ -159,6 +159,7 @@ namespace astia::gfx {
 
     namespace {
         console_owner* console_registration = nullptr;
+        display*       display_registration = nullptr;
     } // namespace
 
     void set_console_owner(console_owner* owner) {
@@ -167,6 +168,17 @@ namespace astia::gfx {
 
     console_owner* registered_console() {
         return console_registration;
+    }
+
+    display* primary_display() {
+        return display_registration;
+    }
+
+    bool display_vt_switch(u32 previous, u32 next) {
+        display* instance = primary_display();
+
+        // Before bring-up there is no master and the console owns the VTs.
+        return instance == nullptr || instance->vt_switch(previous, next);
     }
 
     long display::take_master(gfx_file& file) {
@@ -178,8 +190,9 @@ namespace astia::gfx {
             if (_master != nullptr || _release_deferred)
                 return -EBUSY;
 
-            _master = &file;
-            console = _console;
+            _master    = &file;
+            _master_vt = ~u32{0};
+            console    = _console;
         }
 
         if (console != nullptr && !console->suspend_graphics()) {
@@ -191,15 +204,30 @@ namespace astia::gfx {
             return -EBUSY;
         }
 
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _console_active = false;
+        }
+
         start_service();
 
-        (void) _hardware.set_vblank_handler(&display::vblank_entry, this);
+        const bool vblank_interrupt =
+            _hardware.set_vblank_handler(&display::vblank_entry, this);
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _vblank_interrupt = vblank_interrupt;
+        }
 
         return 0;
     }
 
     long display::drop_master(gfx_file& file) {
         console_owner* console = nullptr;
+
+        bool parked = false;
 
         // The surface, buffer and completion records must be released
         // before the console is resumed: a single-plane device cannot give
@@ -209,6 +237,7 @@ namespace astia::gfx {
             scanout               released{};
             mm::shptr<gfx_buffer> current{};
             mm::shptr<gfx_buffer> latch{};
+            mm::shptr<gfx_buffer> parked_buffer{};
             mm::shweak<gfx_file>  completed_owner{};
 
             {
@@ -221,6 +250,7 @@ namespace astia::gfx {
                     return -EBUSY;
 
                 _master         = nullptr;
+                _master_vt      = ~u32{0};
                 _service_needed = false;
                 _flip_armed     = false;
 
@@ -228,6 +258,14 @@ namespace astia::gfx {
                 _pending        = {};
                 _armed_owner    = {};
                 completed_owner = static_cast<mm::shweak<gfx_file>&&>(_completed_owner);
+
+                // While parked the console already owns the display: the
+                // scanout is gone and only the master's buffer is waiting.
+                parked         = _parked;
+                _parked        = false;
+                _parked_vt     = ~u32{0};
+                _parked_height = 0;
+                parked_buffer  = static_cast<mm::shptr<gfx_buffer>&&>(_parked_buffer);
 
                 if (_scanout_active) {
                     released        = static_cast<scanout&&>(_scanout);
@@ -238,18 +276,369 @@ namespace astia::gfx {
                 current = static_cast<mm::shptr<gfx_buffer>&&>(_current);
                 latch   = static_cast<mm::shptr<gfx_buffer>&&>(_latch_buffer);
 
-                console = _console;
+                _console_active = true;
+
+                if (!parked)
+                    console = _console;
             }
         }
 
         file.master_lost();
+
+        if (!parked)
+            _hardware.clear_vblank_handler();
+
+        if (console != nullptr)
+            console->resume_graphics();
+
+        return 0;
+    }
+
+    bool display::vt_switch(u32 previous, u32 next) {
+        // The PS/2 hotkey path runs in interrupt context, where the console
+        // handoff and scanout creation must not run: queue the request for
+        // the service coroutine and let the VT manager switch right away.
+        if (arch::cpu::in_interrupt()) {
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                // A switch already in flight owns the parked state; drop
+                // this request rather than let two switches interleave.
+                if (_vt_busy)
+                    return false;
+
+                if (!_parked && _master == nullptr)
+                    return true;
+
+                // The master's display belongs to the VT it was on when the
+                // first switch request arrives.
+                if (_master != nullptr && _master_vt == ~u32{0})
+                    _master_vt = previous;
+
+                _vt_pending          = true;
+                _vt_pending_previous = previous;
+                _vt_pending_next     = next;
+            }
+
+            _service_waiters.wake(vblank_service_event);
+
+            return true;
+        }
+
+        return vt_switch_now(previous, next);
+    }
+
+    bool display::vt_switch_now(u32 previous, u32 next) {
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_vt_busy)
+                return false;
+
+            _vt_busy = true;
+        }
+
+        bool parked    = false;
+        bool master    = false;
+        u32  master_vt = ~u32{0};
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (_master != nullptr && _master_vt == ~u32{0})
+                _master_vt = previous;
+
+            parked    = _parked;
+            master    = _master != nullptr;
+            master_vt = _master_vt;
+        }
+
+        const bool wanted = master && next == master_vt;
+
+        bool result = true;
+
+        if (parked) {
+            // Only entering the master's VT gives the display back;
+            // switching between console VTs changes nothing.
+            if (wanted)
+                result = unpark();
+        }
+        else if (master && !wanted) {
+            result = park(master_vt);
+        }
+
+        bool retry = false;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _vt_busy = false;
+            retry    = _vt_pending;
+        }
+
+        // A request queued while this switch ran gets its own service.
+        if (retry)
+            _service_waiters.wake(vblank_service_event);
+
+        return result;
+    }
+
+    void display::service_vt() {
+        u32  previous = 0;
+        u32  next     = 0;
+        bool pending  = false;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            pending = _vt_pending;
+
+            if (pending) {
+                _vt_pending = false;
+                previous    = _vt_pending_previous;
+                next        = _vt_pending_next;
+            }
+        }
+
+        if (!pending)
+            return;
+
+        if (vt_switch_now(previous, next))
+            return;
+
+        // Retry on the next service: a latch or armed flip finishes at the
+        // next vblank, which wakes this coroutine again.
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (!_vt_pending) {
+                _vt_pending          = true;
+                _vt_pending_previous = previous;
+                _vt_pending_next     = next;
+            }
+        }
+    }
+
+    bool display::park(u32 vt) {
+        console_owner* console = nullptr;
+
+        // The scanout must be released before the console is resumed: a
+        // single-plane device cannot give the surface back while the master
+        // still holds it.
+        {
+            scanout released{};
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                if (_parked)
+                    return true;
+
+                // The master went away between the switch decision and here;
+                // drop_master() already resumed the console.
+                if (_master == nullptr)
+                    return true;
+
+                // A flip is in flight.  Parking now would drop its completion
+                // event (or strand a blocking waiter), so let it finish at the
+                // next vblank and retry the switch.
+                if (_latching || _pending.active || _flip_armed || _service_needed)
+                    return false;
+
+                _parked        = true;
+                _parked_vt     = vt;
+                _parked_height = _scanout_height;
+                _parked_buffer = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+
+                if (_scanout_active) {
+                    released        = static_cast<scanout&&>(_scanout);
+                    _scanout_active = false;
+                }
+
+                _scanout_height = 0;
+                _console_active = true;
+                console         = _console;
+            }
+        }
 
         _hardware.clear_vblank_handler();
 
         if (console != nullptr)
             console->resume_graphics();
 
-        return 0;
+        return true;
+    }
+
+    bool display::unpark() {
+        mm::shptr<gfx_buffer> buffer{};
+
+        u32  height           = 0;
+        u32  vt               = ~u32{0};
+        bool vblank_interrupt = false;
+
+        console_owner* console = nullptr;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (!_parked)
+                return true;
+
+            // Master ended while parked: nothing to hand the display to.
+            if (_master == nullptr) {
+                _parked        = false;
+                _parked_vt     = ~u32{0};
+                _parked_height = 0;
+                _parked_buffer = {};
+
+                return true;
+            }
+
+            if (_latching)
+                return false;
+
+            buffer           = _parked_buffer;
+            height           = _parked_height;
+            vt               = _parked_vt;
+            vblank_interrupt = _vblank_interrupt;
+
+            // Nothing was on screen when the master was parked, so there is
+            // nothing to restore: leave the console in charge and drop the
+            // parked state.  A later create_scanout() suspends it again.
+            if (!buffer) {
+                _parked        = false;
+                _parked_vt     = ~u32{0};
+                _parked_height = 0;
+
+                return true;
+            }
+
+            // The console runs on another VT: suspending it may fail, in
+            // which case the switch is deferred.  _latching keeps master
+            // operations from racing the handoff.
+            _latching = true;
+            console   = _console;
+        }
+
+        const mode_info mode = _hardware.display_mode();
+
+        // The mode or the buffer may have changed while the master was away.
+        // If the buffer no longer fits, keep the console on screen and let
+        // the master allocate a new one.
+        const surface_info& info = buffer->info();
+
+        const u32 visible = height != 0 && height <= mode.height ? height : mode.height;
+
+        if (info.width != mode.width || info.pitch != mode.pitch ||
+            abi_format(info.format) != abi_format(mode.format) || info.height < visible) {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _parked        = false;
+            _parked_vt     = ~u32{0};
+            _parked_height = 0;
+            _parked_buffer = {};
+            _latching      = false;
+
+            return true;
+        }
+
+        if (console != nullptr && !console->suspend_graphics()) {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _latching = false;
+
+            return false;
+        }
+
+        gfx_scanout_desc desc{};
+
+        desc.width          = mode.width;
+        desc.visible_height = visible;
+        desc.pitch          = mode.pitch;
+        desc.format         = abi_format(mode.format);
+
+        scanout created{};
+
+        long result = create_scanout_hardware(buffer, desc, created);
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (result == 0 && _master != nullptr) {
+                _scanout        = static_cast<scanout&&>(created);
+                _scanout_active = true;
+                _scanout_height = desc.visible_height;
+                _current        = buffer;
+                _console_active = false;
+            }
+            else {
+                if (result == 0)
+                    result = -ENODEV;
+
+                // The master died during the handoff; its deferred release
+                // was waiting for this latch to finish.
+                _release_deferred = false;
+
+                if (_master == nullptr) {
+                    _parked        = false;
+                    _parked_vt     = ~u32{0};
+                    _parked_height = 0;
+                    _parked_buffer = {};
+                }
+            }
+
+            if (result == 0) {
+                _parked        = false;
+                _parked_vt     = ~u32{0};
+                _parked_height = 0;
+                _parked_buffer = {};
+            }
+
+            _latching = false;
+        }
+
+        if (result != 0) {
+            // Drop any scanout built for a master that disappeared before
+            // the console gets the display back.
+            created = scanout{};
+
+            // Stay parked, but give the console its display back.
+            if (console != nullptr)
+                console->resume_graphics();
+
+            return false;
+        }
+
+        if (vblank_interrupt &&
+            !_hardware.set_vblank_handler(&display::vblank_entry, this)) {
+            // The interrupt source worked when the master took the display,
+            // so failing now is a real error: undo the unpark instead of
+            // leaving a half-restored display.
+            scanout released{};
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                released        = static_cast<scanout&&>(_scanout);
+                _scanout_active = false;
+                _scanout_height = 0;
+                _current        = {};
+                _parked         = true;
+                _parked_vt      = vt;
+                _parked_height  = desc.visible_height;
+                _parked_buffer  = buffer;
+                _console_active = true;
+            }
+
+            _hardware.clear_vblank_handler();
+
+            if (console != nullptr)
+                console->resume_graphics();
+
+            return false;
+        }
+
+        return true;
     }
 
     bool display::master_is(const gfx_file& file) const {
@@ -285,6 +674,7 @@ namespace astia::gfx {
             scanout               released{};
             mm::shptr<gfx_buffer> detached{};
             mm::shptr<gfx_buffer> latch{};
+            mm::shptr<gfx_buffer> parked_buffer{};
             mm::shweak<gfx_file>  completed_owner{};
             pending_flip          pending{};
 
@@ -296,6 +686,7 @@ namespace astia::gfx {
 
                 // Never dereference `file` here: it may be mid-destruction.
                 _master      = nullptr;
+                _master_vt   = ~u32{0};
                 _flip_armed  = false;
                 _armed_owner = {};
 
@@ -310,6 +701,13 @@ namespace astia::gfx {
                 // scanout active and the console suspended.  The latch buffer
                 // and completion record belong to the retired master: nothing
                 // may service them once _master is gone.
+                const bool parked = _parked;
+
+                _parked        = false;
+                _parked_vt     = ~u32{0};
+                _parked_height = 0;
+                parked_buffer  = static_cast<mm::shptr<gfx_buffer>&&>(_parked_buffer);
+
                 released        = static_cast<scanout&&>(_scanout);
                 _scanout_active = false;
                 _scanout_height = 0;
@@ -319,7 +717,12 @@ namespace astia::gfx {
                 _service_needed = false;
                 pending         = static_cast<pending_flip&&>(_pending);
                 _pending        = {};
-                console         = _console;
+
+                _console_active = true;
+
+                // While parked the console was already resumed by park().
+                if (!parked)
+                    console = _console;
             }
         }
 
@@ -327,10 +730,57 @@ namespace astia::gfx {
             console->resume_graphics();
     }
 
+    long display::create_scanout_hardware(const mm::shptr<gfx_buffer>& buffer,
+                                          const gfx_scanout_desc&      desc,
+                                          scanout&                     created) {
+        const mode_info mode = _hardware.display_mode();
+
+        if (mode.width == 0 || mode.height == 0)
+            return -ENODEV;
+
+        if (desc.width != mode.width || desc.visible_height == 0 ||
+            desc.visible_height > mode.height || desc.pitch != mode.pitch ||
+            desc.format != abi_format(mode.format))
+            return -EINVAL;
+
+        scanout_desc hardware_desc{};
+
+        hardware_desc.width          = desc.width;
+        hardware_desc.visible_height = desc.visible_height;
+        hardware_desc.pitch          = desc.pitch;
+        hardware_desc.ring_rows      = 0;
+        hardware_desc.row_height     = 0;
+        hardware_desc.format         = mode.format;
+
+        optional<scanout> hardware = _hardware.create_scanout(hardware_desc);
+
+        if (!hardware) {
+            const i64 error = error_errno(hardware.error);
+
+            return error < 0 ? static_cast<long>(error) : -ENODEV;
+        }
+
+        const rect damage{0, 0, mode.width, desc.visible_height};
+
+        if (!_hardware.blit(hardware.value.target(), buffer->memory(), damage, damage))
+            return -EIO;
+
+        (void) hardware.value.present(damage);
+
+        created = static_cast<scanout&&>(hardware.value);
+
+        return 0;
+    }
+
     long display::create_scanout(gfx_file& file, const mm::shptr<gfx_buffer>& buffer,
                                  const gfx_scanout_desc& desc) {
         if (!buffer)
             return -EINVAL;
+
+        console_owner* console = nullptr;
+
+        bool took_display     = false;
+        bool vblank_interrupt = false;
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
@@ -338,58 +788,46 @@ namespace astia::gfx {
             if (_master != &file)
                 return -EPERM;
 
+            if (_parked)
+                return -EAGAIN;
+
             if (_scanout_active || _latching)
                 return -EBUSY;
+
+            // The console may still own the display after an unpark that
+            // had no buffer to restore.  Creating a scanout takes it back.
+            if (_console_active) {
+                console          = _console;
+                took_display     = true;
+                vblank_interrupt = _vblank_interrupt;
+            }
 
             _latching = true;
         }
 
-        const mode_info mode = _hardware.display_mode();
+        if (console != nullptr && !console->suspend_graphics()) {
+            arch::interrupt_spinlock_guard guard(_lock);
 
-        long result = 0;
+            _latching = false;
 
-        if (mode.width == 0 || mode.height == 0)
-            result = -ENODEV;
-        else if (desc.width != mode.width || desc.visible_height == 0 ||
-                 desc.visible_height > mode.height || desc.pitch != mode.pitch ||
-                 desc.format != abi_format(mode.format))
-            result = -EINVAL;
-
-        optional<scanout> created{error_t::enodev};
-
-        if (result == 0) {
-            scanout_desc hardware_desc{};
-
-            hardware_desc.width          = desc.width;
-            hardware_desc.visible_height = desc.visible_height;
-            hardware_desc.pitch          = desc.pitch;
-            hardware_desc.ring_rows      = 0;
-            hardware_desc.row_height     = 0;
-            hardware_desc.format         = mode.format;
-
-            created = _hardware.create_scanout(hardware_desc);
-
-            if (!created) {
-                const i64 error = error_errno(created.error);
-
-                result = error < 0 ? static_cast<long>(error) : -ENODEV;
-            }
+            return -EBUSY;
         }
 
-        if (result == 0) {
-            const rect damage{0, 0, mode.width, desc.visible_height};
+        if (took_display) {
+            arch::interrupt_spinlock_guard guard(_lock);
 
-            if (!_hardware.blit(created.value.target(), buffer->memory(), damage, damage))
-                result = -EIO;
-            else
-                (void) created.value.present(damage);
+            _console_active = false;
         }
+
+        scanout created{};
+
+        const long result = create_scanout_hardware(buffer, desc, created);
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
             if (result == 0) {
-                _scanout        = static_cast<scanout&&>(created.value);
+                _scanout        = static_cast<scanout&&>(created);
                 _scanout_active = true;
                 _scanout_height = desc.visible_height;
                 _current        = buffer;
@@ -397,6 +835,9 @@ namespace astia::gfx {
 
             _latching = false;
         }
+
+        if (result == 0 && took_display && vblank_interrupt)
+            (void) _hardware.set_vblank_handler(&display::vblank_entry, this);
 
         return result;
     }
@@ -451,6 +892,11 @@ namespace astia::gfx {
             if (_master != &file)
                 return -EPERM;
 
+            // The display belongs to the console while the master's VT is
+            // parked; flips resume once it is entered again.
+            if (_parked)
+                return -EAGAIN;
+
             if (!_scanout_active)
                 return -ENODEV;
 
@@ -485,16 +931,30 @@ namespace astia::gfx {
             if (_master != &file)
                 return -ENODEV;
 
+            // A flip that already completed reports success even if the VT
+            // was parked in the meantime.
             if (_completed_ticket >= ticket &&
                 (!_flip_armed || _armed_ticket != ticket)) {
                 sequence = _completed_sequence;
 
                 return 0;
             }
+
+            if (_parked)
+                return -EAGAIN;
         }
     }
 
     long display::wait_vblank(u64& sequence) {
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            // A parked master has no scanout and no vblank handler: the
+            // console owns the display until its VT is entered again.
+            if (_parked)
+                return -EAGAIN;
+        }
+
         // The hardware may sleep here, so this runs outside the lock.
         if (!_hardware.wait_vblank(0))
             return -EIO;
@@ -513,6 +973,7 @@ namespace astia::gfx {
     void display::vblank() {
         (void) retire_vblank();
         service();
+        service_vt();
     }
 
     void display::vblank_interrupt() {
@@ -563,6 +1024,7 @@ namespace astia::gfx {
             const u64 generation = _service_waiters.generation();
 
             service();
+            service_vt();
 
             (void) co_await _service_waiters.wait(vblank_service_event, generation);
         }
@@ -600,7 +1062,7 @@ namespace astia::gfx {
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
-            if (!_service_needed)
+            if (_parked || !_service_needed)
                 return;
 
             _service_needed = false;
@@ -660,6 +1122,7 @@ namespace astia::gfx {
                 _scanout_active   = false;
                 _scanout_height   = 0;
                 detached          = static_cast<mm::shptr<gfx_buffer>&&>(_current);
+                _console_active   = true;
                 console           = _console;
             }
         }
@@ -1312,6 +1775,8 @@ namespace astia::gfx {
         static gfx_file file_instance(display_instance);
 
         display_instance.attach_console(registered_console());
+
+        display_registration = &display_instance;
 
         co_return register_gfx_node(file_instance, "gfx") == 0 ? error_t::enone
                                                                : error_t::eio;
