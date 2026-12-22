@@ -151,6 +151,9 @@ namespace {
         }
     }
 
+    extern "C" const char __text_start[];
+    extern "C" const char __text_end[];
+
     /// Weak hook from the task frame guard: dump the frame words and halt.
     void frame_guard_report(const void* frame) {
         auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
@@ -170,6 +173,45 @@ namespace {
         }
 
         uart[0] = '\n';
+
+        // The guard runs inside the resume/suspend that is checking the frame,
+        // so the stack still holds the call chain that led here: print every
+        // word inside the kernel text window as a minimal backtrace.
+        u64 stack_pointer  = 0;
+        u64 return_address = 0;
+
+        __asm__ volatile("move %0, $sp" : "=r"(stack_pointer));
+        __asm__ volatile("move %0, $ra" : "=r"(return_address));
+
+        for (const char* text = "frame guard ra="; *text != '\0'; ++text) {
+            uart[0] = static_cast<u32>(*text);
+        }
+
+        uart_hex(return_address, 16);
+        uart[0] = '\n';
+
+        const u64 text_begin = reinterpret_cast<u64>(__text_start);
+        const u64 text_end   = reinterpret_cast<u64>(__text_end);
+
+        const auto* stack = reinterpret_cast<const u64*>(stack_pointer);
+
+        u32 printed = 0;
+
+        for (usz index = 0; index < 2048 && printed < 24; ++index) {
+            const u64 value = stack[index];
+
+            if (value < text_begin || value >= text_end)
+                continue;
+
+            for (const char* text = "frame guard bt="; *text != '\0'; ++text) {
+                uart[0] = static_cast<u32>(*text);
+            }
+
+            uart_hex(value, 16);
+            uart[0] = '\n';
+
+            ++printed;
+        }
 
         while (true) {
             __asm__ volatile("wait");
