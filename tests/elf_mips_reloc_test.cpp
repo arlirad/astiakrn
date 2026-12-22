@@ -552,9 +552,10 @@ ASTIA_TEST(mips_rela_relocations_use_explicit_addends) {
     ASTIA_CHECK(get_u32(text, mips26_site) ==
                 (0x0c000000u | (static_cast<u32>(branch_value >> 2) & 0x03ffffffu)));
 
-    // The HI16 addend (0x11110000) is deliberately different: the pair must
-    // use the LO16 addend, 0x1ffff, giving HI = 2 and LO = 0xffff.
-    ASTIA_CHECK((get_u32(text, hi_site) & 0xffffu) == 2u);
+    // binutils resolves each RELA entry with its own addend: the HI16 uses
+    // 0x11110000 (HI = 0x1111 for this zero-valued symbol) and the LO16 keeps
+    // its own (LO = 0xffff).
+    ASTIA_CHECK((get_u32(text, hi_site) & 0xffffu) == 0x1111u);
     ASTIA_CHECK((get_u32(text, lo_site) & 0xffffu) == 0xffffu);
 
     ASTIA_CHECK((get_u32(text, gprel_site) & 0xffffu) == 0x244u);
