@@ -518,7 +518,7 @@ namespace astia::proc {
                 {7, static_cast<usz>(info.interp)}, // AT_BASE
                 {9, static_cast<usz>(info.entry)},  // AT_ENTRY
                 {arch::at_astia_tls_base, static_cast<usz>(info.tls_base)},
-                {arch::at_astia_tls_tp, static_cast<usz>(info.tls_tp)},
+                {arch::at_astia_tls_tp, static_cast<usz>(info.tls_arch_tp)},
                 {arch::at_astia_tls_limit, static_cast<usz>(info.tls_limit)},
                 {arch::at_astia_exec_relocated,
                  static_cast<usz>(info.relative_applied ? 1 : 0)},
@@ -927,7 +927,7 @@ namespace astia::proc {
         release_region_list(_mmap_regions);
 
         _mmap_regions = nullptr;
-        _tls_tp       = 0;
+        _tls_tcb      = 0;
         _mapped_bytes = 0;
     }
 
@@ -2006,11 +2006,11 @@ namespace astia::proc {
         _address_space        = static_cast<mm::address_space&&>(staging._address_space);
         _mmap_regions         = staging._mmap_regions;
         _mapped_bytes         = staging._mapped_bytes;
-        _tls_tp               = staging._tls_tp;
+        _tls_tcb              = staging._tls_tcb;
         _exec_image           = staging._exec_image;
         staging._mmap_regions = nullptr;
         staging._mapped_bytes = 0;
-        staging._tls_tp       = 0;
+        staging._tls_tcb      = 0;
         staging._exec_image   = {};
 
         if (_address_space.attached())
@@ -2212,10 +2212,10 @@ namespace astia::proc {
 
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
-        if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tp)) {
+        if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tcb)) {
 #if defined(__mips__)
             logs::error("mips user context failed entry=%llx sp=%llx tls=%llx", entry,
-                        user_entry_stack, _tls_tp);
+                        user_entry_stack, _tls_tcb);
 #endif
             unmap(user_stack_top - stack_bytes, stack_bytes);
 
@@ -2248,11 +2248,11 @@ namespace astia::proc {
 
         const tid_t id = proc::allocate_tid();
 
-        u64 fs_base   = _tls_tp;
+        u64 fs_base   = _tls_tcb;
         u64 tls_base  = 0;
         usz tls_pages = 0;
 
-        if (_tls_tp != 0 && !clone_tls_for_thread(id, fs_base, tls_base, tls_pages))
+        if (_tls_tcb != 0 && !clone_tls_for_thread(id, fs_base, tls_base, tls_pages))
             return {};
 
         auto value = mm::share<thread>(this, id);
@@ -2288,7 +2288,7 @@ namespace astia::proc {
 
     bool process::clone_tls_for_thread(tid_t id, u64& fs_base, u64& mapping_base,
                                        usz& mapping_pages) {
-        if (_tls_tp == 0) {
+        if (_tls_tcb == 0) {
             mapping_base  = 0;
             mapping_pages = 0;
 
@@ -2313,7 +2313,7 @@ namespace astia::proc {
             mmap_region* source = nullptr;
 
             for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
+                if (it->covers(_tls_tcb - 1) && it->backing != nullptr) {
                     source = it;
 
                     break;
@@ -2336,7 +2336,7 @@ namespace astia::proc {
 
             tls_thread_pointer tp{};
 
-            if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
+            if (!locate_tls_thread_pointer(*source, _tls_tcb, tp))
                 return false;
 
             // Give the thread its own lazy TLS image: only pages the process

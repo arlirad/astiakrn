@@ -2177,7 +2177,7 @@ namespace astia::proc {
                 (void) child->set_rlimit(resource, limit);
         }
 
-        child->_tls_tp     = _tls_tp;
+        child->_tls_tcb    = _tls_tcb;
         child->_exec_image = _exec_image;
 
         free_saved();
