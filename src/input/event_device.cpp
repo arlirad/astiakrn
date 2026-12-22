@@ -4,6 +4,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/wait_queue.hpp>
 #include <astia/fs.hpp>
+#include <astia/fs/ready.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -43,7 +44,7 @@ namespace astia::input {
             return mask;
         }
 
-        /// /dev/input/event0: the kernel input core's event stream.  One
+        /// /dev/input0: the kernel input core's event stream.  One
         /// instance is registered on the device node; every open shares it.
         class event_file final : public fs::file,
                                  public fs::readable,
@@ -152,14 +153,15 @@ namespace astia::input {
             }
 
             _waiters.wake(poll_in);
+            fs::notify_ready(this);
         }
 
         core::task<void> step_input_event(init::context&) {
-            static event_file instance;
+            event_file& instance = event();
 
             fs::device_node_descriptor descriptor{};
 
-            descriptor.name        = "input/event0";
+            descriptor.name        = "input0";
             descriptor.node        = mm::shptr<fs::file>::borrowed(&instance);
             descriptor.type        = fs::file_type::character;
             descriptor.permissions = fs::file_permissions{0600};
