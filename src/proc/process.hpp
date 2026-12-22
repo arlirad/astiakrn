@@ -553,6 +553,9 @@ namespace astia::proc {
             u64 interp = 0; ///< interpreter load bias (AT_BASE), 0 = static
             u16 phnum  = 0;
             u16 phent  = 0;
+            /// The kernel applied the payload's RELATIVE relocations
+            /// (AT_ASTIA_PAYLOAD_RELOCATED); the interpreter must not.
+            bool relative_applied = false;
             /// Static TLS arena: payload block start, thread pointer, and the
             /// bottom the interpreter may lay shared-object blocks out in.
             u64 tls_base  = 0;

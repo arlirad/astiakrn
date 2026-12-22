@@ -757,6 +757,7 @@ namespace astia::proc {
         _exec_image.interp = 0;
         _exec_image.phnum  = image.phnum;
         _exec_image.phent  = image.phent;
+        _exec_image.relative_applied = image.relative_applied;
         *entry_out         = reinterpret_cast<u64>(image.entry);
 
         return true;
@@ -1052,6 +1053,7 @@ namespace astia::proc {
         _exec_image.interp = 0;
         _exec_image.phnum  = image.phnum;
         _exec_image.phent  = image.phent;
+        _exec_image.relative_applied = image.relative_applied;
 
         u64 entry = reinterpret_cast<u64>(image.entry);
 
