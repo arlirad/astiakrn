@@ -38,6 +38,9 @@ namespace astia::proc::scheduler {
             enum class lifecycle : u8 { offline, online } status = lifecycle::offline;
         } cpus[max_cpu_count];
 
+        /// Last %tick count whose scheduler work has run (astiakrn#1194).
+        u64 last_serviced_tick = 0;
+
         bool initialized = false;
 
         queue_type::policy queue_policy(const thread* value) {
@@ -55,8 +58,13 @@ namespace astia::proc::scheduler {
             while (true) {
                 arch::cpu::halt();
 
-                if (arch::cpu::consume_reschedule() || arch::cpu::consume_should_yield())
-                    yield();
+                (void) arch::cpu::consume_reschedule();
+                (void) arch::cpu::consume_should_yield();
+
+                // Always pass through yield(): it drains deferred tick work
+                // (a port may count the timer in the trap but only run its
+                // callbacks from a schedule point, astiakrn#1194).
+                yield();
             }
         }
 
@@ -504,11 +512,21 @@ namespace astia::proc::scheduler {
         // The timer handler must not switch stacks from inside IRQ dispatch.
         // The ISR epilogue consumes this request after dispatch has returned.
         arch::cpu::request_local_reschedule();
+
+        last_serviced_tick = arch::timer_ticks();
     }
 
     void yield() {
         if (!initialized)
             return;
+
+        // Drain a deferred timer interrupt: some ports (SPARC64) count the
+        // tick in the trap but must not run callbacks from IRQ context, so
+        // the scheduler services it here, where resuming is legal
+        // (astiakrn#1194).  tick() records the serviced count, so a port
+        // whose interrupt already runs the hook does not run it twice.
+        if (arch::timer_ticks() != last_serviced_tick)
+            tick(false);
 
         thread* previous = proc::current_thread();
 
