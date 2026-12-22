@@ -147,6 +147,12 @@ namespace astia::gfx {
     /// The registered console, or nullptr.
     console_owner* registered_console();
 
+    /// Park or unpark a userspace display master around a virtual-terminal
+    /// switch.  `previous` and `next` are 0-based VT indices.  Returns false
+    /// when the switch must be deferred (a latch is in flight or the console
+    /// cannot hand the display back).
+    bool display_vt_switch(u32 previous, u32 next);
+
     /// A scanout owns its target surface and knows how to pan/present it.
     class scanout {
         public:

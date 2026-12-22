@@ -457,6 +457,153 @@ ASTIA_TEST(gfx_master_suspends_and_resumes_the_console) {
     ASTIA_CHECK(f.console.resumes == 1);
 }
 
+ASTIA_TEST(gfx_vt_switch_parks_and_unparks_the_master) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.file->memory_region() != nullptr);
+
+    // Leaving the master's VT gives the display back to the console.
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.resumes == 1);
+    ASTIA_CHECK(f.device.clear_calls == 1);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    ASTIA_CHECK(f.display.master_is(*f.file));
+
+    // Master-only operations wait for the VT to come back.
+    ASTIA_CHECK(create_scanout(f, info) == -EAGAIN);
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -EAGAIN);
+
+    gfx_vblank vblank{};
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_WAIT_VBLANK, vblank) == -EAGAIN);
+
+    // Switching between console VTs keeps it parked.
+    ASTIA_CHECK(f.display.vt_switch(1, 2));
+    ASTIA_CHECK(f.console.suspends == 1);
+
+    // Entering the master's VT hands the display back.
+    ASTIA_CHECK(f.display.vt_switch(2, 0));
+    ASTIA_CHECK(f.console.suspends == 2);
+    ASTIA_CHECK(f.device.set_calls == 2);
+    ASTIA_CHECK(f.file->memory_region() != nullptr);
+
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
+
+    f.display.vblank();
+}
+
+ASTIA_TEST(gfx_vt_switch_restores_a_master_without_a_scanout) {
+    fixture f;
+
+    take_master(f);
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    // Returning gives master ownership back even before a scanout exists.
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.console.suspends == 2);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+}
+
+ASTIA_TEST(gfx_vt_switch_without_a_master_is_a_no_op) {
+    fixture f;
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.suspends == 0);
+    ASTIA_CHECK(f.console.resumes == 0);
+}
+
+ASTIA_TEST(gfx_vt_switch_defers_while_a_flip_latches) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    struct context {
+        fixture* f;
+        bool     deferred = false;
+    } state{&f};
+
+    f.device.blit_hook = [](void* raw) {
+        auto* state = static_cast<context*>(raw);
+
+        state->deferred = !state->f->display.vt_switch(0, 1);
+    };
+    f.device.blit_context = &state;
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
+
+    f.display.vblank();
+
+    ASTIA_CHECK(state.deferred);
+    ASTIA_CHECK(f.console.resumes == 0);
+    ASTIA_CHECK(f.file->memory_region() != nullptr);
+
+    // Once the latch finished the switch goes through.
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.resumes == 1);
+}
+
+ASTIA_TEST(gfx_vt_switch_defers_when_the_console_refuses_to_suspend) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    const u32 suspends = f.console.suspends;
+
+    f.console.allow = false;
+
+    ASTIA_CHECK(!f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.console.suspends == suspends + 1);
+    ASTIA_CHECK(f.console.resumes == 1);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+
+    f.console.allow = true;
+
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.file->memory_region() != nullptr);
+}
+
+ASTIA_TEST(gfx_drop_master_while_parked_does_not_resume_twice) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    // The display is masterable again.
+    take_master(f);
+    ASTIA_CHECK(f.console.suspends == 2);
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(f.console.resumes == 2);
+}
+
 ASTIA_TEST(gfx_console_can_refuse_the_takeover) {
     fixture f;
 

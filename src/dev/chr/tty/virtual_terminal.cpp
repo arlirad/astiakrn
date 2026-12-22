@@ -163,6 +163,12 @@ namespace astia::dev {
         if (index == previous)
             return true;
 
+        // A userspace display master is parked while its VT is left and
+        // unparked when it is entered again.  Refusing here defers the
+        // switch instead of hiding a VT that still owns the display.
+        if (!gfx::display_vt_switch(previous, index))
+            return false;
+
         if (manager.slots[previous].backend != nullptr)
             manager.slots[previous].backend->set_visible(false);
 
