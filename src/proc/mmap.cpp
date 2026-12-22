@@ -4,6 +4,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -2060,6 +2061,35 @@ namespace astia::proc {
             cow_pages += entry_cow_pages;
             cursor      = entry->base;
             have_cursor = true;
+        }
+
+        // #886 guard: a child VMA that shares a page with its neighbour maps
+        // the same virtual page twice, so the second map_4k fails.  The list is
+        // sorted by base, so adjacent ranges are the only overlap candidates;
+        // name both ranges instead of failing with just a virtual address.
+        {
+            using fork_logs = astia::log::context<"proc">::child<"fork">;
+
+            mmap_region* previous = nullptr;
+
+            for (mmap_region* it = child_regions; it != nullptr; it = it->next) {
+                const u64 end = it->base + static_cast<u64>(it->pages) * page_bytes;
+
+                if (previous != nullptr) {
+                    const u64 previous_end =
+                        previous->base + static_cast<u64>(previous->pages) * page_bytes;
+
+                    if (previous_end > it->base)
+                        fork_logs::warning(
+                            "vma ranges overlap: %llx-%llx then %llx-%llx",
+                            static_cast<unsigned long long>(previous->base),
+                            static_cast<unsigned long long>(previous_end),
+                            static_cast<unsigned long long>(it->base),
+                            static_cast<unsigned long long>(end));
+                }
+
+                previous = it;
+            }
         }
 
         if (scheduler::runnable_ready())
