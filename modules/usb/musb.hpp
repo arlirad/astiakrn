@@ -76,14 +76,14 @@ namespace astia::usb::musb {
     constexpr u16 csr0_svdsetupend = 0x0080;
     constexpr u16 csr0_flushfifo   = 0x0100;
 
-    constexpr u16 txcsr_txpktrdy    = 0x0001;
+    constexpr u16 txcsr_txpktrdy     = 0x0001;
     constexpr u16 txcsr_fifonotempty = 0x0002;
-    constexpr u16 txcsr_underrun    = 0x0004;
-    constexpr u16 txcsr_flushfifo   = 0x0008;
-    constexpr u16 txcsr_sendstall   = 0x0010;
-    constexpr u16 txcsr_sentstall   = 0x0020;
-    constexpr u16 txcsr_clrdatatog  = 0x0040;
-    constexpr u16 txcsr_mode        = 0x2000;
+    constexpr u16 txcsr_underrun     = 0x0004;
+    constexpr u16 txcsr_flushfifo    = 0x0008;
+    constexpr u16 txcsr_sendstall    = 0x0010;
+    constexpr u16 txcsr_sentstall    = 0x0020;
+    constexpr u16 txcsr_clrdatatog   = 0x0040;
+    constexpr u16 txcsr_mode         = 0x2000;
 
     constexpr u16 rxcsr_rxpktrdy   = 0x0001;
     constexpr u16 rxcsr_fifofull   = 0x0002;
@@ -98,10 +98,9 @@ namespace astia::usb::musb {
 
     // Status bits in the peripheral CSRs that the driver writes back as one:
     // the MUSB programming guide's "preserve" mask.
-    constexpr u16 txcsr_wzc =
-        txcsr_underrun | txcsr_fifonotempty;
-    constexpr u16 rxcsr_wzc = rxcsr_incomprx | rxcsr_overrun | rxcsr_dataerror |
-                             rxcsr_fifofull;
+    constexpr u16 txcsr_wzc = txcsr_underrun | txcsr_fifonotempty;
+    constexpr u16 rxcsr_wzc =
+        rxcsr_incomprx | rxcsr_overrun | rxcsr_dataerror | rxcsr_fifofull;
 
     // ---- endpoint type field ----
     constexpr u8 type_control   = 0;

@@ -40,9 +40,9 @@ namespace astia::dev {
         u8                     _tx[tx_capacity_bytes]{};
         alignas(cache_line_bytes) u32 _tx_head = 0;
         alignas(cache_line_bytes) u32 _tx_tail = 0;
-        fs::file*                _ready_file = nullptr;
-        usb_acm_wake             _wake       = nullptr;
-        void*                    _wake_context = nullptr;
+        fs::file*    _ready_file               = nullptr;
+        usb_acm_wake _wake                     = nullptr;
+        void*        _wake_context             = nullptr;
     };
 
     usb_acm& usb_acm_terminal();

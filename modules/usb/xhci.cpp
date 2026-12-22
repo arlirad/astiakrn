@@ -3869,8 +3869,9 @@ astia::core::task<void> module_main() {
     // The A10 OTG controller is MUSB behind the same platform window.  Bring
     // up the peripheral side, enumerate as a CDC-ACM device and service it
     // from the controller's own interrupt line.
-    if (!astia::usb::musb::start())
+    if (!astia::usb::musb::start()) {
         xhci_logs::info("MUSB OTG bring-up failed");
+    }
 #endif
 
     // UHCI is an I/O-port controller with its own driver registration; it is

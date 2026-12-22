@@ -38,8 +38,8 @@ namespace astia::usb::musb {
         constexpr u32 ccu_ahb_gate0       = 0x060;
         constexpr u32 ccu_usb_clock_reset = 0x0cc;
         constexpr u32 ahb_gate0_otg       = 1u << 0;
-        constexpr u32 usb_clock_phy      = 1u << 8;
-        constexpr u32 usb_reset_phy0     = 1u << 0; // 1 = held in reset
+        constexpr u32 usb_clock_phy       = 1u << 8;
+        constexpr u32 usb_reset_phy0      = 1u << 0; // 1 = held in reset
 
         // USB PHY control: a shift interface shared by the three PHYs.
         constexpr u32 phy_ctl            = 0x04;
@@ -74,32 +74,88 @@ namespace astia::usb::musb {
 
         // ---- descriptors ----
         constexpr u8 device_descriptor[] = {
-            0x12, 0x01, 0x00, 0x02, 0x02, 0x00, 0x00, 0x40,
-            0x6b, 0x1d, 0x04, 0x01, 0x00, 0x01,
-            0x00, 0x00, 0x00, 0x01,
+            0x12, 0x01, 0x00, 0x02, 0x02, 0x00, 0x00, 0x40, 0x6b,
+            0x1d, 0x04, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
         };
 
         constexpr u8 config_descriptor[] = {
             // configuration: 2 interfaces, bus powered, 100 mA
-            0x09, 0x02, 0x43, 0x00, 0x02, 0x01, 0x00, 0x80, 0x32,
+            0x09,
+            0x02,
+            0x43,
+            0x00,
+            0x02,
+            0x01,
+            0x00,
+            0x80,
+            0x32,
             // communication interface: ACM
-            0x09, 0x04, 0x00, 0x00, 0x01, 0x02, 0x02, 0x01, 0x00,
+            0x09,
+            0x04,
+            0x00,
+            0x00,
+            0x01,
+            0x02,
+            0x02,
+            0x01,
+            0x00,
             // header functional descriptor (CDC 1.10)
-            0x05, 0x24, 0x00, 0x10, 0x01,
+            0x05,
+            0x24,
+            0x00,
+            0x10,
+            0x01,
             // call management: no capabilities, data interface 1
-            0x05, 0x24, 0x01, 0x00, 0x01,
+            0x05,
+            0x24,
+            0x01,
+            0x00,
+            0x01,
             // abstract control management: line coding + serial state
-            0x04, 0x24, 0x02, 0x02,
+            0x04,
+            0x24,
+            0x02,
+            0x02,
             // union: communication interface 0, data interface 1
-            0x05, 0x24, 0x06, 0x00, 0x01,
+            0x05,
+            0x24,
+            0x06,
+            0x00,
+            0x01,
             // notification endpoint: interrupt IN
-            0x07, 0x05, 0x81, 0x03, 0x10, 0x00, 0x0a,
+            0x07,
+            0x05,
+            0x81,
+            0x03,
+            0x10,
+            0x00,
+            0x0a,
             // data interface
-            0x09, 0x04, 0x01, 0x00, 0x02, 0x0a, 0x00, 0x00, 0x00,
+            0x09,
+            0x04,
+            0x01,
+            0x00,
+            0x02,
+            0x0a,
+            0x00,
+            0x00,
+            0x00,
             // bulk IN
-            0x07, 0x05, 0x82, 0x02, 0x00, 0x02, 0x00,
+            0x07,
+            0x05,
+            0x82,
+            0x02,
+            0x00,
+            0x02,
+            0x00,
             // bulk OUT
-            0x07, 0x05, 0x03, 0x02, 0x00, 0x02, 0x00,
+            0x07,
+            0x05,
+            0x03,
+            0x02,
+            0x00,
+            0x02,
+            0x00,
         };
 
         constexpr u8 qualifier_descriptor[] = {
@@ -117,8 +173,7 @@ namespace astia::usb::musb {
         // ---- MMIO ----
         template <typename T>
         volatile T* at(u32 address) {
-            return reinterpret_cast<volatile T*>(
-                static_cast<__UINTPTR_TYPE__>(address));
+            return reinterpret_cast<volatile T*>(static_cast<__UINTPTR_TYPE__>(address));
         }
 
         u8 read8(u32 offset) {
@@ -267,9 +322,9 @@ namespace astia::usb::musb {
         constexpr u8 descriptor_string    = 0x03;
         constexpr u8 descriptor_qualifier = 0x06;
 
-        constexpr u8 acm_set_line_coding      = 0x20;
-        constexpr u8 acm_get_line_coding      = 0x21;
-        constexpr u8 acm_set_control_line     = 0x22;
+        constexpr u8 acm_set_line_coding  = 0x20;
+        constexpr u8 acm_get_line_coding  = 0x21;
+        constexpr u8 acm_set_control_line = 0x22;
 
         // The CDC-ACM function and the control endpoint state machine.
         class gadget {
@@ -299,16 +354,17 @@ namespace astia::usb::musb {
             void service_notify();
 
             u32 _control_length = 0;
+            u32 _timeout_logs   = 0;
 
             u8  _out_buffer[ep0_packet]{};
             u32 _out_expected = 0;
 
-            u8   _address      = 0;
+            u8   _address       = 0;
             bool _host_attached = false;
 
-            bool _configured      = false;
-            bool _notify_pending  = false;
-            bool _tx_in_flight    = false;
+            bool _configured     = false;
+            bool _notify_pending = false;
+            bool _tx_in_flight   = false;
         };
 
         bool gadget::start() {
@@ -318,8 +374,7 @@ namespace astia::usb::musb {
             // Dropping D+ is the only re-enumeration a peripheral can force.
             const u8 inherited_power = read8(reg_power);
 
-            _host_attached =
-                (read8(reg_devctl) & devctl_vbus) == devctl_vbus;
+            _host_attached = (read8(reg_devctl) & devctl_vbus) == devctl_vbus;
 
             write8(reg_power, static_cast<u8>(inherited_power & ~power_softconn));
             *at<u32>(musb_base + reg_iscr) &= ~iscr_dpdm_pullup;
@@ -349,16 +404,14 @@ namespace astia::usb::musb {
             const u8 configdata = read8(reg_configdata);
 
             musb_logs::info("otg devctl=%x epinfo=%x raminfo=%x config=%x",
-                            static_cast<unsigned>(devctl),
-                            static_cast<unsigned>(epinfo),
+                            static_cast<unsigned>(devctl), static_cast<unsigned>(epinfo),
                             static_cast<unsigned>(raminfo),
                             static_cast<unsigned>(configdata));
 
             musb_logs::info("otg vbus=%s id=%s ep0_tx=%u ep0_rx=%u",
                             (devctl & devctl_vbus) == devctl_vbus ? "valid" : "none",
                             (devctl & devctl_bdevice) != 0 ? "b" : "a",
-                            1u << (epinfo & 0x0fu),
-                            1u << ((epinfo & 0xf0u) >> 4));
+                            1u << (epinfo & 0x0fu), 1u << ((epinfo & 0xf0u) >> 4));
 
             // Endpoint FIFOs: EP0 is shared, the ACM endpoints have their own
             // halves.  Sizes are powers of two and must fit the 8 KiB window.
@@ -382,7 +435,7 @@ namespace astia::usb::musb {
                 select_ep(entry.ep);
 
                 // FIFOSZ encodes log2(size) - 3.
-                u8 code = 0;
+                u8  code = 0;
                 u32 size = entry.size;
 
                 while (size > 8) {
@@ -421,8 +474,7 @@ namespace astia::usb::musb {
 
             // Connect: re-assert the pull-up now that the core is ready.
             *at<u32>(musb_base + reg_iscr) |= iscr_dpdm_pullup;
-            write8(reg_power,
-                   static_cast<u8>(read8(reg_power) | power_softconn));
+            write8(reg_power, static_cast<u8>(read8(reg_power) | power_softconn));
             wait_pit_ticks(480000u); // 20 ms on
 
             // Leave DEVCTL alone: the B-device session was started by the
@@ -446,9 +498,9 @@ namespace astia::usb::musb {
         void gadget::handle_reset() {
             write8(reg_faddr, 0);
 
-            _address      = 0;
-            _configured   = false;
-            _out_expected = 0;
+            _address        = 0;
+            _configured     = false;
+            _out_expected   = 0;
             _notify_pending = false;
 
             select_ep(0);
@@ -495,7 +547,6 @@ namespace astia::usb::musb {
 
                 if ((intrusb & intr_reset) != 0)
                     handle_reset();
-
 
                 if ((intrtx & 1u) != 0)
                     ep0_service();
@@ -563,6 +614,12 @@ namespace astia::usb::musb {
                     return;
             }
 
+            if (_timeout_logs < 4) {
+                ++_timeout_logs;
+
+                musb_logs::info("otg ep0 rx timeout csr=%x",
+                                static_cast<unsigned>(read16(reg_txcsr)));
+            }
         }
 
         /// Wait (bounded) until the core sent the packet just queued.
@@ -572,6 +629,12 @@ namespace astia::usb::musb {
                     return;
             }
 
+            if (_timeout_logs < 4) {
+                ++_timeout_logs;
+
+                musb_logs::info("otg ep0 tx timeout csr=%x",
+                                static_cast<unsigned>(read16(reg_txcsr)));
+            }
         }
 
         /// Control-IN: send the reply now, one packet at a time, and only
@@ -600,8 +663,8 @@ namespace astia::usb::musb {
 
                 const bool final = remaining == 0 && !zero_packet;
 
-                write16(reg_txcsr, static_cast<u16>(csr0_txpktrdy |
-                                                   (final ? csr0_dataend : 0u)));
+                write16(reg_txcsr,
+                        static_cast<u16>(csr0_txpktrdy | (final ? csr0_dataend : 0u)));
                 ep0_wait_tx_clear();
 
                 if (remaining == 0) {
@@ -745,10 +808,9 @@ namespace astia::usb::musb {
                 return;
             }
 
-            if (standard &&
-                (setup.request == request_set_interface ||
-                 setup.request == request_clear_feature ||
-                 setup.request == request_set_feature)) {
+            if (standard && (setup.request == request_set_interface ||
+                             setup.request == request_clear_feature ||
+                             setup.request == request_set_feature)) {
                 ep0_status();
 
                 return;
@@ -812,7 +874,6 @@ namespace astia::usb::musb {
 
             _configured     = true;
             _notify_pending = false;
-
         }
 
         void gadget::deconfigure_endpoints() {
