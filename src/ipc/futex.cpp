@@ -573,23 +573,22 @@ namespace astia::proc {
         if (owner == nullptr || !sys::user_ptr<u32>(address).validate())
             return -EFAULT;
 
+        if (!shared)
+            return futex_wake_for(owner, address, count);
+
         shared_futex_mapping shared_mapping;
 
-        if (shared) {
-            const i32 resolved = owner->resolve_shared_futex(address, shared_mapping);
-            if (resolved < 0)
-                return resolved;
-        }
+        const i32 resolved = owner->resolve_shared_futex(address, shared_mapping);
+        if (resolved < 0)
+            return resolved;
 
         arch::interrupt_guard gate;
         mm::shptr<thread>     wake_list[futex_bucket_capacity];
 
         u32 wake_count = 0;
 
-        auto& bucket = shared
-                           ? bucket_for_shared(shared_mapping.identity,
-                                               shared_mapping.page, shared_mapping.offset)
-                           : bucket_for_private(address);
+        auto& bucket = bucket_for_shared(shared_mapping.identity, shared_mapping.page,
+                                         shared_mapping.offset);
 
         {
             core::spinlock_guard lock(bucket.lock);
@@ -598,10 +597,8 @@ namespace astia::proc {
                 auto& waiter = bucket.waiters[i];
 
                 if (!waiter.value ||
-                    (shared ? !shared_match(waiter, shared_mapping.identity,
-                                            shared_mapping.page, shared_mapping.offset)
-                            : waiter.shared || waiter.owner != owner ||
-                                  waiter.address != address))
+                    !shared_match(waiter, shared_mapping.identity, shared_mapping.page,
+                                  shared_mapping.offset))
                     continue;
 
                 wake_list[wake_count++] = waiter.value;
@@ -626,6 +623,47 @@ namespace astia::proc {
         // FUTEX_WAKE reports matching waiters removed from this bucket.  It
         // must not depend on whether enqueue() accepted a request for a
         // waiter that has already been made runnable by another path.
+        return static_cast<i64>(wake_count);
+    }
+
+    i64 futex_wake_for(process* owner, u64 address, u32 count) {
+        if (owner == nullptr || !futex_word_aligned(address))
+            return -EINVAL;
+
+        arch::interrupt_guard gate;
+        mm::shptr<thread>     wake_list[futex_bucket_capacity];
+
+        u32 wake_count = 0;
+
+        auto& bucket = bucket_for_private(address);
+
+        {
+            core::spinlock_guard lock(bucket.lock);
+
+            for (u32 i = 0; i < futex_bucket_capacity && wake_count < count; ++i) {
+                auto& waiter = bucket.waiters[i];
+
+                if (!waiter.value || waiter.shared || waiter.owner != owner ||
+                    waiter.address != address)
+                    continue;
+
+                wake_list[wake_count++] = waiter.value;
+
+                waiter.release_shared_mapping();
+
+                bucket.waiters[i] = {};
+
+                astia::atomic_ref<u32>(waiter_count)
+                    .fetch_sub(1, astia::memory_order::acq_rel);
+            }
+        }
+
+        // Do not enter the scheduler while holding a futex bucket lock: the
+        // scheduler may indirectly contend with another futex operation.
+        for (u32 i = 0; i < wake_count; ++i) {
+            wake_futex_waiter(wake_list[i].get());
+        }
+
         return static_cast<i64>(wake_count);
     }
 

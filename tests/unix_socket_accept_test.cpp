@@ -577,6 +577,13 @@ namespace {
     i32 dispatch_accept(accept_pair& pair, astia_sockaddr* peer,
                         astia::io::aio::test_support::cq_capture& capture,
                         aio::ring::ring_slot& slot, u32 index) {
+        // A real ring slot names the process that submitted the SQE; this
+        // fixture's stack slot does not, so bind it to the installed current
+        // process.  The accept path must read the owner from the slot, never
+        // from the thread that resumes the completion.
+        if (!slot.owner && proc::current_process() != nullptr)
+            slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
         astia_sqe sqe{};
 
         sqe.op      = OP_ACCEPT;
@@ -1197,6 +1204,11 @@ ASTIA_TEST(unix_socket_accept_reports_bound_peer_address) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     const i32 accepted = dispatch_accept(pair, &peer, capture, slot, 0);
 
     ASTIA_CHECK(accepted >= 4);
@@ -1227,6 +1239,11 @@ ASTIA_TEST(unix_socket_accept_reports_unnamed_peer) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     const i32 accepted = dispatch_accept(pair, &peer, capture, slot, 0);
 
     ASTIA_CHECK(accepted >= 4);
@@ -1254,6 +1271,11 @@ ASTIA_TEST(unix_socket_accept_without_address_succeeds) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     const i32 accepted = dispatch_accept(pair, nullptr, capture, slot, 0);
 
     ASTIA_CHECK(accepted >= 4);
@@ -1280,6 +1302,11 @@ ASTIA_TEST(unix_socket_accept_rejects_unmapped_address_without_consuming) {
     astia_sockaddr       peer{};
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     set_memory_allowed(false);
 
@@ -1313,6 +1340,11 @@ ASTIA_TEST(unix_socket_accept_read_only_address_does_not_consume_connection) {
     astia_sockaddr       peer{};
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     set_memory_writable(false);
 
@@ -1353,6 +1385,11 @@ ASTIA_TEST(unix_socket_accept_copy_out_fault_rolls_back_installed_descriptor) {
     astia_sockaddr       peer{};
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     set_copy_out_fault(&peer, sizeof peer);
 
@@ -1406,6 +1443,11 @@ ASTIA_TEST(unix_socket_accept_repeated_copy_out_faults_keep_descriptors_availabl
     astia_sockaddr       peer{};
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     mm::shptr<fs::open_file> clients[17];
 
@@ -1466,7 +1508,13 @@ ASTIA_TEST(aio_unix_bind_registers_inside_caller_root) {
     astia_sockaddr       address = socket_address("/sock");
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sqe            sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sqe sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.result(0) == 0);
@@ -1510,7 +1558,13 @@ ASTIA_TEST(aio_unix_connect_uses_caller_root) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sqe            outside_sqe =
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sqe outside_sqe =
         socket_sqe(OP_CONNECT, outside_fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, outside_sqe));
@@ -1676,7 +1730,13 @@ ASTIA_TEST(aio_unix_bind_requires_search_permission_on_ancestors) {
     astia_sockaddr       address = socket_address("/sub/sock");
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sqe            sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sqe sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.result(0) == -EACCES);
@@ -1714,7 +1774,13 @@ ASTIA_TEST(aio_unix_bind_relative_path_uses_caller_root) {
     astia_sockaddr       address = socket_address("sock");
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sqe            sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sqe sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.result(0) == 0);
@@ -1743,6 +1809,11 @@ ASTIA_TEST(aio_unix_bind_rejects_host_path_from_inside_chroot) {
     astia_sockaddr       address = socket_address("/jail/sock");
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     ASTIA_CHECK(aio::registry::dispatch(
         slot, &capture.ring,
@@ -1794,6 +1865,11 @@ ASTIA_TEST(aio_unix_sendto_uses_caller_root) {
     astia_sockaddr       address = socket_address("/sock");
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     mm::shptr<fs::open_file> outside_client;
 
@@ -2177,6 +2253,11 @@ ASTIA_TEST(aio_unix_stream_recvfrom_reads_without_source) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     ASTIA_CHECK(dispatch_recvfrom(fd, output, sizeof output, address, capture, slot, 0) ==
                 static_cast<i32>(sizeof payload));
     ASTIA_CHECK(__builtin_memcmp(output, payload, sizeof payload) == 0);
@@ -2427,6 +2508,11 @@ ASTIA_TEST(unix_stream_recvmsg_control_fault_rolls_back_descriptors) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     set_copy_out_fault(control, sizeof control);
 
     const i32 result =
@@ -2478,6 +2564,11 @@ ASTIA_TEST(unix_stream_recvmsg_control_success_installs_descriptor) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     const i32 result =
         dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
@@ -2542,6 +2633,11 @@ ASTIA_TEST(unix_stream_recvmsg_control_preserves_send_order) {
 
         cq_capture           capture;
         aio::ring::ring_slot slot{};
+
+        // The fixture's stack slot stands in for a real ring slot, which always
+        // names the submitting process; the accept path reads that owner.
+        if (proc::current_process() != nullptr)
+            slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
         const i32 result =
             dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
@@ -2878,6 +2974,11 @@ ASTIA_TEST(unix_stream_recvmsg_control_waits_for_anchor_byte) {
         cq_capture           capture;
         aio::ring::ring_slot slot{};
 
+        // The fixture's stack slot stands in for a real ring slot, which always
+        // names the submitting process; the accept path reads that owner.
+        if (proc::current_process() != nullptr)
+            slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
         const i32 result =
             dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
 
@@ -2899,6 +3000,11 @@ ASTIA_TEST(unix_stream_recvmsg_control_waits_for_anchor_byte) {
 
         cq_capture           capture;
         aio::ring::ring_slot slot{};
+
+        // The fixture's stack slot stands in for a real ring slot, which always
+        // names the submitting process; the accept path reads that owner.
+        if (proc::current_process() != nullptr)
+            slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
         const i32 result =
             dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
@@ -2960,6 +3066,11 @@ ASTIA_TEST(unix_stream_recvmsg_control_truncation_reports_ctrunc) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
 
     const i32 result =
         dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
@@ -3372,7 +3483,13 @@ ASTIA_TEST(aio_accept_cancel_completes_e_canceled_and_listener_survives) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sockaddr       peer{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sockaddr peer{};
 
     const i32 first = dispatch_accept(pair, &peer, capture, slot, 0);
 
@@ -3429,7 +3546,13 @@ ASTIA_TEST(aio_accept_cancel_race_keeps_queued_connection) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sockaddr       peer{};
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sockaddr peer{};
 
     const i32 first = dispatch_accept(pair, &peer, capture, slot, 0);
 
@@ -3491,8 +3614,14 @@ ASTIA_TEST(aio_accept_with_queued_connection_survives_late_cancel) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
-    astia_sockaddr       peer{};
-    astia_sqe            accept_sqe =
+
+    // The fixture's stack slot stands in for a real ring slot, which always
+    // names the submitting process; the accept path reads that owner.
+    if (proc::current_process() != nullptr)
+        slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
+    astia_sockaddr peer{};
+    astia_sqe      accept_sqe =
         socket_sqe(OP_ACCEPT, pair.listener_fd, reinterpret_cast<u64>(&peer));
 
     accept_sqe.user_data = 0xb1;
