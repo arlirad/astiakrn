@@ -74,4 +74,9 @@ namespace astia::plat::sun4i {
     constexpr u32 ehci1_irq     = 40;
     constexpr u32 ohci0_irq     = 64;
     constexpr u32 ohci1_irq     = 65;
+
+    // SD/MMC: SDC0 is the tablet's SD slot (FEX [mmc0_para]); the card detect
+    // switch is PH1.
+    constexpr u64 mmc0_base = 0x01c0f000;
+    constexpr u32 mmc0_irq  = 32;
 } // namespace astia::plat::sun4i

@@ -2,16 +2,22 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/device_file.hpp>
+#include <astia/fs.hpp>
 #include <astia/hw/platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/mm/share.hpp>
 
 #include "../../arch/armv7/mmu.hpp"
 #include "../../dev/console.hpp"
 #include "arch/armv7/axp209.hpp"
+#include "arch/armv7/sun4i_ccu.hpp"
 #include "arch/armv7/sun4i_intc.hpp"
+#include "arch/armv7/sun4i_mmc.hpp"
 #include "arch/armv7/sun4i_timer.hpp"
 #include "arch/armv7/sun4i_usb.hpp"
 #include "board.hpp"
@@ -194,6 +200,115 @@ namespace astia::boot::armv7::sun4i::early {
         co_return astia::error_t::enone;
     }
 
+    namespace {
+        /// The SD card as a block device: byte requests come in through the
+        /// shared blkdev cache, whole blocks go to the SD host driver.
+        class sd_block final : public astia::dev::blk::blkdev {
+            public:
+            explicit sd_block(sun4i_mmc& host)
+                : blkdev("mmb0", 1, host.block_size()), host_(host) {}
+
+            protected:
+            long read_blocks(void* buffer, astia::u32 length,
+                             astia::u64 offset) override {
+                const astia::u32 block = host_.block_size();
+                const astia::u32 count = length / block;
+
+                if (!host_.read_blocks(static_cast<astia::u32>(offset / block), buffer,
+                                       count))
+                    return -EIO;
+
+                return static_cast<long>(length);
+            }
+
+            long write_blocks(const void* buffer, astia::u32 length,
+                              astia::u64 offset) override {
+                const astia::u32 block = host_.block_size();
+                const astia::u32 count = length / block;
+
+                if (!host_.write_blocks(static_cast<astia::u32>(offset / block), buffer,
+                                        count))
+                    return -EIO;
+
+                return static_cast<long>(length);
+            }
+
+            private:
+            sun4i_mmc& host_;
+        };
+    } // namespace
+
+    /// Probe SDC0: bring the controller up, identify the card, publish it as
+    /// /dev/mmb0 and read its first sector through the block layer.
+    /// QEMU's cubieboard models the SD host, so a -drive if=sd image is
+    /// enough to exercise the whole stack.
+    astia::core::task<void> step_mmc(astia::init::context&) {
+        using logs = astia::log::context<"sun4i">::child<"mmc">;
+
+        // The block device (and its devfs node) live for the whole boot, so
+        // the host outlives this step.
+        static sun4i_mmc host{mmc0_base};
+        static sd_block  block{host};
+
+        static astia::dev::device_file file{&block};
+
+        ccu::enable_mmc0(400000);
+
+        if (!host.initialize()) {
+            logs::error("controller init failed");
+
+            co_return astia::error_t::eio;
+        }
+
+        if (!host.identify()) {
+            logs::error("no card");
+
+            co_return astia::error_t::enone;
+        }
+
+        logs::info("card sectors=%llu high_capacity=%u",
+                   static_cast<unsigned long long>(host.sector_count()),
+                   host.high_capacity() ? 1u : 0u);
+
+        // Identification runs at the 400 kHz the card requires; data
+        // transfers go at the full 24 MHz source rate.  Clock only - the
+        // module reset must not be re-pulsed under a running controller.
+        ccu::set_mmc0_clock(24000000);
+
+        block.configure_geometry(host.sector_count() * host.block_size(),
+                                 host.block_size());
+
+        astia::fs::device_node_descriptor node{};
+
+        node.name        = "mmb0";
+        node.node        = astia::mm::shptr<astia::fs::file>::borrowed(&file);
+        node.type        = astia::fs::file_type::block;
+        node.permissions = astia::fs::default_block_device_permissions;
+        node.capabilities =
+            static_cast<astia::u32>(astia::fs::device_node_capability::readable);
+
+        astia::fs::device_node_handle handle{};
+
+        if (astia::fs::register_device_node(node, handle) < 0) {
+            logs::error("node registration failed");
+
+            co_return astia::error_t::eio;
+        }
+
+        u32 sector[128]{};
+
+        if (block.read(sector, sizeof sector, 0) != static_cast<long>(sizeof sector)) {
+            logs::error("block read failed");
+
+            co_return astia::error_t::eio;
+        }
+
+        logs::info("mmb0 sector0: %x %x %x %x", sector[0], sector[1], sector[2],
+                   sector[3]);
+
+        co_return astia::error_t::enone;
+    }
+
     /// Report the AXP209 power state once the LCD console can display it.
     /// Read-only: this step changes no rail.
     astia::core::task<void> step_axp(astia::init::context&) {
@@ -257,6 +372,7 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::armv7::sun4i::early::step_con
                 "fs", "interrupts")
 ASTIA_INIT_STEP(devices, usb_host, astia::boot::armv7::sun4i::early::step_usb_host,
                 "interrupts")
+ASTIA_INIT_STEP(devices, mmc, astia::boot::armv7::sun4i::early::step_mmc, "interrupts")
 ASTIA_INIT_STEP(devices, axp, astia::boot::armv7::sun4i::early::step_axp, "framebuffer")
 ASTIA_INIT_STEP(late, platform, astia::boot::armv7::sun4i::early::step_platform, "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::armv7::sun4i::early::step_smp, "boot_info",
