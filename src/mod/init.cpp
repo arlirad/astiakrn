@@ -240,7 +240,7 @@ namespace astia::mod {
         [[maybe_unused]] bool load_required_devfs() {
 #if defined(ASTIA_DEVFS_BUILTIN)
             // devfs is linked into this kernel: mount /dev directly, no ELF
-            // module loading (the ELF64 module loader is little-endian-only).
+            // module loading (the 32-bit MIPS port has no module loader).
             if (!astia_devfs_builtin_mount()) {
                 logs::error("built-in devfs failed to mount /dev");
 
@@ -257,7 +257,7 @@ namespace astia::mod {
                 return false;
             }
 
-            logs::info("devfs resident rc=0");
+            logs::info("devfs builtin rc=0");
 
             return true;
 #else

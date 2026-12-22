@@ -14,6 +14,10 @@ The bring-up smoke passes, and the generic kernel boots real N64 userspace
   for big-endian ELF64 MIPS, completes its init sequence on Malta
   (`init result=ok`), and runs init in user mode with demand-faulted pages:
   syscalls are dispatched (spawnve, waitpid), daemond is spawned and idles.
+- Big-endian ELF64 module loading: the resident devfs is a BE ELF64 ET_REL
+  module (`SHT_RELA` with R_MIPS_26/32/64/HI16/LO16/HIGHER/HIGHEST) loaded by
+  the normal module path - there is no MIPS64 builtin-devfs fallback - and it
+  mounts /dev (`mod: devfs resident rc=0`).
 
 ## How to run
 
@@ -63,6 +67,5 @@ The bring-up smoke passes, and the generic kernel boots real N64 userspace
 - #629: faulting userspace fixture for the signal path.
 - #636: MIPS64 ELF relocation edge cases.
 - #441: timer-driven RCU/scheduler lifetime crash.
-- #403: big-endian ELF64 module loader.
 - #483: 32-bit ABI marker coverage.
 - `in_interrupt` per-thread trap state: parked for riscv32's design.

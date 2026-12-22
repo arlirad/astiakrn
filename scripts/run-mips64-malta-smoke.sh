@@ -172,6 +172,11 @@ if [[ -n "$initrd" ]]; then
     sed -E 's/\x1b\[[0-9;]*m//g' <"$generic_log" >"${generic_log}.plain"
     grep -Fq 'init launched pid=1' "${generic_log}.plain" ||
         port_die "init was not launched"
+    # The resident devfs is a big-endian ELF64 ET_REL module on MIPS64: this
+    # line only appears after the module loader relocated and ran it.  The
+    # builtin fallback logs "devfs builtin rc=0" instead.
+    grep -Fq 'mod: devfs resident rc=0' "${generic_log}.plain" ||
+        port_die "the resident devfs module did not load"
     grep -Fq 'daemond started' "${generic_log}.plain" ||
         port_die "daemond did not start"
 fi
