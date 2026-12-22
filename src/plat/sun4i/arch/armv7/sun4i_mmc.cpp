@@ -38,18 +38,18 @@ namespace astia::plat::sun4i {
         constexpr u32 risr_no_response   = 1u << 1;
 
         // Status register bits.
-        constexpr u32 star_fifo_empty  = 1u << 2;
+        constexpr u32 star_fifo_empty = 1u << 2;
 
         // Command argument flags for ACMD41.
         constexpr u32 ocr_voltage_window = 0x00ff8000;
-        constexpr u32 ocr_busy          = 1u << 31;
-        constexpr u32 ocr_high_capacity = 1u << 30;
+        constexpr u32 ocr_busy           = 1u << 31;
+        constexpr u32 ocr_high_capacity  = 1u << 30;
 
         // CMD8 interface-condition argument: 2.7-3.6 V, check pattern 0xaa.
         constexpr u32 if_cond_argument = 0x1aa;
         constexpr u32 if_cond_mask     = 0xfff;
 
-        constexpr u32 spin_limit      = 1u << 22;
+        constexpr u32 spin_limit       = 1u << 22;
         constexpr u32 identify_retries = 1000;
 
         constexpr u32 default_timeout = 0xffffff40;
@@ -108,8 +108,8 @@ namespace astia::plat::sun4i {
         for (u32 spin = 0; spin < spin_limit; ++spin) {
             const u32 raw = read(reg_interrupt_raw);
 
-            if ((raw & risr_no_response) != 0 &&
-                (extra & cmdr_response) != 0 && out != nullptr)
+            if ((raw & risr_no_response) != 0 && (extra & cmdr_response) != 0 &&
+                out != nullptr)
                 return false;
 
             if ((raw & risr_cmd_complete) == 0)
@@ -134,10 +134,9 @@ namespace astia::plat::sun4i {
         if (!command(0, 0, 0, nullptr))
             return false;
 
-        response reply{};
-        const bool version2 =
-            command(8, if_cond_argument, cmdr_response, &reply) &&
-            (reply.words[0] & if_cond_mask) == if_cond_argument;
+        response   reply{};
+        const bool version2 = command(8, if_cond_argument, cmdr_response, &reply) &&
+                              (reply.words[0] & if_cond_mask) == if_cond_argument;
 
         // ACMD41 until the card leaves its power-up busy state.
         bool ready = false;
@@ -185,16 +184,15 @@ namespace astia::plat::sun4i {
             sector_count_ = (static_cast<u64>(c_size) + 1) * 1024;
         }
         else {
-            const u32 read_bl_len  = (csd_high >> 16) & 0xf;
-            const u32 c_size       = ((csd_high & 0x3ff) << 2) | (csd_mid >> 30);
-            const u32 c_size_mult  = (csd_mid >> 15) & 0x7;
-            const u64 blocks =
-                (static_cast<u64>(c_size) + 1) * (1u << (c_size_mult + 2));
+            const u32 read_bl_len = (csd_high >> 16) & 0xf;
+            const u32 c_size      = ((csd_high & 0x3ff) << 2) | (csd_mid >> 30);
+            const u32 c_size_mult = (csd_mid >> 15) & 0x7;
+            const u64 blocks = (static_cast<u64>(c_size) + 1) * (1u << (c_size_mult + 2));
 
             // Capacity is blocks of 1 << read_bl_len bytes; sector_count_ is
             // in 512-byte sectors.
-            sector_count_ =
-                read_bl_len >= 9 ? blocks << (read_bl_len - 9) : blocks >> (9 - read_bl_len);
+            sector_count_ = read_bl_len >= 9 ? blocks << (read_bl_len - 9)
+                                             : blocks >> (9 - read_bl_len);
         }
 
         // Select the card and fix the block length.
@@ -216,8 +214,7 @@ namespace astia::plat::sun4i {
         const u32 argument =
             high_capacity_ ? sector
                            : static_cast<u32>(static_cast<u64>(sector) * block_size_);
-        const u32 index =
-            to_card ? (count == 1 ? 24 : 25) : (count == 1 ? 17 : 18);
+        const u32 index = to_card ? (count == 1 ? 24 : 25) : (count == 1 ? 17 : 18);
 
         u32 extra = cmdr_response | cmdr_data;
 
@@ -230,8 +227,8 @@ namespace astia::plat::sun4i {
         if (!command(index, argument, extra, nullptr))
             return false;
 
-        auto*      words = static_cast<u32*>(buffer);
-        const u32  total = bytes / 4;
+        auto*     words = static_cast<u32*>(buffer);
+        const u32 total = bytes / 4;
 
         for (u32 i = 0; i < total; ++i) {
             if (!to_card) {

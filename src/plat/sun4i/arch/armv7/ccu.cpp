@@ -79,8 +79,8 @@ namespace astia::plat::sun4i::ccu {
             divider = (divider + 1) / 2;
         }
 
-        *register_at(sdc0_clock) = mmc_clock_enable | mmc_clock_osc24m |
-                                   (exponent << 16) | (divider - 1);
+        *register_at(sdc0_clock) =
+            mmc_clock_enable | mmc_clock_osc24m | (exponent << 16) | (divider - 1);
     }
 
     void enable_usb_host() {

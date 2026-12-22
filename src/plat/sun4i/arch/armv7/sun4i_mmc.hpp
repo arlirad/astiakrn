@@ -64,9 +64,9 @@ namespace astia::plat::sun4i {
 
         u64 base_ = 0;
 
-        u32  block_size_   = 512;
-        u64  sector_count_ = 0;
-        bool high_capacity_ = false;
+        u32  block_size_       = 512;
+        u64  sector_count_     = 0;
+        bool high_capacity_    = false;
         u32  relative_address_ = 0;
     };
 } // namespace astia::plat::sun4i

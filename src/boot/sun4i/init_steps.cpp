@@ -1,16 +1,16 @@
 #include <astia/arch/cpu.hpp>
-#include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/device_file.hpp>
-#include <astia/fs.hpp>
-#include <astia/mm/share.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/device_file.hpp>
+#include <astia/fs.hpp>
 #include <astia/hw/platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/mm/share.hpp>
 
 #include "../../arch/armv7/mmu.hpp"
 #include "../../dev/console.hpp"
@@ -247,7 +247,7 @@ namespace astia::boot::armv7::sun4i::early {
 
         // The block device (and its devfs node) live for the whole boot, so
         // the host outlives this step.
-        static sun4i_mmc                host{mmc0_base};
+        static sun4i_mmc               host{mmc0_base};
         static sd_block                block{host};
         static astia::dev::device_file file{&block};
 
@@ -272,12 +272,12 @@ namespace astia::boot::armv7::sun4i::early {
 
         astia::fs::device_node_descriptor node{};
 
-        node.name         = "mmb0";
-        node.node         = astia::mm::shptr<astia::fs::file>::borrowed(&file);
-        node.type         = astia::fs::file_type::block;
-        node.permissions  = astia::fs::default_block_device_permissions;
-        node.capabilities = static_cast<astia::u32>(
-            astia::fs::device_node_capability::readable);
+        node.name        = "mmb0";
+        node.node        = astia::mm::shptr<astia::fs::file>::borrowed(&file);
+        node.type        = astia::fs::file_type::block;
+        node.permissions = astia::fs::default_block_device_permissions;
+        node.capabilities =
+            static_cast<astia::u32>(astia::fs::device_node_capability::readable);
 
         astia::fs::device_node_handle handle{};
 
@@ -293,8 +293,8 @@ namespace astia::boot::armv7::sun4i::early {
             co_return astia::error_t::eio;
         }
 
-        logs::info("mmb0 sector0: %08x %08x %08x %08x", sector[0], sector[1],
-                   sector[2], sector[3]);
+        logs::info("mmb0 sector0: %08x %08x %08x %08x", sector[0], sector[1], sector[2],
+                   sector[3]);
 
         co_return astia::error_t::enone;
     }
