@@ -53,7 +53,9 @@ namespace astia::usb::ehci {
 
         constexpr unsigned qh_control_slot    = 0;
         constexpr unsigned qh_bulk_slot       = 1;
+        constexpr unsigned qh_list_slot       = 3;
         constexpr unsigned qh_interrupt_slot  = 2;
+        constexpr unsigned qh_spare_slot      = 4;
         constexpr unsigned qh_stride          = 128; // qh is 96 bytes with padding
         constexpr unsigned descriptor_bytes   = 4096;
         constexpr unsigned frame_list_entries = 1024;
@@ -184,8 +186,14 @@ namespace astia::usb::ehci {
                 base_ = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
 
                 // The A10 has no IOMMU and the descriptors store 32-bit
-                // addresses: keep every DMA buffer below 4 GiB.
-                if (!memory_.allocate(memory_pages, true, uint64_t{1} << 32)) {
+                // addresses: keep every DMA buffer below 4 GiB.  Descriptor
+                // placement has only been validated with buffers in the lower
+                // half of DRAM on the A10 (a Host System Error was observed
+                // with them at the very top), so cap at 2 GiB - a conservative
+                // placement that any 32-bit EHCI accepts.
+                constexpr astia::u64 dma_physical_limit = 0x50000000;
+
+                if (!memory_.allocate(memory_pages, true, dma_physical_limit)) {
                     ehci_logs::error("DMA memory unavailable");
 
                     return false;
@@ -213,7 +221,8 @@ namespace astia::usb::ehci {
                 if (!initialize_schedule())
                     return false;
 
-                ehci_logs::info("controller ready ports=%u", ports_);
+                ehci_logs::info("controller ready ports=%u ppc=%u", ports_,
+                                port_power_control_ ? 1u : 0u);
 
                 return true;
             }
@@ -331,15 +340,21 @@ namespace astia::usb::ehci {
             }
 
             bool initialize_schedule() {
-                qh* control = queue_head(qh_control_slot);
-                qh* bulk    = queue_head(qh_bulk_slot);
+                qh* control   = queue_head(qh_control_slot);
+                qh* bulk      = queue_head(qh_bulk_slot);
+                qh* list_head = queue_head(qh_list_slot);
 
                 // Horizontal links are typed: bits 1:0 = 01 selects a queue
                 // head (a bare address reads as an isochronous descriptor).
-                control->horizontal = physical_address(bulk) | link_type_qh;
-                bulk->horizontal    = physical_address(control) | link_type_qh;
+                // The H bit belongs to the dedicated reclaim-list head only;
+                // a transfer QH marked as head is outside the spec.
+                control->horizontal   = physical_address(bulk) | link_type_qh;
+                bulk->horizontal      = physical_address(list_head) | link_type_qh;
+                list_head->horizontal = physical_address(control) | link_type_qh;
 
-                configure_qh(*control, 0, 0, 64, speed_high, true, true);
+                configure_qh(*list_head, 0, 0, 64, speed_high, false, true);
+                idle_qh(*list_head);
+                configure_qh(*control, 0, 0, 64, speed_high, true, false);
                 idle_qh(*control);
                 configure_qh(*bulk, 0, 0, 64, speed_high, false, false);
                 idle_qh(*bulk);
@@ -348,9 +363,29 @@ namespace astia::usb::ehci {
                 // set: every queue head must already be in memory.
                 dma_clean(page(qh_page), astia::mm::page_size);
 
+                // Even with the periodic schedule disabled, give the
+                // controller a valid frame list: the A10 EHCI raises a Host
+                // System Error on the first async fetch if it prefetches a
+                // null periodic base.  Every entry points at one inactive QH.
+                qh* const spare = queue_head(qh_spare_slot);
+
+                configure_qh(*spare, 0, 0, 64, speed_high, false, false);
+                idle_qh(*spare);
+
+                spare->horizontal = physical_address(spare) | link_type_qh;
+
+                auto* const frame_list = reinterpret_cast<uint32_t*>(page(frame_page));
+
+                for (unsigned index = 0; index < 1024; ++index) {
+                    frame_list[index] = physical_address(spare) | link_type_qh;
+                }
+
+                dma_clean(page(frame_page), astia::mm::page_size);
+                dma_clean(spare, sizeof(qh));
+
                 reg32(op_, op_ctrldssegment)    = 0;
-                reg32(op_, op_asynclistaddr)    = physical_address(control);
-                reg32(op_, op_periodiclistbase) = 0;
+                reg32(op_, op_asynclistaddr)    = physical_address(list_head);
+                reg32(op_, op_periodiclistbase) = physical_address(frame_list);
 
                 // Eight microframes of interrupt threshold; interrupts stay
                 // disabled because the bring-up polls the status register.
@@ -441,8 +476,17 @@ namespace astia::usb::ehci {
                 if (!enabled)
                     return false;
 
-                speed =
+                // An EHCI-owned port is high speed by definition: the PORTSC
+                // speed field is only meaningful for a companion port, and on
+                // the A10 it reads 0 for this high-speed WiFi module.  Trusting
+                // it programmed a full-speed QH and the descriptor read failed.
+                const uint8_t reported =
                     static_cast<uint8_t>((value >> port_speed_shift) & port_speed_mask);
+                if (reported != speed_high)
+                    ehci_logs::info("port %u speed bits=%u, treating as high speed", port,
+                                    reported);
+
+                speed = speed_high;
 
                 portsc = value | port_change_bits;
 
@@ -605,7 +649,7 @@ namespace astia::usb::ehci {
 
                 qh* head = queue_head(qh_control_slot);
 
-                configure_qh(*head, address, 0, max_packet, speed_, true, true);
+                configure_qh(*head, address, 0, max_packet, speed_, true, false);
 
                 dma_clean(setup_buffer, 8);
 
@@ -620,6 +664,29 @@ namespace astia::usb::ehci {
                 }
 
                 result = transfer(*head, setup_qtd, status_qtd);
+
+                if (!result.completed || result.failed) {
+                    // The controller owns these structures: pull its writes
+                    // back before reporting what it actually did.
+                    dma_invalidate(head, sizeof(qh));
+                    dma_invalidate(setup_qtd, sizeof(qtd));
+                    dma_invalidate(status_qtd, sizeof(qtd));
+
+                    if (data_qtd != nullptr)
+                        dma_invalidate(data_qtd, sizeof(qtd));
+
+                    ehci_logs::error("qh token=%x cur=%x next=%x alt=%x", head->token,
+                                     head->current_qtd, head->next_qtd,
+                                     head->alt_next_qtd);
+                    ehci_logs::error("setup=%x data=%x status=%x usbsts=%x",
+                                     setup_qtd->token,
+                                     data_qtd != nullptr ? data_qtd->token : 0u,
+                                     status_qtd->token, reg32(op_, op_usbsts));
+                    ehci_logs::error("dma phys=%x qh=%x qtd=%x asynclist=%x",
+                                     static_cast<uint32_t>(memory_.physical()),
+                                     page_physical(qh_page), page_physical(qtd_page),
+                                     reg32(op_, op_asynclistaddr));
+                }
 
                 idle_qh(*head);
                 dma_clean(head, sizeof(qh));
@@ -818,8 +885,10 @@ namespace astia::usb::ehci {
 
                 head->horizontal = link_terminate;
                 // High speed leaves the S-mask clear (the frame list encodes
-                // the poll rate); full/low speed selects microframe 0.
-                head->capabilities = speed_ == speed_high ? 0u : 1u;
+                // the poll rate); full/low speed selects microframe 0.  Keep
+                // the multiplier configure_qh() programmed: the A10 never
+                // services a queue head whose multiplier field is zero.
+                head->capabilities = qh_multiplier | (speed_ == speed_high ? 0u : 1u);
 
                 idle_qh(*head);
 
