@@ -105,9 +105,8 @@ namespace astia::proc::syscalls {
             // exec: accepted until a scheduler-based entry replaces this.
             arch::context* const entry_context = self_ref->context();
 
-            self_ref  = decltype(self_ref){}
-
-            owner_ref = decltype(owner_ref){}
+            self_ref  = decltype(self_ref)();
+            owner_ref = decltype(owner_ref)();
 
             arch::context_activate_fs_base(entry_context, trap.image);
 
