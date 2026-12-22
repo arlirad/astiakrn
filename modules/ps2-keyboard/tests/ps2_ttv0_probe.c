@@ -142,7 +142,7 @@ __attribute__((used)) static void start(void) {
 
     // The same key edges are on the userspace event stream: read until four
     // press edges arrived, printing every record.
-    const long events = transact(OP_OPENAT, -1, O_RDONLY, 0, "/dev/input/event0", 0);
+    const long events = transact(OP_OPENAT, -1, O_RDONLY, 0, "/dev/input0", 0);
     if (events < 0) {
         (void) put_text("PS2_INPUT:open-failed\n");
         exit_with(15);

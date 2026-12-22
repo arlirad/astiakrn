@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 /*
- * astia/api/input.h - userspace input events for /dev/input/eventN.
+ * astia/api/input.h - userspace input events for /dev/inputN.
  *
  * A key event carries the logical key identity used by the kernel input core
  * (<astia/input/key.hpp>), the press/release edge and the aggregate modifier
