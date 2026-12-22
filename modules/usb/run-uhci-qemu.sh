@@ -118,17 +118,17 @@ else
     # guest boots so the interrupt endpoint has a report to deliver.
     timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
         -machine pc -m 128M -kernel "$kernel" \
-        -initrd "$initrd" -usb -device usb-kbd \
+        -initrd "$initrd" -usb -device usb-kbd,id=kbd \
         -serial "file:$log" -display none \
         -monitor "unix:$monitor,server=on,wait=off" \
         -device isa-debug-exit -no-reboot &
     qemu_pid=$!
-    python3 - "$monitor" <<'PY' &
+    python3 - "$monitor" "$log" <<'PY' &
 import socket
 import sys
 import time
 
-path = sys.argv[1]
+path, log = sys.argv[1], sys.argv[2]
 deadline = time.time() + 5
 connection = None
 while time.time() < deadline:
@@ -141,8 +141,23 @@ while time.time() < deadline:
         time.sleep(0.01)
 if connection is None:
     sys.exit(1)
+replugged = False
 try:
     while True:
+        if not replugged:
+            try:
+                with open(log, "rb") as stream:
+                    bound = stream.read().count(b"HID class bound interface=0")
+            except FileNotFoundError:
+                bound = 0
+            # Unplug and replug once the first bind is in the log: the hotplug
+            # worker runs while the probe's test window is open.
+            if bound >= 1:
+                connection.sendall(b"device_del kbd\n")
+                time.sleep(0.3)
+                connection.sendall(
+                    b"device_add usb-kbd,id=kbd,bus=usb-bus.0,port=1\n")
+                replugged = True
         connection.sendall(b"sendkey a 200\n")
         time.sleep(0.05)
 except OSError:
@@ -185,6 +200,11 @@ else
     grep -qF 'usb::uhci: interrupt polling started' "$log"
     grep -qE 'usb::uhci: interrupt report .*keys=4 ' "$log"
     grep -qF 'usb::uhci: HID class bound interface=0' "$log"
+    grep -qF 'usb::uhci: hotplug thread started' "$log"
+    # The monitor unplugs and replugs the keyboard during the test window, so
+    # the first bind is torn down and a second one follows.
+    test "$(grep -cF 'usb::uhci: HID class bound interface=0' "$log")" -ge 2
+    grep -qF 'usb::uhci: port 1 detached kind=1' "$log"
     grep -qF 'usb::uhci: enumeration finished devices=1' "$log"
     printf '%s\n' 'QEMU UHCI enumeration, HID binding and interrupt report passed'
 fi
