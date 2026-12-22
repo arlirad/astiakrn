@@ -752,8 +752,8 @@ namespace astia::usb::ehci {
 
                     result.transferred = length >= remaining ? length - remaining : 0;
 
-                    // A full packet leaves the sequence running (flip); a short
-                    // packet ends it (keep the toggle for the next phase).
+                    // Every successful packet advances the sequence, short
+                    // ones included; the next transfer continues it.
                     toggle = advance_toggle(toggle, result.transferred, max_packet);
 
                     if (data_in)
@@ -806,14 +806,10 @@ namespace astia::usb::ehci {
 
                 zero_bytes(buffer, data_bytes);
 
-                // The BOT data stage always starts at DATA1, independent of
-                // the command block's toggle.  USB Mass Storage Class
-                // Bulk-Only Transport 1.0 §5.3 sends the CBW as DATA0 and the
-                // CSW as DATA1; the data stage's first packet follows the CBW
-                // with the toggle flipped (USB 2.0 §8.6.1).  QEMU does not
-                // model toggles, so this is a spec requirement the host test
-                // cannot observe.
-                bulk_in_toggle_ = true;
+                // The IN endpoint's toggle is a persistent per-endpoint
+                // sequence (USB 2.0 §5.8.5): the data stage continues it and
+                // advances it per packet, and the CSW continues it again.
+                // Nothing here re-seeds it - only a port reset does.
                 step = bulk(address, bulk_in.number, bulk_in.max_packet_size, buffer, 36,
                             true, bulk_in_toggle_);
 
@@ -1005,6 +1001,13 @@ namespace astia::usb::ehci {
 
             bool enumerate_device(unsigned port, uint8_t speed) {
                 (void) port;
+
+                // A port reset returns every endpoint's data toggle to
+                // DATA0 (USB 2.0 §5.8.5), which is where the sequence for
+                // this device starts.
+                bulk_in_toggle_   = false;
+                bulk_out_toggle_  = false;
+                interrupt_toggle_ = false;
 
                 const usb_speed protocol_speed = speed == speed_high  ? usb_speed::high
                                                  : speed == speed_low ? usb_speed::low
