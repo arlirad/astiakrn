@@ -1,6 +1,7 @@
 add_library(input STATIC
         device.cpp
         keymap.cpp
+        event_device.cpp
 )
 
 target_include_directories(input PUBLIC
@@ -8,4 +9,4 @@ target_include_directories(input PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
 )
 
-target_link_libraries(input PUBLIC libcore util dev)
+target_link_libraries(input PUBLIC libcore util dev fs)
