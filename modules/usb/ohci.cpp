@@ -163,12 +163,6 @@ namespace astia::usb::ohci {
             delay_us(milliseconds * 1000);
         }
 
-        struct transfer_result {
-            bool     completed   = false;
-            bool     failed      = false;
-            uint32_t transferred = 0;
-        };
-
         class controller final : public function_host {
             public:
             bool start(uint32_t base, unsigned index) {
@@ -785,31 +779,10 @@ namespace astia::usb::ohci {
                 const uint32_t data_physical =
                     data != nullptr ? physical_address(data) : page_physical(data_page);
 
-                // Setup stage: 8 bytes OUT with DATA0, no completion interrupt.
-                fill_td(*setup_td,
-                        data_td != nullptr ? physical_address(data_td)
-                                           : physical_address(status_td),
-                        make_td_control(td_dp_setup, td_t_data0), setup_physical,
-                        setup_physical + 7);
-
-                uint32_t data_end = 0;
-
-                if (data_td != nullptr) {
-                    data_end = length != 0 ? data_physical + length - 1 : 0;
-
-                    fill_td(*data_td, physical_address(status_td),
-                            make_td_control(data_in ? td_dp_in : td_dp_out, td_t_data1, 3,
-                                            0, data_in),
-                            data_physical, data_end);
-                }
-
-                // Status stage: zero length, opposite direction, DATA1.  With
-                // no data stage the device is sent the zero-length IN; after
-                // an IN data stage the host sends the zero-length OUT.
-                const uint32_t status_pid =
-                    data_td != nullptr && data_in ? td_dp_out : td_dp_in;
-
-                fill_td(*status_td, 0, make_td_control(status_pid, td_t_data1), 0, 0);
+                build_control_tds(*setup_td, data_td, *status_td,
+                                  data_td != nullptr ? physical_address(data_td) : 0,
+                                  physical_address(status_td), setup_physical,
+                                  data_physical, length, data_in);
 
                 ed* head = endpoint_descriptor(ed_control_slot);
 
@@ -853,13 +826,8 @@ namespace astia::usb::ohci {
                 if (!result.completed)
                     return result;
 
-                result.failed = result.failed || td_failed(setup_td->control) ||
-                                td_failed(status_td->control);
-
-                if (data_td != nullptr) {
-                    result.failed      = result.failed || td_failed(data_td->control);
-                    result.transferred = td_bytes(*data_td, length);
-                }
+                result =
+                    summarize_control(result, *setup_td, data_td, *status_td, length);
 
                 if (result.failed)
                     ohci_logs::error("control transfer failed setup=%x data=%x status=%x",
@@ -917,16 +885,7 @@ namespace astia::usb::ohci {
                 if (data_in)
                     dma_invalidate(data, length);
 
-                if (result.completed) {
-                    result.failed      = result.failed || td_failed(entry->control);
-                    result.transferred = td_bytes(*entry, length);
-
-                    if (!result.failed)
-                        toggle =
-                            advance_data_toggle(toggle, result.transferred, max_packet);
-                }
-
-                return result;
+                return summarize_bulk(result, *entry, length, max_packet, toggle);
             }
 
             /// One interrupt IN transfer through the periodic schedule.  The

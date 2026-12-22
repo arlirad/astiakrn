@@ -258,7 +258,8 @@ namespace astia::usb::ohci {
     }
 
     /// Bytes a retired TD moved: the controller advanced the current buffer
-    /// pointer towards the end pointer.
+    /// pointer towards the end pointer, and zeroed it once the whole range
+    /// moved.
     constexpr uint32_t td_transferred(uint32_t buffer, uint32_t buffer_end,
                                       uint32_t length) {
         if (buffer == 0)
@@ -270,6 +271,98 @@ namespace astia::usb::ohci {
         const uint32_t remaining = buffer_end - buffer + 1;
 
         return length >= remaining ? length - remaining : 0;
+    }
+
+    // ---- Transfer engine ----
+    //
+    // The controller methods below the register layer only decide what goes
+    // into the descriptors and what a retired chain means.  Those decisions
+    // live here, away from MMIO registers and DMA memory, so the host unit
+    // test can exercise them without a controller.
+
+    /// Outcome of one transfer, filled from the retired descriptors.
+    struct transfer_result {
+        bool     completed   = false;
+        bool     failed      = false;
+        uint32_t transferred = 0;
+    };
+
+    /// PID of a control transfer's status stage: it moves data the opposite
+    /// way of the data stage, and a transfer without a data stage ends with
+    /// the zero-length IN.
+    constexpr uint32_t control_status_pid(bool has_data, bool data_in) {
+        return has_data && data_in ? td_dp_out : td_dp_in;
+    }
+
+    /// Fill the setup/data/status chain of one control transfer.  `data` is
+    /// null when the transfer has no data stage: the setup stage then chains
+    /// straight to the status stage.  The addresses are the descriptors'
+    /// 32-bit DMA addresses, the buffers the 32-bit DMA addresses of their
+    /// payloads.
+    inline void build_control_tds(td& setup, td* data, td& status, uint32_t data_address,
+                                  uint32_t status_address, uint32_t setup_buffer,
+                                  uint32_t data_buffer, uint16_t length, bool data_in) {
+        const bool has_data = data != nullptr;
+
+        // Setup stage: 8 bytes OUT with DATA0.
+        fill_td(setup, has_data ? data_address : status_address,
+                make_td_control(td_dp_setup, td_t_data0), setup_buffer, setup_buffer + 7);
+
+        if (has_data) {
+            // Data stage: DATA1.  An IN stage rounds the buffer end down to
+            // the last byte the device may write; the controller only writes
+            // whole packets into it.  A zero-length stage keeps both buffer
+            // pointers zero.
+            fill_td(*data, status_address,
+                    make_td_control(data_in ? td_dp_in : td_dp_out, td_t_data1, 3, 0,
+                                    data_in),
+                    length != 0 ? data_buffer : 0,
+                    length != 0 ? data_buffer + length - 1 : 0);
+        }
+
+        // Status stage: zero length, DATA1, opposite direction.
+        fill_td(status, 0,
+                make_td_control(control_status_pid(has_data, data_in), td_t_data1), 0, 0);
+    }
+
+    /// Merge a retired control chain into its transfer result.  `result` is
+    /// what the schedule loop observed (completed, and already failed when
+    /// the endpoint could not be unlinked); the descriptors add the
+    /// controller's completion codes and the byte count of the data stage.
+    inline transfer_result summarize_control(transfer_result result, const td& setup,
+                                             const td* data, const td& status,
+                                             uint32_t length) {
+        if (!result.completed)
+            return result;
+
+        result.failed =
+            result.failed || td_failed(setup.control) || td_failed(status.control);
+
+        if (data != nullptr) {
+            result.failed      = result.failed || td_failed(data->control);
+            result.transferred = td_transferred(data->buffer, data->buffer_end, length);
+        }
+
+        return result;
+    }
+
+    /// Merge a retired bulk descriptor into its transfer result and carry the
+    /// endpoint's data toggle forward.  A failed transfer leaves the toggle
+    /// alone: the next attempt repeats the same packet.
+    inline transfer_result summarize_bulk(transfer_result result, const td& entry,
+                                          uint32_t length, uint16_t max_packet,
+                                          bool& toggle) {
+        if (!result.completed)
+            return result;
+
+        result.failed      = result.failed || td_failed(entry.control);
+        result.transferred = td_transferred(entry.buffer, entry.buffer_end, length);
+
+        if (!result.failed)
+            toggle =
+                astia::usb::advance_data_toggle(toggle, result.transferred, max_packet);
+
+        return result;
     }
 
     /// Probe the Allwinner A10 OHCI controllers and enumerate the devices
