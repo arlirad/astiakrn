@@ -168,11 +168,11 @@ __ppc64_vector_data_storage:
     addi 1, 1, -512
 4:
 
-    ld 0, 216(1)
+    ld 0, 616(1)
     mtcrf 0xff, 0
-    ld 0, 208(1)
+    ld 0, 640(1)
     mtxer 0
-    ld 0, 192(1)
+    ld 0, 632(1)
     mtctr 0
     ld 0, 184(1)
     mtlr 0
@@ -816,7 +816,11 @@ __ppc64_syscall_entry:
 .Lsignal_resume:
     /* Signal delivery (mode 1): the image carries the handler entry.  Keep
        the interrupted srr1 (the user MSR) - enter_signal leaves it zero.
-       r12 = handler because an ELFv2 global entry derives the TOC from it. */
+       r12 = handler because an ELFv2 global entry derives the TOC from it.
+       The interrupted r12 moves to slot 480 first: the C context does not
+       carry it, so sigreturn restores it from there. */
+    ld 0, 608(1)
+    std 0, 480(1)
     ld 0, 216(1)
     std 0, 648(1)         /* srr0 = handler */
     std 0, 608(1)         /* r12 = handler */
@@ -882,11 +886,14 @@ __ppc64_syscall_entry:
     /* Image layout: 160 mode, 168..208 r3..r8, 216 srr0, 224 srr1,
        232 sp, 240..376 r14..r31, 384 lr, 392 r2, 400 cr, 408 r0,
        416..440 r9..r12, 448 xer, 456 ctr, 464 r13. */
-    ld 0, 400(1)
+    /* The C context covers mode..r2; the frame slots keep the interrupted
+       values of the registers it does not carry (CR and the volatile GPRs),
+       and r12 comes from the stash the delivery made. */
+    ld 0, 216(1)
     mtcrf 0xff, 0
-    ld 0, 448(1)
+    ld 0, 208(1)
     mtxer 0
-    ld 0, 456(1)
+    ld 0, 192(1)
     mtctr 0
     ld 0, 384(1)
     mtlr 0
@@ -897,11 +904,11 @@ __ppc64_syscall_entry:
     ld 6, 192(1)
     ld 7, 200(1)
     ld 8, 208(1)
-    ld 9, 416(1)
-    ld 10, 424(1)
-    ld 11, 432(1)
-    ld 12, 440(1)
-    ld 13, 464(1)
+    ld 9, 584(1)
+    ld 10, 592(1)
+    ld 11, 600(1)
+    ld 12, 480(1)
+    ld 13, 664(1)
     ld 0, 216(1)
     mtsrr0 0
     ld 0, 224(1)
@@ -924,7 +931,7 @@ __ppc64_syscall_entry:
     ld 29, 360(1)
     ld 30, 368(1)
     ld 31, 376(1)
-    ld 0, 408(1)
+    ld 0, 512(1)
     ld 1, 232(1)
     rfid
     .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
