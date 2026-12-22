@@ -11,6 +11,7 @@
 #include "memory.hpp"
 #include "ready_list.hpp"
 #include "ring.hpp"
+#include "runner.hpp"
 
 namespace astia::io::aio {
     namespace {
@@ -489,6 +490,11 @@ namespace astia::io::aio {
             pool_guard.release_lock();
 
             ring_guard ring_lock_guard(slot->lock);
+
+            // No detached operation may outlive its process: a driver that
+            // never resumed is completed with -ECANCELED now, so the slot is
+            // torn down below instead of waiting forever (#1143).
+            (void) runner::reclaim_pending(*slot, rings_of(*slot), true);
 
             if (slot->detached_ops.load(astia::memory_order::acquire) != 0) {
                 if (!slot->detached_reclaim) {
