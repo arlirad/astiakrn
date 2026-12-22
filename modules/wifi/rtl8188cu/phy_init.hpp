@@ -15,4 +15,9 @@ namespace astia::rtl8188cu {
     /// stored by the EFUSE/DM code and the RF front end is configured by the
     /// RF slice, so both are left out here.
     bool init_phy_bb(register_io& io, delay& wait);
+
+    /// RF front end (rtl92cu_phy_rf6052_config): enable the LSSI path for
+    /// RF path A, shift the RF register table out through it, then restore
+    /// the interface switch.
+    bool init_phy_rf(register_io& io, delay& wait);
 } // namespace astia::rtl8188cu
