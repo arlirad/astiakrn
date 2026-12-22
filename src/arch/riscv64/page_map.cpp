@@ -875,8 +875,14 @@ namespace astia::arch::riscv64::page_map {
         constexpr u64 table_size          = entries * entry_size;
         constexpr u64 gigapage_shift      = 30;
         constexpr u64 gigapage_index_mask = entries - 1;
+        constexpr u64 megapage_shift      = 21;
         constexpr u64 page_shift          = 12;
         constexpr u64 satp_mode_sv39      = 8;
+
+        /// Sv39's low half ends at bit 38.  The root index wraps every
+        /// 512 GiB, so a window reaching past this limit would overwrite the
+        /// private user half (slots 256..511).
+        constexpr u64 identity_limit = u64{1} << 38;
 
         constexpr u64 pte_valid    = 1u << 0;
         constexpr u64 pte_read     = 1u << 1;
@@ -893,38 +899,81 @@ namespace astia::arch::riscv64::page_map {
 
         alignas(table_size) u64 root_table[entries]{};
 
+        /// Level-1 table for the final, only partly RAM-backed gigapage.
+        alignas(table_size) u64 tail_table[entries]{};
+
         [[nodiscard]] u64 satp_value() {
             return (satp_mode_sv39 << 60) |
                    (reinterpret_cast<u64>(root_table) >> page_shift);
         }
+
+        /// PTE address field for a physical address (PPN << 10).
+        [[nodiscard]] constexpr u64 pte_address(u64 physical) {
+            return (physical >> page_shift) << 10;
+        }
     } // namespace
 
-    void map_gigapage(u64 virtual_address, u64 physical_address, u64 flags) {
-        if (((virtual_address | physical_address) & ((u64{1} << gigapage_shift) - 1)) !=
-            0)
-            return;
+#if defined(ASTIA_HOST_TEST)
+    u64* root_table_entries() {
+        return root_table;
+    }
+#endif
+
+    bool map_gigapage(u64 virtual_address, u64 physical_address, u64 flags) {
+        constexpr u64 gigapage_size = u64{1} << gigapage_shift;
+
+        // A gigapage leaf must be 1 GiB aligned in both dimensions.
+        if (((virtual_address | physical_address) & (gigapage_size - 1)) != 0)
+            return false;
 
         const u64 index = (virtual_address >> gigapage_shift) & gigapage_index_mask;
 
-        root_table[index] = ((physical_address >> page_shift) << 10) | flags | pte_valid;
+        root_table[index] = pte_address(physical_address) | flags | pte_valid;
+
+        return true;
     }
 
     bool enable_identity(u64 ram_base, u64 ram_size) {
-        if ((ram_base % (u64{1} << gigapage_shift)) != 0 || ram_size == 0)
+        constexpr u64 gigapage_size = u64{1} << gigapage_shift;
+        constexpr u64 megapage_size = u64{1} << megapage_shift;
+
+        if ((ram_base % gigapage_size) != 0 || ram_size == 0)
             return false;
 
-        if (ram_size > ~u64{0} - ram_base)
+        // Reject windows that leave the identity half; this also rules out
+        // ram_base + ram_size overflowing u64.
+        if (ram_base >= identity_limit || ram_size > identity_limit - ram_base)
             return false;
 
-        for (u64 address = 0; address < ram_base; address += (u64{1} << gigapage_shift)) {
-            map_gigapage(address, address, device_flags);
+        for (u64 address = 0; address < ram_base; address += gigapage_size) {
+            if (!map_gigapage(address, address, device_flags))
+                return false;
         }
 
         const u64 ram_end = ram_base + ram_size;
 
-        for (u64 address = ram_base; address < ram_end;
-             address += (u64{1} << gigapage_shift)) {
-            map_gigapage(address, address, normal_flags);
+        u64 address = ram_base;
+
+        for (; address + gigapage_size <= ram_end; address += gigapage_size) {
+            if (!map_gigapage(address, address, normal_flags))
+                return false;
+        }
+
+        if (address < ram_end) {
+            // The last gigapage is only partly RAM: map the covered 2 MiB
+            // megapages through a level-1 table and leave the rest of the
+            // gigapage unmapped instead of claiming all of it as normal RAM.
+            // A RAM end that is not 2 MiB aligned still maps its final
+            // megapage whole.
+            const u64 index = (address >> gigapage_shift) & gigapage_index_mask;
+
+            root_table[index] =
+                pte_address(reinterpret_cast<u64>(tail_table)) | pte_valid;
+
+            for (u64 megapage = address; megapage < ram_end; megapage += megapage_size) {
+                tail_table[(megapage >> megapage_shift) & (entries - 1)] =
+                    pte_address(megapage) | normal_flags | pte_valid;
+            }
         }
 
 #ifdef ASTIA_HOST_TEST
