@@ -378,6 +378,7 @@ namespace astia::io::aio::ring {
 
         slot.notify_pending  = false;
         slot.notify_signaled = 0;
+        slot.notify_tail     = 0;
         slot.kernel_buffers  = false;
         slot.owner           = {};
         slot.used            = false;
@@ -456,17 +457,21 @@ namespace astia::io::aio::ring {
 
         const u32 acknowledged =
             astia::atomic_ref(cq->notify_ack).load(astia::memory_order::acquire);
+        const u32 cq_tail =
+            astia::atomic_ref(cq->tail).load(astia::memory_order::acquire);
+        const u32 cq_head =
+            astia::atomic_ref(cq->head).load(astia::memory_order::relaxed);
 
-        if (slot.notify_pending && acknowledged == slot.notify_signaled)
-            slot.notify_pending = false;
-
-        if (!slot.notify_pending && slot.layout.cq_pending(slot.map) != 0 && slot.owner) {
+        if (ring::cq_notify_due(slot.notify_pending, acknowledged, slot.notify_signaled,
+                                slot.owner.get() != nullptr, cq_tail - cq_head, cq_tail,
+                                slot.notify_tail)) {
             const u32 generation = astia::atomic_ref(cq->notify_generation)
                                        .fetch_add(1, astia::memory_order::acq_rel) +
                                    1;
 
             slot.notify_pending  = true;
             slot.notify_signaled = generation;
+            slot.notify_tail     = cq_tail;
 
             (void) slot.owner->signals().send(signal_number::aio);
             slot.owner->wake_signal_waiters();
