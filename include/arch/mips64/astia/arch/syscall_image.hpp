@@ -38,6 +38,14 @@ namespace astia::arch {
             return raw_.sp;
         }
 
+        /// Update the TLS thread pointer the return path will install in
+        /// CP0 UserLocal.  execve uses it: it resumes the saved trap frame
+        /// without a context switch, so the live register alone is not
+        /// enough - the frame the entry erets through must carry it too.
+        void set_userlocal(u64 value) noexcept {
+            raw_.userlocal = value;
+        }
+
         void set_resume_point(u64 epc, u64 sp, u64 status) noexcept {
             raw_.epc    = epc;
             raw_.sp     = sp;
@@ -113,10 +121,10 @@ namespace astia::arch {
                                            i64 result, u32 blocked, bool alt_stack);
         friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                           u64 status, u64 sp, const u64* callee, u64 fp,
-                                          u64 lr, u64 t9);
+                                          u64 lr, u64 t9, u64 userlocal);
         friend void syscall_entry_return(syscall_return& image, u64* args, u64& epc,
                                          u64& status, u64& sp, u64* callee, u64& fp,
-                                         u64& lr, u64& t9, i64 result);
+                                         u64& lr, u64& t9, u64& userlocal, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

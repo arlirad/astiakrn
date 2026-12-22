@@ -2,6 +2,7 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/mips/cp0.hpp>
+#include <astia/arch/syscall_image.hpp>
 
 extern "C" void astia_mips64_context_bootstrap();
 extern "C" void astia_mips64_user_bootstrap();
@@ -163,11 +164,16 @@ namespace astia::arch {
             value->userlocal = fs_base;
     }
 
-    void context_activate_fs_base(const context* value, syscall_return&) {
+    void context_activate_fs_base(const context* value, syscall_return& image) {
         if (value == nullptr)
             return;
 
-        // UserLocal (CP0 4, select 2) is the MIPS64 TLS thread pointer.
+        // UserLocal (CP0 4, select 2) is the MIPS64 TLS thread pointer.  It
+        // is restored from the trap frame on return, so the image must carry
+        // the new value as well as the live register: execve resumes the
+        // saved frame without a context switch.
+        image.set_userlocal(value->userlocal);
+
         __asm__ volatile("mtc0 %0, $4, 2" : : "r"(value->userlocal) : "memory");
         __asm__ volatile("ehb");
     }

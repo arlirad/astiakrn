@@ -68,6 +68,11 @@
     .equ FRAME_SP,      240
     .equ FRAME_HI,      248
     .equ FRAME_LO,      256
+    /* CP0 UserLocal ($4 sel 2), the user TLS thread pointer.  It must travel
+       with the frame: a parked syscall coroutine can be resumed on another
+       thread's kernel stack, and the ERET at the end of leave_frame would
+       otherwise return to user with that thread's UserLocal. */
+    .equ FRAME_USERLOCAL, 264
     .equ FRAME_SIZE,    272
 
     /*
@@ -141,6 +146,10 @@
     sd      $27, FRAME_HI($29)
     mflo    $27
     sd      $27, FRAME_LO($29)
+    /* UserLocal is not banked by the exception entry: save the interrupted
+       thread's TLS pointer so leave_frame can put it back on return. */
+    mfc0    $27, $4, 2
+    sd      $27, FRAME_USERLOCAL($29)
     /* The C entry reads EPC/Cause/Status back out of the frame: a syscall
        handler advances EPC and may rewrite it for signal delivery, and the
        delay-slot resume depends on Cause.BD.  Save them here or the mirror
@@ -210,6 +219,14 @@
      * so reload the pair this frame saved before restoring the registers.
      */
     .macro leave_frame
+    /* UserLocal belongs to the thread this frame interrupted, not to the
+       context that happens to be running now: a parked syscall coroutine may
+       have been resumed (and completed) on another thread's kernel stack, so
+       the live register can hold that thread's TLS pointer - or zero, when it
+       resumed from idle.  Put the frame's value back before ERET. */
+    ld      $27, FRAME_USERLOCAL($29)
+    mtc0    $27, $4, 2
+    ehb
     ld      $27, FRAME_EPC($29)
     dmtc0   $27, $14
     ld      $27, FRAME_STATUS($29)

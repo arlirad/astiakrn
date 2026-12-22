@@ -7,5 +7,5 @@
 #define ASTIA_MIPS64_CANARY_PATTERN 0xdeadbeefcafef00d
 
 // 64-bit words of the exception frame owned by the save sequence: the whole
-// frame except the trailing pad word (FRAME_SIZE / 8 - 1).
-#define ASTIA_MIPS64_CANARY_WORDS 33
+// frame, including the CP0 UserLocal slot.
+#define ASTIA_MIPS64_CANARY_WORDS 34
