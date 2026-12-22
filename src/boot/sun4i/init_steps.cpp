@@ -4,11 +4,13 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/hw/platform.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../../arch/armv7/mmu.hpp"
 #include "../../dev/console.hpp"
+#include "arch/armv7/axp209.hpp"
 #include "arch/armv7/sun4i_intc.hpp"
 #include "arch/armv7/sun4i_timer.hpp"
 #include "arch/armv7/sun4i_usb.hpp"
@@ -192,6 +194,34 @@ namespace astia::boot::armv7::sun4i::early {
         co_return astia::error_t::enone;
     }
 
+    /// Report the AXP209 power state once the LCD console can display it.
+    /// Read-only: this step changes no rail.
+    astia::core::task<void> step_axp(astia::init::context&) {
+        using logs = astia::log::context<"sun4i">::child<"axp">;
+
+        const astia::plat::sun4i::axp209::state pmic =
+            astia::plat::sun4i::axp209::probe();
+
+        if (!pmic.valid) {
+            logs::error("no response from the AXP209 at 0x34");
+
+            co_return astia::error_t::enone;
+        }
+
+        logs::info(
+            "id=%x status=%x out=%x ldo2=%x ldo3=%x ldo4=%x",
+            static_cast<unsigned>(pmic.chip_id), static_cast<unsigned>(pmic.power_status),
+            static_cast<unsigned>(pmic.output_control), static_cast<unsigned>(pmic.ldo2),
+            static_cast<unsigned>(pmic.ldo3), static_cast<unsigned>(pmic.ldo4));
+        logs::info(
+            "gpio=%x %x %x %x %x %x", static_cast<unsigned>(pmic.gpio[0]),
+            static_cast<unsigned>(pmic.gpio[1]), static_cast<unsigned>(pmic.gpio[2]),
+            static_cast<unsigned>(pmic.gpio[3]), static_cast<unsigned>(pmic.gpio[4]),
+            static_cast<unsigned>(pmic.gpio[5]));
+
+        co_return astia::error_t::enone;
+    }
+
     /// Publish the platform devices and bind their drivers.  Firmware (the
     /// device tree) is authoritative; the fixed board table stands in when the
     /// handoff carried none.  This runs in the late phase because a driver
@@ -227,6 +257,7 @@ ASTIA_INIT_STEP(devices, console_tty, astia::boot::armv7::sun4i::early::step_con
                 "fs", "interrupts")
 ASTIA_INIT_STEP(devices, usb_host, astia::boot::armv7::sun4i::early::step_usb_host,
                 "interrupts")
+ASTIA_INIT_STEP(devices, axp, astia::boot::armv7::sun4i::early::step_axp, "framebuffer")
 ASTIA_INIT_STEP(late, platform, astia::boot::armv7::sun4i::early::step_platform, "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::armv7::sun4i::early::step_smp, "boot_info",
                 "interrupts")
