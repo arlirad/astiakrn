@@ -182,11 +182,10 @@ namespace astia::usb::ehci {
 
     /// The endpoint's data toggle after `transferred` bytes moved.
     ///
-    /// USB 2.0 section 8.6.1: the toggle flips for every successful packet,
-    /// including a short one - a short packet ends the transfer but does not
-    /// start a new toggle sequence, so it does not preserve the bit (R1's
-    /// cross-driver finding on #1170).  The BOT status stage is DATA1 by its
-    /// own specification and sets that toggle explicitly.
+    /// USB 2.0 §5.8.5: the toggle is a persistent per-endpoint sequence.
+    /// Every successful packet advances it, including a short one - a short
+    /// packet ends the transfer but does not start a new sequence, so it is
+    /// not re-seeded (R1's cross-driver findings on #1170 and #1173).
     constexpr bool advance_toggle(bool toggle, uint32_t transferred,
                                   uint16_t max_packet) {
         if (transferred == 0 || max_packet == 0)
