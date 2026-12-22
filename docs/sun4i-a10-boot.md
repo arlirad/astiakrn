@@ -193,11 +193,13 @@ modules/usb/run-ohci-qemu.sh build/sun4i-a10-generic/src/astiakrn \
 ```
 
 QEMU does not model the A10 USB PHY, so the hardware glue is only compiled in
-with `-DASTIA_SUN4I_USB=ON`: an init step opens the EHCI AHB gates plus the
-shared PHY clock/resets, tunes PHY1/PHY2 through the bit-banged PHY control
-interface, and enables the HCI AHB pass-through bits. PHY0 (OTG) is left alone.
-VBUS control for the tablet's WiFi module still needs to be identified on
-hardware.
+with `-DASTIA_SUN4I_USB=ON`: an init step opens the EHCI AHB gates plus both
+shared PHY interface clocks and keeps the PHY reset bits as the loader left
+them. The PHY tuning registers are not rewritten: on the tablet, reprogramming
+them drops the WiFi module off the port, while the loader's configuration keeps
+it connected. The HCI AHB pass-through bits stay enabled. VBUS of the WiFi port
+(usbc2) is switched by PH3, active high, and is driven by the same step. PHY0
+(OTG) is left alone.
 
 ## Hardware notes
 
