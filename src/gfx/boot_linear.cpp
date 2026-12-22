@@ -3,7 +3,6 @@
 #include <astia/mm/phys_region.hpp>
 
 #include "internal.hpp"
-#include "vblank_timer.hpp"
 
 // A plain linear framebuffer as a gfx device: the platform brings up the
 // display controller, hands over the physical address, and this device
@@ -147,14 +146,6 @@ namespace astia::gfx::detail {
                 return true;
             }
 
-            bool set_vblank_handler(vblank_handler handler, void* context) override {
-                return _vblank.set(handler, context);
-            }
-
-            void clear_vblank_handler() override {
-                _vblank.clear();
-            }
-
             void release_surface(u32 handle) override {
                 if (handle == 0)
                     return;
@@ -195,8 +186,6 @@ namespace astia::gfx::detail {
             u32 next_handle() {
                 return ++_handles;
             }
-
-            vblank_timer _vblank;
 
             boot::framebuffer_info _boot{};
             hw::mmio_mapping       _boot_mapping{};
