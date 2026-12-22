@@ -1099,7 +1099,7 @@ namespace astia::usb::uhci {
                     steps[count++] = {data_in ? pid_in : pid_out, toggle,
                                       static_cast<uint16_t>(chunk),
                                       physical_address(data_memory + offset), false};
-                    toggle         = advance_toggle(toggle, chunk, max_packet);
+                    toggle         = advance_data_toggle(toggle, chunk, max_packet);
                     offset += chunk;
                 }
 
@@ -1160,7 +1160,7 @@ namespace astia::usb::uhci {
                     if (actual > chunk)
                         actual = chunk;
 
-                    toggle = advance_toggle(toggle, actual, max_packet);
+                    toggle = advance_data_toggle(toggle, actual, max_packet);
                     offset += actual;
 
                     // A short packet ends the transfer: the device has no

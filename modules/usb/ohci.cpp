@@ -912,7 +912,8 @@ namespace astia::usb::ohci {
                     result.transferred = td_bytes(*entry, length);
 
                     if (!result.failed)
-                        toggle = advance_toggle(toggle, result.transferred, max_packet);
+                        toggle =
+                            advance_data_toggle(toggle, result.transferred, max_packet);
                 }
 
                 return result;
@@ -960,8 +961,8 @@ namespace astia::usb::ohci {
                 if (!result.completed || result.failed || td_failed(entry->control))
                     return false;
 
-                interrupt_toggle_ = advance_toggle(interrupt_toggle_,
-                                                   td_bytes(*entry, length), max_packet);
+                interrupt_toggle_ = advance_data_toggle(
+                    interrupt_toggle_, td_bytes(*entry, length), max_packet);
 
                 return true;
             }

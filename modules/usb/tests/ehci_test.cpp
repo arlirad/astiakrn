@@ -138,23 +138,23 @@ namespace {
         // R1's cross-driver note on #1170: a short packet completes a
         // successful transaction, so it flips the toggle exactly like a full
         // packet.  It only fails to initialize a new sequence.
-        assert(advance_toggle(false, 31, 64) == true);
-        assert(advance_toggle(true, 36, 64) == false);
-        assert(advance_toggle(false, 64, 64) == true);
-        assert(advance_toggle(true, 64, 64) == false);
+        assert(astia::usb::advance_data_toggle(false, 31, 64) == true);
+        assert(astia::usb::advance_data_toggle(true, 36, 64) == false);
+        assert(astia::usb::advance_data_toggle(false, 64, 64) == true);
+        assert(astia::usb::advance_data_toggle(true, 64, 64) == false);
         // One flip per packet: two packets land back on the original bit.
-        assert(advance_toggle(false, 128, 64) == false);
-        assert(advance_toggle(true, 128, 64) == true);
-        assert(advance_toggle(false, 65, 64) == false);
+        assert(astia::usb::advance_data_toggle(false, 128, 64) == false);
+        assert(astia::usb::advance_data_toggle(true, 128, 64) == true);
+        assert(astia::usb::advance_data_toggle(false, 65, 64) == false);
         // A zero-length packet is acknowledged, so it flips too (#1176).
-        assert(advance_toggle(false, 0, 64) == true);
-        assert(advance_toggle(true, 0, 64) == false);
+        assert(astia::usb::advance_data_toggle(false, 0, 64) == true);
+        assert(astia::usb::advance_data_toggle(true, 0, 64) == false);
         // No packet size: nothing to count.
-        assert(advance_toggle(false, 8, 0) == false);
+        assert(astia::usb::advance_data_toggle(false, 8, 0) == false);
         // Rounding up must not overflow: 0xffffffff / 512 rounds to an even
         // packet count, so the toggle stays put instead of wrapping to zero.
-        assert(advance_toggle(false, 0xffffffffu, 512) == false);
-        assert(advance_toggle(true, 0xffffffffu, 512) == true);
+        assert(astia::usb::advance_data_toggle(false, 0xffffffffu, 512) == false);
+        assert(astia::usb::advance_data_toggle(true, 0xffffffffu, 512) == true);
     }
 
     void test_port_ownership() {
