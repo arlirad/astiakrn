@@ -50,6 +50,8 @@ namespace astia::boot::armv7::virt::smp {
                 return "local interrupts";
             case state_type::timer_failed:
                 return "timer ppi";
+            case state_type::vector_base_failed:
+                return "vector base";
             }
 
             return "unknown";
@@ -238,16 +240,6 @@ namespace astia::boot::armv7::virt::smp {
         write_sctlr(context->sctlr);
         __asm__ volatile("isb" ::: "memory");
 
-        // The MMU enable must not have disturbed the vector base.
-        if (arch::armv7::cpu::read_vector_base() !=
-            reinterpret_cast<u32>(__vector_table)) {
-            arch::cpu::nointerrupts();
-
-            while (true) {
-                arch::cpu::halt();
-            }
-        }
-
         const u32 index = context->cpu_index;
 
         // Local bring-up runs with IRQs still masked; every failure is
@@ -262,6 +254,10 @@ namespace astia::boot::armv7::virt::smp {
                 arch::cpu::halt();
             }
         };
+
+        // The MMU enable must not have disturbed the vector base.
+        if (arch::armv7::cpu::read_vector_base() != reinterpret_cast<u32>(__vector_table))
+            failed(arch::armv7::smp::bringup_state::vector_base_failed);
 
         if (!arch::armv7::gicv2::initialize_cpu_interface(context->gic_cpu_interface))
             failed(arch::armv7::smp::bringup_state::gic_interface_failed);
