@@ -751,14 +751,14 @@ namespace astia::proc {
         if (image.interp_size != 0)
             return false;
 
-        _exec_image.base   = image.load_bias;
-        _exec_image.entry  = reinterpret_cast<u64>(image.entry);
-        _exec_image.phdr   = image.phdr_vaddr;
-        _exec_image.interp = 0;
-        _exec_image.phnum  = image.phnum;
-        _exec_image.phent  = image.phent;
+        _exec_image.base             = image.load_bias;
+        _exec_image.entry            = reinterpret_cast<u64>(image.entry);
+        _exec_image.phdr             = image.phdr_vaddr;
+        _exec_image.interp           = 0;
+        _exec_image.phnum            = image.phnum;
+        _exec_image.phent            = image.phent;
         _exec_image.relative_applied = image.relative_applied;
-        *entry_out         = reinterpret_cast<u64>(image.entry);
+        *entry_out                   = reinterpret_cast<u64>(image.entry);
 
         return true;
     }
@@ -1047,12 +1047,12 @@ namespace astia::proc {
         if (image.tls_memsz == 0 && image.interp_size == 0)
             _tls_tp = 0;
 
-        _exec_image.base   = image.load_bias;
-        _exec_image.entry  = reinterpret_cast<u64>(image.entry);
-        _exec_image.phdr   = image.phdr_vaddr;
-        _exec_image.interp = 0;
-        _exec_image.phnum  = image.phnum;
-        _exec_image.phent  = image.phent;
+        _exec_image.base             = image.load_bias;
+        _exec_image.entry            = reinterpret_cast<u64>(image.entry);
+        _exec_image.phdr             = image.phdr_vaddr;
+        _exec_image.interp           = 0;
+        _exec_image.phnum            = image.phnum;
+        _exec_image.phent            = image.phent;
         _exec_image.relative_applied = image.relative_applied;
 
         u64 entry = reinterpret_cast<u64>(image.entry);
