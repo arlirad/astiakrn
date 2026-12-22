@@ -584,6 +584,102 @@ astia_sparc_fpu_capture:
         .size astia_sparc_fpu_capture, . - astia_sparc_fpu_capture
 
 /*
+ * Capture the live floating-point file into a signal-context FP extension
+ * (astia_sparc_signal_fp: %f0-%f31 as 16 doubleword pairs, %fsr, %fprs,
+ * version).  The caller runs in a trap, so EF may already be set; the
+ * original PSR is restored either way.  %o0 = astia_sparc_signal_fp*.
+ */
+        .align 4
+        .global astia_sparc_capture_signal_fp
+        .type astia_sparc_capture_signal_fp, #function
+astia_sparc_capture_signal_fp:
+        rd      %psr, %o2
+        or      %o2, 0x1f00, %o3
+        wr      %o3, %psr
+        nop
+        nop
+        nop
+        std     %f0, [%o0 + 0x00]
+        std     %f2, [%o0 + 0x08]
+        std     %f4, [%o0 + 0x10]
+        std     %f6, [%o0 + 0x18]
+        std     %f8, [%o0 + 0x20]
+        std     %f10, [%o0 + 0x28]
+        std     %f12, [%o0 + 0x30]
+        std     %f14, [%o0 + 0x38]
+        std     %f16, [%o0 + 0x40]
+        std     %f18, [%o0 + 0x48]
+        std     %f20, [%o0 + 0x50]
+        std     %f22, [%o0 + 0x58]
+        std     %f24, [%o0 + 0x60]
+        std     %f26, [%o0 + 0x68]
+        std     %f28, [%o0 + 0x70]
+        std     %f30, [%o0 + 0x78]
+        st      %fsr, [%o0 + 0x80]
+        rd      %fprs, %o1
+        st      %o1, [%o0 + 0x84]
+        mov     1, %o1
+        st      %o1, [%o0 + 0x88]
+        wr      %o2, %psr
+        nop
+        nop
+        nop
+        retl
+        nop
+        .size astia_sparc_capture_signal_fp, . - astia_sparc_capture_signal_fp
+
+/*
+ * Install a saved signal-context FP extension back into the live file.
+ * An unknown version means the context predates the extension (or was
+ * rewritten by the handler): the file is left alone.  The caller runs in a
+ * trap, so EF may already be set; the original PSR is restored either way.
+ * %o0 = const void* signal context storage; the FP extension starts at
+ * offset 256 (astia_sparc_signal_context_v2_t.fp).
+ */
+        .align 4
+        .global astia_sparc_restore_signal_fp
+        .type astia_sparc_restore_signal_fp, #function
+astia_sparc_restore_signal_fp:
+        add     %o0, 0x100, %o0
+        ld      [%o0 + 0x88], %o1
+        cmp     %o1, 1
+        bne     9f
+        nop
+        rd      %psr, %o2
+        or      %o2, 0x1f00, %o3
+        wr      %o3, %psr
+        nop
+        nop
+        nop
+        ldd     [%o0 + 0x00], %f0
+        ldd     [%o0 + 0x08], %f2
+        ldd     [%o0 + 0x10], %f4
+        ldd     [%o0 + 0x18], %f6
+        ldd     [%o0 + 0x20], %f8
+        ldd     [%o0 + 0x28], %f10
+        ldd     [%o0 + 0x30], %f12
+        ldd     [%o0 + 0x38], %f14
+        ldd     [%o0 + 0x40], %f16
+        ldd     [%o0 + 0x48], %f18
+        ldd     [%o0 + 0x50], %f20
+        ldd     [%o0 + 0x58], %f22
+        ldd     [%o0 + 0x60], %f24
+        ldd     [%o0 + 0x68], %f26
+        ldd     [%o0 + 0x70], %f28
+        ldd     [%o0 + 0x78], %f30
+        ld      [%o0 + 0x80], %fsr
+        ld      [%o0 + 0x84], %o1
+        wr      %o1, %fprs
+        wr      %o2, %psr
+        nop
+        nop
+        nop
+9:
+        retl
+        nop
+        .size astia_sparc_restore_signal_fp, . - astia_sparc_restore_signal_fp
+
+/*
  * Capture the live register ring, WIM and spill LIFO into a context
  * (context_prepare_fork).  The caller runs with device interrupts masked, so
  * nothing can change the ring between the window reads and the LIFO copy.
