@@ -161,7 +161,8 @@ if [ "$kind" = "storage" ]; then
     grep -qF 'usb::uhci: mass-storage inquiry ' "$log"
     grep -qE 'usb::uhci: mass-storage blocks=[1-9][0-9]* block_bytes=512' "$log"
     grep -qE 'usb::uhci: block device registered /dev/usbstor[0-9]+ partitions=1' "$log"
-    printf '%s\n' 'QEMU UHCI mass-storage inquiry, capacity and block registration passed'
+    grep -qF 'usb::uhci: storage round trip write=1 read=1 same=1' "$log"
+    printf '%s\n' 'QEMU UHCI mass-storage inquiry, capacity, block registration and write round trip passed'
 else
     grep -qF 'usb::uhci: HID report ' "$log"
     grep -qF 'usb::uhci: interrupt polling started' "$log"

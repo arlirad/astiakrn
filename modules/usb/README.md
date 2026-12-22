@@ -93,7 +93,8 @@ full-speed keyboard, where it injects a held key through the monitor and
 requires the controller-ready, port-enabled, configured, HID-report,
 interrupt-report and class-bound lines; and a USB mass-storage disk, where it
 requires the bulk-only inquiry, capacity and block-device registration with the
-partition table scanned through READ(10).
+partition table scanned through READ(10), plus a WRITE(10)/READ(10) round trip
+on a scratch sector.
 
 Build the ET_REL object and host tests with CMake. The host test includes a
 synthetic xHCI register image and exercises setup, TRB, ring, cancellation,

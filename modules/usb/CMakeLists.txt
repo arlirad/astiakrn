@@ -395,7 +395,7 @@ if(ASTIA_BUILD_TESTS)
                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-uhci-qemu.sh)
         set_tests_properties(usb_uhci_qemu_storage PROPERTIES
                 LABELS "module;usb;uhci;storage;qemu;deterministic"
-                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts;ASTIA_UHCI_TEST=storage"
+                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts;ASTIA_UHCI_TEST=storage;ASTIA_USB_MODULE_TARGET=usb_uhci_test_module;ASTIA_USB_MODULE=${ASTIA_USB_UHCI_TEST_MODULE}"
                 FIXTURES_REQUIRED astia-qemu-artifacts
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
         add_test(NAME usb_xhci_qemu_enumeration

@@ -6,6 +6,7 @@
 #include <astia/arch/timer.hpp>
 #include <astia/arch/x86/io.hpp>
 #include <astia/core/name.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
@@ -1029,8 +1030,12 @@ namespace astia::usb::uhci {
                             false, storage_low_speed_);
 
                 const bool reset_ok = result.completed && !result.failed;
-                const bool in_ok    = clear_endpoint_halt(storage_bulk_in_);
-                const bool out_ok   = clear_endpoint_halt(storage_bulk_out_);
+
+                // wIndex carries the endpoint address including direction:
+                // the bare number would clear the OUT pipe's halt.
+                const bool in_ok =
+                    clear_endpoint_halt(static_cast<uint8_t>(storage_bulk_in_ | 0x80));
+                const bool out_ok = clear_endpoint_halt(storage_bulk_out_);
 
                 return reset_ok && in_ok && out_ok;
             }
@@ -1149,7 +1154,34 @@ namespace astia::usb::uhci {
                     return false;
                 }
 
-                return stage_ok;
+                const uint32_t residue = le32(csw + 8);
+
+                if (data_length != 0 && residue != 0) {
+                    // A short write is not a success: the device kept part of
+                    // the data.  An IN stage already reports its real length,
+                    // so only the OUT count needs the residue correction.
+                    uhci_logs::info("bulk command residue=%u",
+                                    static_cast<unsigned>(residue));
+
+                    if (!data_in) {
+                        transferred = data_length > residue ? data_length - residue : 0;
+
+                        (void) bot_reset_recovery();
+
+                        return false;
+                    }
+                }
+
+                if (!stage_ok) {
+                    // The data stage failed but the device still produced a
+                    // CSW: the pipe state is unknown, so recover before the
+                    // next command.
+                    (void) bot_reset_recovery();
+
+                    return false;
+                }
+
+                return true;
             }
 
             bool storage_inquiry() {
@@ -1166,6 +1198,15 @@ namespace astia::usb::uhci {
                                  transferred) ||
                     transferred < 36)
                     return false;
+
+                // Peripheral qualifier/type: only a directly accessible disk
+                // (type 0) is a block device.
+                if ((inquiry[0] & 0x1fu) != 0) {
+                    uhci_logs::info("mass-storage peripheral type=%u",
+                                    static_cast<unsigned>(inquiry[0] & 0x1fu));
+
+                    return false;
+                }
 
                 const uint32_t vendor = (static_cast<uint32_t>(inquiry[8]) << 24) |
                                         (static_cast<uint32_t>(inquiry[9]) << 16) |
@@ -1234,8 +1275,44 @@ namespace astia::usb::uhci {
 
                 storage_ready_ = true;
 
+#ifdef ASTIA_UHCI_QEMU_TEST
+                storage_test_round_trip();
+#endif
+
                 return true;
             }
+
+#ifdef ASTIA_UHCI_QEMU_TEST
+            /// Test-only: the QEMU harness image is scratch, so write a
+            /// pattern to the last sector and read it back through the device
+            /// path rather than the block cache.
+            void storage_test_round_trip() {
+                uint8_t pattern[512]{};
+                uint8_t readback[512]{};
+
+                for (unsigned i = 0; i < sizeof pattern; ++i) {
+                    pattern[i] = static_cast<uint8_t>(i * 7u + 3u);
+                }
+
+                const uint64_t scratch =
+                    (static_cast<uint64_t>(storage_blocks_) - 1) * storage_block_bytes_;
+
+                const bool wrote =
+                    storage_transfer(pattern, sizeof pattern, scratch, true) ==
+                    static_cast<long>(sizeof pattern);
+                const bool read =
+                    storage_transfer(readback, sizeof readback, scratch, false) ==
+                    static_cast<long>(sizeof readback);
+                bool same = read;
+
+                for (unsigned i = 0; i < sizeof pattern; ++i) {
+                    same = same && readback[i] == pattern[i];
+                }
+
+                uhci_logs::info("storage round trip write=%u read=%u same=%u",
+                                wrote ? 1u : 0u, read ? 1u : 0u, same ? 1u : 0u);
+            }
+#endif
 
             bool storage_command(uint32_t lba, unsigned blocks, void* data, bool write) {
                 if (blocks == 0 || blocks > 0xffffu)
@@ -1264,6 +1341,11 @@ namespace astia::usb::uhci {
                     length % storage_block_bytes_ != 0)
                     return -22;
 
+                // One BOT sequence at a time: the staging page, the bulk queue
+                // head and the TD pool are shared by every caller, including
+                // the partition scan that runs during registration.
+                astia::core::spinlock_guard guard(storage_lock_);
+
                 const unsigned chunk_bytes =
                     (data_bytes / storage_block_bytes_) * storage_block_bytes_;
 
@@ -1276,8 +1358,11 @@ namespace astia::usb::uhci {
                     if (chunk > chunk_bytes)
                         chunk = chunk_bytes;
 
-                    const uint32_t lba =
-                        static_cast<uint32_t>((offset + done) / storage_block_bytes_);
+                    const uint64_t lba64 = (offset + done) / storage_block_bytes_;
+                    if (lba64 > 0xffffffffu)
+                        return -22;
+
+                    const uint32_t lba = static_cast<uint32_t>(lba64);
 
                     if (!storage_command(lba, chunk / storage_block_bytes_, bytes + done,
                                          write))
@@ -1859,6 +1944,7 @@ namespace astia::usb::uhci {
             uint32_t                 storage_tag_          = 0;
             bool                     storage_low_speed_    = false;
             bool                     storage_ready_        = false;
+            astia::core::spinlock    storage_lock_{};
         };
 
         /// Block device over the UHCI mass-storage function.
