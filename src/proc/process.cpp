@@ -520,6 +520,8 @@ namespace astia::proc {
                 {arch::at_astia_tls_base, static_cast<usz>(info.tls_base)},
                 {arch::at_astia_tls_tp, static_cast<usz>(info.tls_tp)},
                 {arch::at_astia_tls_limit, static_cast<usz>(info.tls_limit)},
+                {arch::at_astia_exec_relocated,
+                 static_cast<usz>(info.relative_applied ? 1 : 0)},
                 {arch::at_astia_payload_base, static_cast<usz>(info.base)},
             };
 
