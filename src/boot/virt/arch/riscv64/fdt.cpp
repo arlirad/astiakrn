@@ -2,9 +2,24 @@
 #include <astia/boot/riscv64/fdt.hpp>
 #include <astia/core/endian.hpp>
 
+#include "board.hpp"
+
 namespace astia::boot::riscv64::fdt {
     namespace {
         constexpr u32 max_depth = 32;
+
+        constexpr u64 board_ram_base = astia::plat::riscv64_virt::ram_base;
+        constexpr u64 board_ram_end =
+            board_ram_base + astia::plat::riscv64_virt::ram_window;
+
+        /// A memory region must lie inside the board's RAM window; the DTB
+        /// never gets to declare device MMIO as ordinary memory.
+        [[nodiscard]] bool memory_range_fits(u64 base, u64 size) {
+            if (base < board_ram_base || base >= board_ram_end || size == 0)
+                return false;
+
+            return size <= board_ram_end - base;
+        }
 
         [[nodiscard]] bool equal_text(const char* first, const char* second) {
             while (*first != '\0' && *first == *second) {
@@ -131,8 +146,9 @@ namespace astia::boot::riscv64::fdt {
 
         class platform_visitor final : public astia::boot::fdt::visitor {
             public:
-            platform_visitor(console_policy console, virt::boot_info& info)
-                : console_(console), info_(info) {}
+            platform_visitor(console_policy console, plic_policy plic,
+                             virt::boot_info& info)
+                : console_(console), plic_(plic), info_(info) {}
 
             bool begin_node(const astia::boot::fdt::node& value) override {
                 if (depth_ >= max_depth) {
@@ -294,6 +310,9 @@ namespace astia::boot::riscv64::fdt {
                     break;
                 }
 
+                if (memory_mismatch_)
+                    return error::bad_memory;
+
                 if (info_.memory_count == 0)
                     return error::no_memory;
 
@@ -305,6 +324,9 @@ namespace astia::boot::riscv64::fdt {
 
                 if (has_stdout_path_ && !equal_text(stdout_path_, info_.console_path))
                     return error::bad_console;
+
+                if (plic_mismatch_)
+                    return error::bad_plic;
 
                 if (!found_plic_)
                     return error::no_plic;
@@ -438,6 +460,14 @@ namespace astia::boot::riscv64::fdt {
                 }
 
                 for (u32 index = 0; index < count; ++index) {
+                    if (!memory_range_fits(ranges[index].base, ranges[index].size)) {
+                        memory_mismatch_ = true;
+
+                        return;
+                    }
+                }
+
+                for (u32 index = 0; index < count; ++index) {
                     info_.memory[info_.memory_count].base = ranges[index].base;
                     info_.memory[info_.memory_count].size = ranges[index].size;
 
@@ -512,17 +542,26 @@ namespace astia::boot::riscv64::fdt {
                         "sifive,plic-1.0.0")) {
                     virt::address_range range{};
 
-                    if (decode_first_range(frame, range)) {
-                        info_.plic  = range;
-                        found_plic_ = true;
+                    if (!decode_first_range(frame, range))
+                        return;
 
-                        if (frame.has_phandle)
-                            info_.plic_phandle = frame.phandle;
+                    // The DTB never chooses where the stage writes: the
+                    // range must match the platform policy.
+                    if (range.base != plic_.base || range.size < plic_.minimum_size) {
+                        plic_mismatch_ = true;
 
-                        plic_address_cells_       = frame.own_address_cells;
-                        plic_interrupt_cells_     = frame.interrupt_cells;
-                        plic_has_interrupt_cells_ = frame.has_interrupt_cells;
+                        return;
                     }
+
+                    info_.plic  = range;
+                    found_plic_ = true;
+
+                    if (frame.has_phandle)
+                        info_.plic_phandle = frame.phandle;
+
+                    plic_address_cells_       = frame.own_address_cells;
+                    plic_interrupt_cells_     = frame.interrupt_cells;
+                    plic_has_interrupt_cells_ = frame.has_interrupt_cells;
 
                     return;
                 }
@@ -557,12 +596,15 @@ namespace astia::boot::riscv64::fdt {
             }
 
             console_policy   console_;
+            plic_policy      plic_;
             virt::boot_info& info_;
             node_frame       frames_[max_depth]{};
             u32              depth_                     = 0;
             bool             found_console_             = false;
             bool             console_mismatch_          = false;
             bool             found_plic_                = false;
+            bool             plic_mismatch_             = false;
+            bool             memory_mismatch_           = false;
             bool             has_stdout_path_           = false;
             bool             has_pci_interrupt_map_     = false;
             bool             pci_has_interrupt_cells_   = false;
@@ -608,20 +650,24 @@ namespace astia::boot::riscv64::fdt {
             return "too-many-regions";
         case error::no_memory:
             return "no-memory";
+        case error::bad_memory:
+            return "bad-memory";
         case error::no_console:
             return "no-console";
         case error::bad_console:
             return "bad-console";
         case error::no_plic:
             return "no-plic";
+        case error::bad_plic:
+            return "bad-plic";
         }
 
         return "unknown";
     }
 
-    error parse(const u8* blob, u32 window_size, console_policy console,
+    error parse(const u8* blob, u32 window_size, console_policy console, plic_policy plic,
                 virt::boot_info& info) {
-        platform_visitor visitor{console, info};
+        platform_visitor visitor{console, plic, info};
 
         const astia::boot::fdt::error walk_error =
             astia::boot::fdt::walk(blob, window_size, visitor);

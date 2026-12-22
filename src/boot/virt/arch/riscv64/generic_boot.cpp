@@ -126,8 +126,11 @@ namespace {
                 return false;
         }
 
-        const astia::u64 plic_start = info.plic.base & ~(block_2m - 1);
-        const astia::u64 plic_end   = info.plic.base + info.plic.size;
+        // The PLIC window comes from the platform layer, not the DTB: the
+        // parser only admits a matching node, and the map stays inside the
+        // trusted range.
+        const astia::u64 plic_start = plic_base & ~(block_2m - 1);
+        const astia::u64 plic_end   = plic_base + plic_size;
 
         for (astia::u64 address = plic_start; address < plic_end; address += block_2m) {
             if (!map->map_2m(address, address, device_flags))
@@ -261,6 +264,9 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
         astia::boot::riscv64::fdt::console_policy{
             astia::plat::riscv64_virt::uart_base,
             static_cast<astia::u32>(astia::plat::riscv64_virt::uart_size)},
+        astia::boot::riscv64::fdt::plic_policy{
+            astia::plat::riscv64_virt::plic_base,
+            static_cast<astia::u32>(astia::plat::riscv64_virt::plic_size)},
         info);
 
     if (parse_error != astia::boot::riscv64::fdt::error::none) {

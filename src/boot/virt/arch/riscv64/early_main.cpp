@@ -86,6 +86,9 @@ extern "C" void astia_riscv64_early_main(astia::u64 hart_id, astia::u64 dtb_hint
         astia::boot::riscv64::fdt::console_policy{
             astia::plat::riscv64_virt::uart_base,
             static_cast<astia::u32>(astia::plat::riscv64_virt::uart_size)},
+        astia::boot::riscv64::fdt::plic_policy{
+            astia::plat::riscv64_virt::plic_base,
+            static_cast<astia::u32>(astia::plat::riscv64_virt::plic_size)},
         info);
 
     if (parse_error != astia::boot::riscv64::fdt::error::none) {
