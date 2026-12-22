@@ -180,4 +180,21 @@ namespace astia::io::aio::ring {
             return true;
         }
     };
+
+    /// Whether the completion notification owes the owner a new signal.
+    ///
+    /// `notify_pending` is cleared once userspace acknowledges the last
+    /// generation.  A CQE that was already signalled must not arm a new
+    /// generation merely because a waiter acknowledged and kicked io_submit()
+    /// again: the futex word would advance on every kick and the waiters would
+    /// never sleep (astiakrn#1084).  Only a new completion - the CQ tail moving
+    /// past what was signalled - re-arms the notification.
+    inline bool cq_notify_due(bool& notify_pending, u32 acknowledged, u32 notify_signaled,
+                              bool has_owner, u32 cq_pending, u32 cq_tail,
+                              u32 notify_tail) {
+        if (notify_pending && acknowledged == notify_signaled)
+            notify_pending = false;
+
+        return !notify_pending && cq_pending != 0 && has_owner && cq_tail != notify_tail;
+    }
 } // namespace astia::io::aio::ring
