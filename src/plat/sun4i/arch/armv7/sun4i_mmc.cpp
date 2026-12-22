@@ -243,8 +243,20 @@ namespace astia::plat::sun4i {
         if (count > 1)
             extra |= cmdr_auto_stop;
 
-        if (!command(index, argument, extra, nullptr))
+        response reply{};
+
+        if (!command(index, argument, extra, &reply))
             return false;
+
+        if (to_card) {
+            // R1 card status: bit 19 reports a card-side error, bit 8 says
+            // the card is ready for the next data block.
+            constexpr u32 r1_error = 1u << 19;
+            constexpr u32 r1_ready = 1u << 8;
+
+            if ((reply.words[0] & r1_error) != 0 || (reply.words[0] & r1_ready) == 0)
+                return false;
+        }
 
         auto* words = static_cast<u32*>(buffer);
 
@@ -256,8 +268,15 @@ namespace astia::plat::sun4i {
 
             // Wait for the FIFO to have room (write) or data (read).
             while ((read(reg_status) & blocked) != 0) {
-                if ((read(reg_interrupt_raw) & risr_error_bits) != 0 ||
-                    ++spin == spin_limit)
+                const u32 raw = read(reg_interrupt_raw);
+
+                if ((raw & risr_error_bits) != 0) {
+                    write(reg_interrupt_raw, raw);
+
+                    return false;
+                }
+
+                if (++spin == spin_limit)
                     return false;
             }
 

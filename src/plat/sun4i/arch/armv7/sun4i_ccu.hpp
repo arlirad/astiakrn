@@ -100,7 +100,11 @@ namespace astia::plat::sun4i::ccu {
     constexpr u32 mmc_clock_enable = 1u << 31;
     constexpr u32 mmc_clock_osc24m = 0u << 24;
 
-    /// Open MMC0's bus gate and module clock at `hz` (clamped to a sane
-    /// default when zero).
+    /// Open MMC0's bus gate, release its reset and set its module clock at
+    /// `hz` (clamped to a sane default when zero).
     void enable_mmc0(u32 hz);
+
+    /// Set the SDC0 module clock without touching the bus gate or the module
+    /// reset, so a running controller keeps its register state.
+    void set_mmc0_clock(u32 hz);
 } // namespace astia::plat::sun4i::ccu

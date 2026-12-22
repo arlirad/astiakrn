@@ -271,8 +271,9 @@ namespace astia::boot::armv7::sun4i::early {
                    host.high_capacity() ? 1u : 0u);
 
         // Identification runs at the 400 kHz the card requires; data
-        // transfers go at the full 24 MHz source rate.
-        ccu::enable_mmc0(24000000);
+        // transfers go at the full 24 MHz source rate.  Clock only - the
+        // module reset must not be re-pulsed under a running controller.
+        ccu::set_mmc0_clock(24000000);
 
         block.configure_geometry(host.sector_count() * host.block_size(),
                                  host.block_size());
