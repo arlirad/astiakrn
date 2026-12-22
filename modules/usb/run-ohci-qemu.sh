@@ -3,16 +3,17 @@
 # Copyright (c) 2026 Arlirad
 #
 # Boot the sun4i kernel on QEMU's cubieboard machine with the USB module in
-# the initrd and check the OHCI host controller against real QEMU USB devices:
+# the initrd and check the OHCI host controllers against real QEMU USB devices:
 #
-#   * a full-speed keyboard on the second OHCI controller exercises control,
+#   * a full-speed keyboard on the first OHCI controller exercises control,
 #     interrupt and HID class-driver binding;
-#   * a mass-storage device exercises bulk transfers (bulk-only INQUIRY).
+#   * a mass-storage device on the second controller exercises bulk transfers
+#     (bulk-only INQUIRY).
 #
-# The device is attached to usb-bus.1 and the module must be the OHCI harness
-# build (usb-ohci-test.km, compiled with ASTIA_USB_OHCI_TEST): the EHCI driver
-# claims every port of the controllers it starts, so it has to stay out of the
-# way until the companion handoff exists.
+# The module must be the OHCI harness build (usb-ohci-test.km, compiled with
+# ASTIA_USB_OHCI_TEST): QEMU's EHCI accepts full-speed devices itself, so the
+# EHCI driver has to stay out of the way to reach the companion controllers.
+# The harness covers both OHCI0 (usb-bus.0) and OHCI1 (usb-bus.1).
 #
 # The kernel is handed to QEMU as a legacy uImage: QEMU's Linux-image path
 # loads the initrd and passes ATAGS, while a bare-metal ELF gets neither.
@@ -121,11 +122,13 @@ boot_case() {
     set -e
 }
 
-# ---- HID keyboard: control + interrupt + class driver ----
-boot_case keyboard -device usb-kbd,bus=usb-bus.1
+# ---- HID keyboard: control + interrupt + class driver on OHCI0 ----
+boot_case keyboard -device usb-kbd,bus=usb-bus.0
 
-grep -q 'usb::ohci: controller ready' "$log" ||
-    fail "the OHCI controller did not start"
+grep -q 'usb::ohci: OHCI0 controller ready' "$log" ||
+    fail "the first OHCI controller did not start"
+grep -q 'usb::ohci: OHCI0 enumeration finished devices=1' "$log" ||
+    fail "the keyboard was not enumerated on OHCI0"
 grep -q 'usb::ohci: device vid=' "$log" ||
     fail "no USB device was enumerated"
 grep -q 'usb::ohci: HID class bound' "$log" ||
@@ -135,16 +138,20 @@ grep -q 'usb::ohci: HID report' "$log" ||
 grep -q 'usb::ohci: interrupt report' "$log" ||
     fail "the periodic interrupt transfer did not complete"
 
-echo "PASS: OHCI enumerated the QEMU USB keyboard, bound HID and completed"
+echo "PASS: OHCI0 enumerated the QEMU USB keyboard, bound HID and completed"
 echo "      control and interrupt transfers"
 
-# ---- Mass storage: bulk transfers ----
+# ---- Mass storage: bulk transfers on OHCI1 ----
 truncate -s 1M "$work/disk.img"
 
 boot_case storage \
     -drive if=none,id=ohci-disk,file="$work/disk.img",format=raw \
     -device usb-storage,drive=ohci-disk,bus=usb-bus.1
 
+grep -q 'usb::ohci: OHCI1 controller ready' "$log" ||
+    fail "the second OHCI controller did not start"
+grep -q 'usb::ohci: OHCI1 enumeration finished devices=1' "$log" ||
+    fail "the storage device was not enumerated on OHCI1"
 grep -q 'usb::ohci: mass-storage bulk path ok' "$log" ||
     fail "the bulk-only INQUIRY did not complete"
 

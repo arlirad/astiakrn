@@ -179,13 +179,14 @@ enumeration, HID binding and completed control and interrupt transfers, then
 boots again with a `usb-storage` device and requires a bulk-only INQUIRY
 round trip.
 
-`modules/usb/run-ohci-qemu.sh` drives the companion path with
+`modules/usb/run-ohci-qemu.sh` drives both companion controllers with
 `usb-ohci-test.km`, a module build with `ASTIA_USB_OHCI_TEST` that skips the
-EHCI probe. The EHCI driver claims all of its ports with `CONFIGFLAG=1` and the
-handoff back to the companion is not implemented yet, so this harness is how
-OHCI runs alongside it. Devices are attached to the second pair
-(`usb-bus.1`), whose ports stay owned by OHCI1, and the harness requires the
-same HID binding, control/interrupt transfers and bulk INQUIRY round trip:
+EHCI probe. EHCI hands full/low-speed ports to the companions with
+`PORTSC.POWNER`, but QEMU's EHCI accepts full-speed devices itself, so the
+companion path is only reachable without the EHCI probe. The keyboard is
+attached to the first pair (`usb-bus.0`, OHCI0) and the storage device to the
+second (`usb-bus.1`, OHCI1); the harness requires HID binding,
+control/interrupt transfers and a bulk INQUIRY round trip:
 
 ```sh
 modules/usb/run-ohci-qemu.sh build/sun4i-a10-generic/src/astiakrn \

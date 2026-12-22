@@ -26,6 +26,7 @@ namespace astia::usb::ohci {
         // A10 USB host bases.  OHCI0 (0x01c14400) pairs with EHCI0 and OHCI1
         // (0x01c1c400) with EHCI1; the QEMU cubieboard model uses the same
         // addresses.
+        constexpr uint32_t sun4i_ohci0_base = 0x01c14400;
         constexpr uint32_t sun4i_ohci1_base = 0x01c1c400;
 
         constexpr unsigned timeout_spins = 2000000;
@@ -192,7 +193,7 @@ namespace astia::usb::ohci {
                 if (!initialize())
                     return false;
 
-                ohci_logs::info("controller ready ports=%u", ports_);
+                ohci_logs::info("OHCI%u controller ready ports=%u", index_, ports_);
 
                 return true;
             }
@@ -1386,31 +1387,40 @@ namespace astia::usb::ohci {
 
     int probe_sun4i() {
         // The class binding stores a function_host pointer in the USB topology,
-        // which outlives this call: the controller must live in module BSS,
+        // which outlives this call: the controllers must live in module BSS,
         // not on the stack of the probe.
         //
         // Lifetime rule: module_main() marks the image resident, so this
         // storage cannot be unloaded while a binding exists.  Any future
         // unload path must detach the function first - host_stop_function()
         // runs detach_function() - before the image is released.
-        alignas(controller) static unsigned char storage[sizeof(controller)];
-        static controller*                       instance = nullptr;
+        alignas(controller) static unsigned char storage[2][sizeof(controller)];
+        static controller*                       instances[2] = {nullptr, nullptr};
 
-        // OHCI0 (0x01c14400) is the companion of EHCI0, and the EHCI driver
-        // claims that pair's ports with CONFIGFLAG=1.  Until a port-ownership
-        // handoff exists, only OHCI1 (0x01c1c400) can carry devices.
-        if (instance == nullptr)
-            instance = new (storage) controller;
+        // EHCI hands a full/low-speed port to its companion with
+        // PORTSC.POWNER, so both OHCI controllers are driven: OHCI0 receives
+        // the first pair's handed-off devices and OHCI1 the second pair's.
+        constexpr uint32_t bases[] = {sun4i_ohci0_base, sun4i_ohci1_base};
 
-        if (!instance->start(sun4i_ohci1_base, 1)) {
-            ohci_logs::error("OHCI1 unavailable");
+        int found = 0;
 
-            return -1;
+        for (unsigned index = 0; index < 2; ++index) {
+            if (instances[index] == nullptr)
+                instances[index] = new (storage[index]) controller;
+
+            if (!instances[index]->start(bases[index], index)) {
+                ohci_logs::error("OHCI%u unavailable", index);
+
+                continue;
+            }
+
+            const int devices = instances[index]->enumerate_ports();
+
+            ohci_logs::info("OHCI%u enumeration finished devices=%d", index, devices);
+
+            if (devices > 0)
+                found += devices;
         }
-
-        const int found = instance->enumerate_ports();
-
-        ohci_logs::info("OHCI1 enumeration finished devices=%d", found);
 
         return found;
     }
