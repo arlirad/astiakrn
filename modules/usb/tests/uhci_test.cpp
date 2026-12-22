@@ -148,6 +148,10 @@ namespace {
         assert(!advance_toggle(true, 0, 64));
         // No packet size: the toggle is unchanged.
         assert(!advance_toggle(false, 8, 0));
+        // The packet count cannot overflow: 0xffffffff over 0xffff is an odd
+        // number of packets (0x10001), so the toggle flips.
+        assert(advance_toggle(false, 0xffffffffu, 0xffffu));
+        assert(!advance_toggle(true, 0xffffffffu, 0xffffu));
         // A control data stage that is an even number of packets keeps it.
         assert(advance_toggle(true, 64, 8));
         assert(!advance_toggle(true, 72, 8));

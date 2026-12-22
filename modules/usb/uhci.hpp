@@ -211,8 +211,13 @@ namespace astia::usb::uhci {
         if (max_packet == 0)
             return toggle;
 
-        const uint32_t packets =
-            transferred == 0 ? 1 : (transferred + max_packet - 1) / max_packet;
+        // Quotient plus remainder instead of (transferred + max_packet - 1):
+        // the sum can overflow for a large transfer.
+        uint32_t packets = transferred / max_packet;
+
+        // A completed zero-length packet is one packet too.
+        if (transferred == 0 || transferred % max_packet != 0)
+            ++packets;
 
         // One flip per packet; an even count lands on the same bit.
         return (packets & 1u) != 0 ? !toggle : toggle;
