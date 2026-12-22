@@ -883,12 +883,8 @@ namespace astia::usb::ehci {
 
                 configure_qh(*head, address, endpoint, max_packet, speed_, false, false);
 
-                head->horizontal = link_terminate;
-                // High speed leaves the S-mask clear (the frame list encodes
-                // the poll rate); full/low speed selects microframe 0.  Keep
-                // the multiplier configure_qh() programmed: the A10 never
-                // services a queue head whose multiplier field is zero.
-                head->capabilities = qh_multiplier | (speed_ == speed_high ? 0u : 1u);
+                head->horizontal   = link_terminate;
+                head->capabilities = interrupt_capabilities(speed_);
 
                 idle_qh(*head);
 
