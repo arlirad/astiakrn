@@ -89,6 +89,10 @@ namespace astia::arch::riscv64::csr {
     }
 
     inline void wait_for_interrupt() {
-        __asm__ volatile("wfi");
+        // The "memory" clobber stops the compiler from hoisting loads (for
+        // example the timer tick counter) out of the wait loop: the interrupt
+        // that ends the WFI is visible only through memory written by the trap
+        // handler.
+        __asm__ volatile("wfi" : : : "memory");
     }
 } // namespace astia::arch::riscv64::csr
