@@ -97,18 +97,23 @@ namespace astia::proc::syscalls {
                 // rebuild the ring from there (astiakrn#1114).
                 trap.image.set_resume_point(result.value.entry, result.value.stack,
                                             arch::user_resume_flags());
+
+                arch::context* const entry_context = self_ref->context();
+
+                // The hook below never returns on SPARC64, so the references
+                // the abandoned stack would have destroyed are dropped here.
+                // The coroutine frame and the path/staging buffers still leak
+                // once per exec: accepted until a scheduler-based entry
+                // replaces this.
+                self_ref  = decltype(self_ref)();
+                owner_ref = decltype(owner_ref)();
+
+                // The activation stays inside the gate: the staged thread
+                // pointer lives in switched context state, so a preemption
+                // between the two calls would overwrite it with the resumed
+                // kernel's register and install a bogus TLS pointer.
+                arch::context_activate_fs_base(entry_context, trap.image);
             }
-
-            // The hook below never returns on SPARC64, so the references the
-            // abandoned stack would have destroyed are dropped here.  The
-            // coroutine frame and the path/staging buffers still leak once per
-            // exec: accepted until a scheduler-based entry replaces this.
-            arch::context* const entry_context = self_ref->context();
-
-            self_ref  = decltype(self_ref)();
-            owner_ref = decltype(owner_ref)();
-
-            arch::context_activate_fs_base(entry_context, trap.image);
 
             co_return 0;
         }
