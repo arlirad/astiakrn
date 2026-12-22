@@ -335,11 +335,50 @@ namespace astia::arch {
 
     void capture_signal_context(void* storage, const syscall_return& image, i64 result,
                                 u32 blocked, bool alt_stack) {
-        (void) storage;
-        (void) image;
-        (void) result;
-        (void) blocked;
-        (void) alt_stack;
+        if (storage == nullptr)
+            return;
+
+        auto& saved = *static_cast<astia_ppc64_signal_context_t*>(storage);
+
+        saved = {};
+
+        // The interrupted image is the syscall return: r3 carries the result,
+        // the rest is exactly what the entry saved.  No fault flag, so
+        // sigreturn may resume it.
+        saved.mode = static_cast<u64>(return_mode::ordinary);
+        saved.r3   = static_cast<u64>(result);
+        saved.r4   = image.raw_.r4;
+        saved.r5   = image.raw_.r5;
+        saved.r6   = image.raw_.r6;
+        saved.r7   = image.raw_.r7;
+        saved.r8   = image.raw_.r8;
+        saved.srr0 = image.raw_.srr0;
+        saved.srr1 = image.raw_.srr1;
+        saved.sp   = image.raw_.sp;
+        saved.r14  = image.raw_.callee[0];
+        saved.r15  = image.raw_.callee[1];
+        saved.r16  = image.raw_.callee[2];
+        saved.r17  = image.raw_.callee[3];
+        saved.r18  = image.raw_.callee[4];
+        saved.r19  = image.raw_.callee[5];
+        saved.r20  = image.raw_.callee[6];
+        saved.r21  = image.raw_.callee[7];
+        saved.r22  = image.raw_.callee[8];
+        saved.r23  = image.raw_.callee[9];
+        saved.r24  = image.raw_.callee[10];
+        saved.r25  = image.raw_.callee[11];
+        saved.r26  = image.raw_.callee[12];
+        saved.r27  = image.raw_.callee[13];
+        saved.r28  = image.raw_.callee[14];
+        saved.r29  = image.raw_.callee[15];
+        saved.r30  = image.raw_.callee[16];
+        saved.r31  = image.raw_.callee[17];
+        saved.lr   = image.raw_.lr;
+        saved.r2   = image.raw_.r2;
+
+        saved.blocked    = blocked;
+        saved.flags      = alt_stack ? signal_context_alt_stack : u64{0};
+        saved.fault_srr0 = 0;
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
