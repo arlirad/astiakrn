@@ -383,6 +383,17 @@ namespace {
     void take_master(fixture& f) {
         ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
     }
+
+    /// memory_region() hands out a retained reference; a test that only
+    /// inspects it must give it back or the frames leak.
+    void check_scanout_region(fixture& f, bool present) {
+        astia::mm::phys_region* region = f.file->memory_region();
+
+        ASTIA_CHECK((region != nullptr) == present);
+
+        if (region != nullptr)
+            region->release_ref();
+    }
 } // namespace
 
 ASTIA_TEST(gfx_get_info_reports_the_display) {
@@ -481,13 +492,13 @@ ASTIA_TEST(gfx_vt_switch_parks_and_unparks_the_master) {
     const gfx_buffer_info info = alloc(f);
 
     ASTIA_CHECK(create_scanout(f, info) == 0);
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+    check_scanout_region(f, true);
 
     // Leaving the master's VT gives the display back to the console.
     ASTIA_CHECK(f.display.vt_switch(0, 1));
     ASTIA_CHECK(f.console.resumes == 1);
     ASTIA_CHECK(f.device.clear_calls == 1);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
     ASTIA_CHECK(f.display.master_is(*f.file));
 
     // Master-only operations wait for the VT to come back.
@@ -506,7 +517,7 @@ ASTIA_TEST(gfx_vt_switch_parks_and_unparks_the_master) {
     ASTIA_CHECK(f.display.vt_switch(2, 0));
     ASTIA_CHECK(f.console.suspends == 2);
     ASTIA_CHECK(f.device.set_calls == 2);
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+    check_scanout_region(f, true);
 
     ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
 
@@ -604,7 +615,7 @@ ASTIA_TEST(gfx_vt_switch_from_interrupt_queues_the_handoff) {
     f.display.vblank();
 
     ASTIA_CHECK(f.console.resumes == 1);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
 }
 
 ASTIA_TEST(gfx_vt_switch_reconciles_rapid_interrupt_switches) {
@@ -628,7 +639,7 @@ ASTIA_TEST(gfx_vt_switch_reconciles_rapid_interrupt_switches) {
     f.display.vblank();
 
     ASTIA_CHECK(f.console.resumes == 0);
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+    check_scanout_region(f, true);
 }
 
 ASTIA_TEST(gfx_vt_switch_is_serialized) {
@@ -677,7 +688,7 @@ ASTIA_TEST(gfx_vt_switch_revalidates_the_parked_buffer) {
 
     ASTIA_CHECK(f.display.vt_switch(1, 0));
     ASTIA_CHECK(f.console.suspends == suspends);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
 
     // The old buffer no longer matches, a fresh one does.
     ASTIA_CHECK(create_scanout(f, info) == -EINVAL);
@@ -702,13 +713,13 @@ ASTIA_TEST(gfx_vt_switch_rolls_back_when_the_vblank_handler_fails) {
 
     ASTIA_CHECK(!f.display.vt_switch(1, 0));
     ASTIA_CHECK(f.console.resumes == 2);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
     ASTIA_CHECK(f.display.master_is(*f.file));
 
     f.device.accepts_vblank_handler = true;
 
     ASTIA_CHECK(f.display.vt_switch(1, 0));
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+    check_scanout_region(f, true);
 }
 
 ASTIA_TEST(gfx_vt_switch_without_a_master_is_a_no_op) {
@@ -748,7 +759,7 @@ ASTIA_TEST(gfx_vt_switch_defers_while_a_flip_latches) {
 
     ASTIA_CHECK(state.deferred);
     ASTIA_CHECK(f.console.resumes == 0);
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+    check_scanout_region(f, true);
 
     // Once the latch finished the switch goes through.
     ASTIA_CHECK(f.display.vt_switch(0, 1));
@@ -772,12 +783,12 @@ ASTIA_TEST(gfx_vt_switch_defers_when_the_console_refuses_to_suspend) {
     ASTIA_CHECK(!f.display.vt_switch(1, 0));
     ASTIA_CHECK(f.console.suspends == suspends + 1);
     ASTIA_CHECK(f.console.resumes == 1);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
 
     f.console.allow = true;
 
     ASTIA_CHECK(f.display.vt_switch(1, 0));
-    ASTIA_CHECK(f.file->memory_region() != nullptr);
+    check_scanout_region(f, true);
 }
 
 ASTIA_TEST(gfx_drop_master_while_parked_does_not_resume_twice) {
@@ -818,7 +829,7 @@ ASTIA_TEST(gfx_non_master_cannot_control_the_display) {
 
     ASTIA_CHECK(create_scanout(f, info) == -EPERM);
     ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == -EPERM);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
 
     gfx_vblank vblank{};
 
@@ -1258,7 +1269,7 @@ ASTIA_TEST(gfx_scanout_buffer_is_mappable) {
     const gfx_buffer_info info = alloc(f);
 
     ASTIA_CHECK(f.file->as_mappable());
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
 
     ASTIA_CHECK(create_scanout(f, info) == 0);
 
@@ -1280,7 +1291,7 @@ ASTIA_TEST(gfx_scanout_buffer_is_mappable) {
     region->release_ref();
 
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
-    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    check_scanout_region(f, false);
 }
 
 ASTIA_TEST(gfx_mapping_reference_outlives_the_scanout) {
