@@ -154,6 +154,7 @@ namespace astia::arch {
         context* self = const_cast<context*>(value);
 
         u64 stack_pointer = 0;
+
         __asm__ volatile("mov %%sp, %0" : "=r"(stack_pointer));
 
         // The image stores the biased %o6 (rsp - 0x7ff) for the ta return; the
