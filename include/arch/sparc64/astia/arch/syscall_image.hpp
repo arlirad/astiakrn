@@ -19,7 +19,7 @@ namespace astia::arch {
     /// the entry owns the byte layout.
     class syscall_return {
         public:
-        static constexpr usz bytes = 22 * sizeof(u64);
+        static constexpr usz bytes = 28 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -109,6 +109,7 @@ namespace astia::arch {
             u64 callee[8]; ///< %l0..%l7.
             u64 i6;        ///< %i6 (frame pointer).
             u64 i7;        ///< %i7.
+            u64 i[6];      ///< %i0..%i5 (fork restores them in the child).
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -126,7 +127,8 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(layout, callee) == 0x60);
         static_assert(__builtin_offsetof(layout, i6) == 0xa0);
         static_assert(__builtin_offsetof(layout, i7) == 0xa8);
-        static_assert(bytes == 0xb0);
+        static_assert(__builtin_offsetof(layout, i) == 0xb0);
+        static_assert(bytes == 0xe0);
 
         layout raw_{};
 

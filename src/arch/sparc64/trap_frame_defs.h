@@ -40,7 +40,9 @@
 #define TRAP_FRAME_SIZE 224
 
 // Syscall return image (astia::arch::syscall_return) used by the ta entry:
-// mode, o0-o5, tpc, tnpc, tstate, sp, o7, l0-l7, i6, i7.
+// mode, o0-o5, tpc, tnpc, tstate, sp, o7, l0-l7, i6, i7, i0-i5.  %i0-%i5 are
+// captured for fork: they are the trap window's ins, which alias the next
+// window's outs and cannot be reconstructed from the rest of the image.
 #define SYSCALL_IMAGE_MODE 0
 #define SYSCALL_IMAGE_O 8
 #define SYSCALL_IMAGE_TPC 56
@@ -51,6 +53,12 @@
 #define SYSCALL_IMAGE_CALLEE 96
 #define SYSCALL_IMAGE_I6 160
 #define SYSCALL_IMAGE_I7 168
-#define SYSCALL_IMAGE_SIZE 176
+#define SYSCALL_IMAGE_I0 176
+#define SYSCALL_IMAGE_I1 184
+#define SYSCALL_IMAGE_I2 192
+#define SYSCALL_IMAGE_I3 200
+#define SYSCALL_IMAGE_I4 208
+#define SYSCALL_IMAGE_I5 216
+#define SYSCALL_IMAGE_SIZE 224
 
 #endif

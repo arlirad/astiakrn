@@ -1188,6 +1188,12 @@ syscall_entry:
     stx   %l7, [%g2 + SYSCALL_IMAGE_CALLEE + 0x38]
     stx   %i6, [%g2 + SYSCALL_IMAGE_I6]
     stx   %i7, [%g2 + SYSCALL_IMAGE_I7]
+    stx   %i0, [%g2 + SYSCALL_IMAGE_I0]
+    stx   %i1, [%g2 + SYSCALL_IMAGE_I1]
+    stx   %i2, [%g2 + SYSCALL_IMAGE_I2]
+    stx   %i3, [%g2 + SYSCALL_IMAGE_I3]
+    stx   %i4, [%g2 + SYSCALL_IMAGE_I4]
+    stx   %i5, [%g2 + SYSCALL_IMAGE_I5]
     rdpr  %tpc, %g3
     stx   %g3, [%g2 + SYSCALL_IMAGE_TPC]
     rdpr  %tnpc, %g3
