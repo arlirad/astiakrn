@@ -85,4 +85,22 @@ namespace astia::plat::sun4i::ccu {
     /// clock and the three PHY resets.  The OHCI 48 MHz module clocks stay
     /// closed until an OHCI driver exists.
     void enable_usb_host();
+
+    /// AHB gate 0: the four SD/MMC controllers; MMC0 is the tablet's slot.
+    constexpr u32 ahb_gate0_mmc0 = 1u << 8;
+
+    /// AHB reset register 0 (a set bit holds the module in reset).
+    constexpr u32 ahb_reset0      = 0x02c;
+    constexpr u32 ahb_reset0_mmc0 = 1u << 8;
+
+    /// SDC0 module clock: gate bit31, source bit24 (0 = OSC24M, 1 = PLL6),
+    /// N exponent bits 18:16 and M divider bits 3:0 (minus one), so the rate
+    /// is source / 2^N / M.
+    constexpr u32 sdc0_clock       = 0x088;
+    constexpr u32 mmc_clock_enable = 1u << 31;
+    constexpr u32 mmc_clock_osc24m = 0u << 24;
+
+    /// Open MMC0's bus gate and module clock at `hz` (clamped to a sane
+    /// default when zero).
+    void enable_mmc0(u32 hz);
 } // namespace astia::plat::sun4i::ccu
