@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/fs/ready.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
@@ -1001,7 +1002,8 @@ namespace astia::gfx {
         const bool want_event = (request.flags & GFX_FLIP_EVENT) != 0;
         const bool want_block = (request.flags & GFX_FLIP_BLOCK) != 0 || !want_event;
 
-        u64 ticket = 0;
+        u64  ticket          = 0;
+        bool software_output = false;
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
@@ -1030,10 +1032,18 @@ namespace astia::gfx {
             _pending.event     = want_event;
             _pending.ticket    = ++_next_ticket;
             ticket             = _pending.ticket;
+            software_output    = !_vblank_interrupt;
         }
 
-        if (!want_block)
+        if (!want_block) {
+            // A software-presented output has no plane latch to wait for, and
+            // no vblank interrupt will service the flip.  Complete it here so
+            // an event-only flip still makes progress.
+            if (software_output)
+                vblank();
+
             return 0;
+        }
 
         while (true) {
             u64 observed = 0;
@@ -1496,6 +1506,7 @@ namespace astia::gfx {
         }
 
         _event_waiters.wake(poll_in);
+        fs::notify_ready(this);
     }
 
     void gfx_file::master_lost() {

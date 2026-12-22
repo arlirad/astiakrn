@@ -11,6 +11,7 @@ using logs = astia::log::context<"gfx">::child<"i915">;
 #include <astia/mm/phys_region.hpp>
 
 #include "internal.hpp"
+#include "vblank_timer.hpp"
 
 namespace astia::gfx {
     namespace {
@@ -963,6 +964,26 @@ namespace astia::gfx {
                 _height   = info.height;
                 _format   = info.pixel_format;
 
+                // Only the emulated QEMU VGA models lack a display interrupt:
+                // pace those from the timer.  Real framebuffers keep their own
+                // timing (or go through the software completion path).
+                hw::pci_bdf vga{};
+
+                if (find_vga(vga)) {
+                    u32 identity = 0;
+
+                    if (hw::pci_config_read32(vga, 0, identity)) {
+                        const u16 vendor = static_cast<u16>(identity & 0xffff);
+                        const u16 device = static_cast<u16>(identity >> 16);
+
+                        _qemu_vga =
+                            (vendor == 0x1234 && device == 0x1111) ||
+                            (vendor == 0x1af4 && (device == 0x1050 || device == 0x1040));
+                    }
+                }
+
+                logs::info("vblank source: %s", _qemu_vga ? "qemu timer" : "none");
+
                 // Interact through a cacheable copy in RAM: reading pixels
                 // back from the device mapping is what makes scrolling slow.
                 // The flush copies the whole visible area with wide stores
@@ -1069,6 +1090,17 @@ namespace astia::gfx {
                 return true;
             }
 
+            bool set_vblank_handler(vblank_handler handler, void* context) override {
+                if (!_qemu_vga)
+                    return false;
+
+                return _vblank.set(handler, context);
+            }
+
+            void clear_vblank_handler() override {
+                _vblank.clear();
+            }
+
             void release_surface(u32 handle) override {
                 if (handle == 0)
                     return;
@@ -1150,6 +1182,8 @@ namespace astia::gfx {
             u32                            _next_handle = 1;
             boot::framebuffer_pixel_format _format =
                 boot::framebuffer_pixel_format::bgrx8888;
+            detail::vblank_timer _vblank;
+            bool                 _qemu_vga = false;
         };
 
         i915_display     i915_device;
