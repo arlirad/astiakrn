@@ -11,6 +11,7 @@ using logs = astia::log::context<"gfx">::child<"i915">;
 #include <astia/mm/phys_region.hpp>
 
 #include "internal.hpp"
+#include "vblank_timer.hpp"
 
 namespace astia::gfx {
     namespace {
@@ -1069,6 +1070,14 @@ namespace astia::gfx {
                 return true;
             }
 
+            bool set_vblank_handler(vblank_handler handler, void* context) override {
+                return _vblank.set(handler, context);
+            }
+
+            void clear_vblank_handler() override {
+                _vblank.clear();
+            }
+
             void release_surface(u32 handle) override {
                 if (handle == 0)
                     return;
@@ -1150,6 +1159,7 @@ namespace astia::gfx {
             u32                            _next_handle = 1;
             boot::framebuffer_pixel_format _format =
                 boot::framebuffer_pixel_format::bgrx8888;
+            detail::vblank_timer _vblank;
         };
 
         i915_display     i915_device;

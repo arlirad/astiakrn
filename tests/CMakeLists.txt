@@ -1296,6 +1296,13 @@ astia_add_arena_test(astia_gfx_file_test
 target_link_libraries(astia_gfx_file_test PRIVATE fs)
 target_include_directories(astia_gfx_file_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx)
+
+astia_add_host_test(astia_vblank_timer_test
+        vblank_timer_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/vblank_timer.cpp)
+target_include_directories(astia_vblank_timer_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx)
+astia_add_test_label(astia_vblank_timer_test "deterministic;gfx;host")
 target_include_directories(astia_framebuffer_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty)
 astia_add_host_test(astia_pseudo_test

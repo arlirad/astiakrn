@@ -1,6 +1,7 @@
 set(_gfx_sources
         device.cpp
         gfx_file.cpp
+        vblank_timer.cpp
 )
 
 if (ARCH STREQUAL "x86_64")
