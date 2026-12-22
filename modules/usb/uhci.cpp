@@ -205,6 +205,10 @@ namespace astia::usb::uhci {
                 return index_;
             }
 
+            void set_owner(astia::hw::owner_id value) {
+                owner_ = value;
+            }
+
             astia::hw::pci_bdf address() const {
                 return bdf_;
             }
@@ -288,7 +292,7 @@ namespace astia::usb::uhci {
             /// Marks the storage function gone, waiting for an in-flight BOT
             /// sequence to finish first.  New transfers then fail fast.
             void storage_shutdown() {
-                astia::core::spinlock_guard guard(storage_lock_);
+                astia::core::spinlock_guard guard(transfer_lock_);
 
                 storage_ready_ = false;
             }
@@ -358,6 +362,9 @@ namespace astia::usb::uhci {
                 ports_[index].kind  = kind;
                 ports_[index].tried = true;
 
+                if (kind == port_kind::storage && !register_storage_block(*this, owner_))
+                    uhci_logs::error("block device registration failed");
+
                 return kind;
             }
 
@@ -409,14 +416,23 @@ namespace astia::usb::uhci {
                     if (changes != 0)
                         clear_port_changes(index, changes);
 
-                    if ((status & port_connected) == 0) {
-                        if (ports_[index].kind != port_kind::none || ports_[index].tried)
-                            detach_port(index);
+                    const bool connected      = (status & port_connected) != 0;
+                    const bool connect_change = (changes & port_connect_change) != 0;
+                    bool       recorded =
+                        ports_[index].tried || ports_[index].kind != port_kind::none;
 
-                        continue;
+                    // A connect change with the port still connected is a
+                    // fast swap: the old record is torn down before the new
+                    // enumeration.
+                    if (port_event_for(connected, connect_change, recorded) ==
+                        port_event::detach) {
+                        detach_port(index);
+
+                        recorded = false;
                     }
 
-                    if (!ports_[index].tried)
+                    if (port_event_for(connected, false, recorded) ==
+                        port_event::enumerate)
                         (void) enumerate_port(index);
                 }
             }
@@ -1028,9 +1044,23 @@ namespace astia::usb::uhci {
                         static_cast<uint16_t>(read16(reg_command) | command_run));
             }
 
+            /// Serialises every user of the shared transfer machinery (TD
+            /// pool, setup/data staging pages, queue elements) against the
+            /// mass-storage path.  Callers that already hold it use the
+            /// `_locked` variants below.
             transfer_result control(uint8_t address, uint16_t max_packet,
                                     const setup_packet& setup, void* buffer,
                                     uint16_t length, bool data_in, bool low_speed) {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
+                return control_locked(address, max_packet, setup, buffer, length, data_in,
+                                      low_speed);
+            }
+
+            transfer_result control_locked(uint8_t address, uint16_t max_packet,
+                                           const setup_packet& setup, void* buffer,
+                                           uint16_t length, bool data_in,
+                                           bool low_speed) {
                 transfer_result result{};
 
                 if (length != setup.length || length > data_bytes || max_packet == 0)
@@ -1157,8 +1187,8 @@ namespace astia::usb::uhci {
             bool clear_endpoint_halt(uint8_t endpoint) {
                 const setup_packet    clear{0x02, 0x01, 0, endpoint, 0};
                 const transfer_result result =
-                    control(storage_address_, storage_max_packet_, clear, nullptr, 0,
-                            false, storage_low_speed_);
+                    control_locked(storage_address_, storage_max_packet_, clear, nullptr,
+                                   0, false, storage_low_speed_);
 
                 return result.completed && !result.failed;
             }
@@ -1170,8 +1200,8 @@ namespace astia::usb::uhci {
 
                 const setup_packet    reset{0x21, 0xff, 0, storage_interface_, 0};
                 const transfer_result result =
-                    control(storage_address_, storage_max_packet_, reset, nullptr, 0,
-                            false, storage_low_speed_);
+                    control_locked(storage_address_, storage_max_packet_, reset, nullptr,
+                                   0, false, storage_low_speed_);
 
                 const bool reset_ok = result.completed && !result.failed;
 
@@ -1199,6 +1229,15 @@ namespace astia::usb::uhci {
             /// byte count.
             bool bot_command(const uint8_t* command, unsigned command_length, void* data,
                              unsigned data_length, bool data_in, unsigned& transferred) {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
+                return bot_command_locked(command, command_length, data, data_length,
+                                          data_in, transferred);
+            }
+
+            bool bot_command_locked(const uint8_t* command, unsigned command_length,
+                                    void* data, unsigned data_length, bool data_in,
+                                    unsigned& transferred) {
                 transferred = 0;
 
                 if (command_length == 0 || command_length > 16 ||
@@ -1336,6 +1375,20 @@ namespace astia::usb::uhci {
                 return true;
             }
 
+            /// Bring-up commands retry once: a device that just appeared can
+            /// answer the first command with a unit-attention failure, and the
+            /// failed BOT sequence already reset both pipes.
+            bool bot_command_retry(const uint8_t* command, unsigned command_length,
+                                   void* data, unsigned data_length, bool data_in,
+                                   unsigned& transferred) {
+                if (bot_command(command, command_length, data, data_length, data_in,
+                                transferred))
+                    return true;
+
+                return bot_command(command, command_length, data, data_length, data_in,
+                                   transferred);
+            }
+
             bool storage_inquiry() {
                 uint8_t command[6]{};
 
@@ -1346,8 +1399,8 @@ namespace astia::usb::uhci {
 
                 unsigned transferred = 0;
 
-                if (!bot_command(command, sizeof command, inquiry, sizeof inquiry, true,
-                                 transferred) ||
+                if (!bot_command_retry(command, sizeof command, inquiry, sizeof inquiry,
+                                       true, transferred) ||
                     transferred < 36)
                     return false;
 
@@ -1380,8 +1433,8 @@ namespace astia::usb::uhci {
 
                 unsigned transferred = 0;
 
-                if (!bot_command(command, sizeof command, response, sizeof response, true,
-                                 transferred) ||
+                if (!bot_command_retry(command, sizeof command, response, sizeof response,
+                                       true, transferred) ||
                     transferred < 8)
                     return false;
 
@@ -1468,7 +1521,8 @@ namespace astia::usb::uhci {
             }
 #endif
 
-            bool storage_command(uint32_t lba, unsigned blocks, void* data, bool write) {
+            bool storage_command_locked(uint32_t lba, unsigned blocks, void* data,
+                                        bool write) {
                 if (blocks == 0 || blocks > 0xffffu)
                     return false;
 
@@ -1479,8 +1533,8 @@ namespace astia::usb::uhci {
                 const unsigned expected    = blocks * storage_block_bytes_;
                 unsigned       transferred = 0;
 
-                return bot_command(command, sizeof command, data, expected, !write,
-                                   transferred) &&
+                return bot_command_locked(command, sizeof command, data, expected, !write,
+                                          transferred) &&
                        transferred == expected;
             }
 
@@ -1498,7 +1552,7 @@ namespace astia::usb::uhci {
                 // One BOT sequence at a time: the staging page, the bulk queue
                 // head and the TD pool are shared by every caller, including
                 // the partition scan that runs during registration.
-                astia::core::spinlock_guard guard(storage_lock_);
+                astia::core::spinlock_guard guard(transfer_lock_);
 
                 // Shutdown may have run while this caller waited for the lock.
                 if (!storage_ready_)
@@ -1522,8 +1576,8 @@ namespace astia::usb::uhci {
 
                     const uint32_t lba = static_cast<uint32_t>(lba64);
 
-                    if (!storage_command(lba, chunk / storage_block_bytes_, bytes + done,
-                                         write))
+                    if (!storage_command_locked(lba, chunk / storage_block_bytes_,
+                                                bytes + done, write))
                         return -5;
 
                     done += chunk;
@@ -2038,9 +2092,9 @@ namespace astia::usb::uhci {
                 // Test-only busy-wait.  The QEMU runtime fixture exits as soon
                 // as the probe returns and runs with interrupts disabled
                 // afterwards, so this is the only window in which the
-                // timer-driven poll can execute.  The harness injects a held
-                // key during it and asserts the interrupt report.
-                delay_ms(500);
+                // timer-driven poll and the hotplug worker can execute.  The
+                // harness injects a held key or a disk replug during it.
+                delay_ms(3000);
 #endif
 
                 return true;
@@ -2111,7 +2165,8 @@ namespace astia::usb::uhci {
             bool                     storage_ready_        = false;
             bool                     storage_in_toggle_    = false;
             bool                     storage_out_toggle_   = false;
-            astia::core::spinlock    storage_lock_{};
+            astia::hw::owner_id      owner_{};
+            astia::core::spinlock    transfer_lock_{};
 
             struct port_record {
                 port_kind kind  = port_kind::none;
@@ -2352,6 +2407,10 @@ namespace astia::usb::uhci {
                     co_return -16;
                 }
 
+                // The hotplug worker registers storage later, in this owner's
+                // name.
+                instance->set_owner(owner());
+
                 if (!instance->start(*stable)) {
                     uhci_logs::info("start failed");
 
@@ -2359,10 +2418,6 @@ namespace astia::usb::uhci {
                 }
 
                 const int found = instance->enumerate_ports();
-
-                if (instance->storage_ready() &&
-                    !register_storage_block(*instance, owner()))
-                    uhci_logs::error("block device registration failed");
 
                 if (!instance->start_hotplug())
                     uhci_logs::info("hotplug unavailable");

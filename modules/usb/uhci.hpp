@@ -302,6 +302,28 @@ namespace astia::usb::uhci {
     /// Attempts at terminating a queue's element pointer before giving up.
     constexpr unsigned terminate_attempts = 1000;
 
+    /// What the hotplug scan does with one port after reading its status.
+    enum class port_event : uint8_t {
+        none,
+        detach,
+        enumerate,
+    };
+
+    /// First action for one port observation.  `recorded` says the port has a
+    /// device record (attempted or classified).  A connect change while the
+    /// port stays connected is a fast swap: the old record is detached first,
+    /// and the next call with `recorded` clear enumerates the new device.
+    constexpr port_event port_event_for(bool connected, bool connect_change,
+                                        bool recorded) {
+        if (!connected)
+            return recorded ? port_event::detach : port_event::none;
+
+        if (connect_change && recorded)
+            return port_event::detach;
+
+        return recorded ? port_event::none : port_event::enumerate;
+    }
+
     /// One step of the queue de-publish handshake.  The controller retires a
     /// TD before it updates the element pointer, so a late update can
     /// overwrite the termination software just wrote; true means "write the

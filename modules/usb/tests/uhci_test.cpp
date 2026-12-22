@@ -226,6 +226,22 @@ namespace {
         assert(state.last_status == stalled);
     }
 
+    void test_port_scan_events() {
+        // Nothing attached and no record: nothing to do.
+        assert(port_event_for(false, false, false) == port_event::none);
+        // A disconnect tears the record down.
+        assert(port_event_for(false, true, true) == port_event::detach);
+        // A fresh connection enumerates.
+        assert(port_event_for(true, true, false) == port_event::enumerate);
+        assert(port_event_for(true, false, false) == port_event::enumerate);
+        // A recorded port is left alone...
+        assert(port_event_for(true, false, true) == port_event::none);
+        // ...unless a connect change shows a fast swap: detach first, then
+        // enumerate on the next call.
+        assert(port_event_for(true, true, true) == port_event::detach);
+        assert(port_event_for(true, false, false) == port_event::enumerate);
+    }
+
     void test_terminate_handshake() {
         // A terminated element needs no rewrite.
         assert(!terminate_retry(link_terminate, 0));
@@ -263,6 +279,7 @@ int main() {
     test_fill_helpers();
     test_data_toggle_advance();
     test_interrupt_state();
+    test_port_scan_events();
     test_terminate_handshake();
     test_rw10_command();
 
