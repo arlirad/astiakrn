@@ -1513,6 +1513,7 @@ ASTIA_TEST(aio_unix_bind_registers_inside_caller_root) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sqe sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
@@ -1562,6 +1563,7 @@ ASTIA_TEST(aio_unix_connect_uses_caller_root) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sqe outside_sqe =
         socket_sqe(OP_CONNECT, outside_fd, reinterpret_cast<u64>(&address));
 
@@ -1733,6 +1735,7 @@ ASTIA_TEST(aio_unix_bind_requires_search_permission_on_ancestors) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sqe sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
@@ -1776,6 +1779,7 @@ ASTIA_TEST(aio_unix_bind_relative_path_uses_caller_root) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sqe sqe = socket_sqe(OP_BIND, fd, reinterpret_cast<u64>(&address));
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
@@ -3484,6 +3488,7 @@ ASTIA_TEST(aio_accept_cancel_completes_e_canceled_and_listener_survives) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sockaddr peer{};
 
     const i32 first = dispatch_accept(pair, &peer, capture, slot, 0);
@@ -3546,6 +3551,7 @@ ASTIA_TEST(aio_accept_cancel_race_keeps_queued_connection) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sockaddr peer{};
 
     const i32 first = dispatch_accept(pair, &peer, capture, slot, 0);
@@ -3613,6 +3619,7 @@ ASTIA_TEST(aio_accept_with_queued_connection_survives_late_cancel) {
     // names the submitting process; the accept path reads that owner.
     if (proc::current_process() != nullptr)
         slot.owner = mm::shptr<proc::process>::borrowed(proc::current_process());
+
     astia_sockaddr peer{};
     astia_sqe      accept_sqe =
         socket_sqe(OP_ACCEPT, pair.listener_fd, reinterpret_cast<u64>(&peer));
