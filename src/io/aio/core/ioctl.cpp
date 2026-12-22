@@ -7,6 +7,10 @@
 
 namespace astia::io::aio::operations {
     namespace {
+        constexpr usz max_of(usz first, usz second) {
+            return first > second ? first : second;
+        }
+
         bool has_parked(const ring_slot& slot) {
             for (u32 i = 0; i < parked_operation_slots; ++i) {
                 if (slot.park[i].used && !slot.park[i].done)
@@ -164,9 +168,7 @@ namespace astia::io::aio::operations {
             constexpr usz tty_name_size = sizeof(struct astia_tty_name);
             constexpr usz gfx_size      = sizeof(struct gfx_alloc);
             constexpr usz ioctl_storage_size =
-                termios_size > tty_name_size
-                    ? (termios_size > gfx_size ? termios_size : gfx_size)
-                    : (tty_name_size > gfx_size ? tty_name_size : gfx_size);
+                max_of(max_of(termios_size, tty_name_size), gfx_size);
 
             alignas(8) u8 ioctl_storage[ioctl_storage_size]{};
 

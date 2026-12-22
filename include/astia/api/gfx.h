@@ -13,8 +13,9 @@
  *
  * The ABI is fixed-width and pointer-free so 32-bit and 64-bit userspace see
  * the same structures.  Reserved fields must be zero on input.  Every request
- * passes the exact structure size; a mismatch is -EINVAL and an unknown
- * request is -ENOTTY.
+ * passes the exact structure size: through the syscall a mismatch is -EFAULT
+ * (the ring validates before the device sees it), while malformed contents
+ * are -EINVAL and an unknown request is -ENOTTY.
  *
  * This header is the contract: the ioctl numbers and structure layouts below
  * cannot change once a client ships.  The static assertions at the bottom are
