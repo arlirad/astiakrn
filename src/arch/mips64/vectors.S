@@ -19,6 +19,10 @@
  * touching anything else.  The entry code stays in .vectors because the
  * PC-relative branches cannot reach .text in a full-size image.
  *
+ * A fault taken inside the C handler itself re-enters this vector and
+ * overwrites the live frame (the handler runs with EXL clear): such kernel
+ * faults are fatal and end in the halt path, they are never recovered.
+ *
  * Registers are named numerically: the o32 aliases $t4-$t7 do not exist under
  * the n64 ABI.
  */
