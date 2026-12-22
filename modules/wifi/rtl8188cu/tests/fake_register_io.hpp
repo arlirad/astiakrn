@@ -23,6 +23,10 @@ namespace astia::rtl8188cu::test {
         /// Accesses covering this address fail, to exercise error paths.
         u32 fail_address = 0xffffffffu;
 
+        /// Physical EFUSE content the EFUSE_CTRL read sequence returns.
+        const u8* efuse_content = nullptr;
+        usz       efuse_length  = 0;
+
         bool failing(u32 address, usz length) const {
             return address <= fail_address && fail_address < address + length;
         }
@@ -132,6 +136,25 @@ namespace astia::rtl8188cu::test {
                     if (destination + 1 > firmware_bytes)
                         firmware_bytes = destination + 1;
                 }
+            }
+
+            // Model the EFUSE read handshake: once the driver clears bit 7
+            // of EFUSE_CTRL+3, the addressed byte appears in EFUSE_CTRL and
+            // the done bit reads back set.
+            const bool touches_done =
+                address <= reg_efuse_ctrl + 3 && address + length > reg_efuse_ctrl + 3;
+
+            if (touches_done && (registers[reg_efuse_ctrl + 3] & 0x80u) == 0) {
+                const u32 offset =
+                    static_cast<u32>(registers[reg_efuse_ctrl + 1]) |
+                    (static_cast<u32>(registers[reg_efuse_ctrl + 2] & 0x03u) << 8);
+
+                registers[reg_efuse_ctrl] =
+                    efuse_content != nullptr && offset < efuse_length
+                        ? efuse_content[offset]
+                        : 0xff;
+
+                registers[reg_efuse_ctrl + 3] |= 0x80;
             }
 
             if (mcufwdl_touched(address, length) &&

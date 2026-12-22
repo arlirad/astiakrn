@@ -8,6 +8,7 @@
 #include <astia/mm/heap.hpp>
 #include <astia/module.hpp>
 
+#include "efuse.hpp"
 #include "loader.hpp"
 #include "mac_init.hpp"
 #include "phy_init.hpp"
@@ -355,6 +356,21 @@ namespace astia::rtl8188cu {
 
             return false;
         }
+
+        if (!read_efuse_info(_io, wait_impl, _efuse)) {
+            logs::error("EFUSE read failed");
+            _io.close();
+
+            return false;
+        }
+
+        if (_efuse.autoload_failed || !valid_mac(_efuse.mac))
+            logs::info("EFUSE autoload failed=%d no usable MAC",
+                       _efuse.autoload_failed ? 1 : 0);
+        else
+            logs::info("EFUSE mac=%x:%x:%x:%x:%x:%x version=%x", _efuse.mac[0],
+                       _efuse.mac[1], _efuse.mac[2], _efuse.mac[3], _efuse.mac[4],
+                       _efuse.mac[5], static_cast<unsigned>(_efuse.version));
 
         // The data path follows in the next slices.
 
