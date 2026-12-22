@@ -92,7 +92,8 @@ namespace astia::arch {
 
                 for (const mmio_reservation& entry : mmio_reservations) {
                     if (entry.used &&
-                        overlaps(cursor, bytes, entry.virtual_address, entry.size)) next = page_align_up(entry.virtual_address + entry.size);
+                        overlaps(cursor, bytes, entry.virtual_address, entry.size))
+                        next = page_align_up(entry.virtual_address + entry.size);
                 }
 
                 if (next == cursor)
@@ -426,7 +427,7 @@ namespace astia::arch {
     void pci_mmio_unmap(u64 virtual_address, u64 size) {
         interrupt_spinlock_guard guard(mmio_table_lock);
 
-        page_map* map  = kernel_page_map();
+        page_map* map = kernel_page_map();
 
         const u64 base = virtual_address & ~static_cast<u64>(mm::page_mask);
 
