@@ -4,8 +4,7 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 
-// The kernel supplies placement new without pulling in a hosted C++ runtime.
-void* operator new(astia::usz size, void* where) noexcept;
+#include <new>
 
 namespace astia::core {
     /// A bounded, non-blocking multiple-producer/multiple-consumer queue.

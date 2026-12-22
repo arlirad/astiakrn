@@ -1,6 +1,19 @@
 #include "internal.hpp"
 
+extern "C" {
+astia::u32 astia_elf_load_failure = 0;
+}
+
 namespace astia::elf::loader {
+    namespace {
+        bool fail(int line) {
+            if (astia_elf_load_failure == 0)
+                astia_elf_load_failure = static_cast<u32>(line);
+
+            return false;
+        }
+    } // namespace
+
     using namespace detail;
 
     namespace {
@@ -284,20 +297,20 @@ namespace astia::elf::loader {
             *diagnostic = {};
 
         if (e.map == nullptr || e.unmap == nullptr)
-            return false;
+            return fail(__LINE__);
 
         // Defence in depth: every ET_REL entry point re-checks the relocation
         // contract, so a direct caller cannot map an image the registry would
         // have refused.
         if (audit_relocatable(bytes, diagnostic) != relocatable_problem::none)
-            return false;
+            return fail(__LINE__);
 
         out = {};
 
         view v;
 
         if (!parse_relocatable(bytes, v, diagnostic))
-            return false;
+            return fail(__LINE__);
 
         // --- Pass 1: compute a contiguous layout for the SHF_ALLOC sections.
         // Keeping every section in one block guarantees internal PC32
@@ -318,7 +331,7 @@ namespace astia::elf::loader {
         void* sec_base_raw = e.map(e.ctx, 0, sec_base_bytes, alignof(void*), false);
 
         if (sec_base_raw == nullptr)
-            return false;
+            return fail(__LINE__);
 
         struct section_base_table {
             const env& environment;
@@ -417,7 +430,7 @@ namespace astia::elf::loader {
             const bool executable = group == 0;
 
             if (executable && !checked_align_up(offset, permission_page, offset))
-                return false;
+                return fail(__LINE__);
 
             for (u16 i = 0; i < v.shnum; ++i) {
                 const u64 flags = sh_flags(v, i);
@@ -432,7 +445,7 @@ namespace astia::elf::loader {
                 const u64 align    = declared == 0 ? 1 : declared;
 
                 if (!is_power_of_two(align))
-                    return false;
+                    return fail(__LINE__);
 
                 if (align > max_align)
                     max_align = align;
@@ -460,25 +473,25 @@ namespace astia::elf::loader {
 #endif
 
                 if (!checked_align_up(offset, permission_page, offset))
-                    return false;
+                    return fail(__LINE__);
 
                 exec_size = offset;
             }
         }
 
         if (!any_alloc || offset == 0)
-            return false;
+            return fail(__LINE__);
 
         if (!checked_align_up(offset, permission_page, offset))
-            return false;
+            return fail(__LINE__);
 
         if (offset > static_cast<u64>(~usz{0}))
-            return false;
+            return fail(__LINE__);
 
         void* block =
             e.map(e.ctx, 0, static_cast<usz>(offset), static_cast<usz>(max_align), false);
         if (block == nullptr)
-            return false;
+            return fail(__LINE__);
 
         struct mapped_block {
             const env& environment;
@@ -529,7 +542,7 @@ namespace astia::elf::loader {
                 u64       aligned  = 0;
 
                 if (!checked_align_up(offset, align, aligned))
-                    return false;
+                    return fail(__LINE__);
 
                 offset = aligned;
 
@@ -724,6 +737,11 @@ namespace astia::elf::loader {
                 case em_sparc:
                     // Every SPARC V8 relocation implemented here patches one
                     // 32-bit instruction word or data word.
+                    break;
+                case em_sparcv9:
+                    if (type == r_sparc_64)
+                        wsize = 8;
+
                     break;
                 default:
                     return false;
@@ -1746,8 +1764,88 @@ namespace astia::elf::loader {
                     }
 
                     break;
+                case em_sparcv9:
+                    switch (type) {
+#if defined(ASTIA_ELF_SPARC) && ASTIA_ELF_SPARC_XLEN == 64
+                    case r_sparc_64: {
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a),
+                                  v.big);
+                        break;
+                    }
+                    case r_sparc_wdisp30: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 3) != 0 || delta < -2147483648LL ||
+                            delta > 2147483647LL)
+                            return false;
+
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        // WDISP30 occupies bits [29:0]; bits [31:30] are
+                        // the call opcode and must survive.
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & 0xc0000000u) |
+                                      ((static_cast<u32>(delta) >> 2) & 0x3fffffffu),
+                                  v.big);
+                        break;
+                    }
+                    // The 44-bit sequence (H44/M44/L44) can only encode a
+                    // 44-bit absolute value; anything wider would be silently
+                    // truncated.
+                    case r_sparc_h44: {
+                        const u64 value = s + static_cast<u64>(a);
+
+                        if ((value >> 44) != 0)
+                            return false;
+
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0x3fffffu) |
+                                      (static_cast<u32>(value >> 22) & 0x3fffffu),
+                                  v.big);
+                        break;
+                    }
+                    case r_sparc_m44: {
+                        const u64 value = s + static_cast<u64>(a);
+
+                        if ((value >> 44) != 0)
+                            return false;
+
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0x3ffu) |
+                                      (static_cast<u32>(value >> 12) & 0x3ffu),
+                                  v.big);
+                        break;
+                    }
+                    case r_sparc_l44: {
+                        const u64 value = s + static_cast<u64>(a);
+
+                        if ((value >> 44) != 0)
+                            return false;
+
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0xfffu) |
+                                      (static_cast<u32>(value) & 0xfffu),
+                                  v.big);
+                        break;
+                    }
+#endif
+                    default:
+                        return false;
+                    }
+
+                    break;
                 default:
-                    return false;
+                    return fail(__LINE__);
                 }
             }
 
@@ -1826,7 +1924,7 @@ namespace astia::elf::loader {
         }
 
         if (entry_index == ~u32{0})
-            return false;
+            return fail(__LINE__);
 
         bool coroutine_entry = false;
 
@@ -1853,7 +1951,7 @@ namespace astia::elf::loader {
         }
 
         if (!coroutine_entry)
-            return false;
+            return fail(__LINE__);
 
         auto executable_address = [&](u64 address) {
             for (u16 i = 0; i < v.shnum; ++i) {
@@ -1868,7 +1966,7 @@ namespace astia::elf::loader {
                     return true;
             }
 
-            return false;
+            return fail(__LINE__);
         };
 
         array_section init_sections[max_init_array_entries] = {};
@@ -1889,11 +1987,11 @@ namespace astia::elf::loader {
             usz name_size = 0;
 
             if (!section_name(v, i, name, name_size))
-                return false;
+                return fail(__LINE__);
 
             if (str_eq(name, ".preinit_array") || str_eq(name, ".init") ||
                 str_eq(name, ".fini") || str_eq(name, ".ctors") || str_eq(name, ".dtors"))
-                return false;
+                return fail(__LINE__);
 
             if (section_type != sht_init_array && section_type != sht_fini_array)
                 continue;
@@ -1912,7 +2010,7 @@ namespace astia::elf::loader {
                 section_type == sht_init_array ? ".init_array" : ".fini_array";
 
             if (!array_priority(name, name_size, base, priority))
-                return false;
+                return fail(__LINE__);
 
             if (count == 0)
                 continue;
@@ -1932,7 +2030,7 @@ namespace astia::elf::loader {
                     diagnostic->limit    = max_init_array_entries;
                 }
 
-                return false;
+                return fail(__LINE__);
             }
 
             sections[*section_count] = {static_cast<const u8*>(sec_base[i]), count, i,
@@ -1958,7 +2056,7 @@ namespace astia::elf::loader {
                         return false;
 
                     if (address != 0 && !executable_address(address))
-                        return false;
+                        return fail(__LINE__);
 
                     destination[destination_count++] = reinterpret_cast<init_fn>(address);
                 }
@@ -1971,12 +2069,12 @@ namespace astia::elf::loader {
                           out.init_count) ||
             !append_array(fini_sections, fini_section_count, out.fini_array,
                           out.fini_count))
-            return false;
+            return fail(__LINE__);
 
         u64 addr = 0;
 
         if (!sym_addr(v, e, sec_base, entry_index, addr) || !executable_address(addr))
-            return false;
+            return fail(__LINE__);
 
         out.entry       = reinterpret_cast<void*>(addr);
         out.base        = block;

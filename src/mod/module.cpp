@@ -9,6 +9,7 @@
 #include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
@@ -698,6 +699,10 @@ namespace astia::mod {
                 // identity mapping is outside it and fails in the page table.
                 const u64 virt =
                     reinterpret_cast<u64>(mm::kernel_frames().to_virt(phys + offset));
+#elif defined(__sparc64__)
+                // SPARC64 reaches RAM through the direct map at kernel_base;
+                // the identity window is not mapped by the port.
+                const u64 virt = astia::arch::kernel_base + phys + offset;
 #else
                 const u64 virt = phys + offset;
 #endif

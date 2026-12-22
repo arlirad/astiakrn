@@ -17,27 +17,38 @@ namespace astia::arch::sparc64::mmu {
     inline constexpr astia::u64 page_size_4m = 0x400000;
     inline constexpr astia::u32 tlb_entries  = 64;
 
-    /// Fill the TSB for [virtual_start, virtual_end) plus the TSB itself,
-    /// then program the I/D TSB registers.  `load_delta` is
-    /// virtual minus physical for the kernel image.  The TSB lives in .data
-    /// so it is reachable before the port's own mappings exist.
-    bool initialize_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
-                        astia::u64 load_delta);
+    /// Fill the TSB for [virtual_start, virtual_end) plus the TSB itself.
+    /// `load_delta` is virtual minus physical for the kernel image.  The TSB
+    /// lives in .data so it is reachable before the port's own mappings
+    /// exist.  The MMU keeps using the firmware TSB until activate_tsb().
+    bool prepare_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
+                     astia::u64 load_delta);
+
+    /// Value to program into the I/D TSB registers (base plus size field).
+    [[nodiscard]] astia::u64 tsb_register_value();
 
     /// Add one mapping to the TSB (used by the MMU translation proof and by
     /// device discovery).  `load_delta` is virtual minus physical for the
     /// kernel image; the TSB is written through the physical-bypass ASI so
-    /// filling it never depends on its own mappings.  Returns false when
-    /// both ways are taken.
+    /// filling it never depends on its own mappings.  User mappings go to
+    /// way 0, kernel mappings to the pinned way 1, so a user address space
+    /// can never displace a kernel entry.  Returns false when the mapping's
+    /// way is taken by a different tag.
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
-                         page_kind kind, astia::u64 load_delta);
+                         page_kind kind, astia::u64 load_delta, bool user = false);
+
+    /// Remove the TSB entries holding `virtual_address` and demap the page
+    /// from the I/D TLBs.  Slots with another tag are left alone even when
+    /// they share the index.  `load_delta` is virtual minus physical for the
+    /// image.
+    void tsb_remove_mapping(astia::u64 virtual_address, astia::u64 load_delta);
+
+    /// Demap one page from both TLBs (no TSB change).
+    void demap(astia::u64 virtual_address);
 
     /// Raw I/D TSB register values, for saving and restoring firmware state.
     [[nodiscard]] astia::u64 read_tsb_register(bool instruction);
     void                     write_tsb_register(bool instruction, astia::u64 value);
-
-    /// Primary context the TSB tags are built for (read from the MMU).
-    [[nodiscard]] astia::u64 primary_context();
 
     /// Address of the first TSB entry (it lives in .data).
     [[nodiscard]] astia::u64 tsb_address();

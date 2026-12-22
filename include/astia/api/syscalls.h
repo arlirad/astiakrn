@@ -39,8 +39,9 @@
 
 #include <stdint.h>
 
-#if defined(__x86_64__) || defined(__aarch64__) || defined(__powerpc64__) || \
-    (defined(__riscv) && __riscv_xlen == 64) || (defined(__mips__) && defined(__mips64))
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__sparc64__) || \
+    defined(__powerpc64__) || (defined(__riscv) && __riscv_xlen == 64) || \
+    (defined(__mips__) && defined(__mips64))
 #if __SIZEOF_POINTER__ != 8
 #error "Astia userspace ABI requires a 64-bit pointer width on this target"
 #endif
