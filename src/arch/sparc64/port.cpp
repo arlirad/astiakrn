@@ -454,6 +454,15 @@ namespace astia::arch {
         return timer_ticks();
     }
 
+    // Set by the %tick trap: whether the pending tick interrupted user mode,
+    // so the scheduler's deferred drain can charge it correctly
+    // (astiakrn#1194).
+    extern "C" astia::u64 tick_from_user;
+
+    extern "C" bool astia_timer_tick_from_user() {
+        return tick_from_user != 0;
+    }
+
     bool wall_clock(u64& stamp) {
         stamp = timer_ns();
 

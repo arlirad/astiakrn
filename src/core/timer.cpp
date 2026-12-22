@@ -188,3 +188,11 @@ namespace astia::core {
         }
     }
 } // namespace astia::core
+
+// Ports whose timer trap only counts the tick and defers its callbacks
+// (astiakrn#1194) can override this to report whether the pending tick
+// interrupted user mode.  Without the record the scheduler charges it as
+// kernel time.
+extern "C" __attribute__((weak)) bool astia_timer_tick_from_user() {
+    return false;
+}

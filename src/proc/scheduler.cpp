@@ -36,10 +36,18 @@ namespace astia::proc::scheduler {
             thread*        idle_thread = nullptr;
 
             enum class lifecycle : u8 { offline, online } status = lifecycle::offline;
+
+            /// Last %tick count whose scheduler work has run on this CPU.
+            /// Per-CPU and exchanged atomically: two CPUs must never service
+            /// the same tick, and each CPU compares against the shared
+            /// counter.
+            u64 last_serviced_tick = 0;
         } cpus[max_cpu_count];
 
-        /// Last %tick count whose scheduler work has run (astiakrn#1194).
-        u64 last_serviced_tick = 0;
+        /// Whether the timer interrupt that is pending interrupted user
+        /// mode.  The trap records it; a port without the record keeps the
+        /// kernel-time default.
+        extern "C" bool astia_timer_tick_from_user() __attribute__((weak));
 
         bool initialized = false;
 
@@ -513,7 +521,10 @@ namespace astia::proc::scheduler {
         // The ISR epilogue consumes this request after dispatch has returned.
         arch::cpu::request_local_reschedule();
 
-        last_serviced_tick = arch::timer_ticks();
+        const u32 index = arch::cpu::current_index();
+        if (index < max_cpu_count)
+            astia::atomic_ref<u64>(cpus[index].last_serviced_tick)
+                .store(arch::timer_ticks(), astia::memory_order::release);
     }
 
     void yield() {
@@ -523,10 +534,26 @@ namespace astia::proc::scheduler {
         // Drain a deferred timer interrupt: some ports (SPARC64) count the
         // tick in the trap but must not run callbacks from IRQ context, so
         // the scheduler services it here, where resuming is legal
-        // (astiakrn#1194).  tick() records the serviced count, so a port
-        // whose interrupt already runs the hook does not run it twice.
-        if (arch::timer_ticks() != last_serviced_tick)
-            tick(false);
+        // (astiakrn#1194).  The exchange makes the claim atomic, and tick()
+        // records the serviced count, so a port whose interrupt already runs
+        // the hook does not run it twice.
+        {
+            // The hook runs as it would from an interrupt: masked, so a tick
+            // cannot nest inside it (a TL=2 timer trap has no handler).
+            arch::interrupt_guard gate;
+
+            const u32 index = arch::cpu::current_index();
+
+            if (index < max_cpu_count) {
+                const u64 now = arch::timer_ticks();
+
+                if (astia::atomic_ref<u64>(cpus[index].last_serviced_tick)
+                        .exchange(now, astia::memory_order::acq_rel) != now)
+                    tick(astia_timer_tick_from_user != nullptr
+                             ? astia_timer_tick_from_user()
+                             : false);
+            }
+        }
 
         thread* previous = proc::current_thread();
 
