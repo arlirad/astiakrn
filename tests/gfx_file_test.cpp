@@ -1,6 +1,7 @@
 #include <astia/api/gfx.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/core/resume_queue.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 
@@ -21,6 +22,13 @@ namespace astia::gfx::detail {
         return nullptr;
     }
 } // namespace astia::gfx::detail
+
+// gfx_file.cpp reports unpark failures; host tests have no console writer.
+namespace astia::log::detail {
+    void prefix(record_builder&, level, const char*, astia::u32) {}
+
+    void emit(level, const char*, astia::u32) {}
+} // namespace astia::log::detail
 
 namespace {
     using astia::u32;
@@ -93,6 +101,9 @@ namespace {
 
         astia::optional<astia::gfx::scanout>
         create_scanout(const astia::gfx::scanout_desc& desc) override {
+            if (fail_create_scanout)
+                return astia::error_t::enospc;
+
             if (desc.width == 0 || desc.visible_height == 0 || desc.pitch == 0)
                 return astia::error_t::einval;
 
@@ -217,6 +228,7 @@ namespace {
         u32 mode_pitch  = test_pitch;
 
         bool accepts_vblank_handler = true;
+        bool fail_create_scanout    = false;
 
         void (*wait_hook)(void*)          = nullptr;
         void* wait_context                = nullptr;
@@ -639,6 +651,58 @@ ASTIA_TEST(gfx_vt_switch_reconciles_rapid_interrupt_switches) {
     f.display.vblank();
 
     ASTIA_CHECK(f.console.resumes == 0);
+    check_scanout_region(f, true);
+}
+
+ASTIA_TEST(gfx_vt_switch_drops_a_pending_request_when_master_changes) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    astia::arch::cpu::interrupt_enter();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    astia::arch::cpu::interrupt_exit();
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    take_master(f);
+
+    // The queued away-switch belonged to the old master; running it now
+    // would park the new one.
+    f.display.vblank();
+
+    ASTIA_CHECK(f.console.resumes == 1);
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+}
+
+ASTIA_TEST(gfx_vt_switch_reports_a_failed_scanout_restore) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    f.device.fail_create_scanout = true;
+
+    ASTIA_CHECK(!f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.console.resumes == 2);
+    check_scanout_region(f, false);
+    ASTIA_CHECK(f.display.master_is(*f.file));
+
+    f.device.fail_create_scanout = false;
+
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
     check_scanout_region(f, true);
 }
 
