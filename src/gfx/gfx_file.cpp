@@ -208,6 +208,7 @@ namespace astia::gfx {
             // this one.
             _vt_pending        = false;
             _vt_retry          = false;
+            _vt_timer_armed    = false;
             _vt_timer_attempts = 0;
 
             console = _console;
@@ -271,6 +272,7 @@ namespace astia::gfx {
                 _master_vt         = ~u32{0};
                 _vt_pending        = false;
                 _vt_retry          = false;
+                _vt_timer_armed    = false;
                 _vt_timer_attempts = 0;
 
                 ++_master_generation;
@@ -469,18 +471,24 @@ namespace astia::gfx {
                     _vt_timer_attempts < vt_retry_max_tries) {
                     _vt_timer_armed = true;
 
-                    ++_vt_timer_attempts;
-
                     arm_timer = true;
                 }
             }
         }
 
-        if (arm_timer && !core::detail::arm_timer_callback(this, &display::vt_retry_entry,
-                                                           vt_retry_delay_ns)) {
-            arch::interrupt_spinlock_guard guard(_lock);
+        if (arm_timer) {
+            if (core::detail::arm_timer_callback(this, &display::vt_retry_entry,
+                                                 vt_retry_delay_ns)) {
+                arch::interrupt_spinlock_guard guard(_lock);
 
-            _vt_timer_armed = false;
+                ++_vt_timer_attempts;
+            }
+            else {
+                // A failed arm does not consume one of the retries.
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                _vt_timer_armed = false;
+            }
         }
     }
 
@@ -771,6 +779,7 @@ namespace astia::gfx {
                 _master_vt         = ~u32{0};
                 _vt_pending        = false;
                 _vt_retry          = false;
+                _vt_timer_armed    = false;
                 _vt_timer_attempts = 0;
 
                 ++_master_generation;
