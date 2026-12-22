@@ -46,6 +46,10 @@ namespace astia::input {
         device_state   devices[max_devices]{};
         core::spinlock registry_lock;
 
+        // A VT switch refused by the display handoff is retried on the next
+        // key event instead of being dropped.  Guarded by registry_lock.
+        u32 pending_terminal = no_terminal;
+
         device_state* find_active(device_handle handle) {
             if (!handle.valid() || handle.slot >= max_devices)
                 return nullptr;
@@ -198,6 +202,7 @@ namespace astia::input {
         byte_sequence output{};
 
         u32 switch_to = no_terminal;
+        u32 retry     = no_terminal;
 
         {
             arch::interrupt_spinlock_guard guard(registry_lock);
@@ -206,6 +211,9 @@ namespace astia::input {
 
             if (device == nullptr)
                 return false;
+
+            retry            = pending_terminal;
+            pending_terminal = no_terminal;
 
             const usz index = static_cast<usz>(event.code);
 
@@ -251,8 +259,18 @@ namespace astia::input {
             }
         }
 
+        if (retry != no_terminal && !astia::dev::tty_switch_terminal(retry)) {
+            arch::interrupt_spinlock_guard guard(registry_lock);
+
+            pending_terminal = retry;
+        }
+
         if (switch_to != no_terminal) {
-            (void) astia::dev::tty_switch_terminal(switch_to);
+            const bool switched = astia::dev::tty_switch_terminal(switch_to);
+
+            arch::interrupt_spinlock_guard guard(registry_lock);
+
+            pending_terminal = switched ? no_terminal : switch_to;
 
             return true;
         }
