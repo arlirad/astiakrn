@@ -6,6 +6,7 @@
 #include <astia/core/timeout.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/crypto/random.hpp>
+#include <astia/log.hpp>
 #include <astia/net/builder.hpp>
 
 #include <new>
@@ -2273,7 +2274,37 @@ namespace astia::tcp {
         restart_timer(value);
     }
 
+    namespace {
+        /// Read-path diagnostic for #1143 (aio detached OP_READ never
+        /// completes).  Records every park/wake/consume of a wait that asks
+        /// for data, together with the data-notify serial, so a wake can be
+        /// told apart from a timeout or a spurious resume.  `conn` is the
+        /// connection address - the socket layer is where the fd lives, the
+        /// connection does not know it.  The completion state inside
+        /// wait_queue is private; the reported mask is its observable
+        /// outcome.  Capped so a long boot cannot flood the console.
+        constexpr u32 read_diag_limit = 800;
+        u32           read_diag_count;
+        u32           data_notify_serial;
+
+        void read_diag(const char* what, const connection& value, u32 request,
+                       u32 reported, u64 generation) {
+            if (read_diag_count >= read_diag_limit)
+                return;
+
+            ++read_diag_count;
+
+            astia::log::info(
+                "TCPDIAG %s conn=%x req=0x%x rep=0x%x gen=%u notify=%u waiters=%u", what,
+                &value, request, reported, static_cast<u32>(generation),
+                data_notify_serial, value.waiters.waiters());
+        }
+    } // namespace
+
     void tcp_protocol::notify(connection& value, u32 events) {
+        if ((events & event_data) != 0)
+            ++data_notify_serial;
+
         void (*const ready)(void*) = value.ready_notifier;
         void* const ready_context  = value.ready_context;
 
@@ -2333,20 +2364,34 @@ namespace astia::tcp {
                 co_return -ECANCELED;
 
             const u64 generation = value.waiters.generation();
+            u32       consumed   = 0;
 
             {
                 core::spinlock_guard guard(value.wait_lock);
 
                 if ((value.events & events) != 0) {
+                    consumed = value.events & events;
                     value.events &= ~events;
-
-                    co_return 0;
                 }
             }
+
+            if (consumed != 0) {
+                if ((events & event_data) != 0)
+                    read_diag("consume", value, events, consumed, generation);
+
+                co_return 0;
+            }
+
+            if ((events & event_data) != 0)
+                read_diag("park", value, events, 0, generation);
 
             const auto result = co_await value.waiters.wait(events, generation, token);
             if (!result)
                 co_return -ECANCELED;
+
+            if ((events & event_data) != 0)
+                read_diag("wake", value, events, result.value,
+                          value.waiters.generation());
         }
     }
 
