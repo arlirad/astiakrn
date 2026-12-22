@@ -103,13 +103,33 @@ namespace astia::arch {
     // alternate globals (AG1): the helper flips PSTATE.AG around the write.
     extern "C" void astia_sparc64_set_user_tp(u64 tp);
 
-    void context_activate_fs_base(const context* value, syscall_return&) {
+    void context_activate_fs_base(const context* value, syscall_return& image) {
         if (value == nullptr)
             return;
 
         // execve resumes the caller's saved frame directly, so the thread
         // pointer must be in %g7 before the ta return swaps the bank back.
         astia_sparc64_set_user_tp(value->tp);
+
+        // TEMP: enter through the trampoline with a scratch save context.
+        context*        self    = const_cast<context*>(value);
+        static context* scratch = context_create();
+
+        if (scratch == nullptr)
+            return;
+
+        u64 stack_pointer = 0;
+        __asm__ volatile("mov %%sp, %0" : "=r"(stack_pointer));
+
+        // The image stores the biased %o6 (rsp - 0x7ff) for the ta return; the
+        // trampoline applies the ABI bias itself, so it wants the unbiased
+        // stack pointer.
+        if (!context_prepare_user(self, stack_pointer + 0x87f,
+                                  image.stack_pointer() + 0x7ff, image.resume_pc(),
+                                  value->tp))
+            return;
+
+        context_switch(scratch, self);
     }
 
     u64 user_context::stack_pointer() const noexcept {

@@ -92,9 +92,9 @@ namespace astia::proc::syscalls {
             // execve resumes the caller's saved exception frame directly
             // instead of switching contexts, so the thread pointer must reach
             // the register or trap-frame slot that return path restores.
-            arch::context_activate_fs_base(self_ref->context(), trap.image);
             trap.image.set_resume_point(result.value.entry, result.value.stack,
                                         arch::user_resume_flags());
+            arch::context_activate_fs_base(self_ref->context(), trap.image);
 
             co_return 0;
         }

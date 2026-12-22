@@ -863,7 +863,12 @@ nested_miss:
     stxa  %g1, [%g5] 0x15       ! %tpc of the nested trap
     add   %g5, 8, %g5
     stxa  %g6, [%g5] 0x15       ! %tstate of the nested trap
-    ba    .Lnest_park
+    ba    .Lnest_halt
+    nop
+.Lnest_halt:
+    /* Park without re-running the recording above: a second pass reloads
+       %g2 from the slot and would dereference a tag value as an address. */
+    ba    .Lnest_halt
     nop
 
 /*
