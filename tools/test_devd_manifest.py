@@ -128,11 +128,33 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaises(manifest.ManifestError):
             manifest.load_modules(self.root)
 
-    def test_only_bus_for_non_pci(self):
+    def test_usb_match_accepts_ids(self):
         write_module(
             self.root,
-            "usb",
-            "name: usb\nmatch:\n  - bus: usb\n    vendor: 0x1\n",
+            "wlan",
+            "name: wlan\nmatch:\n  - bus: usb\n    vendor: 0x0bda\n"
+            "    device: 0x8176\n    class: 0xff\n",
+        )
+
+        modules = manifest.load_modules(self.root)
+
+        self.assertEqual(
+            modules[0]["matches"],
+            [
+                {
+                    "bus": "usb",
+                    "vendor": 0x0BDA,
+                    "device": 0x8176,
+                    "class": 0xFF,
+                }
+            ],
+        )
+
+    def test_only_bus_for_platform(self):
+        write_module(
+            self.root,
+            "soc",
+            "name: soc\nmatch:\n  - bus: platform\n    vendor: 0x1\n",
         )
 
         with self.assertRaises(manifest.ManifestError):
