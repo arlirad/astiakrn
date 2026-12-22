@@ -66,9 +66,11 @@ namespace astia::io::aio::runner {
     bool launch(core::task<aio_result> operation, mm::shptr<detached_state> state,
                 ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe);
 
-    /// Complete pending detached operations whose driver has not resumed
-    /// within the reclaim bound (or all of them when `force`, e.g. at process
-    /// exit) with -ECANCELED, releasing their completion records so a lost
-    /// wake can never wedge the ring.  The caller holds the ring lock.
-    bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring, bool force = false);
+    /// Complete every pending detached operation with -ECANCELED at process
+    /// exit, releasing its completion record so the slot can be torn down
+    /// instead of waiting forever for a driver that may never resume.  A
+    /// wall-clock bound is deliberately not applied to a live ring: a
+    /// legitimate long wait (tty input, socket data) cannot be told apart
+    /// from a lost wake (#1210).  The caller holds the ring lock.
+    bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring);
 } // namespace astia::io::aio::runner

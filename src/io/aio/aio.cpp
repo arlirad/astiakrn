@@ -494,7 +494,7 @@ namespace astia::io::aio {
             // No detached operation may outlive its process: a driver that
             // never resumed is completed with -ECANCELED now, so the slot is
             // torn down below instead of waiting forever (#1143).
-            (void) runner::reclaim_pending(*slot, rings_of(*slot), true);
+            (void) runner::reclaim_pending(*slot, rings_of(*slot));
 
             if (slot->detached_ops.load(astia::memory_order::acquire) != 0) {
                 if (!slot->detached_reclaim) {
