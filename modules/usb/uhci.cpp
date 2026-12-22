@@ -1364,6 +1364,10 @@ namespace astia::usb::uhci {
                 // the partition scan that runs during registration.
                 astia::core::spinlock_guard guard(storage_lock_);
 
+                // Shutdown may have run while this caller waited for the lock.
+                if (!storage_ready_)
+                    return -19;
+
                 const unsigned chunk_bytes =
                     (data_bytes / storage_block_bytes_) * storage_block_bytes_;
 
