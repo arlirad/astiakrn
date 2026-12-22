@@ -89,7 +89,7 @@ namespace astia::proc::syscalls {
 
                 self_ref->user_stack_top(result.value.stack);
                 self_ref->user_stack_metadata(user_stack_top - stack_bytes, stack_bytes);
-                arch::context_set_fs_base(self_ref->context(), owner_ref->tls_tp());
+                arch::context_set_fs_base(self_ref->context(), owner_ref->tls_tcb());
                 // The resume image is set before the fs-base hook runs: on
                 // SPARC64 that hook enters ring 3 through the user-entry
                 // trampoline and never returns, because an async door can
