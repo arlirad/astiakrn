@@ -96,25 +96,12 @@ namespace astia::io::aio::runner {
             if (state == nullptr)
                 continue;
 
-            // A parked operation is legitimately waiting for its device and
-            // keeps its record; exit reclaims regardless because the process
-            // is gone.
-            bool parked = false;
-
-            for (astia::u32 park = 0; park < ring::parked_slot_count; ++park) {
-                const ring::parked_op& op = slot.park[park];
-
-                if (op.used && op.type == ring::parked_op::kind::operation &&
-                    op.token.source() == state->cancel.get()) {
-                    parked = true;
-
-                    break;
-                }
-            }
-
-            if (parked && !force)
-                continue;
-
+            // No parked exemption: the park sites do not publish their token
+            // into parked_op::token today, and a parked operation's
+            // continuation releases its detached record before the parked
+            // state persists.  If a park site ever stores the real token,
+            // this scan should skip parked operations again instead of
+            // reclaiming them.
             state->abandoned = true;
 
             if (state->cancel)
