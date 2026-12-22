@@ -361,6 +361,25 @@ int main() {
         assert(!source.running());
     }
 
+    // The interval is milliseconds: a 10 ms source must not fire after 1 ms
+    // (arm_timer_callback takes nanoseconds, not timer ticks).
+    {
+        counting_poll_calls.store(0);
+
+        astia::dev::polled_irq source;
+
+        source.configure(&counting_poll_hook, nullptr);
+        assert(source.start(10));
+
+        advance_timer(1);
+        assert(counting_poll_calls.load() == 0);
+
+        advance_timer(9);
+        assert(counting_poll_calls.load() == 1);
+
+        source.stop();
+    }
+
     // A callback that is already running keeps the source alive until it
     // returns; stop cannot complete underneath it.
     {
