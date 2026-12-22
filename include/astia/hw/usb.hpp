@@ -97,9 +97,15 @@ namespace astia::hw {
     ///   valid and DMA-visible for the whole call.  The host retains no
     ///   pointer once the call returns.  A zero-length data stage may pass
     ///   null.
-    /// - One transfer at a time per function; the caller serializes.
+    /// - The host serializes transfers internally: a concurrent call blocks
+    ///   until the earlier transfer completes.  A driver must not rely on
+    ///   ordering between its own calls and another driver's, though - it
+    ///   owns the function for the lifetime of its binding.
     /// - They return the transferred byte count (a short transfer is
     ///   possible) or a negative errno.
+    /// - `interrupt()` drives IN endpoints only.  `bulk()` takes the full
+    ///   endpoint address from the descriptor, so its direction is the
+    ///   descriptor's; `control()` carries the direction of its data stage.
     class usb_function_host {
         public:
         virtual ~usb_function_host() = default;

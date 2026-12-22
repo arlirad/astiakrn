@@ -52,7 +52,8 @@ namespace astia::rtl8188cu {
         const astia::i64 result =
             _host->control(setup, _staging.data(), length, astia::hw::usb_direction::in);
 
-        if (result < 0)
+        // A short read would leave the caller's value partially filled.
+        if (result != static_cast<astia::i64>(length))
             return false;
 
         return copy_out(_staging.data(), data, length);
@@ -70,6 +71,7 @@ namespace astia::rtl8188cu {
                                          static_cast<u16>(length)};
 
         return _host->control(setup, _staging.data(), length,
-                              astia::hw::usb_direction::out) >= 0;
+                              astia::hw::usb_direction::out) ==
+               static_cast<astia::i64>(length);
     }
 } // namespace astia::rtl8188cu

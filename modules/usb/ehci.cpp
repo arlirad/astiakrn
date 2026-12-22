@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/platform.hpp>
@@ -183,6 +184,12 @@ namespace astia::usb::ehci {
 
         class controller final : public function_host,
                                  public astia::hw::usb_function_host {
+            struct endpoint_toggle {
+                uint8_t address = 0;
+                bool    toggle  = false;
+                bool    used    = false;
+            };
+
             public:
             bool start(uintptr_t base) {
                 base_ = reinterpret_cast<volatile uint8_t*>(base);
@@ -610,9 +617,22 @@ namespace astia::usb::ehci {
                 return result;
             }
 
+            /// Serialises every user of the shared transfer machinery (qTD
+            /// pool, queue-head slots, setup/data staging pages) - class
+            /// drivers, the mass-storage probe and the public function host
+            /// all funnel through here.  Callers that already hold the lock
+            /// use the `_locked` variants.
             transfer_result control(uint8_t address, uint8_t max_packet,
                                     const setup_packet& setup, void* data,
                                     uint16_t length, bool data_in) {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
+                return control_locked(address, max_packet, setup, data, length, data_in);
+            }
+
+            transfer_result control_locked(uint8_t address, uint8_t max_packet,
+                                           const setup_packet& setup, void* data,
+                                           uint16_t length, bool data_in) {
                 transfer_result result{};
 
                 uint8_t* setup_buffer = static_cast<uint8_t*>(page(setup_page));
@@ -739,9 +759,21 @@ namespace astia::usb::ehci {
             /// the endpoint's data toggle: the queue head is idle between
             /// transfers and does not carry it, so the caller owns the state
             /// and the transfer updates it for the next packet.
+            ///
+            /// Takes the transfer lock; callers that already hold it (a
+            /// multi-stage BOT sequence) use bulk_locked.
             transfer_result bulk(uint8_t address, uint8_t endpoint, uint16_t max_packet,
                                  void* data, uint16_t length, bool data_in,
                                  bool& toggle) {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
+                return bulk_locked(address, endpoint, max_packet, data, length, data_in,
+                                   toggle);
+            }
+
+            transfer_result bulk_locked(uint8_t address, uint8_t endpoint,
+                                        uint16_t max_packet, void* data, uint16_t length,
+                                        bool data_in, bool& toggle) {
                 transfer_result result{};
 
                 qtd_index_ = 0;
@@ -792,6 +824,10 @@ namespace astia::usb::ehci {
             /// the smallest real bulk round trip and proves the data path.
             bool bot_inquiry(uint8_t address, const endpoint_model& bulk_in,
                              const endpoint_model& bulk_out) {
+                // The three stages of one BOT sequence must not interleave
+                // with another transfer on this controller.
+                astia::core::spinlock_guard guard(transfer_lock_);
+
                 uint8_t* buffer = static_cast<uint8_t*>(page(data_page));
 
                 zero_bytes(buffer, data_bytes);
@@ -819,8 +855,8 @@ namespace astia::usb::ehci {
                 buffer[20] = 0;
 
                 transfer_result step =
-                    bulk(address, bulk_out.number, bulk_out.max_packet_size, buffer, 31,
-                         false, bulk_out_toggle_);
+                    bulk_locked(address, bulk_out.number, bulk_out.max_packet_size,
+                                buffer, 31, false, bulk_out_toggle_);
 
                 if (!step.completed || step.failed || step.transferred != 31) {
                     ehci_logs::error("bulk CBW failed");
@@ -834,8 +870,8 @@ namespace astia::usb::ehci {
                 // sequence (USB 2.0 §5.8.5): the data stage continues it and
                 // advances it per packet, and the CSW continues it again.
                 // Nothing here re-seeds it - only a port reset does.
-                step = bulk(address, bulk_in.number, bulk_in.max_packet_size, buffer, 36,
-                            true, bulk_in_toggle_);
+                step = bulk_locked(address, bulk_in.number, bulk_in.max_packet_size,
+                                   buffer, 36, true, bulk_in_toggle_);
 
                 if (!step.completed || step.failed || step.transferred != 36) {
                     ehci_logs::error("bulk inquiry data failed");
@@ -859,8 +895,8 @@ namespace astia::usb::ehci {
 
                 zero_bytes(status, 13);
 
-                step = bulk(address, bulk_in.number, bulk_in.max_packet_size, status, 13,
-                            true, bulk_in_toggle_);
+                step = bulk_locked(address, bulk_in.number, bulk_in.max_packet_size,
+                                   status, 13, true, bulk_in_toggle_);
 
                 if (!step.completed || step.failed || step.transferred != 13) {
                     ehci_logs::error("bulk CSW failed");
@@ -886,9 +922,22 @@ namespace astia::usb::ehci {
             }
 
             /// One interrupt IN transfer through the periodic schedule.
+            /// `transferred` receives the byte count the device actually sent
+            /// (a short packet ends the transfer early).
             bool interrupt_in(uint8_t address, uint8_t endpoint, uint16_t max_packet,
-                              uint8_t interval, void* data, uint16_t length) {
-                qtd_index_ = 0;
+                              uint8_t interval, void* data, uint16_t length,
+                              uint32_t& transferred) {
+                astia::core::spinlock_guard guard(transfer_lock_);
+
+                return interrupt_in_locked(address, endpoint, max_packet, interval, data,
+                                           length, transferred);
+            }
+
+            bool interrupt_in_locked(uint8_t address, uint8_t endpoint,
+                                     uint16_t max_packet, uint8_t interval, void* data,
+                                     uint16_t length, uint32_t& transferred) {
+                transferred = 0;
+                qtd_index_  = 0;
 
                 qtd* entry = next_qtd();
 
@@ -955,9 +1004,9 @@ namespace astia::usb::ehci {
 
                 const uint32_t remaining = token_remaining(entry->token);
 
-                interrupt_toggle_ = advance_data_toggle(
-                    interrupt_toggle_, length > remaining ? length - remaining : 0,
-                    max_packet);
+                transferred = length > remaining ? length - remaining : 0;
+                interrupt_toggle_ =
+                    advance_data_toggle(interrupt_toggle_, transferred, max_packet);
 
                 return true;
             }
@@ -1305,6 +1354,10 @@ namespace astia::usb::ehci {
                     return false;
                 }
 
+                // SetConfiguration starts a new session: no endpoint keeps
+                // its data toggle from the previous one.
+                reset_function_toggles();
+
                 return true;
             }
 
@@ -1427,9 +1480,11 @@ namespace astia::usb::ehci {
 
                 zero_bytes(interrupt_report, 8);
 
+                uint32_t interrupt_transferred = 0;
+
                 if (!interrupt_in(active_address_, interrupt->number,
                                   interrupt->max_packet_size, interrupt->interval,
-                                  interrupt_report, 8)) {
+                                  interrupt_report, 8, interrupt_transferred)) {
                     ehci_logs::info("interrupt transfer failed");
 
                     return 0;
@@ -1497,7 +1552,10 @@ namespace astia::usb::ehci {
             astia::i64 control(const astia::hw::usb_setup& setup, void* data,
                                astia::usz               length,
                                astia::hw::usb_direction direction) override {
-                if (length > 0xffffu)
+                // The setup packet's wLength describes the data stage: a
+                // mismatch would make the device expect other bytes than the
+                // transfer carries.
+                if (length > 0xffffu || setup.length != length)
                     return -22; // EINVAL
 
                 const setup_packet request{setup.request_type, setup.request, setup.value,
@@ -1518,11 +1576,11 @@ namespace astia::usb::ehci {
             astia::i64 bulk(uint8_t address, void* data, astia::usz length) override {
                 const endpoint_model* endpoint = endpoint_for(address);
 
-                if (endpoint == nullptr || length > 0xffffu)
+                if (endpoint == nullptr || length > 0xffffu ||
+                    (data == nullptr && length != 0))
                     return -19; // ENODEV
 
-                bool& toggle =
-                    endpoint->in ? function_bulk_in_toggle_ : function_bulk_out_toggle_;
+                bool& toggle = function_toggle(address);
 
                 const transfer_result result =
                     bulk(active_address_, endpoint->number, endpoint->max_packet_size,
@@ -1534,19 +1592,23 @@ namespace astia::usb::ehci {
                 return static_cast<astia::i64>(result.transferred);
             }
 
+            /// Interrupt IN only: the endpoint must be an IN endpoint.
             astia::i64 interrupt(uint8_t address, void* data,
                                  astia::usz length) override {
                 const endpoint_model* endpoint = endpoint_for(address);
 
-                if (endpoint == nullptr || !endpoint->in || length > 0xffffu)
+                if (endpoint == nullptr || !endpoint->in || length > 0xffffu ||
+                    (data == nullptr && length != 0))
                     return -19;
+
+                uint32_t transferred = 0;
 
                 if (!interrupt_in(active_address_, endpoint->number,
                                   endpoint->max_packet_size, endpoint->interval, data,
-                                  static_cast<uint16_t>(length)))
+                                  static_cast<uint16_t>(length), transferred))
                     return -5;
 
-                return static_cast<astia::i64>(length);
+                return static_cast<astia::i64>(transferred);
             }
 
             const endpoint_model* endpoint_for(uint8_t address) const {
@@ -1559,6 +1621,37 @@ namespace astia::usb::ehci {
                 }
 
                 return nullptr;
+            }
+
+            /// Data toggle for the public host view, tracked per endpoint
+            /// address: the queue head is idle between transfers and does not
+            /// carry the sequence, and a new configuration restarts it.
+            bool& function_toggle(uint8_t address) {
+                for (endpoint_toggle& entry : function_toggles_) {
+                    if (entry.used && entry.address == address)
+                        return entry.toggle;
+                }
+
+                for (endpoint_toggle& entry : function_toggles_) {
+                    if (!entry.used) {
+                        entry.address = address;
+                        entry.used    = true;
+
+                        return entry.toggle;
+                    }
+                }
+
+                // Every endpoint of the interface fits; a stale address from
+                // an earlier configuration is the only way to get here, so
+                // recycle a slot instead of failing the transfer.
+                function_toggles_[0] = {address, false, true};
+
+                return function_toggles_[0].toggle;
+            }
+
+            void reset_function_toggles() {
+                for (endpoint_toggle& entry : function_toggles_)
+                    entry = {};
             }
 
             volatile uint8_t*                         base_ = nullptr;
@@ -1575,12 +1668,12 @@ namespace astia::usb::ehci {
             uint8_t                                   active_address_    = 0;
             uint8_t                                   active_max_packet_ = 64;
             astia::u32                                next_usb_identity_ = 0;
-            bool                                      bulk_in_toggle_    = false;
-            bool                                      bulk_out_toggle_   = false;
-            bool                                      function_bulk_in_toggle_  = false;
-            bool                                      function_bulk_out_toggle_ = false;
-            bool                                      interrupt_toggle_         = false;
-            bool                                      port_power_control_       = false;
+            endpoint_toggle                           function_toggles_[max_endpoints]{};
+            astia::core::spinlock                     transfer_lock_{};
+            bool                                      bulk_in_toggle_     = false;
+            bool                                      bulk_out_toggle_    = false;
+            bool                                      interrupt_toggle_   = false;
+            bool                                      port_power_control_ = false;
         };
     } // namespace
 

@@ -333,10 +333,11 @@ namespace astia::rtl8188cu {
         if (!_firmware_raw.allocate(firmware_pages, true))
             co_return false;
 
+        const astia::u32 capacity =
+            static_cast<astia::u32>(_firmware_raw.pages() * astia::mm::heap::page_bytes);
+
         const auto result = co_await astia::module::read_registered(
-            firmware_path, _firmware_raw.data(),
-            static_cast<astia::u32>(_firmware_raw.pages() * astia::mm::heap::page_bytes),
-            0);
+            firmware_path, _firmware_raw.data(), capacity, 0);
 
         const astia::i64 loaded = result ? result.value : 0;
 
@@ -345,7 +346,17 @@ namespace astia::rtl8188cu {
                        static_cast<int>(loaded));
             _firmware_raw.release();
 
-            co_return true; // bring-up can still run without the MCU image
+            co_return true; // the module loads; the driver refuses to bind
+        }
+
+        if (loaded == static_cast<astia::i64>(capacity)) {
+            // The buffer is sized above the largest legal image, so a full
+            // read means the file was truncated and cannot be trusted.
+            logs::error("firmware %s larger than %u bytes", firmware_path,
+                        static_cast<unsigned>(capacity));
+            _firmware_raw.release();
+
+            co_return true;
         }
 
         firmware_error error = firmware_error::none;
@@ -354,15 +365,18 @@ namespace astia::rtl8188cu {
                                  static_cast<astia::usz>(loaded));
 
         if (!parse_firmware(raw, _firmware, error)) {
+            // A bad image must not take the whole Wi-Fi module down; the USB
+            // driver simply has nothing to download and refuses to bind.
             logs::error("firmware parse failed: %s", firmware_error_name(error));
             _firmware_raw.release();
 
-            co_return false;
+            co_return true;
         }
 
-        logs::info("firmware loaded bytes=%u pages=%u",
+        logs::info("firmware loaded bytes=%u pages=%u ramcode=%u",
                    static_cast<unsigned>(_firmware.size()),
-                   static_cast<unsigned>(firmware_page_count(_firmware)));
+                   static_cast<unsigned>(firmware_page_count(_firmware)),
+                   static_cast<unsigned>(_firmware.header.ramcode_size));
 
         co_return true;
     }
@@ -370,14 +384,17 @@ namespace astia::rtl8188cu {
     driver instance;
 
     astia::core::task<bool> init() {
-        astia::hw::driver_handle handle{};
-
-        if (astia::hw::drivers().register_driver(instance, handle,
-                                                 astia::hw::kernel_owner) != 0)
-            co_return false;
-
+        // Load the firmware before the driver becomes visible: a probe can
+        // bind the moment the registration lands, and without an image it
+        // would refuse with nothing left to re-probe it.
         const auto loaded = co_await instance.load_firmware();
 
-        co_return loaded&& loaded.value;
+        if (!loaded || !loaded.value)
+            co_return false;
+
+        astia::hw::driver_handle handle{};
+
+        co_return astia::hw::drivers().register_driver(instance, handle,
+                                                       astia::hw::kernel_owner) == 0;
     }
 } // namespace astia::rtl8188cu

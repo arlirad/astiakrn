@@ -1,3 +1,12 @@
-name : wifi load : wifi.km depends : -eth - ip - udp - tcp -
-    usb match : -bus : pci       vendor : 0x8086 device : 0x24fd -
-                       bus : usb vendor : 0x0bda device : 0x8176
+name: wifi
+load: wifi.km
+depends:
+  - eth
+  - ip
+  - udp
+  - tcp
+  - usb
+match:
+  - bus: pci
+    vendor: 0x8086
+    device: 0x24fd
