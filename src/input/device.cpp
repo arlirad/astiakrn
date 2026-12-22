@@ -52,7 +52,8 @@ namespace astia::input {
         u32 pending_terminal = no_terminal;
 
         // Installed by the userspace event device (or a host test).
-        event_publisher publisher_hook = nullptr;
+        event_publisher   publisher_hook         = nullptr;
+        pointer_publisher pointer_publisher_hook = nullptr;
 
         device_state* find_active(device_handle handle) {
             if (!handle.valid() || handle.slot >= max_devices)
@@ -143,6 +144,10 @@ namespace astia::input {
 
     void set_event_publisher(event_publisher publisher) {
         publisher_hook = publisher;
+    }
+
+    void set_pointer_publisher(pointer_publisher publisher) {
+        pointer_publisher_hook = publisher;
     }
 
     device_handle open_device() {
@@ -302,6 +307,24 @@ namespace astia::input {
         }
 
         return emit(output);
+    }
+
+    bool submit(device_handle handle, pointer_event event) {
+        pointer_publisher publish = nullptr;
+
+        {
+            arch::interrupt_spinlock_guard guard(registry_lock);
+
+            if (find_active(handle) == nullptr)
+                return false;
+
+            publish = pointer_publisher_hook;
+        }
+
+        if (publish != nullptr)
+            publish(event);
+
+        return true;
     }
 
     void reset_device(device_handle handle) {

@@ -4,6 +4,7 @@ set(ASTIA_PS2_SOURCES
         ps2_controller.cpp
         scancode.cpp
         ps2_keyboard.cpp
+        ps2_mouse.cpp
         module_main.cpp)
 
 set(ASTIA_PS2_ABI_HEADERS
@@ -20,9 +21,10 @@ set(ASTIA_PS2_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_controller.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scancode.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_keyboard.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/ps2_mouse.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ps2_fake_8042.hpp)
 
-set(ASTIA_PS2_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/ps2-keyboard.km)
+set(ASTIA_PS2_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/ps2.km)
 
 set(ASTIA_PS2_OBJECTS)
 foreach(_astia_ps2_source IN LISTS ASTIA_PS2_SOURCES)
@@ -44,7 +46,7 @@ foreach(_astia_ps2_source IN LISTS ASTIA_PS2_SOURCES)
                     -I${CMAKE_CURRENT_SOURCE_DIR}
             DEPENDS ${ASTIA_PS2_ABI_HEADERS}
                     ${ASTIA_PS2_LOCAL_HEADERS}
-            COMMENT "Compiling PS/2 keyboard module ${_astia_ps2_source}")
+            COMMENT "Compiling PS/2 input module ${_astia_ps2_source}")
     list(APPEND ASTIA_PS2_OBJECTS ${_astia_ps2_object})
 endforeach()
 
@@ -55,9 +57,9 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-imports.sh ${ASTIA_PS2_OBJECT}
         DEPENDS ${ASTIA_PS2_OBJECTS}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-imports.sh
-        COMMENT "Linking PS/2 keyboard loadable module"
+        COMMENT "Linking PS/2 input loadable module"
         VERBATIM)
-add_custom_target(ps2_keyboard_module ALL DEPENDS ${ASTIA_PS2_OBJECT})
+add_custom_target(ps2_module ALL DEPENDS ${ASTIA_PS2_OBJECT})
 
 function(astia_ps2_add_unit name)
     set(_output ${CMAKE_CURRENT_BINARY_DIR}/${name})
@@ -97,14 +99,20 @@ astia_ps2_add_unit(ps2_keyboard_unit
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_controller.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scancode.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_keyboard.cpp)
-add_dependencies(ps2_keyboard_unit_target ps2_keyboard_module)
+
+astia_ps2_add_unit(ps2_mouse_unit
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/ps2_mouse_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/ps2_controller.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/ps2_mouse.cpp)
+add_dependencies(ps2_keyboard_unit_target ps2_module)
+add_dependencies(ps2_mouse_unit_target ps2_module)
 
 find_program(ASTIA_PS2_QEMU qemu-system-x86_64)
 find_program(ASTIA_PS2_CPIO cpio)
 find_program(ASTIA_PS2_GRUB_FILE grub-file)
 find_program(ASTIA_PS2_GRUB_MKRESCUE grub-mkrescue)
 
-set(ASTIA_PS2_ISO ${CMAKE_CURRENT_BINARY_DIR}/astia-ps2-keyboard.iso)
+set(ASTIA_PS2_ISO ${CMAKE_CURRENT_BINARY_DIR}/astia-ps2.iso)
 
 if(ASTIA_PS2_CPIO AND ASTIA_PS2_GRUB_FILE AND ASTIA_PS2_GRUB_MKRESCUE
         AND TARGET astiakrn_runtime)
@@ -128,26 +136,26 @@ if(ASTIA_PS2_CPIO AND ASTIA_PS2_GRUB_FILE AND ASTIA_PS2_GRUB_MKRESCUE
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ps2_ttv0_probe.c
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ps2_noop.c
                     astiakrn_runtime
-            COMMENT "Building PS/2 keyboard boot ISO"
+            COMMENT "Building PS/2 input boot ISO"
             VERBATIM)
-    add_custom_target(astia_ps2_keyboard_iso ALL DEPENDS ${ASTIA_PS2_ISO})
+    add_custom_target(astia_ps2_iso ALL DEPENDS ${ASTIA_PS2_ISO})
 endif()
 
 if(ASTIA_BUILD_TESTS)
-    add_test(NAME ps2_keyboard_imports
+    add_test(NAME ps2_imports
             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-imports.sh
                     ${ASTIA_PS2_OBJECT})
-    set_tests_properties(ps2_keyboard_imports PROPERTIES
+    set_tests_properties(ps2_imports PROPERTIES
             LABELS "module;ps2;input;abi;deterministic"
             FIXTURES_REQUIRED astia-module-host)
 
-    if(ASTIA_PS2_QEMU AND TARGET astia_ps2_keyboard_iso)
-        add_test(NAME astia_ps2_keyboard_qemu
+    if(ASTIA_PS2_QEMU AND TARGET astia_ps2_iso)
+        add_test(NAME astia_ps2_qemu
                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh
                         ${ASTIA_PS2_QEMU}
                         ${ASTIA_PS2_ISO}
-                        ${CMAKE_CURRENT_BINARY_DIR}/ps2-keyboard-serial.log)
-        set_tests_properties(astia_ps2_keyboard_qemu PROPERTIES
+                        ${CMAKE_CURRENT_BINARY_DIR}/ps2-serial.log)
+        set_tests_properties(astia_ps2_qemu PROPERTIES
                 LABELS "module;ps2;input;qemu;boot;deterministic"
                 TIMEOUT 90
                 FIXTURES_REQUIRED astia-qemu-artifacts

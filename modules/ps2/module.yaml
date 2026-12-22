@@ -1,5 +1,5 @@
-name: ps2-keyboard
-load: ps2-keyboard.km
+name: ps2
+load: ps2.km
 # The PS/2 controller is not a discoverable bus device yet; the module is
 # part of the input set the image loads explicitly.
 autoload: false

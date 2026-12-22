@@ -4,10 +4,11 @@
 #include <astia/input/event.hpp>
 
 namespace astia::input {
-    /// Generation-checked handle to one registered keyboard device.
+    /// Generation-checked handle to one registered input device.
     ///
     /// Devices are independent: each owns its modifier, lock, held-key and
-    /// typematic state, so two keyboards never interfere.
+    /// typematic state, so two keyboards never interfere. A pointer uses the
+    /// same registration; its samples carry no keyboard state.
     struct device_handle {
         u32 slot       = 0;
         u32 generation = 0;
@@ -17,8 +18,8 @@ namespace astia::input {
         }
     };
 
-    /// Registers one keyboard with the input core. Returns an invalid handle
-    /// when every device slot is taken.
+    /// Registers one input device with the input core. Returns an invalid
+    /// handle when every device slot is taken.
     device_handle open_device();
 
     /// Releases the device and clears its state. The repeat timer is
@@ -35,6 +36,11 @@ namespace astia::input {
     /// Returns false only when the terminal sink rejected at least one byte
     /// or the handle is stale.
     bool submit(device_handle handle, key_event event);
+
+    /// Delivers one relative pointer sample to the registered device's
+    /// publisher (the userspace event stream). Pointer samples never reach the
+    /// terminal. Returns false only when the handle is stale.
+    bool submit(device_handle handle, pointer_event event);
 
     /// Forgets the held keys and stops repeat after a transport desync (a USB
     /// rollover report or a PS/2 decoder reset). Modifier state is kept; the

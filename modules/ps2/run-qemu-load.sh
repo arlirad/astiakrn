@@ -93,8 +93,9 @@ def qmp(connection, payload):
 
 
 try:
-    wait_serial(b"ps2-keyboard: resident module loaded", "the module load marker")
-    wait_serial(b"ps2-keyboard: ready irq=1", "the PS/2 ready/IRQ marker")
+    wait_serial(b"ps2: resident module loaded", "the module load marker")
+    wait_serial(b"ps2: ready irq=1", "the PS/2 ready/IRQ marker")
+    wait_serial(b"ps2: mouse ready packets=4", "the IntelliMouse packet mode")
     wait_serial(b"PS2_READY", "the ttv0 probe readiness marker")
     wait_serial(b"framebuffer: ready", "the GRUB framebuffer marker")
 
@@ -111,6 +112,25 @@ try:
     wait_serial(b"PS2_INPUT_READY", "the input event probe marker")
     for marker in (b"INPUT:1:1", b"INPUT:2:1", b"INPUT:3:1"):
         wait_serial(marker, "the input event %s" % marker.decode())
+
+    # The PS/2 mouse shares the 8042 with the keyboard. HMP mouse commands
+    # inject through QEMU's input layer, so the whole AUX path (IRQ12,
+    # packet assembly, input core, /dev/input0) is exercised.
+    def monitor(command):
+        response = qmp(qmp_connection, {
+            "execute": "human-monitor-command",
+            "arguments": {"command-line": command},
+        })
+        if b'"error"' in response:
+            raise RuntimeError("QMP %s failed: %r" % (command, response))
+
+    monitor("mouse_move 20 10")
+    wait_serial(b"POINTER:20:10:0:0", "the injected relative motion")
+    monitor("mouse_button 1")
+    wait_serial(b"POINTER:0:0:0:1", "the injected left button press")
+    monitor("mouse_button 0")
+    wait_serial(b"POINTER:0:0:0:0", "the injected left button release")
+    wait_serial(b"PS2_POINTER_DONE", "the pointer probe completion marker")
     try:
         qmp(qmp_connection, {"execute": "quit"})
     except OSError:

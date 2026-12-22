@@ -29,7 +29,14 @@ namespace astia::test {
         u8   self_test_reply                     = 0x55;
         u8   self_test_reset_config              = 0x45;
         u8   port_test_reply                     = 0x00;
+        u8   aux_port_test_reply                 = 0x00;
         u8   reset_bat                           = 0xAA;
+
+        // Auxiliary (mouse) device model.
+        bool aux_wheel       = true; // answers the 200/100/80 IntelliMouse magic
+        bool aux_no_ack      = false;
+        bool aux_reset_reply = true;
+        u8   mouse_id        = 0;
 
         u32 status_reads   = 0;
         u32 foreign_reads  = 0;
@@ -38,10 +45,15 @@ namespace astia::test {
         std::deque<u8>             output;
         std::deque<u8>             output_flags;
         std::vector<u8>            keyboard_commands;
+        std::vector<u8>            mouse_commands;
         std::vector<ps2_operation> operations;
 
         void queue_keyboard(u8 byte) {
             queue_keyboard_with_flags(byte, 0);
+        }
+
+        void queue_aux(u8 byte) {
+            queue_keyboard_with_flags(byte, 0x20);
         }
 
         void queue_keyboard_with_flags(u8 byte, u8 flags) {
@@ -73,6 +85,13 @@ namespace astia::test {
 
             if (!no_ack)
                 queue_keyboard(0xFA);
+        }
+
+        void reply_aux_command() {
+            if (aux_no_ack)
+                return;
+
+            queue_aux(0xFA);
         }
 
         u8 read_status() {
@@ -119,7 +138,8 @@ namespace astia::test {
                 queue_controller_reply(config);
                 break;
             case 0x60:
-                pending = pending_mode::config;
+                pending      = pending_mode::config;
+                aux_selected = false;
 
                 break;
             case 0xAA:
@@ -132,8 +152,15 @@ namespace astia::test {
             case 0xAB:
                 queue_controller_reply(port_test_reply);
                 break;
+            case 0xA9:
+                queue_controller_reply(aux_port_test_reply);
+                break;
             case 0xA7:
                 config |= 0x20;
+
+                break;
+            case 0xA8:
+                config &= static_cast<u8>(~0x20);
 
                 break;
             case 0xAD:
@@ -145,7 +172,17 @@ namespace astia::test {
 
                 break;
             case 0xD2:
-                pending = pending_mode::output;
+                pending      = pending_mode::output;
+                aux_selected = false;
+
+                break;
+            case 0xD3:
+                pending      = pending_mode::aux_output;
+                aux_selected = false;
+
+                break;
+            case 0xD4:
+                aux_selected = true;
 
                 break;
             default:
@@ -167,6 +204,22 @@ namespace astia::test {
                 queue_keyboard(value);
 
                 pending = pending_mode::none;
+
+                return;
+            }
+
+            if (pending == pending_mode::aux_output) {
+                queue_aux(value);
+
+                pending = pending_mode::none;
+
+                return;
+            }
+
+            if (aux_selected) {
+                aux_selected = false;
+
+                mouse_command(value);
 
                 return;
             }
@@ -208,10 +261,72 @@ namespace astia::test {
         }
 
         private:
-        enum class pending_mode : u8 { none, config, output };
+        enum class pending_mode : u8 { none, config, output, aux_output };
 
-        pending_mode pending          = pending_mode::none;
-        bool         expect_parameter = false;
+        void mouse_command(u8 value) {
+            mouse_commands.push_back(value);
+
+            if (mouse_expect_parameter) {
+                mouse_expect_parameter = false;
+
+                if (aux_wheel) {
+                    if (mouse_rate_step == 0 && value == 200) {
+                        mouse_rate_step = 1;
+                    }
+                    else if (mouse_rate_step == 1 && value == 100) {
+                        mouse_rate_step = 2;
+                    }
+                    else if (mouse_rate_step == 2 && value == 80) {
+                        mouse_rate_step = 3;
+                        mouse_id        = 3;
+                    }
+                    else {
+                        mouse_rate_step = 0;
+                    }
+                }
+
+                reply_aux_command();
+
+                return;
+            }
+
+            switch (value) {
+            case 0xF3:
+                mouse_expect_parameter = true;
+
+                reply_aux_command();
+                break;
+            case 0xF2:
+                reply_aux_command();
+                queue_aux(mouse_id);
+                break;
+            case 0xFF:
+                mouse_id        = 0;
+                mouse_rate_step = 0;
+
+                if (aux_reset_reply) {
+                    queue_aux(0xFA);
+                    queue_aux(0xAA);
+                    queue_aux(0x00);
+                }
+
+                break;
+            case 0xF6:
+                mouse_rate_step = 0;
+
+                reply_aux_command();
+                break;
+            default:
+                reply_aux_command();
+                break;
+            }
+        }
+
+        pending_mode pending                = pending_mode::none;
+        bool         expect_parameter       = false;
+        bool         aux_selected           = false;
+        bool         mouse_expect_parameter = false;
+        u8           mouse_rate_step        = 0;
     };
 
     inline u8 fake_read8(void* context, u16 port) {

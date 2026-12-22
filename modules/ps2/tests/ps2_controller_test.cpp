@@ -32,8 +32,10 @@ ASTIA_TEST(ps2_controller_initializes_in_order_and_preserves_config) {
     ps2_controller      controller(window, 64);
 
     ASTIA_CHECK(controller.initialize() == ps2_error::none);
-    ASTIA_CHECK(controller.config() == 0x24);
-    ASTIA_CHECK(fake.operations.size() == 18);
+    ASTIA_CHECK(controller.config() == 0x04);
+    ASTIA_CHECK(controller.aux_present());
+    ASTIA_CHECK(fake.config == 0x04);
+    ASTIA_CHECK(fake.operations.size() == 20);
     ASTIA_CHECK(operation_at(fake.operations, 0, true, 0xAD));
     ASTIA_CHECK(operation_at(fake.operations, 1, true, 0x20));
     ASTIA_CHECK(operation_at(fake.operations, 2, true, 0xA7));
@@ -46,22 +48,24 @@ ASTIA_TEST(ps2_controller_initializes_in_order_and_preserves_config) {
     ASTIA_CHECK(operation_at(fake.operations, 9, false, 0x34));
     ASTIA_CHECK(operation_at(fake.operations, 10, true, 0x20));
     ASTIA_CHECK(operation_at(fake.operations, 11, true, 0xAB));
-    ASTIA_CHECK(operation_at(fake.operations, 12, true, 0x60));
-    ASTIA_CHECK(operation_at(fake.operations, 13, false, 0x34));
-    ASTIA_CHECK(operation_at(fake.operations, 14, true, 0x20));
-    ASTIA_CHECK(operation_at(fake.operations, 15, true, 0x60));
-    ASTIA_CHECK(operation_at(fake.operations, 16, false, 0x24));
-    ASTIA_CHECK(operation_at(fake.operations, 17, true, 0xAE));
+    ASTIA_CHECK(operation_at(fake.operations, 12, true, 0xA9));
+    ASTIA_CHECK(operation_at(fake.operations, 13, true, 0x60));
+    ASTIA_CHECK(operation_at(fake.operations, 14, false, 0x14));
+    ASTIA_CHECK(operation_at(fake.operations, 15, true, 0x20));
+    ASTIA_CHECK(operation_at(fake.operations, 16, true, 0x60));
+    ASTIA_CHECK(operation_at(fake.operations, 17, false, 0x04));
+    ASTIA_CHECK(operation_at(fake.operations, 18, true, 0xAE));
+    ASTIA_CHECK(operation_at(fake.operations, 19, true, 0xA8));
 
     ASTIA_CHECK(controller.enable_interrupt() == ps2_error::none);
-    ASTIA_CHECK(controller.config() == 0x25);
+    ASTIA_CHECK(controller.config() == 0x07);
     ASTIA_CHECK((controller.config() & ps2_controller::config_translate) == 0);
-    ASTIA_CHECK(fake.operations.size() == 20);
-    ASTIA_CHECK(operation_at(fake.operations, 18, true, 0x60));
-    ASTIA_CHECK(operation_at(fake.operations, 19, false, 0x25));
+    ASTIA_CHECK(fake.operations.size() == 22);
+    ASTIA_CHECK(operation_at(fake.operations, 20, true, 0x60));
+    ASTIA_CHECK(operation_at(fake.operations, 21, false, 0x07));
 }
 
-ASTIA_TEST(ps2_controller_disables_the_unserviced_aux_port) {
+ASTIA_TEST(ps2_controller_enables_the_aux_port_when_present) {
     astia::test::fake_8042 fake;
 
     fake.config = 0x45;
@@ -71,23 +75,49 @@ ASTIA_TEST(ps2_controller_disables_the_unserviced_aux_port) {
     ps2_controller      controller(window, 64);
 
     ASTIA_CHECK(controller.initialize() == ps2_error::none);
-    ASTIA_CHECK(controller.config() == 0x24);
-    ASTIA_CHECK((controller.config() & ps2_controller::config_aux_disable) != 0);
-    ASTIA_CHECK(fake.config == 0x24);
+    ASTIA_CHECK(controller.aux_present());
+    ASTIA_CHECK(controller.config() == 0x04);
+    ASTIA_CHECK((controller.config() & ps2_controller::config_aux_disable) == 0);
+    ASTIA_CHECK(fake.config == 0x04);
 }
 
-ASTIA_TEST(ps2_controller_skips_pending_aux_bytes) {
+ASTIA_TEST(ps2_controller_keeps_the_aux_port_disabled_when_absent) {
+    astia::test::fake_8042 fake;
+
+    fake.config              = 0x65;
+    fake.aux_port_test_reply = 0xFF;
+
+    astia::dev::pio_bus bus{};
+    io_port_window      window = window_for(fake, bus);
+    ps2_controller      controller(window, 64);
+
+    ASTIA_CHECK(controller.initialize() == ps2_error::none);
+    ASTIA_CHECK(!controller.aux_present());
+    ASTIA_CHECK((controller.config() & ps2_controller::config_aux_disable) != 0);
+    ASTIA_CHECK(fake.config == 0x24);
+
+    // No A8: the aux clock stays disabled.
+    for (const auto& operation : fake.operations) {
+        if (operation.command)
+            ASTIA_CHECK(operation.value != 0xA8);
+    }
+}
+
+ASTIA_TEST(ps2_controller_reads_each_port_without_stealing_the_other) {
     astia::test::fake_8042 fake;
 
     astia::dev::pio_bus bus{};
     io_port_window      window = window_for(fake, bus);
     ps2_controller      controller(window, 64);
 
-    fake.queue_keyboard_with_flags(0x11, ps2_controller::status_aux_full);
+    fake.queue_aux(0x08);
     fake.queue_keyboard(0x1C);
 
     astia::u8 byte = 0;
 
+    ASTIA_CHECK(!controller.read_scan_code(byte));
+    ASTIA_CHECK(controller.read_aux_byte(byte));
+    ASTIA_CHECK(byte == 0x08);
     ASTIA_CHECK(controller.read_scan_code(byte));
     ASTIA_CHECK(byte == 0x1C);
     ASTIA_CHECK(fake.output.empty());
@@ -120,7 +150,7 @@ ASTIA_TEST(ps2_controller_reapplies_disabled_config_after_self_test) {
     ps2_controller      controller(window, 64);
 
     ASTIA_CHECK(controller.initialize() == ps2_error::none);
-    ASTIA_CHECK(controller.config() == 0x24);
+    ASTIA_CHECK(controller.config() == 0x04);
 
     astia::usz self_test = fake.operations.size();
 
@@ -189,8 +219,13 @@ ASTIA_TEST(ps2_controller_keeps_both_ports_disabled_through_self_test) {
 
         ++config_writes;
 
-        if (config_writes <= 3) {
+        if (config_writes <= 2) {
             ASTIA_CHECK((value & 0x30) == 0x30);
+        }
+        else if (config_writes == 3) {
+            // The keyboard interface stays inhibited until the final write;
+            // the auxiliary port is enabled for its driver at this point.
+            ASTIA_CHECK((value & 0x10) != 0);
         }
         else {
             ASTIA_CHECK((value & 0x30) != 0x30);
@@ -211,7 +246,7 @@ ASTIA_TEST(ps2_controller_ignores_scan_bytes_during_controller_replies) {
     ps2_controller      controller(window, 256);
 
     ASTIA_CHECK(controller.initialize() == ps2_error::none);
-    ASTIA_CHECK(controller.config() == 0x24);
+    ASTIA_CHECK(controller.config() == 0x04);
     ASTIA_CHECK(fake.output.empty());
 
     for (const auto& operation : fake.operations) {
@@ -375,11 +410,14 @@ ASTIA_TEST(ps2_controller_read_scan_code_is_nonblocking_and_filtered) {
 
     ASTIA_CHECK(!controller.read_scan_code(byte));
 
-    fake.queue_keyboard_with_flags(0x1C, 0x20);
+    fake.queue_aux(0x11);
     fake.queue_keyboard(0xFA);
     fake.queue_keyboard_with_flags(0x1C, 0x40);
     fake.queue_keyboard_with_flags(0x1C, 0x80);
     fake.queue_keyboard(0x32);
+    ASTIA_CHECK(!controller.read_scan_code(byte));
+    ASTIA_CHECK(controller.read_aux_byte(byte));
+    ASTIA_CHECK(byte == 0x11);
     ASTIA_CHECK(controller.read_scan_code(byte));
     ASTIA_CHECK(byte == 0x32);
     ASTIA_CHECK(!controller.read_scan_code(byte));
@@ -396,6 +434,57 @@ ASTIA_TEST(ps2_controller_inject_output_uses_0xd2_then_data) {
     ASTIA_CHECK(operation_at(fake.operations, 0, true, 0xD2));
     ASTIA_CHECK(operation_at(fake.operations, 1, false, 0x4B));
     ASTIA_CHECK(fake.output.size() == 1 && fake.output.front() == 0x4B);
+}
+
+ASTIA_TEST(ps2_controller_inject_aux_output_uses_0xd3_then_data) {
+    astia::test::fake_8042 fake;
+    astia::dev::pio_bus    bus{};
+    io_port_window         window = window_for(fake, bus);
+    ps2_controller         controller(window, 64);
+
+    ASTIA_CHECK(controller.inject_aux_output(0x08) == ps2_error::none);
+    ASTIA_CHECK(fake.operations.size() == 2);
+    ASTIA_CHECK(operation_at(fake.operations, 0, true, 0xD3));
+    ASTIA_CHECK(operation_at(fake.operations, 1, false, 0x08));
+
+    astia::u8 byte = 0;
+
+    ASTIA_CHECK(controller.read_aux_byte(byte));
+    ASTIA_CHECK(byte == 0x08);
+    ASTIA_CHECK(!controller.read_scan_code(byte));
+}
+
+ASTIA_TEST(ps2_controller_routes_mouse_commands_through_0xd4) {
+    astia::test::fake_8042 fake;
+    astia::dev::pio_bus    bus{};
+    io_port_window         window = window_for(fake, bus);
+    ps2_controller         controller(window, 64);
+
+    ASTIA_CHECK(controller.mouse_command(0xF4) == ps2_error::none);
+    ASTIA_CHECK(operation_at(fake.operations, 0, true, 0xD4));
+    ASTIA_CHECK(operation_at(fake.operations, 1, false, 0xF4));
+    ASTIA_CHECK(fake.mouse_commands.size() == 1);
+    ASTIA_CHECK(fake.mouse_commands[0] == 0xF4);
+}
+
+ASTIA_TEST(ps2_controller_mouse_reset_and_wheel_id) {
+    astia::test::fake_8042 fake;
+    astia::dev::pio_bus    bus{};
+    io_port_window         window = window_for(fake, bus);
+    ps2_controller         controller(window, 64);
+
+    ASTIA_CHECK(controller.reset_mouse() == ps2_error::none);
+
+    astia::u8 id = 0xEE;
+
+    ASTIA_CHECK(controller.get_mouse_id(id) == ps2_error::none);
+    ASTIA_CHECK(id == 0);
+
+    ASTIA_CHECK(controller.set_mouse_sample_rate(200) == ps2_error::none);
+    ASTIA_CHECK(controller.set_mouse_sample_rate(100) == ps2_error::none);
+    ASTIA_CHECK(controller.set_mouse_sample_rate(80) == ps2_error::none);
+    ASTIA_CHECK(controller.get_mouse_id(id) == ps2_error::none);
+    ASTIA_CHECK(id == 3);
 }
 
 ASTIA_TEST(io_port_window_rejects_ports_outside_granted_range) {

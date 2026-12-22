@@ -15,7 +15,8 @@ namespace astia::ps2 {
         ps2_error initialize();
 
         /// Bounded ISR drain: never waits and never blocks the controller.
-        void irq();
+        /// Returns the number of first-port bytes consumed.
+        u32 irq();
 
         /// Feed one scan-code byte. The decoder maps it to a normalized input
         /// event; modifiers, locks and repeat are the input core's job.

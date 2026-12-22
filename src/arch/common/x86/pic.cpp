@@ -46,6 +46,13 @@ namespace astia::arch::x86::pic {
         const u8  bit  = static_cast<u8>(1u << (irq & 7));
 
         outb(port, static_cast<u8>(inb(port) & static_cast<u8>(~bit)));
+
+        // A slave line reaches the CPU only through the master's cascade
+        // input, so unmasking IRQ8..15 must open IRQ2 as well.
+        if (irq >= slave_irq_offset)
+            outb(master_data_port,
+                 static_cast<u8>(inb(master_data_port) &
+                                 static_cast<u8>(~(1u << icw3_slave_cascade_id))));
     }
 
     void eoi(u32 vector) {
