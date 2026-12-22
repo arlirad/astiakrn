@@ -8,4 +8,8 @@ match:
   - bus: pci
     class: 0x0c
     subclass: 0x03
+    prog-if: 0x20
+  - bus: pci
+    class: 0x0c
+    subclass: 0x03
     prog-if: 0x00

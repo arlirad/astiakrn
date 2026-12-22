@@ -4,6 +4,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/hw/driver.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/hw/platform.hpp>
 #include <astia/hw/usb.hpp>
 #include <astia/log.hpp>
@@ -182,8 +183,8 @@ namespace astia::usb::ehci {
 
         class controller final : public function_host {
             public:
-            bool start(uint32_t base) {
-                base_ = reinterpret_cast<volatile uint8_t*>(static_cast<uint64_t>(base));
+            bool start(uintptr_t base) {
+                base_ = reinterpret_cast<volatile uint8_t*>(base);
 
                 // The A10 has no IOMMU and the descriptors store 32-bit
                 // addresses: keep every DMA buffer below 4 GiB.  Descriptor
@@ -233,25 +234,47 @@ namespace astia::usb::ehci {
                 for (unsigned port = 1; port <= ports_; ++port) {
                     (void) power_port(port);
 
-                    const uint32_t value = reg32(op_, op_portsc + (port - 1) * 4);
+                    volatile uint32_t& portsc = reg32(op_, op_portsc + (port - 1) * 4);
 
-                    if ((value & port_connected) == 0 || (value & port_owner) != 0)
+                    port_ownership ownership{};
+
+                    ownership.observe((portsc & port_connected) != 0,
+                                      (portsc & port_owner) != 0);
+
+                    // A companion-owned port (or an empty one) is not ours.
+                    if (ownership.step() != port_action::reset)
                         continue;
 
                     uint8_t speed = 0;
 
-                    if (!reset_port(port, speed)) {
-                        ehci_logs::warning("port %u reset failed", port);
+                    if (reset_port(port, speed)) {
+                        ehci_logs::info("port %u enabled speed=%u", port, speed);
+
+                        speed_ = speed;
+
+                        if (enumerate_device(port, speed))
+                            ++found;
 
                         continue;
                     }
 
-                    ehci_logs::info("port %u enabled speed=%u", port, speed);
+                    // The reset did not enable the port: a full/low-speed
+                    // device must be handed to its companion.
+                    ownership.observe((portsc & port_connected) != 0,
+                                      (portsc & port_owner) != 0);
+                    ownership.reset_finished((portsc & port_enabled) != 0);
 
-                    speed_ = speed;
+                    if (ownership.step() != port_action::hand_off)
+                        continue;
 
-                    if (enumerate_device(port, speed))
-                        ++found;
+                    portsc = (portsc & ~port_change_bits) | port_owner;
+
+                    ownership.handoff_finished((portsc & port_owner) != 0);
+
+                    if (ownership.companion)
+                        ehci_logs::info("port %u handed to companion", port);
+                    else
+                        ehci_logs::warning("port %u has no companion", port);
                 }
 
                 return found;
@@ -1423,9 +1446,9 @@ namespace astia::usb::ehci {
         alignas(controller) unsigned char controller_storage[controller_slots]
                                                             [sizeof(controller)];
         controller* controller_instances[controller_slots]{};
-        astia::u32  controller_bases[controller_slots]{};
+        uintptr_t   controller_bases[controller_slots]{};
 
-        controller* controller_for(astia::u32 base) {
+        controller* controller_for(uintptr_t base) {
             for (unsigned index = 0; index < controller_slots; ++index) {
                 if (controller_instances[index] != nullptr &&
                     controller_bases[index] == base)
@@ -1484,11 +1507,12 @@ namespace astia::usb::ehci {
                     co_return -ENODEV;
 #endif
 
-                const astia::u32 base     = static_cast<astia::u32>(range.base);
-                controller*      instance = controller_for(base);
+                const uintptr_t base     = static_cast<uintptr_t>(range.base);
+                controller*     instance = controller_for(base);
 
                 if (instance == nullptr || !instance->start(base)) {
-                    ehci_logs::error("EHCI unavailable at 0x%x", base);
+                    ehci_logs::error("EHCI unavailable at 0x%x",
+                                     static_cast<unsigned>(range.base));
 
                     co_return -ENODEV;
                 }
@@ -1514,7 +1538,110 @@ namespace astia::usb::ehci {
         };
 
         platform_driver platform_driver_instance;
+
+        /// Keeps the PCI BAR mapping alive for each controller instance: the
+        /// controller registers are used for the module's lifetime.
+        astia::hw::pci_mmio_region controller_regions[controller_slots];
+
+        unsigned controller_slot(const controller* instance) {
+            for (unsigned index = 0; index < controller_slots; ++index) {
+                if (controller_instances[index] == instance)
+                    return index;
+            }
+
+            return controller_slots;
+        }
+
+        /// Binds the PCI EHCI function so its root ports can be routed
+        /// between the controller and the UHCI/OHCI companions.
+        class pci_driver final : public astia::hw::driver {
+            public:
+            const char* name() const override {
+                return "ehci-pci";
+            }
+
+            bool match(const astia::hw::device_info& info) const override {
+                const auto* pci = astia::hw::pci_device_info::get(info);
+
+                if (pci == nullptr)
+                    return false;
+
+                const astia::hw::pci_device& device = pci->device();
+
+                return device.class_code == 0x0c && device.subclass == 0x03 &&
+                       device.programming_interface == 0x20 && device.bar_count > 0 &&
+                       device.bars[0].present &&
+                       device.bars[0].kind == astia::hw::pci_bar_kind::memory;
+            }
+
+            astia::core::task<astia::i64>
+            probe(const astia::hw::device_info& info) override {
+                const auto* pci = astia::hw::pci_device_info::get(info);
+
+                if (pci == nullptr)
+                    co_return -ENODEV;
+
+                auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+
+                if (stable == nullptr)
+                    co_return -ENODEV;
+
+                astia::hw::pci_mmio_region region;
+
+                if (!region.acquire(*stable, 0))
+                    co_return -ENODEV;
+
+                const uintptr_t base = static_cast<uintptr_t>(region.base());
+
+                if (base == 0 || region.length() < ehci_min_window)
+                    co_return -ENODEV;
+
+                controller* instance = controller_for(base);
+
+                if (instance == nullptr || !instance->start(base)) {
+                    ehci_logs::error("EHCI PCI unavailable");
+
+                    co_return -ENODEV;
+                }
+
+                const unsigned slot = controller_slot(instance);
+
+                if (slot >= controller_slots)
+                    co_return -ENODEV;
+
+                controller_regions[slot] =
+                    static_cast<astia::hw::pci_mmio_region&&>(region);
+
+                const int found = instance->enumerate_ports();
+
+                ehci_logs::info("enumeration finished devices=%d", found);
+
+                co_return 0;
+            }
+
+            astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
+                co_return 0;
+            }
+
+            astia::core::task<void> stop(const astia::hw::device_info&) override {
+                co_return astia::error_t::enone;
+            }
+
+            astia::core::task<void> remove(const astia::hw::device_info&) override {
+                co_return astia::error_t::enone;
+            }
+        };
+
+        pci_driver pci_driver_instance;
     } // namespace
+
+    int register_pci_driver() {
+        astia::hw::driver_handle handle{};
+
+        return static_cast<int>(astia::hw::drivers().register_driver(
+            pci_driver_instance, handle, astia::hw::kernel_owner,
+            astia::hw::driver_resource_mmio));
+    }
 
     int register_platform_driver() {
         astia::hw::driver_handle handle{};

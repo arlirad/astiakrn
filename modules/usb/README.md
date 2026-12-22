@@ -120,6 +120,16 @@ hosts. DMA memory comes from `dma_buffer`; on Cortex-A8 the driver cleans the
 data cache before the controller reads a descriptor or buffer and invalidates
 it before the CPU reads completion status.
 
+The same controller class binds the PCI EHCI function (`ehci-pci`,
+programming interface 0x20) as well. Its root ports are shared with the
+UHCI/OHCI companions, so each port goes through `port_ownership` in `ehci.hpp`:
+an EHCI-owned connected port is reset, a port that did not come up high speed
+is handed back by setting `POWNER`, and a companion-owned port is left alone.
+A handoff only counts when the `POWNER` read-back confirms it; without a
+companion the bit is read-only and the attempt is dropped. The state machine is
+host-tested, and the `usb_ehci_qemu_pci` test boots QEMU's q35 EHCI with a
+high-speed keyboard.
+
 `run-ehci-qemu.sh` boots the sun4i kernel on QEMU's `cubieboard` machine with
 a high-speed keyboard (control, interrupt and HID class binding) and then with
 a mass-storage device (bulk-only INQUIRY). It wraps the kernel as a uImage so

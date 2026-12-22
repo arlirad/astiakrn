@@ -105,6 +105,13 @@ if [ "$kind" = "storage" ]; then
         -serial "file:$log" -display none -monitor none \
         -device isa-debug-exit -no-reboot
     status=$?
+elif [ "$kind" = "ehci" ]; then
+    timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
+        -machine q35 -m 256M -kernel "$kernel" \
+        -initrd "$initrd" -usb -device usb-kbd \
+        -serial "file:$log" -display none -monitor none \
+        -device isa-debug-exit -no-reboot
+    status=$?
 else
     # piix3 UHCI is the pc machine's default USB controller; the keyboard is a
     # full-speed function on port 1.  The monitor injects a held key while the
@@ -152,18 +159,28 @@ set -e
 cat "$log"
 test "$status" -eq 1
 sh "$root/modules/assert-module-load.sh" "$log" mod/usb.km
-grep -qF 'usb::uhci: driver probe' "$log"
-grep -qF 'usb::uhci: controller ready ports=2' "$log"
-grep -qF 'usb::uhci: port 1 enabled speed=full' "$log"
-grep -qF 'usb::uhci: device configured interfaces=1' "$log"
 
 if [ "$kind" = "storage" ]; then
+    grep -qF 'usb::uhci: driver probe' "$log"
+    grep -qF 'usb::uhci: controller ready ports=2' "$log"
+    grep -qF 'usb::uhci: port 1 enabled speed=full' "$log"
+    grep -qF 'usb::uhci: device configured interfaces=1' "$log"
     grep -qF 'usb::uhci: mass-storage inquiry ' "$log"
     grep -qE 'usb::uhci: mass-storage blocks=[1-9][0-9]* block_bytes=512' "$log"
     grep -qE 'usb::uhci: block device registered /dev/usbstor[0-9]+ partitions=1' "$log"
     grep -qF 'usb::uhci: storage round trip write=1 read=1 same=1' "$log"
     printf '%s\n' 'QEMU UHCI mass-storage inquiry, capacity, block registration and write round trip passed'
+elif [ "$kind" = "ehci" ]; then
+    grep -qF 'usb::xhci: EHCI PCI driver=0' "$log"
+    grep -qF 'usb::ehci: controller ready ports=6' "$log"
+    grep -qF 'usb::ehci: HID class bound interface=0' "$log"
+    grep -qF 'usb::ehci: enumeration finished devices=1' "$log"
+    printf '%s\n' 'QEMU EHCI PCI bring-up and HID binding passed'
 else
+    grep -qF 'usb::uhci: driver probe' "$log"
+    grep -qF 'usb::uhci: controller ready ports=2' "$log"
+    grep -qF 'usb::uhci: port 1 enabled speed=full' "$log"
+    grep -qF 'usb::uhci: device configured interfaces=1' "$log"
     grep -qF 'usb::uhci: HID report ' "$log"
     grep -qF 'usb::uhci: interrupt polling started' "$log"
     grep -qE 'usb::uhci: interrupt report .*keys=4 ' "$log"
