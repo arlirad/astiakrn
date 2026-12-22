@@ -1,5 +1,7 @@
 #pragma once
 
+#include "usb_toggle.hpp"
+
 #include <stdint.h>
 
 // OHCI 1.0 host controller interface: register map, DMA link structures and
@@ -253,29 +255,6 @@ namespace astia::usb::ohci {
         entry.buffer     = buffer;
         entry.next       = next;
         entry.buffer_end = buffer_end;
-    }
-
-    /// The endpoint's data toggle after `transferred` bytes moved.
-    ///
-    /// USB 2.0 section 8.6.1: the transmitter flips the toggle after every
-    /// successfully acknowledged packet, including the final short packet.
-    /// A short packet ends the transfer but does not preserve the toggle -
-    /// it only does not *initialize* the sequence.  R1 review note on
-    /// astia#1170: the BOT IN stages and HID after a malformed report depend
-    /// on this.
-    constexpr bool advance_toggle(bool toggle, uint32_t transferred,
-                                  uint16_t max_packet) {
-        if (max_packet == 0)
-            return toggle;
-
-        // Every started transfer sends at least one packet, so a zero-byte
-        // success is one zero-length packet.  Compute the packet count as
-        // quotient plus remainder: `transferred + max_packet - 1` can wrap a
-        // 32-bit counter at the top of the address space.
-        const uint32_t packets =
-            transferred == 0 ? 1 : (transferred - 1) / max_packet + 1;
-
-        return (packets & 1u) != 0 ? !toggle : toggle;
     }
 
     /// Bytes a retired TD moved: the controller advanced the current buffer
