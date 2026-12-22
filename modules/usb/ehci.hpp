@@ -246,6 +246,14 @@ namespace astia::usb::ehci {
         entry.capabilities = qh_multiplier;
     }
 
+    /// Queue-head dword 2 for an interrupt endpoint.  The multiplier must
+    /// survive (see qh_multiplier), while the S-mask selects a microframe for
+    /// full/low speed; high speed leaves it clear because the frame list
+    /// encodes the poll rate.
+    constexpr uint32_t interrupt_capabilities(uint8_t speed) {
+        return qh_multiplier | (speed == speed_high ? 0u : 1u);
+    }
+
     /// Put the queue head back into its idle state: no current transfer and no
     /// stale completion status in the overlay.
     inline void idle_qh(qh& entry) {

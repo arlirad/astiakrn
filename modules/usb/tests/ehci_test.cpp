@@ -119,6 +119,16 @@ namespace {
         assert(((head.characteristics >> qh_speed_shift) & 0x3u) == speed_full);
     }
 
+    void test_interrupt_capabilities() {
+        // The A10 never services a queue head whose multiplier is zero, so
+        // the interrupt S-mask must never clear it.
+        assert((interrupt_capabilities(speed_high) & qh_multiplier) != 0);
+        assert((interrupt_capabilities(speed_high) & 0x1u) == 0);
+        assert((interrupt_capabilities(speed_full) & qh_multiplier) != 0);
+        assert((interrupt_capabilities(speed_full) & 0x1u) == 1);
+        assert((interrupt_capabilities(speed_low) & qh_multiplier) != 0);
+    }
+
     void test_link_types() {
         assert(link_terminate == 1u);
         assert(link_type_qh == 2u);
@@ -147,6 +157,7 @@ int main() {
     test_token_encoding();
     test_qtd_fill();
     test_qh_programming();
+    test_interrupt_capabilities();
     test_link_types();
     test_data_toggle_advance();
 
