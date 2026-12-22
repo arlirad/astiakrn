@@ -9,14 +9,23 @@ namespace astia::dev {
     namespace {
         // Static storage only: this kernel runs no global constructors and the
         // terminal lives as long as the machine does.
-        constinit usb_acm     acm_terminal{"acm"};
-        constinit device_file acm_file{&acm_terminal};
+        constinit usb_acm acm_terminal{"acm"};
+
+        /// The file object is function-local: a namespace-scope device_file
+        /// would register its destructor from a boot-time initializer, and
+        /// the kernel keeps its constructor allowlist for objects that
+        /// genuinely need one.
+        device_file& acm_file() {
+            static device_file file{&acm_terminal};
+
+            return file;
+        }
 
         bool register_acm_node(const char* name) {
             fs::device_node_descriptor descriptor{};
 
             descriptor.name        = name;
-            descriptor.node        = mm::shptr<fs::file>::borrowed(&acm_file);
+            descriptor.node        = mm::shptr<fs::file>::borrowed(&acm_file());
             descriptor.type        = fs::file_type::character;
             descriptor.permissions = fs::default_character_device_permissions;
             descriptor.capabilities =
@@ -144,7 +153,7 @@ namespace astia::dev {
         if (name == nullptr || !register_acm_node(name))
             return false;
 
-        acm_terminal.bind_ready_file(&acm_file);
+        acm_terminal.bind_ready_file(&acm_file());
 
         return true;
     }
