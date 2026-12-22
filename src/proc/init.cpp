@@ -9,13 +9,15 @@ using logs = astia::log::context<"proc">;
 #include "scheduler.hpp"
 #include "shutdown_executor.hpp"
 
+extern "C" astia::u32 astia_proc_init_stage;
+
 namespace astia::proc {
     bool register_proc_hooks();
 
     static core::task<void> step_proc(init::context&) {
         if (!proc::init()) {
-            logs::error("process registry init failed");
-
+            logs::error("process registry init failed stage=%u",
+                        static_cast<unsigned>(astia_proc_init_stage));
             astia::log::flush();
 
             co_return astia::error_t::eio;

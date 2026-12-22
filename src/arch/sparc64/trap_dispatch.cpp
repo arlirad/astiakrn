@@ -4,6 +4,16 @@
 #include "timer.hpp"
 #include "trap_frame_defs.h"
 
+extern "C" volatile astia::u64 miss_debug[16];
+extern "C" volatile astia::u64 spill_depth_max;
+extern "C" volatile astia::u64 spill_violation_count;
+
+#ifdef ASTIA_SPARC64_GENERIC
+namespace astia::arch {
+    bool resolve_user_fault(u64 addr, bool write);
+}
+#endif
+
 namespace astia::arch::sparc64 {
     // Must match trap_frame_defs.h, which traps.S uses to build the frame.
     struct trap_frame {
@@ -38,12 +48,43 @@ namespace astia::arch::sparc64 {
     } // namespace
 
     // Common C entry for traps the port cannot handle.  Called from traps.S
-    // on the trap stack with the TL=1 frame; it reports and halts.
-    extern "C" void astia_sparc64_trap_dispatch(trap_frame* frame) {
+    // on the trap stack with the TL=1 frame; it reports and halts.  Returns 1
+    // when the fault was repaired and the faulting instruction must be
+    // retried, 0 when the trap stays fatal.
+    extern "C" int astia_sparc64_trap_dispatch(trap_frame* frame) {
+        astia::u64 tag_access = 0x30;
+        astia::u64 fault_va   = 0;
+
+        // First access in the dispatcher: Tag Access still names the fault.
+        __asm__ volatile("ldxa [%1] 0x58, %0" : "=r"(fault_va) : "r"(tag_access));
+
+#ifdef ASTIA_SPARC64_GENERIC
+        // A ring-3 data fault may be a copy-on-write page or a stack page the
+        // process layer can grow; offer it before declaring it fatal.  The
+        // resolver lives in the generic-only interrupts.cpp.
+        {
+            const astia::u64 pstate = (frame->tstate >> 8) & 0xf3f;
+            const astia::u64 tt     = frame->tt;
+
+            const bool user = (pstate & 0x4) == 0;
+            const bool data = tt >= 0x68 && tt <= 0x6b;
+
+            if (user && data && resolve_user_fault(fault_va & ~astia::u64{0x1fff}, true))
+                return 1;
+        }
+#endif
+
         serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP");
 
         field("tt", frame->tt);
         field("tpc", frame->tpc);
+        field("fva", fault_va);
+        field("miss_way0_pa", miss_debug[0]);
+        field("miss_target", miss_debug[1]);
+        field("miss_tag0", miss_debug[2]);
+        field("miss_tag1", miss_debug[3]);
+        field("spill_max", spill_depth_max);
+        field("spill_viol", spill_violation_count);
         field("tnpc", frame->tnpc);
         field("tstate", frame->tstate);
         field("sp", frame->sp);
@@ -62,7 +103,17 @@ namespace astia::arch::sparc64 {
         field("i5", frame->i5);
         field("i6", frame->i6);
         field("i7", frame->i7);
+        field("l0", frame->l0);
+        field("l1", frame->l1);
+        field("l2", frame->l2);
+        field("l3", frame->l3);
+        field("l4", frame->l4);
+        field("l5", frame->l5);
+        field("l6", frame->l6);
+        field("l7", frame->l7);
 
         astia::arch::sparc64::timer::halt();
+
+        return 0;
     }
 } // namespace astia::arch::sparc64

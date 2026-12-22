@@ -9,17 +9,38 @@
 
 set(ASTIA_PORT_ARCH sparc64)
 set(ASTIA_PORT_TRIPLE sparcv9-linux-gnu)
-set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc")
+set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 set(ASTIA_PORT_ENDIAN big)
 # GNU SPARC selects big-endian by default and rejects -mbig-endian.
 set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
-# sun4u's MMU uses 8 KiB pages; the generic default is 4 KiB.
-set(CMAKE_C_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
-set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
-set(CMAKE_ASM_FLAGS_INIT "${CMAKE_ASM_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
+# The kernel uses a small freestanding subset of the C++ standard library
+# (<type_traits>, <concepts>, <coroutine>, <cstddef>, <new>).  There is no
+# sparcv9 libstdc++, so use the host's libc++ headers: that subset is
+# architecture-independent and nothing from libc++ is linked.
+set(ASTIA_SPARC64_LIBCXX_INCLUDE "/usr/include/c++/v1" CACHE PATH
+        "libc++ header directory used for the freestanding C++ subset")
+if (NOT EXISTS "${ASTIA_SPARC64_LIBCXX_INCLUDE}/type_traits")
+    message(FATAL_ERROR
+            "libc++ headers not found in ${ASTIA_SPARC64_LIBCXX_INCLUDE}; "
+            "set ASTIA_SPARC64_LIBCXX_INCLUDE")
+endif ()
+string(APPEND CMAKE_CXX_FLAGS_INIT
+        " -nostdinc++ -isystem ${ASTIA_SPARC64_LIBCXX_INCLUDE}")
+
+# No sparc64 C library headers exist, so the freestanding shims the vendored
+# decoders already use also stand in for the C headers libc++ wraps.
+get_filename_component(_astia_sparc64_compat
+        "${CMAKE_CURRENT_LIST_DIR}/../vendor/compat" ABSOLUTE)
+string(APPEND CMAKE_C_FLAGS_INIT " -isystem ${_astia_sparc64_compat}")
+string(APPEND CMAKE_CXX_FLAGS_INIT " -isystem ${_astia_sparc64_compat}")
+
+# Module custom commands do not inherit CMAKE_*_FLAGS_INIT: publish the
+# sparc64 C++ header identity in the variable the module rules also read.
+set(ASTIA_PORT_MODULE_FLAGS
+        "-nostdinc++ -isystem ${ASTIA_SPARC64_LIBCXX_INCLUDE} -isystem ${_astia_sparc64_compat}")
 
 set(ASTIA_SPARC64_BINUTILS "" CACHE PATH
         "sparc64-linux-gnu binutils prefix (GNU ld is required)")
@@ -59,6 +80,27 @@ set(CMAKE_NM "${_astia_sparc64_nm}")
 set(CMAKE_OBJCOPY "${_astia_sparc64_objcopy}")
 set(CMAKE_OBJDUMP "${_astia_sparc64_objdump}")
 set(CMAKE_READELF "${_astia_sparc64_readelf}")
+
+# The compiler runtime helpers (__clzdi2, __multi3, ...) come from the
+# sparc64-elf GCC's libgcc: LLVM's compiler-rt has no SPARC backend.  Only the
+# helper library is linked, never GCC's startup or C library.
+set(ASTIA_SPARC64_LIBGCC "" CACHE FILEPATH
+        "sparc64 libgcc.a providing the compiler runtime helpers")
+if (NOT ASTIA_SPARC64_LIBGCC)
+    file(GLOB _astia_sparc64_libgcc_candidates
+            "/home/tymk/Projects/_prg/tools/cross/sparc64-elf/install/lib/gcc/sparc64-elf/*/libgcc.a")
+    if (_astia_sparc64_libgcc_candidates)
+        list(SORT _astia_sparc64_libgcc_candidates)
+        list(GET _astia_sparc64_libgcc_candidates -1 ASTIA_SPARC64_LIBGCC)
+    endif ()
+endif ()
+if (ASTIA_SPARC64_LIBGCC)
+    get_filename_component(ASTIA_PORT_RUNTIME_LIBRARY_DIR
+            "${ASTIA_SPARC64_LIBGCC}" DIRECTORY)
+    # The shared toolchain file already ran, so add the search path here.
+    string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT
+            " -L${ASTIA_PORT_RUNTIME_LIBRARY_DIR}")
+endif ()
 
 # The compiler driver still performs the link; point it at GNU ld and keep the
 # freestanding flags the shared file installed.
