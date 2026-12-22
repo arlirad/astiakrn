@@ -577,7 +577,13 @@ namespace astia::arch {
     }
 
     void cpu::halt() {
-        while (true) {
+        if (read_pil() != 0)
+            write_pil(0);
+
+        per_cpu& self = local();
+
+        while (self.reschedule_pending.load(memory_order::acquire) == 0 &&
+               !self.should_yield) {
             __asm__ volatile("nop");
         }
     }
