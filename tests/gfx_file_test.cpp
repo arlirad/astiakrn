@@ -1,6 +1,7 @@
 #include <astia/api/gfx.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/core/resume_queue.hpp>
+#include <astia/core/timer.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
@@ -29,6 +30,12 @@ namespace astia::log::detail {
 
     void emit(level, const char*, astia::u32) {}
 } // namespace astia::log::detail
+
+namespace astia::core::detail {
+    bool arm_timer_callback(void*, void (*)(void*), astia::u64) {
+        return false;
+    }
+} // namespace astia::core::detail
 
 namespace {
     using astia::u32;
