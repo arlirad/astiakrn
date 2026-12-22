@@ -68,6 +68,8 @@ EOF
 "$cc" --target=mips64-linux-gnuabi64 \
     "-march=${march}" "-mabi=${mabi}" \
     -mbig-endian -mno-abicalls -mno-gpopt -msoft-float \
+    -ffreestanding -fno-builtin -fno-stack-protector -O1 \
+    -I"${root}/include" -I"${root}/include/arch/mips64" \
     -nostdlib -static -Wl,--no-dynamic-linker -Wl,-z,max-page-size=4096 \
     -fuse-ld=lld -T "$work/init.ld" \
     "$stub" -o "$work/init.elf"

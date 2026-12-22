@@ -129,8 +129,9 @@ port_require_ordered \
 # Config3.ULRI, without which user entry is refused.
 initrd="${ASTIA_MIPS64_INITRD:-}"
 fault_initrd="${ASTIA_MIPS64_FAULT_INITRD:-}"
+fp_resume="${ASTIA_MIPS64_FP_RESUME:-0}"
 
-if [[ -n "$initrd" || -n "$fault_initrd" ]]; then
+if [[ -n "$initrd" || -n "$fault_initrd" || "$fp_resume" == "1" ]]; then
     generic_build="${PORT_BUILD_DIR}/generic"
     # Userspace boot is much slower than the bring-up stage under TCG.
     # The initrd stage runs a full userspace, not the bring-up budget: keep
@@ -213,6 +214,39 @@ if [[ -n "$fault_initrd" ]]; then
     if grep -Eq 'REFILL HALT|EXCEPTION HALT' "${fault_log}.plain"; then
         port_die "the kernel halted on the user fault instead of delivering a signal"
     fi
+fi
+
+# Optional FP-resume stage: the freestanding init parks on an AIO sleep (the
+# idle context services the timer) and checks that the CP1 register file,
+# FCSR and $gp come back from its own trap frame.  The payload is built from
+# the tree, so this stage needs no external userspace image.
+if [[ "$fp_resume" == "1" ]]; then
+    fp_initrd="${PORT_BUILD_DIR}/fp-resume-initrd.cpio"
+    fp_log="${PORT_BUILD_DIR}/qemu-fp-resume-smoke.log"
+
+    ASTIA_INIT_SOURCE="${PORT_ROOT}/tests/mips64/fp_resume.c" \
+        "${PORT_ROOT}/scripts/make-mips64-initrd.sh" "$fp_initrd"
+
+    set +e
+    timeout "${init_timeout}" "$PORT_QEMU" $PORT_QEMU_MACHINE -cpu Loongson-3A4000 \
+        -m "$PORT_QEMU_MEMORY" -display none -monitor none \
+        -serial null -serial null -serial stdio \
+        -no-reboot -nic none -initrd "$fp_initrd" -kernel "$generic_image" >"$fp_log" 2>&1
+    fp_status=$?
+    set -e
+
+    printf '%s\n' '--- FP-resume serial output ---'
+    cat "$fp_log"
+    printf '%s\n' '--- end FP-resume serial output ---'
+
+    [[ "$fp_status" -eq 0 || "$fp_status" -eq 124 ]] ||
+        port_die "FP-resume QEMU exited with status $fp_status"
+
+    sed -E 's/\x1b\[[0-9;]*m//g' <"$fp_log" >"${fp_log}.plain"
+    grep -Fq 'FPRESUME:ok' "${fp_log}.plain" ||
+        port_die "the FP/gp state did not survive the parked resume"
+    grep -Fq 'init exited pid=1 status=0' "${fp_log}.plain" ||
+        port_die "the FP-resume init did not exit cleanly"
 fi
 
 port_pass

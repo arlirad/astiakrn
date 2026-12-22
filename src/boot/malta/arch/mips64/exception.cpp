@@ -4,6 +4,8 @@
 #include <astia/common.hpp>
 #include <astia/hw/uart16550.hpp>
 
+#include "context.hpp"
+
 // Debug canary for the syscall save area, enabled by the
 // ASTIA_MIPS64_SYSCALL_CANARY CMake option: vectors.S paints the exception
 // frame before saving registers and this file verifies it after every stage
@@ -85,13 +87,17 @@ namespace {
         u64 t0, t1, t2, t3, t4, t5, t6, t7;
         u64 s0, s1, s2, s3, s4, s5, s6, s7;
         u64 t8, t9, fp, ra, epc, cause, status, sp, hi, lo, userlocal;
+        u64 gp;
+        u32 fcsr;
+        u32 fcsr_pad;
+        u64 f[32];
     };
 
     // The mirror is exactly the FRAME_SIZE block vectors.S reserves at
     // [sp..sp+FRAME_SIZE); every field must sit where the assembly stores it,
     // or the C entry reads some other register's slot.  The first 0x90 bytes
     // are the GPR save area, so the mirror must cover all of it.
-    static_assert(sizeof(exception_frame) == 272);
+    static_assert(sizeof(exception_frame) == 544);
     static_assert(__builtin_offsetof(exception_frame, at) == 0);
     static_assert(__builtin_offsetof(exception_frame, v0) == 8);
     static_assert(__builtin_offsetof(exception_frame, v1) == 16);
@@ -209,6 +215,10 @@ namespace {
     static_assert(__builtin_offsetof(exception_frame, hi) == 248);
     static_assert(__builtin_offsetof(exception_frame, lo) == 256);
     static_assert(__builtin_offsetof(exception_frame, userlocal) == 264);
+    // The frame extension: $gp, then the CP1 register file and FCSR.
+    static_assert(__builtin_offsetof(exception_frame, gp) == 272);
+    static_assert(__builtin_offsetof(exception_frame, fcsr) == 280);
+    static_assert(__builtin_offsetof(exception_frame, f) == 288);
     // [sp..sp+0x90) is the GPR save area: it ends right after s2.
     static_assert(__builtin_offsetof(exception_frame, s2) + sizeof(u64) == 0x90);
 
@@ -600,6 +610,21 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         astia::arch::syscall_entry_return(image, args, frame.epc, frame.status, frame.sp,
                                           callee, frame.fp, frame.ra, frame.t9,
                                           frame.userlocal, result);
+
+        // leave_frame restores CP1 from the frame, so a sigreturn that
+        // deliberately installed a different user FP context must write it
+        // back there: the signal restore has already loaded the live CP1.
+        if (image.mode() == arch::return_mode::sigreturn) {
+            arch::context live{};
+
+            arch::context_save_fp(&live);
+
+            for (u32 index = 0; index < 32; ++index) {
+                frame.f[index] = live.f[index];
+            }
+
+            frame.fcsr = live.fcsr;
+        }
 
         frame.a0 = args[0];
         frame.a1 = args[1];
