@@ -5,6 +5,7 @@
 #include <astia/dev/tty_input.hpp>
 #include <astia/input/device.hpp>
 
+#include "event_publisher.hpp"
 #include "keymap.hpp"
 #include "repeat.hpp"
 
@@ -49,6 +50,9 @@ namespace astia::input {
         // A VT switch refused by the display handoff is retried on the next
         // key event instead of being dropped.  Guarded by registry_lock.
         u32 pending_terminal = no_terminal;
+
+        // Installed by the userspace event device (or a host test).
+        event_publisher publisher_hook = nullptr;
 
         device_state* find_active(device_handle handle) {
             if (!handle.valid() || handle.slot >= max_devices)
@@ -137,6 +141,10 @@ namespace astia::input {
         }
     } // namespace
 
+    void set_event_publisher(event_publisher publisher) {
+        publisher_hook = publisher;
+    }
+
     device_handle open_device() {
         arch::interrupt_spinlock_guard guard(registry_lock);
 
@@ -204,6 +212,13 @@ namespace astia::input {
         u32 switch_to = no_terminal;
         u32 retry     = no_terminal;
 
+        key published_key = key::none;
+
+        bool published_pressed = false;
+        bool publish           = false;
+
+        modifiers published_mods{};
+
         {
             arch::interrupt_spinlock_guard guard(registry_lock);
 
@@ -220,44 +235,55 @@ namespace astia::input {
             if (is_modifier(event.code)) {
                 apply_modifier(event.code, event.pressed, device->mods);
 
-                return true;
+                published_key     = event.code;
+                published_pressed = event.pressed;
+                published_mods    = device->mods;
+                publish           = true;
             }
-
-            if (is_lock(event.code)) {
+            else if (is_lock(event.code)) {
                 if (event.pressed && !device->held[index])
                     toggle_lock(event.code, device->mods);
 
                 device->held[index] = event.pressed;
 
-                return true;
+                published_key     = event.code;
+                published_pressed = event.pressed;
+                published_mods    = device->mods;
+                publish           = true;
             }
-
-            if (!event.pressed) {
+            else if (!event.pressed) {
                 device->held[index] = false;
 
                 device->repeat.release(event.code);
 
-                return true;
+                published_key     = event.code;
+                published_pressed = false;
+                published_mods    = device->mods;
+                publish           = true;
             }
+            else if (!device->held[index]) {
+                device->held[index] = true;
 
-            // A transport-level typematic make code for a held key. The core
-            // owns repeat timing, so absorb it.
-            if (device->held[index])
-                return true;
+                published_key     = event.code;
+                published_pressed = true;
+                published_mods    = device->mods;
+                publish           = true;
 
-            device->held[index] = true;
+                if (device->mods.ctrl() && device->mods.alt())
+                    (void) terminal_hotkey(event.code, switch_to);
 
-            if (device->mods.ctrl() && device->mods.alt())
-                (void) terminal_hotkey(event.code, switch_to);
+                if (switch_to == no_terminal) {
+                    output = translate(event.code, device->mods);
 
-            if (switch_to == no_terminal) {
-                output = translate(event.code, device->mods);
+                    device->repeat.press(event.code, arch::timer_ns());
 
-                device->repeat.press(event.code, arch::timer_ns());
-
-                (void) arm_repeat(*device, typematic::delay_ns);
+                    (void) arm_repeat(*device, typematic::delay_ns);
+                }
             }
         }
+
+        if (publish && publisher_hook != nullptr)
+            publisher_hook(published_key, published_pressed, published_mods);
 
         if (retry != no_terminal && !astia::dev::tty_switch_terminal(retry)) {
             arch::interrupt_spinlock_guard guard(registry_lock);

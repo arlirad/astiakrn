@@ -1,5 +1,6 @@
 #include <astia/input/device.hpp>
 
+#include "event_publisher.hpp"
 #include "repeat.hpp"
 #include "support/timer_host.hpp"
 #include "test.hpp"
@@ -34,6 +35,27 @@ namespace {
 
     void release_key(astia::input::device_handle handle, astia::input::key code) {
         ASTIA_CHECK(submit_key(handle, code, false));
+    }
+
+    struct published_event {
+        astia::input::key       code;
+        bool                    pressed;
+        astia::input::modifiers modifiers;
+    };
+
+    published_event published[8]{};
+    astia::u32      published_count = 0;
+
+    void clear_published() {
+        published_count = 0;
+    }
+
+    void capture_published(astia::input::key code, bool pressed,
+                           const astia::input::modifiers& modifiers) {
+        if (published_count < 8)
+            published[published_count] = {code, pressed, modifiers};
+
+        ++published_count;
     }
 } // namespace
 
@@ -356,4 +378,27 @@ ASTIA_TEST(input_device_ctrl_alt_function_switches_terminal) {
 
     release_key(device, key::f2);
     close_device(device);
+}
+
+ASTIA_TEST(input_device_publishes_key_edges) {
+    device_handle device = open_device();
+
+    clear_published();
+    astia::input::set_event_publisher(capture_published);
+
+    press_key(device, key::a);
+    release_key(device, key::a);
+    press_key(device, key::left_shift);
+    release_key(device, key::left_shift);
+
+    astia::input::set_event_publisher(nullptr);
+    close_device(device);
+
+    ASTIA_CHECK(published_count == 4);
+    ASTIA_CHECK(published[0].code == key::a);
+    ASTIA_CHECK(published[0].pressed);
+    ASTIA_CHECK(!published[1].pressed);
+    ASTIA_CHECK(published[2].code == key::left_shift);
+    ASTIA_CHECK(published[2].modifiers.shift());
+    ASTIA_CHECK(!published[3].modifiers.shift());
 }
