@@ -237,6 +237,9 @@ if (ARCH STREQUAL "armv7")
     option(ASTIA_SUN4I_LCD_RAM
             "With ASTIA_SUN4I_LCD: skip the DE/TCON registers and render into the reserved RAM buffer, so QEMU can test the console path"
             OFF)
+    option(ASTIA_SUN4I_LCD_ADOPT
+            "With ASTIA_SUN4I_LCD: reuse U-Boot's already-running scanout and only point the frontend DMA at the kernel framebuffer"
+            OFF)
     option(ASTIA_SUN4I_USB
             "Bring up the A10 USB PHY and the EHCI/OHCI host clocks (QEMU's cubieboard does not model the PHY)"
             OFF)

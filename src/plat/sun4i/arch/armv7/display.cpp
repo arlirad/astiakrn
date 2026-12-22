@@ -27,6 +27,14 @@ namespace astia::plat::sun4i::display {
         // real polarity is unverified on hardware.
         constexpr u32 io_polarity_default = 0;
 
+        // DE-FE0: the frontend channel whose scanout DMA address the loader
+        // programs.  On the A10 this is the address the display actually reads
+        // from; the backend layer address registers read back as zero on
+        // hardware.
+        constexpr u32 fe_ch0_addr         = 0x020;
+        constexpr u32 fe_frame_ctrl       = 0x004;
+        constexpr u32 fe_frame_ctrl_ready = 1u << 0;
+
         // DE-BE0 register offsets (A10 User Manual p.64).
         constexpr u32 modctl       = 0x800;
         constexpr u32 dispsize     = 0x808;
@@ -57,6 +65,14 @@ namespace astia::plat::sun4i::display {
         constexpr u32 pio_function_bits =
             pio_pin_function * 0x11111111u; // one 4-bit field per pin
 
+#if defined(ASTIA_SUN4I_LCD_ADOPT) && ASTIA_SUN4I_LCD_ADOPT
+        // The loader already scans the panel out through DE-FE0.  Keep its
+        // TCON0 and DE configuration and only point the DMA at our buffer.
+        constexpr bool loader_owns_display = true;
+#else
+        constexpr bool loader_owns_display = false;
+#endif
+
         u64 scanout_base = 0;
 
         volatile u32* tcon(u32 offset) {
@@ -70,6 +86,14 @@ namespace astia::plat::sun4i::display {
         void program_layer_address(u64 address) {
             *debe(layfb_l32add) = static_cast<u32>(address << 3);
             *debe(layfb_h4add)  = static_cast<u32>((address >> 29) & 0xfu);
+        }
+
+        // The frontend holds the scanout address as a plain 32-bit pointer.
+        void program_frontend_address(u64 address) {
+            volatile u32* const fe = reinterpret_cast<volatile u32*>(de_fe0_base);
+
+            fe[fe_ch0_addr / 4] = static_cast<u32>(address);
+            fe[fe_frame_ctrl / 4] |= fe_frame_ctrl_ready;
         }
 
         void program_pin_mux() {
@@ -107,6 +131,17 @@ namespace astia::plat::sun4i::display {
 
         // Panel rails first: power on, backlight off, PWM idle.
         panel::prepare();
+
+        if (loader_owns_display) {
+            // Keep the loader's TCON0 timing and DE-BE0 layer: it is already
+            // scanning the panel out.  Only the frontend DMA address is ours,
+            // so the loader's raster reads the buffer the console draws into.
+            program_frontend_address(framebuffer);
+
+            panel::enable();
+
+            return true;
+        }
 
         // 0. Route the LCD0 pins to the display controller.
         program_pin_mux();
@@ -189,7 +224,12 @@ namespace astia::plat::sun4i::display {
         if (scanout_base == 0)
             return;
 
-        program_layer_address(scanout_base + static_cast<u64>(source_y) * pitch_bytes);
+        const u64 address = scanout_base + static_cast<u64>(source_y) * pitch_bytes;
+
+        if (loader_owns_display)
+            program_frontend_address(address);
+        else
+            program_layer_address(address);
     }
 
     u32 pixel_clock_hz() {
@@ -201,9 +241,13 @@ namespace astia::plat::sun4i::display {
         // raster.  Power stays until the controller is quiet.
         panel::backlight_off();
 
-        *debe(modctl)    = 0;
-        *tcon(tcon0_ctl) = 0;
-        *tcon(gctl)      = 0;
+        // In adopt mode the TCON and DE belong to the loader; stopping them
+        // would leave the hardware in a state the next boot does not expect.
+        if (!loader_owns_display) {
+            *debe(modctl)    = 0;
+            *tcon(tcon0_ctl) = 0;
+            *tcon(gctl)      = 0;
+        }
 
         panel::disable();
     }

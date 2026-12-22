@@ -16,6 +16,12 @@ if (ASTIA_SUN4I_USB)
     target_compile_definitions(plat_sun4i PUBLIC ASTIA_SUN4I_USB=1)
 endif ()
 
+# Hardware-only: the tablet's U-Boot leaves the LCD scanning out, so the
+# kernel can keep the loader's TCON/DE setup instead of reprogramming it.
+if (ASTIA_SUN4I_LCD_ADOPT)
+    target_compile_definitions(plat_sun4i PUBLIC ASTIA_SUN4I_LCD_ADOPT=1)
+endif ()
+
 target_include_directories(plat_sun4i PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/arch/armv7
