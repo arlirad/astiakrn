@@ -135,10 +135,15 @@ namespace {
         assert(advance_toggle(false, 128, 64) == false);
         assert(advance_toggle(true, 128, 64) == true);
         assert(advance_toggle(false, 65, 64) == false);
-        // Nothing moved, or no packet size: the toggle is unchanged.
-        assert(advance_toggle(false, 0, 64) == false);
-        assert(advance_toggle(true, 0, 64) == true);
+        // A zero-length packet is acknowledged, so it flips too (#1176).
+        assert(advance_toggle(false, 0, 64) == true);
+        assert(advance_toggle(true, 0, 64) == false);
+        // No packet size: nothing to count.
         assert(advance_toggle(false, 8, 0) == false);
+        // Rounding up must not overflow: 0xffffffff / 512 rounds to an even
+        // packet count, so the toggle stays put instead of wrapping to zero.
+        assert(advance_toggle(false, 0xffffffffu, 512) == false);
+        assert(advance_toggle(true, 0xffffffffu, 512) == true);
     }
 } // namespace
 
