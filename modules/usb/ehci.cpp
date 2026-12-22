@@ -761,6 +761,10 @@ namespace astia::usb::ehci {
 
                 zero_bytes(status, 13);
 
+                // The CSW is always DATA1 (BOT 1.0 §5.3), independent of how
+                // the data stage left the toggle.
+                bulk_in_toggle_ = true;
+
                 step = bulk(address, bulk_in.number, bulk_in.max_packet_size, status, 13,
                             true, bulk_in_toggle_);
 
