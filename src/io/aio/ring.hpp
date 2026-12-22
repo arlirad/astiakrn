@@ -166,8 +166,8 @@ namespace astia::io::aio::ring {
         u32                  notify_signaled;
         /// CQ tail covered by the last notification: the same pending CQE is
         /// never signalled twice (astiakrn#1084).
-        u32                  notify_tail;
-        u32                  pool_index;
+        u32 notify_tail;
+        u32 pool_index;
         /// Next ring owned by the same process; guarded by the owner lock.
         ring_slot* next_owner = nullptr;
         bool       kernel_buffers;
