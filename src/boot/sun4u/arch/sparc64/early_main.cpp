@@ -12,6 +12,8 @@ extern "C" char       astia_sparc64_miss_handlers_start[];
 extern "C" char       astia_sparc64_trap_code_end[];
 extern "C" char       astia_sparc64_miss_handlers_end[];
 extern "C" void       astia_sparc64_adopt_windows();
+extern "C" astia::u64 astia_sparc64_window_return_probe(astia::u64* image,
+                                                        astia::u64  canary);
 extern "C" void       astia_sparc64_reset_window_state();
 extern "C" void       astia_sparc64_activate_tsb(astia::u64 d, astia::u64 i);
 extern "C" char       early_stack_bottom[];
@@ -294,6 +296,24 @@ extern "C" void astia_sparc64_early_main() {
         fail("register window proof failed");
 
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: WINDOW OK");
+
+    // The async ta return can resume in a window other than the entry one.
+    // Prove the unwind-and-restore mechanism in isolation: leak four
+    // windows, walk back, restore an image with canaries and check every %o.
+    {
+        static astia::u64 probe_image[23]{};
+        const astia::u64  mismatch =
+            astia_sparc64_window_return_probe(probe_image, 0x1234000);
+
+        serial::write("return probe: ");
+        serial::write_hex(mismatch, 16);
+        serial::write_line("");
+
+        if (mismatch != 0)
+            fail("window return proof failed");
+    }
+
+    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: WINDOW RETURN OK");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: HALT");
 
     timer::halt();
