@@ -795,7 +795,11 @@ __ppc64_syscall_entry:
        consumed on this return path yet. */
     ld 0, 160(1)
     cmpdi 0, 0
-    bne .Lresume_done
+    beq .Lexec_resume
+    cmpdi 0, 1
+    beq .Lsignal_resume
+    b .Lresume_done
+.Lexec_resume:
     ld 0, 216(1)
     ld 9, 648(1)
     cmpld 0, 9
@@ -808,6 +812,24 @@ __ppc64_syscall_entry:
     std 0, 656(1)
     ld 0, 232(1)
     std 0, 520(1)
+    b .Lresume_done
+.Lsignal_resume:
+    /* Signal delivery (mode 1): the image carries the handler entry.  Keep
+       the interrupted srr1 (the user MSR) - enter_signal leaves it zero.
+       r12 = handler because an ELFv2 global entry derives the TOC from it. */
+    ld 0, 216(1)
+    std 0, 648(1)         /* srr0 = handler */
+    std 0, 608(1)         /* r12 = handler */
+    ld 0, 384(1)
+    std 0, 624(1)         /* lr = restorer */
+    ld 0, 232(1)
+    std 0, 520(1)         /* sp = handler stack */
+    ld 0, 168(1)
+    std 0, 536(1)         /* r3 = signo */
+    ld 0, 176(1)
+    std 0, 544(1)         /* r4 = info */
+    ld 0, 184(1)
+    std 0, 552(1)         /* r5 = context */
 .Lresume_done:
 
     /* Last chance to catch a crossed context before rfid: srr0/srr1 must
