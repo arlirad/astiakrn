@@ -28,7 +28,7 @@ namespace astia::proc::syscalls {
 
             auto result = co_await proc::fork(arch::caller_image(
                 trap.image, arguments[0], arguments[1], arguments[2], arguments[3],
-                arguments[4], arguments[5], owner->tls_tp()));
+                arguments[4], arguments[5], owner->tls_tcb()));
 
             co_return result ? result.value : -errno_value(result.error);
         }

@@ -28,7 +28,7 @@ namespace astia::arch {
                                 tls_thread_pointer_delta(lead, tls_span));
     }
 
-    /// Convert the loader's stored thread pointer (`_tls_tp`, the TCB base)
+    /// Convert the loader's stored thread pointer (`_tls_tcb`, the TCB base)
     /// into the value published as AT_ASTIA_TLS_TP.
     ///
     /// The weak default is the identity: most ports program the TCB base into

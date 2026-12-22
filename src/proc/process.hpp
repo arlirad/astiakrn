@@ -538,10 +538,12 @@ namespace astia::proc {
                                    entry_out);
         }
 
-        /// x86_64 thread pointer (%fs base) for this process's static
-        /// TLS block; 0 when the image declares no PT_TLS.
-        u64 tls_tp() const {
-            return _tls_tp;
+        /// Loader thread-pointer output for this process's static TLS block:
+        /// the TCB address on the ports that keep the TCB at the thread
+        /// pointer.  0 when the image declares no PT_TLS.  The port converts
+        /// it to the architectural thread pointer at the context boundary.
+        u64 tls_tcb() const {
+            return _tls_tcb;
         }
 
         /// Startup-vector facts about the image this process will enter.
@@ -556,11 +558,12 @@ namespace astia::proc {
             /// The kernel applied the payload's RELATIVE relocations
             /// (AT_ASTIA_EXEC_RELOCATED); the interpreter must not.
             bool relative_applied = false;
-            /// Static TLS arena: payload block start, thread pointer, and the
-            /// bottom the interpreter may lay shared-object blocks out in.
-            u64 tls_base  = 0;
-            u64 tls_tp    = 0;
-            u64 tls_limit = 0;
+            /// Static TLS arena: payload block start, architectural thread
+            /// pointer, and the bottom the interpreter may lay shared-object
+            /// blocks out in.
+            u64 tls_base    = 0;
+            u64 tls_arch_tp = 0;
+            u64 tls_limit   = 0;
         };
 
         const exec_image_info& exec_image() const {
@@ -677,7 +680,7 @@ namespace astia::proc {
         /// gains one reference, private writable pages lose their
         /// write bits on BOTH sides, and the child's PTEs start
         /// read-only — the first write anywhere faults into a private
-        /// copy.  _tls_tp is copied as well.
+        /// copy.  _tls_tcb is copied as well.
         core::task<bool> clone_address_space_cow(process* child);
 
         /// Share this process's open file descriptions with a fork
@@ -857,7 +860,7 @@ namespace astia::proc {
         signal_waiter_registry _signal_waiters{};
         fd_table               _descriptors;
         mm::address_space      _address_space;
-        u64                    _tls_tp = 0;
+        u64                    _tls_tcb = 0;
         exec_image_info        _exec_image{};
         astia_rlimit           _rlimit_nofile{max_process_fds, max_process_fds};
         astia_rlimit           _rlimit_as{~u64{0}, ~u64{0}};

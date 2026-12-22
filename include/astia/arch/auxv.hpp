@@ -23,7 +23,7 @@
 //
 // AT_ASTIA_TLS_TP names the ARCHITECTURAL thread pointer: the value the port
 // programs into its hardware TLS register (CP0 UserLocal, TPIDR_EL0, tp, r13,
-// %fs/%gs).  The process's stored _tls_tp remains the TCB base used for clone
+// %fs/%gs).  The process's stored _tls_tcb remains the TCB base used for clone
 // and context conversion, so a port whose conversion adds the lead to reach
 // the architectural register (RISC-V) publishes the converted value, not the
 // stored one.  AT_ASTIA_TLS_BASE is the payload image start - not necessarily

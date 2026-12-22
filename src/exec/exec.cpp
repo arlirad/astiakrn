@@ -726,10 +726,10 @@ namespace astia::proc {
                 return false;
             }
 
-            _tls_tp               = tp;
-            _exec_image.tls_base  = user_tls_base;
-            _exec_image.tls_tp    = arch::tls_auxv_thread_pointer(tp);
-            _exec_image.tls_limit = user_tls_base - user_dso_tls_reserve;
+            _tls_tcb                = tp;
+            _exec_image.tls_base    = user_tls_base;
+            _exec_image.tls_arch_tp = arch::tls_auxv_thread_pointer(tp);
+            _exec_image.tls_limit   = user_tls_base - user_dso_tls_reserve;
 
             const u64 tls_pages = tls_region->pages();
 
@@ -1036,16 +1036,16 @@ namespace astia::proc {
                 co_return false;
             }
 
-            _tls_tp               = tp;
-            _exec_image.tls_base  = user_tls_base;
-            _exec_image.tls_tp    = arch::tls_auxv_thread_pointer(tp);
-            _exec_image.tls_limit = user_tls_base - user_dso_tls_reserve;
+            _tls_tcb                = tp;
+            _exec_image.tls_base    = user_tls_base;
+            _exec_image.tls_arch_tp = arch::tls_auxv_thread_pointer(tp);
+            _exec_image.tls_limit   = user_tls_base - user_dso_tls_reserve;
         }
 
         // With an interpreter the arena is mapped even when the payload has
         // no TLS: shared objects lay their blocks out below it.
         if (image.tls_memsz == 0 && image.interp_size == 0)
-            _tls_tp = 0;
+            _tls_tcb = 0;
 
         _exec_image.base             = image.load_bias;
         _exec_image.entry            = reinterpret_cast<u64>(image.entry);
