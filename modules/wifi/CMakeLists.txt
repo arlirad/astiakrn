@@ -15,34 +15,57 @@ set(ASTIA_WIFI_SOURCES
         ${CMAKE_SOURCE_DIR}/modules/intel8265/mvm.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/rx.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/tx.cpp
+        rtl8188cu/chip.cpp
+        rtl8188cu/firmware.cpp
+        rtl8188cu/transport.cpp
+        rtl8188cu/loader.cpp
+        rtl8188cu/driver.cpp
         module_main.cpp)
 
 set(ASTIA_WIFI_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/wifi.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/hwsim.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/netlink.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../intel8265/driver.hpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../intel8265/driver.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/firmware.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/transport.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/loader.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/driver.hpp)
 
 set(ASTIA_WIFI_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/errno.h
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/wifi.h
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/cpu.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/timer.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/common.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/error.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/driver.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/usb.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/log.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/heap.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netlink.hpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netlink.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/span.hpp)
 
 set(ASTIA_WIFI_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/wifi.km)
 set(ASTIA_WIFI_OBJECTS)
 
 foreach(_astia_wifi_source IN LISTS ASTIA_WIFI_SOURCES)
-    get_filename_component(_astia_wifi_name ${_astia_wifi_source} NAME_WE)
-    set(_astia_wifi_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_wifi_name}.module.o)
     if(IS_ABSOLUTE ${_astia_wifi_source})
+        get_filename_component(_astia_wifi_name ${_astia_wifi_source} NAME_WE)
         set(_astia_wifi_path ${_astia_wifi_source})
     else()
+        # Keep same-named files from different subdirectories apart
+        # (rtl8188cu/firmware.cpp vs intel8265/firmware.cpp).
+        string(REPLACE "/" "_" _astia_wifi_name ${_astia_wifi_source})
+        get_filename_component(_astia_wifi_name ${_astia_wifi_name} NAME_WE)
         set(_astia_wifi_path ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_wifi_source})
     endif()
+    set(_astia_wifi_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_wifi_name}.module.o)
     astia_add_module_object(
             OUTPUT ${_astia_wifi_object}
             SOURCE ${_astia_wifi_path}
@@ -117,6 +140,58 @@ astia_add_host_unit(
 
 add_custom_target(wifi_wpa2_unit_target ALL DEPENDS ${ASTIA_WIFI_WPA2_UNIT})
 
+set(ASTIA_RTL8188CU_CHIP_UNIT ${CMAKE_CURRENT_BINARY_DIR}/rtl8188cu_chip_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_RTL8188CU_CHIP_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/chip_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp)
+
+add_custom_target(rtl8188cu_chip_unit_target ALL DEPENDS ${ASTIA_RTL8188CU_CHIP_UNIT})
+
+set(ASTIA_RTL8188CU_FIRMWARE_UNIT
+        ${CMAKE_CURRENT_BINARY_DIR}/rtl8188cu_firmware_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_RTL8188CU_FIRMWARE_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/firmware_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/firmware.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/firmware.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp)
+
+add_custom_target(rtl8188cu_firmware_unit_target ALL
+        DEPENDS ${ASTIA_RTL8188CU_FIRMWARE_UNIT})
+
+set(ASTIA_RTL8188CU_LOADER_UNIT ${CMAKE_CURRENT_BINARY_DIR}/rtl8188cu_loader_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_RTL8188CU_LOADER_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/loader_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/loader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/firmware.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/loader.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/firmware.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/transport.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/fake_register_io.hpp)
+
+add_custom_target(rtl8188cu_loader_unit_target ALL
+        DEPENDS ${ASTIA_RTL8188CU_LOADER_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME wifi_unit COMMAND ${ASTIA_WIFI_UNIT})
     astia_add_test_label(wifi_unit "module;wifi;host;deterministic")
@@ -125,4 +200,14 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME wifi_wpa2_unit COMMAND ${ASTIA_WIFI_WPA2_UNIT})
     astia_add_test_label(wifi_wpa2_unit "module;wifi;host;deterministic")
     astia_add_test_label(wifi_wpa2_unit "sanitizer-host")
+
+    add_test(NAME rtl8188cu_chip_unit COMMAND ${ASTIA_RTL8188CU_CHIP_UNIT})
+    astia_add_test_label(rtl8188cu_chip_unit "module;wifi;host;deterministic")
+
+    add_test(NAME rtl8188cu_firmware_unit
+            COMMAND ${ASTIA_RTL8188CU_FIRMWARE_UNIT})
+    astia_add_test_label(rtl8188cu_firmware_unit "module;wifi;host;deterministic")
+
+    add_test(NAME rtl8188cu_loader_unit COMMAND ${ASTIA_RTL8188CU_LOADER_UNIT})
+    astia_add_test_label(rtl8188cu_loader_unit "module;wifi;host;deterministic")
 endif()
