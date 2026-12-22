@@ -20,6 +20,10 @@ namespace astia::hw {
         /// Map a linear framebuffer with write-combining memory when the CPU
         /// supports it; otherwise fall back to the strict device mapping.
         static optional<mmio_mapping> map_framebuffer(u64 physical, usz length);
+        /// Map a linear framebuffer as normal cached memory for platforms
+        /// whose direct map is cached; the owner cleans the cache before the
+        /// display engine reads the buffer.
+        static optional<mmio_mapping> map_framebuffer_cached(u64 physical, usz length);
         /// Force a fresh write-combining alias even when the physical range is
         /// already direct-mapped. Used for the GTT write-back framebuffer.
         static optional<mmio_mapping> map_write_combining(u64 physical, usz length);

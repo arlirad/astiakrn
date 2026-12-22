@@ -11,4 +11,7 @@ namespace astia::gfx::detail {
     /// Linear-framebuffer device behind probe_boot() on ports whose display
     /// controller hands the kernel a plain scanout buffer.
     device* probe_boot_linear(const boot::framebuffer_info& info);
+
+    /// Run the platform's boot-framebuffer cache maintenance, if any.
+    void boot_flush(u64 address, u64 length);
 } // namespace astia::gfx::detail

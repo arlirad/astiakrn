@@ -105,10 +105,13 @@ namespace astia::gfx::detail {
                     return error_t::einval;
 
                 if (!_boot_mapping.valid()) {
-                    const u64 bytes = static_cast<u64>(_boot.pitch) * _boot.height;
+                    _boot_bytes = static_cast<u64>(_boot.pitch) * _boot.height;
 
-                    auto mapping =
-                        hw::mmio_mapping::map_framebuffer(_boot.physical_address, bytes);
+                    auto mapping = _boot.cpu_cached
+                                       ? hw::mmio_mapping::map_framebuffer_cached(
+                                             _boot.physical_address, _boot_bytes)
+                                       : hw::mmio_mapping::map_framebuffer(
+                                             _boot.physical_address, _boot_bytes);
 
                     if (!mapping)
                         return mapping.error;
@@ -143,6 +146,14 @@ namespace astia::gfx::detail {
             }
 
             bool flush() override {
+                // A cached mapping needs its dirty lines written back before
+                // the display engine reads the buffer; the platform owns the
+                // cache maintenance.
+                if (_boot.cpu_cached && _boot_mapping.valid())
+                    detail::boot_flush(
+                        reinterpret_cast<u64>(const_cast<void*>(_boot_mapping.base())),
+                        _boot_bytes);
+
                 return true;
             }
 
@@ -189,6 +200,7 @@ namespace astia::gfx::detail {
 
             boot::framebuffer_info _boot{};
             hw::mmio_mapping       _boot_mapping{};
+            u64                    _boot_bytes = 0;
             slot                   _slots[max_surfaces]{};
             u32                    _handles = 0;
         };
