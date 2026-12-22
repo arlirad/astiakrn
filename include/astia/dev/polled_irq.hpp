@@ -30,12 +30,11 @@ namespace astia::dev {
 
             _interval_ms = interval_ms == 0 ? 1 : interval_ms;
 
-            const u32 hz = astia::arch::timer_hz();
-            const u64 ticks =
-                hz == 0 ? 0 : (static_cast<astia::u64>(_interval_ms) * hz + 999) / 1000;
+            // arm_timer_callback() takes nanoseconds, not scheduler ticks.
+            const u64 nanoseconds = interval_nanoseconds();
 
-            if (ticks == 0 || !astia::core::detail::arm_timer_callback(
-                                  this, &polled_irq::tick, ticks)) {
+            if (nanoseconds == 0 || !astia::core::detail::arm_timer_callback(
+                                        this, &polled_irq::tick, nanoseconds)) {
                 _enabled.store(false, astia::memory_order::release);
 
                 return false;
@@ -69,15 +68,14 @@ namespace astia::dev {
             if (!self->_enabled.load(astia::memory_order::acquire))
                 return;
 
-            const astia::u32 hz = astia::arch::timer_hz();
-            if (hz == 0)
-                return;
+            const u64 nanoseconds = self->interval_nanoseconds();
 
-            const astia::u64 ticks =
-                (static_cast<astia::u64>(self->_interval_ms) * hz + 999) / 1000;
+            (void) astia::core::detail::arm_timer_callback(
+                self, &polled_irq::tick, nanoseconds == 0 ? 1 : nanoseconds);
+        }
 
-            (void) astia::core::detail::arm_timer_callback(self, &polled_irq::tick,
-                                                           ticks == 0 ? 1 : ticks);
+        u64 interval_nanoseconds() const {
+            return static_cast<u64>(_interval_ms) * 1'000'000u;
         }
 
         callback            _entry       = nullptr;
