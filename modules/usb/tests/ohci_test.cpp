@@ -123,22 +123,26 @@ namespace {
     }
 
     void test_data_toggle_advance() {
-        // A short packet ends the sequence and keeps the toggle.
-        assert(advance_toggle(false, 31, 64) == false);
-        assert(advance_toggle(true, 36, 64) == true);
-        // Complete packets before the short one still flip the toggle.
-        assert(advance_toggle(false, 100, 64) == true);
-        assert(advance_toggle(true, 100, 64) == false);
+        // A short packet is a successful transaction: it flips the toggle
+        // like any other packet (R1 note on astia#1170).
+        assert(advance_toggle(false, 31, 64) == true);
+        assert(advance_toggle(true, 36, 64) == false);
+        // Several packets flip once each: an even count lands back on the
+        // original value.
+        assert(advance_toggle(false, 100, 64) == false);
+        assert(advance_toggle(true, 100, 64) == true);
         // A full packet flips it, and so does every complete packet run.
         assert(advance_toggle(false, 64, 64) == true);
         assert(advance_toggle(true, 64, 64) == false);
         assert(advance_toggle(false, 128, 64) == false);
         assert(advance_toggle(true, 128, 64) == true);
-        assert(advance_toggle(false, 129, 64) == false);
-        // Nothing moved, or no packet size: the toggle is unchanged.
-        assert(advance_toggle(false, 0, 64) == false);
-        assert(advance_toggle(true, 0, 64) == true);
+        assert(advance_toggle(false, 129, 64) == true);
+        // A zero-byte success is one zero-length packet.
+        assert(advance_toggle(false, 0, 64) == true);
+        assert(advance_toggle(true, 0, 64) == false);
+        // No packet size: the toggle is unchanged.
         assert(advance_toggle(false, 8, 0) == false);
+        assert(advance_toggle(true, 8, 0) == true);
     }
 } // namespace
 
