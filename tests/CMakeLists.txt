@@ -2423,6 +2423,11 @@ target_include_directories(astia_input_device_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
 astia_add_test_label(astia_input_device_test "deterministic;input;host")
 
+astia_add_host_test(astia_input_event_queue_test input_event_queue_test.cpp)
+target_include_directories(astia_input_event_queue_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
+astia_add_test_label(astia_input_event_queue_test "deterministic;input;host")
+
 # Manual allocation benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_heap_bench
         heap_bench.cpp

@@ -1,4 +1,5 @@
 #include <astia/api/aio.h>
+#include <astia/api/input.h>
 #include <astia/api/syscalls.h>
 
 static astia_rings* ring;
@@ -66,6 +67,24 @@ static int put_text(const char* text) {
     return put(text, length);
 }
 
+static int put_number(uint32_t value) {
+    char digits[10];
+
+    uint32_t count = 0;
+
+    do {
+        digits[count++] = (char) ('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+
+    while (count != 0) {
+        if (!put(&digits[--count], 1))
+            return 0;
+    }
+
+    return 1;
+}
+
 static void exit_with(int status) {
     astia_exit(status);
 
@@ -120,6 +139,37 @@ __attribute__((used)) static void start(void) {
 
     if (!put_text("PS2_KEYS:") || !put(line, (uint32_t) length) || !put_text("\n"))
         exit_with(14);
+
+    // The same key edges are on the userspace event stream: read until four
+    // press edges arrived, printing every record.
+    const long events = transact(OP_OPENAT, -1, O_RDONLY, 0, "/dev/input/event0", 0);
+    if (events < 0) {
+        (void) put_text("PS2_INPUT:open-failed\n");
+        exit_with(15);
+    }
+
+    if (!put_text("PS2_INPUT_READY\n"))
+        exit_with(14);
+
+    uint32_t presses = 0;
+
+    for (uint32_t reads = 0; reads < 32 && presses < 4; ++reads) {
+        struct astia_input_event event;
+
+        const long got = transact(OP_READ, (int) events, 0, 0, &event, sizeof event);
+
+        if (got != (long) sizeof event) {
+            (void) put_text("PS2_INPUT:read-failed\n");
+            exit_with(16);
+        }
+
+        if (event.type == ASTIA_INPUT_KEY && event.value == 1)
+            ++presses;
+
+        if (!put_text("INPUT:") || !put_number(event.code) || !put_text(":") ||
+            !put_number(event.value) || !put_text("\n"))
+            exit_with(14);
+    }
 
     exit_with(0);
 }

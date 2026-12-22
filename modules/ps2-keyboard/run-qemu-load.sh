@@ -108,6 +108,9 @@ try:
             raise RuntimeError("QMP send-key failed: %r" % response)
 
     wait_serial(b"PS2_KEYS:abc", "the QMP-injected ttv0 marker")
+    wait_serial(b"PS2_INPUT_READY", "the input event probe marker")
+    for marker in (b"INPUT:1:1", b"INPUT:2:1", b"INPUT:3:1"):
+        wait_serial(marker, "the input event %s" % marker.decode())
     try:
         qmp(qmp_connection, {"execute": "quit"})
     except OSError:
