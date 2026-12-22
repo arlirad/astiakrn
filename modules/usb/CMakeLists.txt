@@ -66,6 +66,8 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
         set(ASTIA_USB_EHCI_OBJECT ${_astia_usb_part})
     elseif(_astia_usb_name STREQUAL "ohci")
         set(ASTIA_USB_OHCI_OBJECT ${_astia_usb_part})
+    elseif(_astia_usb_name STREQUAL "uhci")
+        set(ASTIA_USB_UHCI_OBJECT ${_astia_usb_part})
     endif()
 endforeach()
 
@@ -100,6 +102,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
                 ${ASTIA_USB_ABI_HEADERS}
         COMMENT "Compiling USB OHCI harness entry")
 
@@ -110,10 +113,12 @@ add_custom_command(
                 ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
                 ${ASTIA_USB_EHCI_OBJECT}
                 ${ASTIA_USB_OHCI_OBJECT}
+                ${ASTIA_USB_UHCI_OBJECT}
                 -o ${ASTIA_USB_OHCI_TEST_OBJECT}
         DEPENDS ${ASTIA_USB_OHCI_TEST_XHCI_OBJECT}
                 ${ASTIA_USB_EHCI_OBJECT}
                 ${ASTIA_USB_OHCI_OBJECT}
+                ${ASTIA_USB_UHCI_OBJECT}
         COMMENT "Linking USB OHCI harness module"
         VERBATIM)
 
