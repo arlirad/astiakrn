@@ -132,29 +132,29 @@ namespace {
 
     void test_data_toggle_advance() {
         // A short packet is a successful packet, so it flips the toggle too.
-        assert(advance_toggle(false, 31, 64));
-        assert(!advance_toggle(true, 36, 64));
-        assert(advance_toggle(false, 1, 8));
+        assert(astia::usb::advance_data_toggle(false, 31, 64));
+        assert(!astia::usb::advance_data_toggle(true, 36, 64));
+        assert(astia::usb::advance_data_toggle(false, 1, 8));
         // A full packet flips it, and so does every even packet run.
-        assert(advance_toggle(false, 64, 64));
-        assert(!advance_toggle(true, 64, 64));
-        assert(!advance_toggle(false, 128, 64));
-        assert(advance_toggle(true, 128, 64));
+        assert(astia::usb::advance_data_toggle(false, 64, 64));
+        assert(!astia::usb::advance_data_toggle(true, 64, 64));
+        assert(!astia::usb::advance_data_toggle(false, 128, 64));
+        assert(astia::usb::advance_data_toggle(true, 128, 64));
         // Two packets (the second short) land back on the same bit.
-        assert(!advance_toggle(false, 9, 8));
-        assert(advance_toggle(true, 9, 8));
+        assert(!astia::usb::advance_data_toggle(false, 9, 8));
+        assert(astia::usb::advance_data_toggle(true, 9, 8));
         // A completed zero-length packet is one packet, so it flips too.
-        assert(advance_toggle(false, 0, 64));
-        assert(!advance_toggle(true, 0, 64));
+        assert(astia::usb::advance_data_toggle(false, 0, 64));
+        assert(!astia::usb::advance_data_toggle(true, 0, 64));
         // No packet size: the toggle is unchanged.
-        assert(!advance_toggle(false, 8, 0));
+        assert(!astia::usb::advance_data_toggle(false, 8, 0));
         // The packet count cannot overflow: 0xffffffff over 0xffff is an odd
         // number of packets (0x10001), so the toggle flips.
-        assert(advance_toggle(false, 0xffffffffu, 0xffffu));
-        assert(!advance_toggle(true, 0xffffffffu, 0xffffu));
+        assert(astia::usb::advance_data_toggle(false, 0xffffffffu, 0xffffu));
+        assert(!astia::usb::advance_data_toggle(true, 0xffffffffu, 0xffffu));
         // A control data stage that is an even number of packets keeps it.
-        assert(advance_toggle(true, 64, 8));
-        assert(!advance_toggle(true, 72, 8));
+        assert(astia::usb::advance_data_toggle(true, 64, 8));
+        assert(!astia::usb::advance_data_toggle(true, 72, 8));
     }
 
     void test_interrupt_state() {

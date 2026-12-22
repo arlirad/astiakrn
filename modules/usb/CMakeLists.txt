@@ -52,6 +52,7 @@ foreach(_astia_usb_source IN LISTS ASTIA_USB_SOURCES)
                     ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_toggle.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                     ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
@@ -103,6 +104,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_toggle.hpp
                 ${ASTIA_USB_ABI_HEADERS}
         COMMENT "Compiling USB OHCI harness entry")
 
@@ -150,6 +152,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ehci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/ohci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_toggle.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
@@ -194,6 +197,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_toggle.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
@@ -303,7 +307,8 @@ astia_add_host_unit(
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/uhci_test.cpp
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp)
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/uhci.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_toggle.hpp)
 
 add_custom_target(usb_uhci_unit_target ALL DEPENDS ${ASTIA_USB_UHCI_UNIT})
 

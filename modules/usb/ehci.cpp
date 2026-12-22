@@ -777,7 +777,7 @@ namespace astia::usb::ehci {
 
                     // Every successful packet advances the sequence, short
                     // ones included; the next transfer continues it.
-                    toggle = advance_toggle(toggle, result.transferred, max_packet);
+                    toggle = advance_data_toggle(toggle, result.transferred, max_packet);
 
                     if (data_in)
                         dma_invalidate(data, length);
@@ -954,7 +954,7 @@ namespace astia::usb::ehci {
 
                 const uint32_t remaining = token_remaining(entry->token);
 
-                interrupt_toggle_ = advance_toggle(
+                interrupt_toggle_ = advance_data_toggle(
                     interrupt_toggle_, length > remaining ? length - remaining : 0,
                     max_packet);
 
