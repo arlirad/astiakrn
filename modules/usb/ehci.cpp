@@ -189,8 +189,8 @@ namespace astia::usb::ehci {
                 // addresses: keep every DMA buffer below 4 GiB.  Descriptor
                 // placement has only been validated with buffers in the lower
                 // half of DRAM on the A10 (a Host System Error was observed
-                // with them at the very top), so cap at 2 GiB - a conservative
-                // placement that any 32-bit EHCI accepts.
+                // with them at the very top), so cap at 1.25 GiB - a
+                // conservative placement that any 32-bit EHCI accepts.
                 constexpr astia::u64 dma_physical_limit = 0x50000000;
 
                 if (!memory_.allocate(memory_pages, true, dma_physical_limit)) {
