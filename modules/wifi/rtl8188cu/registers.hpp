@@ -10,6 +10,9 @@ namespace astia::rtl8188cu {
     // ---- system registers ----
     constexpr u32 reg_sys_iso_ctrl    = 0x0000;
     constexpr u32 reg_sys_func_en     = 0x0002;
+    constexpr u32 reg_sys_clkr        = 0x0008;
+    constexpr u32 reg_efuse_access    = 0x00cf;
+    constexpr u32 reg_efuse_test      = 0x0034;
     constexpr u32 reg_rf_ctrl         = 0x001f;
     constexpr u32 reg_rf_hssi_para2   = 0x0824;
     constexpr u32 reg_rf_lssi         = 0x0840;
