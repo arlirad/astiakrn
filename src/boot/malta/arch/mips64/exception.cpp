@@ -35,10 +35,10 @@ extern "C" astia::i64 astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia
 namespace astia::arch {
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 lr,
-                               u64 t9);
+                               u64 t9, u64 userlocal);
     void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
                               u64& sp, u64* callee, u64& fp, u64& lr, u64& t9,
-                              i64 result);
+                              u64& userlocal, i64 result);
 } // namespace astia::arch
 
 #include "board.hpp"
@@ -84,7 +84,7 @@ namespace {
         u64 a0, a1, a2, a3;
         u64 t0, t1, t2, t3, t4, t5, t6, t7;
         u64 s0, s1, s2, s3, s4, s5, s6, s7;
-        u64 t8, t9, fp, ra, epc, cause, status, sp, hi, lo, pad;
+        u64 t8, t9, fp, ra, epc, cause, status, sp, hi, lo, userlocal;
     };
 
     // The mirror is exactly the FRAME_SIZE block vectors.S reserves at
@@ -208,7 +208,7 @@ namespace {
 
     static_assert(__builtin_offsetof(exception_frame, hi) == 248);
     static_assert(__builtin_offsetof(exception_frame, lo) == 256);
-    static_assert(__builtin_offsetof(exception_frame, pad) == 264);
+    static_assert(__builtin_offsetof(exception_frame, userlocal) == 264);
     // [sp..sp+0x90) is the GPR save area: it ends right after s2.
     static_assert(__builtin_offsetof(exception_frame, s2) + sizeof(u64) == 0x90);
 
@@ -358,6 +358,7 @@ namespace {
         case 216: // epc
         case 232: // status
         case 240: // sp
+        case 264: // userlocal
             return true;
         }
 
@@ -545,8 +546,8 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 #endif
 
         astia::arch::syscall_entry_capture(image, args, frame.epc + advance, frame.status,
-                                           frame.sp, callee, frame.fp, frame.ra,
-                                           frame.t9);
+                                           frame.sp, callee, frame.fp, frame.ra, frame.t9,
+                                           frame.userlocal);
 
         const u64 number = frame.v0;
         i64       result = 0;
@@ -597,7 +598,8 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 #endif
 
         astia::arch::syscall_entry_return(image, args, frame.epc, frame.status, frame.sp,
-                                          callee, frame.fp, frame.ra, frame.t9, result);
+                                          callee, frame.fp, frame.ra, frame.t9,
+                                          frame.userlocal, result);
 
         frame.a0 = args[0];
         frame.a1 = args[1];
