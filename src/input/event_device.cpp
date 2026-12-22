@@ -4,6 +4,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/wait_queue.hpp>
 #include <astia/fs.hpp>
+#include <astia/fs/ready.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -152,10 +153,11 @@ namespace astia::input {
             }
 
             _waiters.wake(poll_in);
+            fs::notify_ready(this);
         }
 
         core::task<void> step_input_event(init::context&) {
-            static event_file instance;
+            event_file& instance = event();
 
             fs::device_node_descriptor descriptor{};
 
