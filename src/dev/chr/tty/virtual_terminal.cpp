@@ -206,7 +206,10 @@ namespace astia::dev {
             if (number < 1 || static_cast<u32>(number - 1) >= manager.count)
                 return -EINVAL;
 
-            return virtual_terminal_switch(static_cast<u32>(number - 1)) ? 0 : -EINVAL;
+            // A refused switch is transient (a display handoff is in flight):
+            // report -EAGAIN so the caller retries instead of treating it as
+            // an invalid VT.
+            return virtual_terminal_switch(static_cast<u32>(number - 1)) ? 0 : -EAGAIN;
         }
 
         if (request == VT_GETSTATE) {

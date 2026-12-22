@@ -166,6 +166,13 @@ namespace astia::gfx {
         /// Returns true when a flip was retired and needs servicing.
         bool retire_vblank();
 
+        /// Serialized body of vt_switch().  Takes _vt_busy for its duration.
+        bool vt_switch_now(u32 previous, u32 next);
+
+        /// Run a VT request queued from interrupt context.  Called by the
+        /// service coroutine, which is task context.
+        void service_vt();
+
         /// Release the scanout for a VT switch and keep the master's buffer.
         bool park(u32 vt);
 
@@ -218,6 +225,28 @@ namespace astia::gfx {
         u32                   _parked_vt     = ~u32{0};
         u32                   _parked_height = 0;
         bool                  _parked        = false;
+
+        // The console currently owns the visible display.  It is false while
+        // the master holds it, and true while parked or after an unpark that
+        // had nothing to restore.
+        bool _console_active = true;
+
+        // The hardware has a vblank interrupt source registered for this
+        // display.  Devices without one still complete blocking flips
+        // through wait_vblank(), but asynchronous events cannot be woken.
+        bool _vblank_interrupt = false;
+
+        // VT the master's display belongs to.  Learned from the first switch
+        // request after the master takes ownership; returning to it unparks.
+        u32 _master_vt = ~u32{0};
+
+        // One VT switch runs at a time.  A request from interrupt context is
+        // queued for the service coroutine instead of running the console
+        // handoff there.
+        bool _vt_busy             = false;
+        bool _vt_pending          = false;
+        u32  _vt_pending_previous = 0;
+        u32  _vt_pending_next     = 0;
 
         mm::shptr<gfx_buffer> _latch_buffer{};
         bool                  _latching         = false;

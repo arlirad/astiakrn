@@ -1,4 +1,5 @@
 #include <astia/api/gfx.h>
+#include <astia/arch/cpu.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
@@ -39,7 +40,7 @@ namespace {
         }
 
         astia::gfx::mode_info display_mode() const override {
-            return astia::gfx::mode_info{test_width, test_height, test_pitch,
+            return astia::gfx::mode_info{mode_width, mode_height, mode_pitch,
                                          astia::boot::framebuffer_pixel_format::bgrx8888};
         }
 
@@ -137,6 +138,9 @@ namespace {
         }
 
         bool set_vblank_handler(vblank_handler handler, void* context) override {
+            if (!accepts_vblank_handler)
+                return false;
+
             registered         = handler;
             registered_context = context;
             ++set_calls;
@@ -208,6 +212,12 @@ namespace {
             return _live;
         }
 
+        u32 mode_width  = test_width;
+        u32 mode_height = test_height;
+        u32 mode_pitch  = test_pitch;
+
+        bool accepts_vblank_handler = true;
+
         void (*wait_hook)(void*)          = nullptr;
         void* wait_context                = nullptr;
         void (*blit_hook)(void*)          = nullptr;
@@ -241,6 +251,9 @@ namespace {
         bool suspend_graphics() override {
             ++suspends;
 
+            if (suspend_hook != nullptr)
+                suspend_hook(suspend_context);
+
             return allow;
         }
 
@@ -251,6 +264,9 @@ namespace {
         bool allow    = true;
         u32  suspends = 0;
         u32  resumes  = 0;
+
+        void (*suspend_hook)(void*) = nullptr;
+        void* suspend_context       = nullptr;
     };
 
     struct fixture {
@@ -505,13 +521,194 @@ ASTIA_TEST(gfx_vt_switch_restores_a_master_without_a_scanout) {
     ASTIA_CHECK(f.display.vt_switch(0, 1));
     ASTIA_CHECK(f.console.resumes == 1);
 
-    // Returning gives master ownership back even before a scanout exists.
+    // With nothing to restore the console stays in charge and no vblank
+    // handler is registered for an empty scanout.
     ASTIA_CHECK(f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.console.suspends == 1);
+    ASTIA_CHECK(f.device.set_calls == 1);
+
+    const gfx_buffer_info info = alloc(f);
+
+    // Creating a scanout takes the display from the console.
+    ASTIA_CHECK(create_scanout(f, info) == 0);
     ASTIA_CHECK(f.console.suspends == 2);
+    ASTIA_CHECK(f.device.set_calls == 2);
+}
+
+ASTIA_TEST(gfx_vt_switch_defers_while_a_flip_is_pending) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
+
+    // Parking now would strand the flip's completion event.
+    ASTIA_CHECK(!f.display.vt_switch(0, 1));
+
+    f.display.vblank();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.resumes == 1);
+}
+
+ASTIA_TEST(gfx_vt_switch_defers_while_a_flip_is_armed) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    f.device.present_supported = true;
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
+
+    // First vblank retires the flip; the plane latches at the next one.
+    f.display.vblank();
+
+    ASTIA_CHECK(f.device.presents == 1);
+    ASTIA_CHECK(!f.display.vt_switch(0, 1));
+
+    f.display.vblank();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+}
+
+ASTIA_TEST(gfx_vt_switch_from_interrupt_queues_the_handoff) {
+    fixture f;
+
+    take_master(f);
 
     const gfx_buffer_info info = alloc(f);
 
     ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    // The hotkey path runs in interrupt context: the VT switch is accepted
+    // but the console handoff waits for task context.
+    astia::arch::cpu::interrupt_enter();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.console.resumes == 0);
+
+    astia::arch::cpu::interrupt_exit();
+
+    f.display.vblank();
+
+    ASTIA_CHECK(f.console.resumes == 1);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+}
+
+ASTIA_TEST(gfx_vt_switch_reconciles_rapid_interrupt_switches) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    // Two hotkeys arrive before the service runs: away and back.  The
+    // queued handoff must follow the latest VT, not park for the first one.
+    astia::arch::cpu::interrupt_enter();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
+
+    astia::arch::cpu::interrupt_exit();
+
+    f.display.vblank();
+
+    ASTIA_CHECK(f.console.resumes == 0);
+    ASTIA_CHECK(f.file->memory_region() != nullptr);
+}
+
+ASTIA_TEST(gfx_vt_switch_is_serialized) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    struct context {
+        fixture* f;
+        bool     reentered = false;
+    } state{&f};
+
+    f.console.suspend_hook = [](void* raw) {
+        auto* state = static_cast<context*>(raw);
+
+        state->reentered = !state->f->display.vt_switch(1, 0);
+    };
+    f.console.suspend_context = &state;
+
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
+    ASTIA_CHECK(state.reentered);
+
+    f.console.suspend_hook = nullptr;
+}
+
+ASTIA_TEST(gfx_vt_switch_revalidates_the_parked_buffer) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    const u32 suspends = f.console.suspends;
+
+    // The display mode changes while the master is parked.
+    f.device.mode_width = test_width + 4;
+    f.device.mode_pitch = f.device.mode_width * 4;
+
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.console.suspends == suspends);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+
+    // The old buffer no longer matches, a fresh one does.
+    ASTIA_CHECK(create_scanout(f, info) == -EINVAL);
+
+    const gfx_buffer_info fresh = alloc(f, f.device.mode_width);
+
+    ASTIA_CHECK(create_scanout(f, fresh) == 0);
+    ASTIA_CHECK(f.console.suspends == suspends + 1);
+}
+
+ASTIA_TEST(gfx_vt_switch_rolls_back_when_the_vblank_handler_fails) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    f.device.accepts_vblank_handler = false;
+
+    ASTIA_CHECK(!f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.console.resumes == 2);
+    ASTIA_CHECK(f.file->memory_region() == nullptr);
+    ASTIA_CHECK(f.display.master_is(*f.file));
+
+    f.device.accepts_vblank_handler = true;
+
+    ASTIA_CHECK(f.display.vt_switch(1, 0));
+    ASTIA_CHECK(f.file->memory_region() != nullptr);
 }
 
 ASTIA_TEST(gfx_vt_switch_without_a_master_is_a_no_op) {
