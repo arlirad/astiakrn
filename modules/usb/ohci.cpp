@@ -382,30 +382,6 @@ namespace astia::usb::ohci {
             }
 
             bool initialize() {
-                // Preserve the frame interval the firmware or reset set up;
-                // only fall back to the OHCI defaults when it reads as zero.
-                // FIT is toggled on every write of the register (OHCI 1.0
-                // 5.1.1.5) so the controller picks up the interval.
-                uint32_t interval = reg32(base_, hc_fm_interval);
-
-                if ((interval & fm_interval_fi_mask) == 0)
-                    interval = 0x2edfu | (0x2778u << fm_interval_fsmps_shift);
-
-                reg32(base_, hc_fm_interval) = interval ^ fm_interval_fit;
-                reg32(base_, hc_periodic_start) =
-                    ((interval & fm_interval_fi_mask) * 9) / 10;
-
-                if (reg32(base_, hc_ls_threshold) == 0)
-                    reg32(base_, hc_ls_threshold) = 0x628;
-
-                reg32(base_, hc_hcca)            = page_physical(hcca_page);
-                reg32(base_, hc_control_head_ed) = 0;
-                reg32(base_, hc_bulk_head_ed)    = 0;
-
-                // Interrupts stay disabled: the boot thread polls status.
-                reg32(base_, hc_interrupt_disable) = 0xffffffffu;
-                reg32(base_, hc_interrupt_status)  = reg32(base_, hc_interrupt_status);
-
                 rh_descriptor_a_ = reg32(base_, hc_rh_descriptor_a);
                 ports_           = rh_descriptor_a_ & rh_a_ndp_mask;
 
@@ -437,6 +413,37 @@ namespace astia::usb::ohci {
                     if ((status & rh_port_write_to_clear) != 0)
                         port_status(port, status & rh_port_write_to_clear);
                 }
+
+                return program_schedule();
+            }
+
+            /// Program the frame timing, HCCA and list state, then enter the
+            /// operational state.  Safe to call again after a controller
+            /// reset: it leaves the root hub (and its power-good delay) alone.
+            bool program_schedule() {
+                // Preserve the frame interval the firmware or reset set up;
+                // only fall back to the OHCI defaults when it reads as zero.
+                // FIT is toggled on every write of the register (OHCI 1.0
+                // 5.1.1.5) so the controller picks up the interval.
+                uint32_t interval = reg32(base_, hc_fm_interval);
+
+                if ((interval & fm_interval_fi_mask) == 0)
+                    interval = 0x2edfu | (0x2778u << fm_interval_fsmps_shift);
+
+                reg32(base_, hc_fm_interval) = interval ^ fm_interval_fit;
+                reg32(base_, hc_periodic_start) =
+                    ((interval & fm_interval_fi_mask) * 9) / 10;
+
+                if (reg32(base_, hc_ls_threshold) == 0)
+                    reg32(base_, hc_ls_threshold) = 0x628;
+
+                reg32(base_, hc_hcca)            = page_physical(hcca_page);
+                reg32(base_, hc_control_head_ed) = 0;
+                reg32(base_, hc_bulk_head_ed)    = 0;
+
+                // Interrupts stay disabled: the boot thread polls status.
+                reg32(base_, hc_interrupt_disable) = 0xffffffffu;
+                reg32(base_, hc_interrupt_status)  = reg32(base_, hc_interrupt_status);
 
                 // Control and bulk lists stay enabled for the life of the
                 // driver; the periodic list is enabled around interrupt
@@ -667,7 +674,8 @@ namespace astia::usb::ohci {
 
             /// A stalled endpoint survived the unlink: reset the controller
             /// so no descriptor memory is reused while the controller still
-            /// references it.
+            /// references it.  Recovery re-programs the schedule only - the
+            /// root hub stays powered, so there is no power-good delay here.
             void recover() {
                 ohci_logs::error("controller reset after a stalled endpoint");
 
@@ -680,7 +688,8 @@ namespace astia::usb::ohci {
                     astia::arch::cpu::relax();
                 }
 
-                (void) initialize();
+                if (!program_schedule())
+                    ohci_logs::error("controller recovery failed");
             }
 
             void arm_control(ed& head) {
