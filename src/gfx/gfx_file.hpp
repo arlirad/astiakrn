@@ -195,6 +195,10 @@ namespace astia::gfx {
         /// vblank interrupt.
         static void vt_retry_entry(void* context);
 
+        /// Drop an armed retry timer.  The callback is disarmed outside
+        /// _lock because the timer core has its own lock.
+        void cancel_vt_timer();
+
         /// Release the scanout for a VT switch and keep the master's buffer.
         bool park(u32 vt);
 
