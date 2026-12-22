@@ -2295,9 +2295,10 @@ namespace astia::tcp {
             ++read_diag_count;
 
             astia::log::info(
-                "TCPDIAG %s conn=%x req=0x%x rep=0x%x gen=%u notify=%u waiters=%u", what,
-                &value, request, reported, static_cast<u32>(generation),
-                data_notify_serial, value.waiters.waiters());
+                "TCPDIAG %s conn=%x q=%x req=0x%x rep=0x%x gen=%u notify=%u waiters=%u",
+                what, &value, &value.waiters, request, reported,
+                static_cast<u32>(generation), data_notify_serial,
+                value.waiters.waiters());
         }
     } // namespace
 

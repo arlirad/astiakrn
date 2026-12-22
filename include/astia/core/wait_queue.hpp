@@ -6,8 +6,41 @@
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/log.hpp>
 
 namespace astia::core {
+    namespace detail {
+        /// Diagnostic awaiter for the #1143 read-path probe: logs the
+        /// continuation handle a wait registers, tagged with the queue
+        /// address so it can be matched against the TCP-side records.  Only
+        /// waits asking for event bit 1 (the TCP data event) are logged.
+        template <typename Awaiter>
+        struct wait_diag_awaiter {
+            Awaiter     inner;
+            const void* queue;
+            u32         events;
+            u64         generation;
+
+            bool await_ready() noexcept {
+                return inner.await_ready();
+            }
+
+            bool await_suspend(std::coroutine_handle<> continuation) noexcept {
+                if ((events & 2u) != 0) {
+                    astia::log::info("WAITDIAG attach q=%x handle=%x events=0x%x gen=%u",
+                                     queue, continuation.address(), events,
+                                     static_cast<u32>(generation));
+                }
+
+                return inner.await_suspend(continuation);
+            }
+
+            auto await_resume() {
+                return inner.await_resume();
+            }
+        };
+    } // namespace detail
+
     /// A cancellable condition variable for coroutines.
     ///
     /// Waiters are linked FIFO from their own coroutine frames - no
@@ -79,7 +112,9 @@ namespace astia::core {
             {
                 wait_scope scope(*this, node);
 
-                auto result = co_await node.done;
+                auto result = co_await detail::wait_diag_awaiter<
+                    decltype(node.done.operator co_await())>{
+                    node.done.operator co_await(), this, events, generation};
 
                 if (!result)
                     co_return error_t::ecanceled;
