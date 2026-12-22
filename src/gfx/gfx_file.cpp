@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/fs/ready.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
@@ -1496,6 +1497,7 @@ namespace astia::gfx {
         }
 
         _event_waiters.wake(poll_in);
+        fs::notify_ready(this);
     }
 
     void gfx_file::master_lost() {
