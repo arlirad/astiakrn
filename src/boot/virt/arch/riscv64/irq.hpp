@@ -7,7 +7,9 @@
 // tick counter and the PLIC external-interrupt path.
 namespace astia::boot::riscv64::virt::irq {
     /// Timer interrupts delivered since the timer was armed.
-    extern u64 timer_ticks;
+    ///
+    /// Volatile: the trap handler stores it while the WFI loop polls it.
+    extern volatile u64 timer_ticks;
 
     /// Publish the console and the PLIC coordinates resolved by the stage.
     void configure(astia::hw::uart16550* console, u64 plic_base, u32 plic_context);
