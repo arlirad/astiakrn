@@ -51,10 +51,11 @@ namespace astia::plat::sun4i {
     constexpr u64 ccu_base = 0x01c20000;
     constexpr u64 ccu_size = 0x400;
 
-    // LCD timing controller 0, the display engine's backend 0 and the pin
-    // controller.  All sit in the A10 peripheral window mapped as device
-    // memory by the early MMU.
+    // LCD timing controller 0, the display engine's frontend 0 and backend 0,
+    // and the pin controller.  All sit in the A10 peripheral window mapped as
+    // device memory by the early MMU.
     constexpr u64 tcon0_base  = 0x01c0c000;
+    constexpr u64 de_fe0_base = 0x01e00000;
     constexpr u64 de_be0_base = 0x01e60000;
     constexpr u64 pio_base    = 0x01c20800;
 
