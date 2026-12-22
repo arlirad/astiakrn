@@ -583,6 +583,8 @@ namespace astia::elf::loader {
                                    span_end))
             return false;
 
+        out.relative_applied = true;
+
         // --- Static TLS: record the PT_TLS template for whoever
         // materializes it per thread (the userspace loader).
         bool tls_seen = false;
@@ -1067,6 +1069,8 @@ namespace astia::elf::loader {
 
                 offset += length;
             }
+
+            result.relative_applied = true;
         }
 
         bool tls_seen = false;

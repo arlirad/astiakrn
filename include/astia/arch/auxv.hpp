@@ -35,4 +35,10 @@ namespace astia::arch {
     inline constexpr usz at_astia_tls_tp       = 0x42;
     inline constexpr usz at_astia_tls_limit    = 0x43;
     inline constexpr usz at_astia_payload_base = 0x44;
+
+    /// Nonzero when the exec loader already applied the payload's RELATIVE
+    /// dynamic relocations at map time.  The userspace interpreter skips its
+    /// own RELATIVE pass only when this says so: the kernel's behaviour
+    /// depends on its version, so the loader cannot assume it.
+    inline constexpr usz at_astia_exec_relocated = 0x45;
 } // namespace astia::arch
