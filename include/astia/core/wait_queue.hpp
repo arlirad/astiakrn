@@ -12,8 +12,9 @@ namespace astia::core {
     namespace detail {
         /// Diagnostic awaiter for the #1143 read-path probe: logs the
         /// continuation handle a wait registers, tagged with the queue
-        /// address so it can be matched against the TCP-side records.  Only
-        /// waits asking for event bit 1 (the TCP data event) are logged.
+        /// address so it can be matched against the file-side records.  Only
+        /// waits asking for bit 0 (POLLIN, the unix socket read event) or bit
+        /// 1 (the TCP data event) are logged.
         template <typename Awaiter>
         struct wait_diag_awaiter {
             Awaiter     inner;
@@ -26,7 +27,7 @@ namespace astia::core {
             }
 
             bool await_suspend(std::coroutine_handle<> continuation) noexcept {
-                if ((events & 2u) != 0) {
+                if ((events & 3u) != 0) {
                     astia::log::info("WAITDIAG attach q=%x handle=%x events=0x%x gen=%u",
                                      queue, continuation.address(), events,
                                      static_cast<u32>(generation));

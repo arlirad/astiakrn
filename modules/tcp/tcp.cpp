@@ -41,6 +41,7 @@ astia::core::task<void> module_main() {
 
     logs::info("socketer registered");
     logs::info("ready");
+    logs::info("diag build readv/recv markers");
 
     co_return astia::error_t::enone;
 }

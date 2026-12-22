@@ -7,6 +7,7 @@
 #include <astia/core/wait_queue.hpp>
 #include <astia/fs/socket.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mapping.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shweak.hpp>
@@ -323,6 +324,16 @@ namespace astia::fs {
 
             core::task<i64> readv(span<const buffer> buffers, u64, core::cltoken token,
                                   bool nonblock) override {
+                // #1143 diagnostic: which reads land on a unix socket.
+                static u32 unix_diag_count;
+
+                if (unix_diag_count < 400) {
+                    ++unix_diag_count;
+
+                    astia::log::info("UNIXDIAG readv file=%x len=%u", this,
+                                     static_cast<u32>(buffers.size()));
+                }
+
                 i64 total = 0;
 
                 for (usz i = 0; i < buffers.size(); ++i) {

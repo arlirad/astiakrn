@@ -2300,6 +2300,18 @@ namespace astia::tcp {
                 static_cast<u32>(generation), data_notify_serial,
                 value.waiters.waiters());
         }
+
+        /// Diagnostic for #1143: the receive loop's stages, sharing the
+        /// marker budget with read_diag.
+        void recv_diag(const char* what, const connection& value, i64 result) {
+            if (read_diag_count >= read_diag_limit)
+                return;
+
+            ++read_diag_count;
+
+            astia::log::info("TCPDIAG %s conn=%x res=%d", what, &value,
+                             static_cast<i32>(result));
+        }
     } // namespace
 
     void tcp_protocol::notify(connection& value, u32 events) {
@@ -2464,13 +2476,20 @@ namespace astia::tcp {
         if (owner == nullptr)
             co_return -ENODEV;
 
+        recv_diag("recv-enter", *this, static_cast<i64>(data.size()));
+
         core::timeout_source timeout(token, timeout_ns);
 
         while (true) {
             const i64 result = owner->try_receive(*this, data);
 
-            if (result != -EAGAIN)
+            if (result != -EAGAIN) {
+                recv_diag("recv-done", *this, result);
+
                 co_return result;
+            }
+
+            recv_diag("recv-eagain", *this, 0);
 
             const connection_state current = owner->state_of(*this);
 
@@ -2478,9 +2497,14 @@ namespace astia::tcp {
                 current == connection_state::close_wait)
                 co_return 0;
 
+            recv_diag("recv-park", *this, 0);
+
             const auto waited = co_await owner->wait(
                 *this, tcp_protocol::event_data | tcp_protocol::event_closed,
                 timeout.token());
+
+            recv_diag("recv-waited", *this,
+                      waited.has_value ? static_cast<i64>(waited.value) : -1);
 
             if (!waited.has_value)
                 co_return timeout.expired() ? -EAGAIN : -ECANCELED;

@@ -1,5 +1,7 @@
 #include "socketer.hpp"
 
+#include <astia/log.hpp>
+
 #include "socket.hpp"
 
 namespace astia::tcp {
@@ -7,6 +9,8 @@ namespace astia::tcp {
         auto value = make_socket(_owner);
         if (!value)
             co_return error_t::enomem;
+
+        astia::log::info("TCPDIAG create file=%x", value.get());
 
         co_return value;
     }

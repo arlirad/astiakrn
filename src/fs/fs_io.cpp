@@ -1,4 +1,5 @@
 #include <astia/fs.hpp>
+#include <astia/log.hpp>
 #include <astia/mapping.hpp>
 
 #include "../proc/proc.hpp"
@@ -529,6 +530,21 @@ namespace astia::fs {
             co_return i64{0};
 
         auto contract = _parent->as_readable();
+
+        {
+            // #1143 diagnostic: identify the backing file of a read so it
+            // can be matched against the module-side socket markers.
+            static u32 read_parent_diag_count;
+
+            if (_parent->mode().is_socket() && read_parent_diag_count < 400) {
+                ++read_parent_diag_count;
+
+                astia::log::info("FSREADDIAG parent=%x socket=%d readable=%d stream=%d",
+                                 _parent.get(), _parent->mode().is_socket() ? 1 : 0,
+                                 contract ? 1 : 0, _parent->as_stream_sock() ? 1 : 0);
+            }
+        }
+
         if (!contract)
             co_return error_t::ebadf;
 

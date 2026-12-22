@@ -5,6 +5,7 @@
 #include <astia/arch/timer.hpp>
 #include <astia/crypto/random.hpp>
 #include <astia/fs/ready.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
@@ -14,6 +15,22 @@
 
 namespace astia::tcp {
     namespace {
+        /// Diagnostic for #1143: socket-level readv entry/exit, so a read
+        /// that never reaches the TCP wait is distinguishable from one
+        /// parked in it.  Capped, diagnostic only - not for main.
+        constexpr u32 socket_diag_limit = 600;
+        u32           socket_diag_count;
+
+        void socket_diag(const char* what, const void* connection, i64 value) {
+            if (socket_diag_count >= socket_diag_limit)
+                return;
+
+            ++socket_diag_count;
+
+            astia::log::info("TCPDIAG %s conn=%x v=%d", what, connection,
+                             static_cast<i32>(value));
+        }
+
         struct storage_guard {
             u8* data = nullptr;
 
@@ -137,6 +154,8 @@ namespace astia::tcp {
                 if (_connection == nullptr)
                     co_return -ENOTCONN;
 
+                socket_diag("readv-enter", _connection, static_cast<i64>(buffers.size()));
+
                 for (usz index = 0; index < buffers.size(); ++index) {
                     const fs::buffer& buffer = buffers[index];
 
@@ -146,6 +165,9 @@ namespace astia::tcp {
                     const auto received = co_await _connection->receive(
                         span<u8>(static_cast<u8*>(buffer.data), buffer.length), token,
                         receive_timeout_ns());
+
+                    socket_diag("readv-exit", _connection,
+                                received ? static_cast<i64>(received.value) : -1);
 
                     co_return received ? received.value : error_errno(received.error);
                 }
@@ -189,6 +211,8 @@ namespace astia::tcp {
             u32 poll(u32 events, u32) override {
                 if (_connection == nullptr)
                     return 0;
+
+                socket_diag("poll", _connection, events);
 
                 const connection_state state = _connection->state;
 
@@ -424,6 +448,8 @@ namespace astia::tcp {
 
                 auto socket = mm::share<tcp_socket>(_owner, *child);
 
+                socket_diag("accept-child", child, 0);
+
                 if (!socket) {
                     _owner.release(*child);
 
@@ -512,6 +538,7 @@ namespace astia::tcp {
             core::task<i64> sendmsg(span<const u8>                     data,
                                     const mm::shptr<fs::unix_control>& control,
                                     core::cltoken                      token) override {
+                socket_diag("sendmsg", _connection, static_cast<i64>(data.size()));
                 if (control)
                     co_return -EOPNOTSUPP;
 
@@ -525,6 +552,7 @@ namespace astia::tcp {
             }
 
             core::task<fs::message> recvmsg(span<u8> data, core::cltoken token) override {
+                socket_diag("recvmsg", _connection, static_cast<i64>(data.size()));
                 fs::message result{};
 
                 if (_connection == nullptr) {
@@ -567,6 +595,7 @@ namespace astia::tcp {
             }
 
             core::task<fs::message> peekmsg(span<u8> data, core::cltoken token) override {
+                socket_diag("peekmsg", _connection, static_cast<i64>(data.size()));
                 fs::message result{};
 
                 if (_connection == nullptr) {
