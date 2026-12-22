@@ -52,6 +52,7 @@ namespace astia::plat::sun4i::ccu {
     constexpr u32 usb_clock_ohci0 = 1u << 6;
     constexpr u32 usb_clock_ohci1 = 1u << 7;
     constexpr u32 usb_clock_phy   = 1u << 8;
+    constexpr u32 usb_clock_phy1  = 1u << 9;
 
     /// DE-BE0 module clock: gate, reset deassert, PLL3 parent, divide by 1.
     constexpr u32 de_be0_clock = 0x104;
