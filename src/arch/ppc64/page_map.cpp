@@ -16,6 +16,7 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
 namespace astia::arch {
@@ -1177,8 +1178,15 @@ namespace astia::arch {
             if (!direct_page_mapped(page)) {
                 interrupt_spinlock_guard guard(direct_lock);
 
-                if (!direct_page_mapped(page))
-                    (void) map_direct_page(page, true);
+                if (!direct_page_mapped(page) && !map_direct_page(page, true)) {
+                    // The caller dereferences the result: an unmapped kernel
+                    // address would fault unpredictably.  HPTE or segment
+                    // exhaustion cannot be recovered from here.
+                    astia::log::print(astia::log::level::panic,
+                                      "ppc64: direct-map page unavailable phys=%llx",
+                                      static_cast<unsigned long long>(physical));
+                    platform::debug_exit(0x4d4d);
+                }
             }
 
             return reinterpret_cast<void*>(static_cast<usz>(direct_map_base + physical));
@@ -1240,8 +1248,13 @@ namespace astia::arch {
 
         u64 direct_map_physical(const void* address) {
             const u64 value = reinterpret_cast<u64>(address);
+            if (value >= direct_map_base)
+                return value - direct_map_base;
 
-            return value >= direct_map_base ? value - direct_map_base : value;
+            // Only the early identity window aliases physical memory below
+            // the direct map.  Anything else (heap, kernel stacks, MMIO) is
+            // not a frame address and must not be mistaken for one.
+            return value < early_identity_bytes ? value : ~u64{0};
         }
     } // namespace ppc64
 } // namespace astia::arch
