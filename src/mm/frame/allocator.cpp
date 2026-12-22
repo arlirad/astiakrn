@@ -244,6 +244,18 @@ namespace astia::mm {
             return result;
         }
 
+        // The metadata is walked linearly (bitmaps, hints), so a per-access
+        // mapping would fault on the second page.  Map the whole blob first.
+        if (_mapper != nullptr) {
+            const usz metadata_frames = (metadata_bytes + frame_size - 1) / frame_size;
+
+            if (!_mapper(metadata_base, metadata_frames)) {
+                result.error = init_error::no_metadata_span;
+
+                return result;
+            }
+        }
+
         // Commit.  Nothing above touched the published state, so a failed
         // re-init leaves the previous allocator intact.
         _frame_count       = frame_count;
@@ -348,6 +360,25 @@ namespace astia::mm {
 
     usz allocator::available_frames() const {
         return static_cast<usz>(_free_count.load(memory_order::relaxed));
+    }
+
+    usz allocator::free_blocks(unsigned order) const {
+        if (!_ready || order > _max_order)
+            return 0;
+
+        return static_cast<usz>(_order_free[order].load(memory_order::relaxed));
+    }
+
+    unsigned allocator::largest_free_order() const {
+        if (!_ready)
+            return 0;
+
+        for (unsigned order = _max_order + 1; order-- > 0;) {
+            if (_order_free[order].load(memory_order::relaxed) != 0)
+                return order;
+        }
+
+        return 0;
     }
 
     usz allocator::block_count(unsigned order) const {
@@ -644,6 +675,14 @@ namespace astia::mm {
 
         if (count != (usz{1} << order))
             frame = trim_tail(frame, order, count);
+
+        // Callers walk the returned run linearly, so every page has to be
+        // reachable before it is handed out, not only the first one touched.
+        if (_mapper != nullptr && !_mapper(frame * frame_size, count)) {
+            free_frames(frame, count);
+
+            return invalid_frame;
+        }
 
         if (has_flag(flags, frame_flags::zeroed))
             fill_zero(to_virt(frame * frame_size), count * frame_size);

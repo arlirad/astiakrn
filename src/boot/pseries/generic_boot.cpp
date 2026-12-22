@@ -3,6 +3,8 @@
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/common.hpp>
+#include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/memory_map.hpp>
 
 #include "arch/ppc64/console.hpp"
 #include "boot_handoff.hpp"
@@ -23,9 +25,7 @@ namespace {
     using astia::boot::pseries::handoff;
     using astia::plat::pseries::console;
 
-    constexpr u32 dtb_buffer_size    = 1024 * 1024;
-    constexpr u64 identity_bytes     = 64 * 1024 * 1024;
-    constexpr u64 max_identity_bytes = identity_bytes;
+    constexpr u32 dtb_buffer_size = 1024 * 1024;
 
     alignas(4096) astia::u8 dtb_buffer[dtb_buffer_size];
     alignas(4096) astia::u8 rtas_buffer[16 * 1024];
@@ -261,11 +261,12 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
 
     // The generic frame allocator places its metadata in usable RAM and writes
     // it before any page map exists, so the whole bounded usable window has to
-    // be identity mapped, not just the image.
-    if (map_end < identity_bytes)
-        map_end = identity_bytes;
+    // be identity mapped, not just the image.  Frames above this window are
+    // reached through the high-half direct map.
+    if (map_end < astia::arch::ppc64::early_identity_bytes)
+        map_end = astia::arch::ppc64::early_identity_bytes;
 
-    if (map_end > max_identity_bytes)
+    if (map_end > astia::arch::ppc64::early_identity_bytes)
         fail(resolved, "identity map exceeds the bounded 64 MiB window");
 
     astia::arch::ppc64::identity_map identity{};
@@ -297,6 +298,59 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     if (!astia::boot::pseries::fill_boot_info(
             info, astia::boot::pseries::published_boot_info()))
         fail(resolved, "generic boot_info translation failed");
+
+    // The early identity map stops at 64 MiB, but the frame allocator is
+    // given every usable region.  Give it a high-half direct map whose hash
+    // entries are inserted when a run is handed out, so RAM above the
+    // identity window is usable instead of being silently dropped.
+    {
+        auto& published = astia::boot::pseries::published_boot_info().memory;
+
+        u64 usable_top = 0;
+
+        if (!astia::mm::usable_top(published, usable_top))
+            fail(resolved, "usable memory top overflows the address space");
+
+        const u64 covered = astia::arch::ppc64::prepare_direct_map(published, usable_top);
+        if (covered < usable_top) {
+            resolved.write_line(
+                "ppc64: WARNING direct map does not cover all usable memory");
+            published.clip(covered);
+        }
+
+        astia::mm::kernel_frames().configure_access(
+            astia::arch::ppc64::direct_map_access,
+            astia::arch::ppc64::direct_map_physical);
+        astia::mm::kernel_frames().configure_mapper(
+            astia::arch::ppc64::direct_map_map_range);
+
+        // Loader-owned ranges are read linearly through to_virt() but never
+        // pass through the frame allocator, so map them here.  The firmware
+        // may describe them as reserved, hence the boot-range entry point.
+        {
+            const auto& boot = astia::boot::pseries::published_boot_info();
+
+            bool mapped = astia::arch::ppc64::direct_map_map_boot_range(
+                              boot.initrd.paddr, boot.initrd.size) &&
+                          astia::arch::ppc64::direct_map_map_boot_range(
+                              boot.boot_data.paddr, boot.boot_data.size);
+
+            for (astia::usz index = 0; index < boot.module_count; ++index) {
+                mapped =
+                    mapped && astia::arch::ppc64::direct_map_map_boot_range(
+                                  boot.modules[index].paddr, boot.modules[index].size);
+            }
+
+            if (!mapped)
+                fail(resolved, "loader data does not fit the ppc64 direct map");
+        }
+
+        resolved.write("ppc64: direct map base=0x");
+        resolved.write_hex(astia::arch::ppc64::direct_map_base, 16);
+        resolved.write(" covered=0x");
+        resolved.write_hex(covered, 16);
+        resolved.write_line("");
+    }
 
     resolved.write_line("ASTIA PPC64 PSERIES GENERIC: ENTERING KMAIN");
 
