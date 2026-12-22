@@ -156,6 +156,53 @@ namespace {
         assert(advance_toggle(false, 0xffffffffu, 512) == false);
         assert(advance_toggle(true, 0xffffffffu, 512) == true);
     }
+
+    void test_port_ownership() {
+        port_ownership port;
+
+        // Nothing attached: no action.
+        assert(port.step() == port_action::none);
+
+        // Connected and EHCI-owned: reset first.
+        port.observe(true, false);
+        assert(port.step() == port_action::reset);
+
+        // An enabled port needs no further work.
+        port.reset_finished(true);
+        assert(port.step() == port_action::none);
+
+        // A reset that did not enable the port hands it to the companion.
+        port_ownership full_speed;
+
+        full_speed.observe(true, false);
+        full_speed.reset_finished(false);
+        assert(full_speed.step() == port_action::hand_off);
+
+        // The handoff counts only when the POWNER read-back stuck.
+        full_speed.handoff_finished(true);
+        assert(full_speed.step() == port_action::none);
+
+        // Without a companion the bit is read-only: give up instead of
+        // resetting in a loop.
+        port_ownership no_companion;
+
+        no_companion.observe(true, false);
+        no_companion.reset_finished(false);
+        assert(no_companion.step() == port_action::hand_off);
+        no_companion.handoff_finished(false);
+        assert(no_companion.step() == port_action::none);
+
+        // A disconnect clears the attempt so a reconnect retries.
+        no_companion.observe(false, false);
+        no_companion.observe(true, false);
+        assert(no_companion.step() == port_action::reset);
+
+        // A companion-owned port is left alone.
+        port_ownership companion;
+
+        companion.observe(true, true);
+        assert(companion.step() == port_action::none);
+    }
 } // namespace
 
 int main() {
@@ -166,6 +213,7 @@ int main() {
     test_interrupt_capabilities();
     test_link_types();
     test_data_toggle_advance();
+    test_port_ownership();
 
     return 0;
 }
