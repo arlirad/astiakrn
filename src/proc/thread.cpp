@@ -474,6 +474,16 @@ namespace astia::proc {
             return refuse();
         }
 
+        // A continuation already queued for this thread (a wake that landed
+        // between the caller's last drain and this arm) must not be stranded
+        // behind a park: refuse and let the caller drain it, exactly like
+        // park_unless_woken() does for the generic wait.
+        if (_pending_resume_count != 0) {
+            _async_wait_handle = {};
+
+            return refuse();
+        }
+
         state(thread_state::blocked);
 
         return true;
