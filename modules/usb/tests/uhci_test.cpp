@@ -227,6 +227,22 @@ namespace {
         // The handshake gives up at the limit.
         assert(!terminate_retry(link_to_transfer_descriptor(0x2000), terminate_attempts));
     }
+
+    void test_rw10_command() {
+        uint8_t command[10]{};
+
+        make_rw10_command(command, 0x12345678, 0x0102, false);
+        assert(command[0] == scsi_read10);
+        assert(command[2] == 0x12 && command[3] == 0x34 && command[4] == 0x56 &&
+               command[5] == 0x78);
+        assert(command[7] == 0x01 && command[8] == 0x02);
+        assert(command[1] == 0 && command[6] == 0 && command[9] == 0);
+
+        make_rw10_command(command, 0xffffffff, 0xffff, true);
+        assert(command[0] == scsi_write10);
+        assert(command[2] == 0xff && command[5] == 0xff);
+        assert(command[7] == 0xff && command[8] == 0xff);
+    }
 } // namespace
 
 int main() {
@@ -239,6 +255,7 @@ int main() {
     test_data_toggle_advance();
     test_interrupt_state();
     test_terminate_handshake();
+    test_rw10_command();
 
     return 0;
 }

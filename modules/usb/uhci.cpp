@@ -5,13 +5,19 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/x86/io.hpp>
+#include <astia/core/name.hpp>
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/partitions.hpp>
+#include <astia/dev/device_file.hpp>
 #include <astia/dev/polled_irq.hpp>
+#include <astia/fs/device_node.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/usb.hpp>
 #include <astia/input/device.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
+#include <astia/mm/share.hpp>
 #include <astia/module.hpp>
 
 #include "hid_keyboard.hpp"
@@ -45,7 +51,8 @@ namespace astia::usb::uhci {
         constexpr unsigned setup_page     = 3;
         constexpr unsigned data_page      = 4;
         constexpr unsigned interrupt_page = 5;
-        constexpr unsigned memory_pages   = 6;
+        constexpr unsigned storage_page   = 6;
+        constexpr unsigned memory_pages   = 7;
 
         // Queue slots inside queue_page, 16-byte aligned as the controller
         // requires.  The terminator TD shares the page after the queue heads.
@@ -58,6 +65,20 @@ namespace astia::usb::uhci {
         constexpr unsigned interrupt_td_offset     = 0;
         constexpr unsigned interrupt_report_offset = 16;
         constexpr unsigned interrupt_report_bytes  = 8;
+
+        // Mass-storage Bulk-Only Transport staging inside storage_page.
+        constexpr uint8_t  mass_storage_class         = 8;
+        constexpr uint8_t  mass_storage_subclass_scsi = 6;
+        constexpr uint8_t  mass_storage_protocol_bot  = 0x50;
+        constexpr uint32_t bot_signature_cbw          = 0x43425355; // "USBC"
+        constexpr uint32_t bot_signature_csw          = 0x53425355; // "USBS"
+        constexpr unsigned bot_cbw_bytes              = 31;
+        constexpr unsigned bot_csw_bytes              = 13;
+        constexpr unsigned bot_cbw_offset             = 0;
+        constexpr unsigned bot_csw_offset             = 32;
+        constexpr unsigned bot_timeout_milliseconds   = 2000;
+        constexpr uint8_t  scsi_inquiry               = 0x12;
+        constexpr uint8_t  scsi_read_capacity         = 0x25;
 
         constexpr unsigned data_bytes          = astia::mm::page_size;
         constexpr unsigned max_transfer_tds    = 96;
@@ -103,6 +124,20 @@ namespace astia::usb::uhci {
             }
         }
 
+        uint32_t be32(const uint8_t* bytes) {
+            return (static_cast<uint32_t>(bytes[0]) << 24) |
+                   (static_cast<uint32_t>(bytes[1]) << 16) |
+                   (static_cast<uint32_t>(bytes[2]) << 8) |
+                   static_cast<uint32_t>(bytes[3]);
+        }
+
+        void store_le32(uint8_t* bytes, uint32_t value) {
+            bytes[0] = static_cast<uint8_t>(value);
+            bytes[1] = static_cast<uint8_t>(value >> 8);
+            bytes[2] = static_cast<uint8_t>(value >> 16);
+            bytes[3] = static_cast<uint8_t>(value >> 24);
+        }
+
         void delay_us(unsigned microseconds) {
             const astia::u32 hz = astia::arch::timer_hz();
             if (hz == 0) {
@@ -142,10 +177,16 @@ namespace astia::usb::uhci {
             bool     short_packet = false;
         };
 
+        class storage_block;
+
         class controller final : public function_host {
             public:
             void slot(unsigned value) {
                 index_ = value;
+            }
+
+            unsigned index() const {
+                return index_;
             }
 
             astia::hw::pci_bdf address() const {
@@ -222,6 +263,18 @@ namespace astia::usb::uhci {
 
             bool started() const {
                 return started_;
+            }
+
+            bool storage_ready() const {
+                return storage_ready_;
+            }
+
+            u64 storage_size_bytes() const {
+                return static_cast<u64>(storage_blocks_) * storage_block_bytes_;
+            }
+
+            u32 storage_block_size() const {
+                return storage_block_bytes_;
             }
 
             void stop() {
@@ -372,6 +425,8 @@ namespace astia::usb::uhci {
             }
 
             private:
+            friend class storage_block;
+
             // ---- Register access ----
             // UHCI lives in PCI I/O space: every register is a port access,
             // not an MMIO mapping.
@@ -794,7 +849,7 @@ namespace astia::usb::uhci {
                         break;
                     }
 
-                    if (i == 0 || steps[i].length == 0 || short_seen)
+                    if (steps[i].pid == pid_setup || steps[i].length == 0 || short_seen)
                         continue;
 
                     const unsigned actual = actual_length(status);
@@ -896,6 +951,342 @@ namespace astia::usb::uhci {
                 }
 
                 return result;
+            }
+
+            /// One bulk transfer on the bulk queue.  Packets go out one TD at
+            /// a time because an IN TD's real length decides the next toggle:
+            /// a chained guess would wedge the endpoint after a short packet.
+            /// `data` must live in the controller's DMA allocation.
+            transfer_result bulk(uint8_t address, uint8_t endpoint, uint16_t max_packet,
+                                 bool low_speed, void* data, uint16_t length,
+                                 bool data_in, bool& toggle,
+                                 unsigned timeout_milliseconds) {
+                transfer_result result{};
+                auto*           bytes = static_cast<uint8_t*>(data);
+
+                unsigned offset = 0;
+
+                while (offset < length) {
+                    unsigned chunk = length - offset;
+                    if (chunk > max_packet)
+                        chunk = max_packet;
+
+                    transfer_step         step{data_in ? pid_in : pid_out, toggle,
+                                       static_cast<uint16_t>(chunk),
+                                       physical_address(bytes + offset), true};
+                    const transfer_result packet =
+                        execute(*queue(queue_bulk), address, endpoint, low_speed, &step,
+                                1, timeout_milliseconds);
+
+                    if (!packet.completed || packet.failed)
+                        return result;
+
+                    unsigned actual = data_in ? packet.transferred : chunk;
+                    if (actual > chunk)
+                        actual = chunk;
+
+                    toggle = advance_toggle(toggle, actual, max_packet);
+                    offset += actual;
+
+                    // A short packet ends the transfer: the device has no
+                    // more data for this stage.
+                    if (data_in && actual < chunk)
+                        break;
+                }
+
+                result.completed   = true;
+                result.transferred = offset;
+
+                return result;
+            }
+
+            // ---- Mass-storage Bulk-Only Transport ----
+            uint8_t* bot_cbw() {
+                return static_cast<uint8_t*>(page(storage_page)) + bot_cbw_offset;
+            }
+
+            uint8_t* bot_csw() {
+                return static_cast<uint8_t*>(page(storage_page)) + bot_csw_offset;
+            }
+
+            bool clear_endpoint_halt(uint8_t endpoint) {
+                const setup_packet    clear{0x02, 0x01, 0, endpoint, 0};
+                const transfer_result result =
+                    control(storage_address_, storage_max_packet_, clear, nullptr, 0,
+                            false, storage_low_speed_);
+
+                return result.completed && !result.failed;
+            }
+
+            /// Bulk-Only Mass Storage reset: the class reset request, then the
+            /// halt on both bulk pipes cleared so the next command is clean.
+            bool bot_reset_recovery() {
+                uhci_logs::warning("mass-storage reset recovery");
+
+                const setup_packet    reset{0x21, 0xff, 0, storage_interface_, 0};
+                const transfer_result result =
+                    control(storage_address_, storage_max_packet_, reset, nullptr, 0,
+                            false, storage_low_speed_);
+
+                const bool reset_ok = result.completed && !result.failed;
+                const bool in_ok    = clear_endpoint_halt(storage_bulk_in_);
+                const bool out_ok   = clear_endpoint_halt(storage_bulk_out_);
+
+                return reset_ok && in_ok && out_ok;
+            }
+
+            /// One Bulk-Only Transport command: CBW out (DATA0), optional data
+            /// stage (DATA1), CSW in (always DATA1, whatever toggle the data
+            /// stage ended on).  `transferred` is the data-stage byte count.
+            bool bot_command(const uint8_t* command, unsigned command_length, void* data,
+                             unsigned data_length, bool data_in, unsigned& transferred) {
+                transferred = 0;
+
+                if (command_length == 0 || command_length > 16 ||
+                    data_length > data_bytes)
+                    return false;
+
+                uint8_t* cbw = bot_cbw();
+
+                zero_bytes(cbw, bot_cbw_bytes);
+                store_le32(cbw, bot_signature_cbw);
+                store_le32(cbw + 4, ++storage_tag_);
+                store_le32(cbw + 8, data_length);
+
+                cbw[12] = data_in ? 0x80 : 0x00;
+                cbw[13] = 0; // LUN
+                cbw[14] = static_cast<uint8_t>(command_length);
+
+                copy_bytes(cbw + 15, command, command_length);
+
+                bool toggle = false;
+
+                transfer_result step =
+                    bulk(storage_address_, storage_bulk_out_, storage_bulk_out_max_,
+                         storage_low_speed_, cbw, bot_cbw_bytes, false, toggle,
+                         bot_timeout_milliseconds);
+
+                if (!step.completed || step.failed || step.transferred != bot_cbw_bytes) {
+                    uhci_logs::error("bulk CBW failed");
+
+                    (void) bot_reset_recovery();
+
+                    return false;
+                }
+
+                bool stage_ok = true;
+
+                if (data_length != 0 && data != nullptr) {
+                    // The data stage opens at DATA1, following the CBW's DATA0.
+                    bool data_toggle = true;
+
+                    if (data_in) {
+                        step = bulk(storage_address_, storage_bulk_in_,
+                                    storage_bulk_in_max_, storage_low_speed_,
+                                    page(data_page), static_cast<uint16_t>(data_length),
+                                    true, data_toggle, bot_timeout_milliseconds);
+
+                        if (step.completed && !step.failed) {
+                            transferred = step.transferred;
+
+                            copy_bytes(data, page(data_page), transferred);
+                        }
+                    }
+                    else {
+                        copy_bytes(page(data_page), data, data_length);
+
+                        step = bulk(storage_address_, storage_bulk_out_,
+                                    storage_bulk_out_max_, storage_low_speed_,
+                                    page(data_page), static_cast<uint16_t>(data_length),
+                                    false, data_toggle, bot_timeout_milliseconds);
+
+                        if (step.completed && !step.failed)
+                            transferred = data_length;
+                    }
+
+                    stage_ok = step.completed && !step.failed;
+                }
+
+                uint8_t* csw = bot_csw();
+
+                zero_bytes(csw, bot_csw_bytes);
+
+                bool status_toggle = true;
+
+                step = bulk(storage_address_, storage_bulk_in_, storage_bulk_in_max_,
+                            storage_low_speed_, csw, bot_csw_bytes, true, status_toggle,
+                            bot_timeout_milliseconds);
+
+                if (!step.completed || step.failed || step.transferred != bot_csw_bytes) {
+                    uhci_logs::error("bulk CSW failed");
+
+                    (void) bot_reset_recovery();
+
+                    return false;
+                }
+
+                const uint32_t signature = le32(csw);
+                const uint32_t tag       = le32(csw + 4);
+                const uint8_t  status    = csw[12];
+
+                if (signature != bot_signature_csw || tag != storage_tag_) {
+                    uhci_logs::error("bulk CSW signature=%x tag=%x",
+                                     static_cast<unsigned>(signature),
+                                     static_cast<unsigned>(tag));
+
+                    (void) bot_reset_recovery();
+
+                    return false;
+                }
+
+                if (status != 0) {
+                    uhci_logs::info("bulk command status=%u residue=%u",
+                                    static_cast<unsigned>(status),
+                                    static_cast<unsigned>(le32(csw + 8)));
+
+                    (void) bot_reset_recovery();
+
+                    return false;
+                }
+
+                return stage_ok;
+            }
+
+            bool storage_inquiry() {
+                uint8_t command[6]{};
+
+                command[0] = scsi_inquiry;
+                command[4] = 36;
+
+                uint8_t inquiry[36]{};
+
+                unsigned transferred = 0;
+
+                if (!bot_command(command, sizeof command, inquiry, sizeof inquiry, true,
+                                 transferred) ||
+                    transferred < 36)
+                    return false;
+
+                const uint32_t vendor = (static_cast<uint32_t>(inquiry[8]) << 24) |
+                                        (static_cast<uint32_t>(inquiry[9]) << 16) |
+                                        (static_cast<uint32_t>(inquiry[10]) << 8) |
+                                        static_cast<uint32_t>(inquiry[11]);
+
+                uhci_logs::info("mass-storage inquiry vendor=%x",
+                                static_cast<unsigned>(vendor));
+
+                return true;
+            }
+
+            bool storage_capacity() {
+                uint8_t command[10]{};
+
+                command[0] = scsi_read_capacity;
+
+                uint8_t response[8]{};
+
+                unsigned transferred = 0;
+
+                if (!bot_command(command, sizeof command, response, sizeof response, true,
+                                 transferred) ||
+                    transferred < 8)
+                    return false;
+
+                const uint32_t last  = be32(response);
+                const uint32_t bytes = be32(response + 4);
+
+                if (last == 0xffffffffu || bytes == 0 || bytes > data_bytes)
+                    return false;
+
+                storage_blocks_      = last + 1;
+                storage_block_bytes_ = static_cast<uint16_t>(bytes);
+
+                uhci_logs::info("mass-storage blocks=%u block_bytes=%u",
+                                static_cast<unsigned>(storage_blocks_),
+                                static_cast<unsigned>(bytes));
+
+                return true;
+            }
+
+            bool start_storage(uint8_t address, uint16_t max_packet, bool low_speed,
+                               const interface_model& interface,
+                               const endpoint_model&  bulk_in,
+                               const endpoint_model&  bulk_out) {
+                storage_address_      = address;
+                storage_max_packet_   = max_packet;
+                storage_low_speed_    = low_speed;
+                storage_interface_    = interface.number;
+                storage_bulk_in_      = bulk_in.number;
+                storage_bulk_out_     = bulk_out.number;
+                storage_bulk_in_max_  = bulk_in.max_packet_size;
+                storage_bulk_out_max_ = bulk_out.max_packet_size;
+                storage_tag_          = 0;
+                storage_ready_        = false;
+
+                if (storage_bulk_in_max_ == 0 || storage_bulk_out_max_ == 0)
+                    return false;
+
+                if (!storage_inquiry() || !storage_capacity()) {
+                    uhci_logs::error("mass-storage bring-up failed");
+
+                    return false;
+                }
+
+                storage_ready_ = true;
+
+                return true;
+            }
+
+            bool storage_command(uint32_t lba, unsigned blocks, void* data, bool write) {
+                if (blocks == 0 || blocks > 0xffffu)
+                    return false;
+
+                uint8_t command[10]{};
+
+                make_rw10_command(command, lba, blocks, write);
+
+                const unsigned expected    = blocks * storage_block_bytes_;
+                unsigned       transferred = 0;
+
+                return bot_command(command, sizeof command, data, expected, !write,
+                                   transferred) &&
+                       transferred == expected;
+            }
+
+            /// Moves whole blocks through READ(10)/WRITE(10), staging each
+            /// run through the DMA page.
+            long storage_transfer(void* buffer, unsigned length, uint64_t offset,
+                                  bool write) {
+                if (!storage_ready_ || storage_block_bytes_ == 0)
+                    return -19;
+
+                if (offset % storage_block_bytes_ != 0 ||
+                    length % storage_block_bytes_ != 0)
+                    return -22;
+
+                const unsigned chunk_bytes =
+                    (data_bytes / storage_block_bytes_) * storage_block_bytes_;
+
+                auto* bytes = static_cast<uint8_t*>(buffer);
+
+                unsigned done = 0;
+
+                while (done < length) {
+                    unsigned chunk = length - done;
+                    if (chunk > chunk_bytes)
+                        chunk = chunk_bytes;
+
+                    const uint32_t lba =
+                        static_cast<uint32_t>((offset + done) / storage_block_bytes_);
+
+                    if (!storage_command(lba, chunk / storage_block_bytes_, bytes + done,
+                                         write))
+                        return -5;
+
+                    done += chunk;
+                }
+
+                return static_cast<long>(done);
             }
 
             // ---- Ports ----
@@ -1091,6 +1482,42 @@ namespace astia::usb::uhci {
                     }
 
                     uhci_logs::info("HID class bound interface=%u", item.number);
+
+                    return true;
+                }
+
+                // Mass storage: bring the bulk-only transport up and expose
+                // the disk through the block layer.
+                for (unsigned index = 0; index < configuration.interface_descriptors;
+                     ++index) {
+                    const interface_model& item = configuration.interfaces[index];
+
+                    if (item.interface_class != mass_storage_class ||
+                        item.interface_subclass != mass_storage_subclass_scsi ||
+                        item.interface_protocol != mass_storage_protocol_bot)
+                        continue;
+
+                    const endpoint_model* bulk_in  = nullptr;
+                    const endpoint_model* bulk_out = nullptr;
+
+                    for (unsigned e = 0; e < item.endpoint_count; ++e) {
+                        const endpoint_model& endpoint = item.endpoints[e];
+
+                        if (endpoint.type != transfer_type::bulk)
+                            continue;
+
+                        if (endpoint.in && bulk_in == nullptr)
+                            bulk_in = &endpoint;
+                        else if (!endpoint.in && bulk_out == nullptr)
+                            bulk_out = &endpoint;
+                    }
+
+                    if (bulk_in == nullptr || bulk_out == nullptr)
+                        continue;
+
+                    if (start_storage(address, max_packet, low_speed, item, *bulk_in,
+                                      *bulk_out))
+                        uhci_logs::info("mass-storage ready");
 
                     return true;
                 }
@@ -1419,8 +1846,163 @@ namespace astia::usb::uhci {
             uint16_t                 interrupt_max_packet_ = 0;
             bool                     interrupt_low_speed_  = false;
             interrupt_state          interrupt_state_{};
-            bool                     interrupt_active_ = false;
+            bool                     interrupt_active_     = false;
+            uint8_t                  storage_interface_    = 0;
+            uint8_t                  storage_address_      = 0;
+            uint8_t                  storage_bulk_in_      = 0;
+            uint8_t                  storage_bulk_out_     = 0;
+            uint16_t                 storage_bulk_in_max_  = 0;
+            uint16_t                 storage_bulk_out_max_ = 0;
+            uint16_t                 storage_max_packet_   = 8;
+            uint16_t                 storage_block_bytes_  = 512;
+            uint32_t                 storage_blocks_       = 0;
+            uint32_t                 storage_tag_          = 0;
+            bool                     storage_low_speed_    = false;
+            bool                     storage_ready_        = false;
         };
+
+        /// Block device over the UHCI mass-storage function.
+        class storage_block final : public astia::dev::blk::blkdev {
+            public:
+            explicit storage_block(controller& owner)
+                : blkdev("usbstor", owner.storage_size_bytes(),
+                         owner.storage_block_size()),
+                  owner_(owner) {}
+
+            void bind_partitions(astia::dev::blk::partition_set* value) {
+                partitions_ = value;
+            }
+
+            long ioctl(astia::u64 request, void* argp, astia::usz size) override {
+                (void) argp;
+                (void) size;
+
+                if (request == astia::dev::blk::ioctl_blk_scan)
+                    return partitions_ != nullptr && partitions_->rescan() ? 0 : -EIO;
+
+                return -ENOTTY;
+            }
+
+            protected:
+            long read_blocks(void* buffer, astia::u32 length,
+                             astia::u64 offset) override {
+                return owner_.storage_transfer(buffer, length, offset, false);
+            }
+
+            long write_blocks(const void* buffer, astia::u32 length,
+                              astia::u64 offset) override {
+                return owner_.storage_transfer(const_cast<void*>(buffer), length, offset,
+                                               true);
+            }
+
+            private:
+            controller&                     owner_;
+            astia::dev::blk::partition_set* partitions_ = nullptr;
+        };
+
+        /// One registered mass-storage disk per controller slot.
+        struct storage_registration {
+            astia::mm::shptr<storage_block>           block{};
+            astia::mm::shptr<astia::dev::device_file> file{};
+            astia::fs::device_node_handle             node{};
+            astia::dev::blk::partition_set            partitions{};
+            char                                      path[16]{};
+        };
+
+        storage_registration storage_registrations[controller_capacity]{};
+
+        bool register_storage_block(controller& instance, astia::hw::owner_id owner) {
+            const unsigned index = instance.index();
+
+            if (index >= controller_capacity || storage_registrations[index].block)
+                return false;
+
+            astia::mm::shptr<storage_block> block =
+                astia::mm::share<storage_block>(instance);
+            if (!block) {
+                uhci_logs::error("block allocation failed");
+
+                return false;
+            }
+
+            astia::mm::shptr<astia::dev::device>      owner_ref = block;
+            astia::mm::shptr<astia::dev::device_file> file =
+                astia::dev::make_device_file(owner_ref, owner);
+
+            if (!file) {
+                uhci_logs::error("block device file failed");
+
+                return false;
+            }
+
+            char path[16]{};
+
+            if (!astia::core::name::name_number_increment(path, sizeof path,
+                                                          "/dev/usbstor%")) {
+                uhci_logs::error("block device name exhausted");
+
+                return false;
+            }
+
+            astia::fs::device_node_descriptor node{};
+
+            node.name        = path + 5;
+            node.node        = file;
+            node.type        = astia::fs::file_type::block;
+            node.permissions = astia::fs::default_block_device_permissions;
+
+            astia::fs::device_node_handle handle{};
+
+            if (astia::fs::register_device_node(node, handle) < 0) {
+                uhci_logs::error("block device node failed %s", path);
+
+                return false;
+            }
+
+            if (!storage_registrations[index].partitions.publish(*block, path + 5,
+                                                                 owner)) {
+                uhci_logs::error("block partition publish failed %s", path);
+
+                (void) astia::fs::unregister_device_node(handle);
+
+                return false;
+            }
+
+            block->bind_partitions(&storage_registrations[index].partitions);
+
+            storage_registration& entry = storage_registrations[index];
+
+            entry.block = block;
+            entry.file  = file;
+            entry.node  = handle;
+
+            copy_bytes(entry.path, path, sizeof path);
+
+            uhci_logs::info("block device registered %s partitions=%u",
+                            static_cast<const char*>(path),
+                            static_cast<unsigned>(entry.partitions.count()));
+
+            return true;
+        }
+
+        void unregister_storage_block(controller& instance) {
+            const unsigned index = instance.index();
+
+            if (index >= controller_capacity || !storage_registrations[index].block)
+                return;
+
+            storage_registration& entry = storage_registrations[index];
+
+            entry.partitions.withdraw();
+            (void) astia::fs::unregister_device_node(entry.node);
+
+            entry.node = {};
+
+            entry.file->detach();
+
+            entry.file  = {};
+            entry.block = {};
+        }
 
         bool pci_match(const astia::hw::pci_device* device) {
             return device != nullptr && device->class_code == 0x0c &&
@@ -1510,6 +2092,10 @@ namespace astia::usb::uhci {
 
                 const int found = instance->enumerate_ports();
 
+                if (instance->storage_ready() &&
+                    !register_storage_block(*instance, owner()))
+                    uhci_logs::error("block device registration failed");
+
                 uhci_logs::info("enumeration finished devices=%d", found);
 
                 co_return 0;
@@ -1528,8 +2114,10 @@ namespace astia::usb::uhci {
 
                 if (pci != nullptr) {
                     controller* instance = find_controller(pci->device().bdf);
-                    if (instance != nullptr)
+                    if (instance != nullptr) {
+                        unregister_storage_block(*instance);
                         instance->stop();
+                    }
                 }
 
                 co_return astia::error_t::enone;

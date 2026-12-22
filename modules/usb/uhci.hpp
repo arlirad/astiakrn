@@ -301,6 +301,27 @@ namespace astia::usb::uhci {
         return readback != link_terminate && attempts < limit;
     }
 
+    // ---- SCSI command blocks ----
+    constexpr uint8_t scsi_read10  = 0x28;
+    constexpr uint8_t scsi_write10 = 0x2a;
+
+    /// Build a READ(10)/WRITE(10) command block.  LBA and transfer length are
+    /// big-endian fields at bytes 2..5 and 7..8.
+    inline void make_rw10_command(uint8_t command[10], uint32_t lba, unsigned blocks,
+                                  bool write) {
+        for (unsigned i = 0; i < 10; ++i) {
+            command[i] = 0;
+        }
+
+        command[0] = write ? scsi_write10 : scsi_read10;
+        command[2] = static_cast<uint8_t>(lba >> 24);
+        command[3] = static_cast<uint8_t>(lba >> 16);
+        command[4] = static_cast<uint8_t>(lba >> 8);
+        command[5] = static_cast<uint8_t>(lba);
+        command[7] = static_cast<uint8_t>(blocks >> 8);
+        command[8] = static_cast<uint8_t>(blocks);
+    }
+
     /// Register the UHCI PCI driver with the kernel driver registry.  Returns
     /// 0 when the driver was registered or the port has no UHCI support, and a
     /// negative errno otherwise.

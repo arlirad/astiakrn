@@ -1,8 +1,12 @@
 #!/bin/sh
-# Boot the kernel with usb.km against QEMU's piix3 UHCI controller and a
-# full-speed keyboard, then require the UHCI bring-up evidence from the
-# serial log: controller start, port reset, enumeration, HID class binding,
-# and a report delivered through the steady-state interrupt endpoint.
+# Boot the kernel with usb.km against QEMU's piix3 UHCI controller and require
+# the UHCI evidence from the serial log.  Two device kinds share this harness:
+#   keyboard (default): a full-speed keyboard; requires bring-up, HID binding
+#           and a report delivered through the steady-state interrupt endpoint
+#           (the test module keeps the probe alive for one poll window).
+#   storage: a USB mass-storage disk with an MBR partition; requires the
+#           bulk-only INQUIRY, READ CAPACITY and a block device registered
+#           with the partition table scanned through READ(10).
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -22,14 +26,16 @@ case "$artifacts" in
     *) artifacts=$root/$artifacts ;;
 esac
 . "$root/modules/kernel-image.sh"
-log=${ASTIA_USB_LOG:-$artifacts/uhci-qemu.log}
+kind=${ASTIA_UHCI_TEST:-keyboard}
+log=${ASTIA_USB_LOG:-$artifacts/uhci-$kind-qemu.log}
 # A unix socket address is limited to 108 bytes and build trees can nest
 # deeper than that, so the monitor lives in a short directory.
 monitor_dir=${ASTIA_USB_MONITOR_DIR:-${TMPDIR:-/tmp}}
 [ -d "$monitor_dir" ] || monitor_dir=/tmp
 monitor=$monitor_dir/astia-uhci-monitor-$$.sock
-staging=$artifacts/uhci-initrd
-initrd=$artifacts/uhci-initrd.cpio
+staging=$artifacts/uhci-$kind-initrd
+initrd=$artifacts/uhci-$kind-initrd.cpio
+disk=$artifacts/uhci-storage.img
 qemu=${QEMU:-qemu-system-x86_64}
 module_target=${ASTIA_USB_MODULE_TARGET:-usb_module}
 case "$module_target" in
@@ -52,7 +58,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 cleanup() {
-    rm -rf "$staging" "$initrd" "$log" "$monitor"
+    rm -rf "$staging" "$initrd" "$log" "$monitor" "$disk"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -71,19 +77,46 @@ mkdir -p "$staging/mod" "$staging/tmp" "$staging/dev"
 cp "$module" "$staging/mod/usb.km"
 (cd "$staging" && find mod tmp dev -print | cpio -o -H newc > "$initrd")
 
+if [ "$kind" = "storage" ]; then
+    # A 4 MiB disk with one MBR partition: the partition scan proves the
+    # block layer's READ(10) path, not just the bring-up INQUIRY.
+    python3 - "$disk" <<'PY'
+import struct
+import sys
+
+image = bytearray(4 * 1024 * 1024)
+
+image[0:16] = b"ASTIA_USB_STORAGE"
+image[446:462] = struct.pack("<B3sB3sII", 0x80, b"\0\0\0", 0x83, b"\0\0\0",
+                            2048, 2048)
+image[510:512] = b"\x55\xaa"
+open(sys.argv[1], "wb").write(image)
+PY
+fi
+
 rm -f "$log" "$monitor"
 set +e
-# piix3 UHCI is the pc machine's default USB controller; the keyboard is a
-# full-speed function on port 1.  The monitor injects a held key while the
-# guest boots so the interrupt endpoint has a report to deliver.
-timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
-    -machine pc -m 128M -kernel "$kernel" \
-    -initrd "$initrd" -usb -device usb-kbd \
-    -serial "file:$log" -display none \
-    -monitor "unix:$monitor,server=on,wait=off" \
-    -device isa-debug-exit -no-reboot &
-qemu_pid=$!
-python3 - "$monitor" <<'PY' &
+if [ "$kind" = "storage" ]; then
+    timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
+        -machine pc -m 128M -kernel "$kernel" \
+        -initrd "$initrd" -usb \
+        -drive "if=none,id=disk,file=$disk,format=raw" \
+        -device usb-storage,drive=disk \
+        -serial "file:$log" -display none -monitor none \
+        -device isa-debug-exit -no-reboot
+    status=$?
+else
+    # piix3 UHCI is the pc machine's default USB controller; the keyboard is a
+    # full-speed function on port 1.  The monitor injects a held key while the
+    # guest boots so the interrupt endpoint has a report to deliver.
+    timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
+        -machine pc -m 128M -kernel "$kernel" \
+        -initrd "$initrd" -usb -device usb-kbd \
+        -serial "file:$log" -display none \
+        -monitor "unix:$monitor,server=on,wait=off" \
+        -device isa-debug-exit -no-reboot &
+    qemu_pid=$!
+    python3 - "$monitor" <<'PY' &
 import socket
 import sys
 import time
@@ -108,11 +141,12 @@ try:
 except OSError:
     pass
 PY
-injector_pid=$!
-wait "$qemu_pid"
-status=$?
-kill "$injector_pid" 2>/dev/null
-wait "$injector_pid" 2>/dev/null
+    injector_pid=$!
+    wait "$qemu_pid"
+    status=$?
+    kill "$injector_pid" 2>/dev/null
+    wait "$injector_pid" 2>/dev/null
+fi
 set -e
 
 cat "$log"
@@ -122,9 +156,17 @@ grep -qF 'usb::uhci: driver probe' "$log"
 grep -qF 'usb::uhci: controller ready ports=2' "$log"
 grep -qF 'usb::uhci: port 1 enabled speed=full' "$log"
 grep -qF 'usb::uhci: device configured interfaces=1' "$log"
-grep -qF 'usb::uhci: HID report ' "$log"
-grep -qF 'usb::uhci: interrupt polling started' "$log"
-grep -qE 'usb::uhci: interrupt report .*keys=4 ' "$log"
-grep -qF 'usb::uhci: HID class bound interface=0' "$log"
-grep -qF 'usb::uhci: enumeration finished devices=1' "$log"
-printf '%s\n' 'QEMU UHCI enumeration, HID binding and interrupt report passed'
+
+if [ "$kind" = "storage" ]; then
+    grep -qF 'usb::uhci: mass-storage inquiry ' "$log"
+    grep -qE 'usb::uhci: mass-storage blocks=[1-9][0-9]* block_bytes=512' "$log"
+    grep -qE 'usb::uhci: block device registered /dev/usbstor[0-9]+ partitions=1' "$log"
+    printf '%s\n' 'QEMU UHCI mass-storage inquiry, capacity and block registration passed'
+else
+    grep -qF 'usb::uhci: HID report ' "$log"
+    grep -qF 'usb::uhci: interrupt polling started' "$log"
+    grep -qE 'usb::uhci: interrupt report .*keys=4 ' "$log"
+    grep -qF 'usb::uhci: HID class bound interface=0' "$log"
+    grep -qF 'usb::uhci: enumeration finished devices=1' "$log"
+    printf '%s\n' 'QEMU UHCI enumeration, HID binding and interrupt report passed'
+fi
