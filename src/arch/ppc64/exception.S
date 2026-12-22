@@ -168,11 +168,11 @@ __ppc64_vector_data_storage:
     addi 1, 1, -512
 4:
 
-    ld 0, 616(1)
+    ld 0, 216(1)
     mtcrf 0xff, 0
-    ld 0, 640(1)
+    ld 0, 208(1)
     mtxer 0
-    ld 0, 632(1)
+    ld 0, 192(1)
     mtctr 0
     ld 0, 184(1)
     mtlr 0
@@ -889,11 +889,11 @@ __ppc64_syscall_entry:
     /* The C context covers mode..r2; the frame slots keep the interrupted
        values of the registers it does not carry (CR and the volatile GPRs),
        and r12 comes from the stash the delivery made. */
-    ld 0, 216(1)
+    ld 0, 616(1)
     mtcrf 0xff, 0
-    ld 0, 208(1)
+    ld 0, 640(1)
     mtxer 0
-    ld 0, 192(1)
+    ld 0, 632(1)
     mtctr 0
     ld 0, 384(1)
     mtlr 0
