@@ -2236,6 +2236,11 @@ astia_add_arena_test(astia_allocator_test
 )
 target_link_libraries(astia_allocator_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_allocator_test "deterministic;mm")
+astia_add_arena_test(astia_allocator_contiguous_sweep_test
+        allocator_contiguous_sweep_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+)
+astia_add_test_label(astia_allocator_contiguous_sweep_test "deterministic;mm")
 astia_add_arena_test(astia_mm_init_test
         mm_init_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/init.cpp

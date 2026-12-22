@@ -8,11 +8,6 @@ extern "C" char __image_end[];
 
 namespace astia::boot::pseries {
     namespace {
-        // Phase-1 bound: the early hash map covers this much physical memory,
-        // so nothing above it may be published as usable to the frame
-        // allocator.  Large-page mappings lift this later.
-        constexpr u64 identity_limit = 64 * 1024 * 1024;
-
         astia::boot::boot_info generic_info{};
     } // namespace
 
@@ -32,17 +27,22 @@ namespace astia::boot::pseries {
         for (u32 index = 0; index < parsed.memory_count; ++index) {
             const memory_range& range = parsed.memory[index];
 
-            if (range.size == 0 || range.base >= identity_limit)
+            if (range.size == 0)
                 continue;
 
-            u64 size = range.size;
-
-            if (size > identity_limit - range.base)
-                size = identity_limit - range.base;
-
-            if (!out.memory.try_add(range.base, size, astia::mm::memory_type::usable))
+            if (!out.memory.try_add(range.base, range.size,
+                                    astia::mm::memory_type::usable))
                 return false;
         }
+
+        // The firmware image stays owned by RTAS after the kernel is up.  The
+        // device tree's memory "available" property should already exclude
+        // it, but reserving it again is free (the map is coalesced later) and
+        // protects the allocator if a firmware reports overlapping ranges.
+        if (parsed.rtas_present && parsed.rtas_size != 0 &&
+            !out.memory.try_add(parsed.rtas_base, parsed.rtas_size,
+                                astia::mm::memory_type::reserved))
+            return false;
 
         // The stage's own image (which contains the stack and the DTB
         // staging buffer) must not be handed to the frame allocator.

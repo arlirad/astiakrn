@@ -107,6 +107,13 @@ namespace astia::mm {
                           "whole frame",
                           static_cast<unsigned long long>(result.dropped_regions));
 
+        logs::info("frame allocator: usable-end=%llu frames=%llu free=%llu "
+                   "metadata=%llu bytes",
+                   static_cast<unsigned long long>(result.usable_end),
+                   static_cast<unsigned long long>(kernel_frames().total_frames()),
+                   static_cast<unsigned long long>(kernel_frames().available_frames()),
+                   static_cast<unsigned long long>(result.metadata_bytes));
+
         co_return astia::error_t::enone;
     }
 } // namespace astia::mm
