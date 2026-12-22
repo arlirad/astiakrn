@@ -101,7 +101,7 @@ namespace astia::arch {
         page_map       kernel_map_storage;
         u32            htab_bits          = 0;
         u64            hash_mask          = 0;
-        u64            next_vsid          = 0x2000;
+        u64            vsid_counter       = 0;
         u64            last_hash_status   = 0;
         u64            last_invalidate_ea = 0;
         core::spinlock global_lock{};
@@ -191,6 +191,17 @@ namespace astia::arch {
             return nullptr;
         }
 
+        /// Allocate a VSID spread over the hash space.  The HPTE hash is
+        /// `vsid ^ page_index_low16`, and every new address space maps the
+        /// same virtual layout (image, stack, heap) with the next VSIDs, so
+        /// sequential allocation drives many entries into the same PTEG pair
+        /// until H_ENTER reports H_PTEG_FULL.  An odd multiplier permutes the
+        /// 23-bit space: VSIDs stay unique and adjacent allocations land far
+        /// apart.  The base keeps clear of the early identity segment's VSID.
+        u64 allocate_vsid() {
+            return 0x2000 + ((vsid_counter++ * 0x9E3779B97F4A7C15ull) & 0x7fffff);
+        }
+
         segment* add_segment(root_table& root, u64 esid) {
             segment* existing = find_segment(root, esid);
             if (existing != nullptr)
@@ -206,7 +217,7 @@ namespace astia::arch {
 
             value      = segment{};
             value.esid = esid;
-            value.vsid = next_vsid++;
+            value.vsid = allocate_vsid();
             value.used = true;
 
             ++root.count;
