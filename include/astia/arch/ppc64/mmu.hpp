@@ -15,10 +15,16 @@ namespace astia::arch::ppc64 {
     constexpr u64 base_page_size = astia::mm::page_size;
     static_assert(base_page_size == 4096,
                   "ppc64 hash-MMU HPTE encoding is implemented for 4 KiB pages");
-    constexpr u32 min_htab_shift  = 18;
-    constexpr u32 max_htab_shift  = 46;
-    constexpr u64 slb_esid_valid  = 0x0000000008000000;
-    constexpr u64 slb_vsid_kernel = 0x0000000000000400;
+
+    /// Physical memory covered by the early identity map (ESID 0).  The
+    /// generic kernel extends it only through the hash page map, so boot data
+    /// below this limit is reachable at its physical address while frames
+    /// above it are reached through the high-half direct map.
+    inline constexpr u64 early_identity_bytes = 64 * 1024 * 1024;
+    constexpr u32        min_htab_shift       = 18;
+    constexpr u32        max_htab_shift       = 46;
+    constexpr u64        slb_esid_valid       = 0x0000000008000000;
+    constexpr u64        slb_vsid_kernel      = 0x0000000000000400;
 
     enum class mmu_error : u8 {
         none,

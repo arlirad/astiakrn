@@ -2,6 +2,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/ppc64/mmu.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/pci.hpp>
 #include <astia/arch/ppc64/timer.hpp>
@@ -11,6 +12,8 @@
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+#include <astia/memory.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/registry.hpp>
@@ -492,6 +495,74 @@ namespace astia::boot::pseries::early {
         co_return astia::error_t::enone;
     }
 
+    /// Prove the frame allocator's direct map reaches physical memory past the
+    /// early 64 MiB identity window.  A contiguous block is allocated (zeroed,
+    /// which itself writes every page through the direct map), the first page
+    /// at or above the identity limit is written and read back, and the block
+    /// is returned.  Machines where no block spans the limit only log a note.
+    core::task<void> step_direct_map_probe(init::context&) {
+        using astia::mm::allocator;
+        using astia::mm::frame_flags;
+
+        constexpr astia::u64 probe_value = 0x6469726563746d61ull;
+
+        astia::usz pages = 16384;
+        astia::u64 base  = allocator::invalid_frame;
+
+        for (; pages >= 256; pages /= 2) {
+            base = astia::mm::kernel_frames().alloc(pages, frame_flags::zeroed);
+
+            if (base != allocator::invalid_frame)
+                break;
+        }
+
+        astia::plat::pseries::console output{0};
+
+        if (base == allocator::invalid_frame) {
+            output.write_line("ppc64-init: direct-map probe skipped (no block)");
+
+            co_return astia::error_t::enone;
+        }
+
+        const astia::u64 size = pages * astia::mm::page_size;
+
+        astia::u64 offset = 0;
+
+        if (base < astia::arch::ppc64::early_identity_bytes)
+            offset = astia::align_up(astia::arch::ppc64::early_identity_bytes - base,
+                                     astia::mm::page_size);
+
+        if (offset >= size) {
+            output.write("ppc64-init: direct-map probe base=0x");
+            output.write_hex(base, 16);
+            output.write_line(" status=skipped (block below the identity limit)");
+            astia::mm::kernel_frames().release(base, pages);
+
+            co_return astia::error_t::enone;
+        }
+
+        volatile astia::u64* probe = static_cast<volatile astia::u64*>(
+            astia::mm::kernel_frames().to_virt(base + offset));
+
+        *probe = probe_value;
+
+        const bool ok =
+            *probe == probe_value && astia::mm::kernel_frames().to_phys(
+                                         const_cast<astia::u64*>(probe)) == base + offset;
+
+        output.write("ppc64-init: direct-map probe base=0x");
+        output.write_hex(base, 16);
+        output.write(" pages=");
+        output.write_hex(pages, 8);
+        output.write(" test-ea=0x");
+        output.write_hex(base + offset, 16);
+        output.write_line(ok ? " status=ok" : " status=FAIL");
+
+        astia::mm::kernel_frames().release(base, pages);
+
+        co_return ok ? astia::error_t::enone : astia::error_t::eio;
+    }
+
 #if defined(ASTIA_PPC64_SPAWN_SMOKE)
     namespace {
         // Concurrent-spawn smoke: threads are created (context_create), run
@@ -682,6 +753,8 @@ ASTIA_INIT_STEP(late, ppc64_pci_report, astia::boot::pseries::early::step_pci_re
                 "pci")
 ASTIA_INIT_STEP(late, ppc64_net_address, astia::boot::pseries::early::step_net_address,
                 "pci")
+ASTIA_INIT_STEP(late, ppc64_direct_map_probe,
+                astia::boot::pseries::early::step_direct_map_probe, "paging")
 #if defined(ASTIA_PPC64_SPAWN_SMOKE)
 ASTIA_INIT_STEP(subsystems, ppc64_spawn_smoke,
                 astia::boot::pseries::early::step_spawn_smoke, "scheduler_arch")
