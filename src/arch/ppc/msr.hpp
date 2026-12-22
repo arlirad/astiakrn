@@ -12,6 +12,7 @@ namespace astia::arch::ppc {
     inline constexpr u32 msr_instruction_space  = 1u << 5;  // IS
     inline constexpr u32 msr_debug_interrupt    = 1u << 9;  // DE
     inline constexpr u32 msr_problem_state      = 1u << 14; // PR
+    inline constexpr u32 msr_wait               = 1u << 13; // WE
     inline constexpr u32 msr_external_interrupt = 1u << 15; // EE
     inline constexpr u32 msr_critical_interrupt = 1u << 17; // CE
 

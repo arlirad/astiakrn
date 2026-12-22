@@ -600,6 +600,23 @@ namespace astia::arch {
     // ---- CPU -------------------------------------------------------------
 
     void cpu::halt() {
+        // e500 wait state when interrupts can wake us: MSR[WE] makes `wait`
+        // sleep the core until an interrupt is taken, instead of burning host
+        // CPU in a nop loop (which also made CPU% meaningless under QEMU).
+        // Without MSR[EE] nothing but a reset could wake it, so stay in the
+        // spin loop there (e.g. the panic path).
+        const u32 msr = ppc::read_msr();
+
+        if ((msr & ppc::msr_external_interrupt) != 0) {
+            asm volatile("mtmsr %0" : : "r"(msr | ppc::msr_wait));
+            asm volatile("isync");
+            asm volatile("wait");
+            asm volatile("mtmsr %0" : : "r"(msr));
+            asm volatile("isync");
+
+            return;
+        }
+
         while (true) {
             asm volatile("nop");
         }
