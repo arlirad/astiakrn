@@ -8,20 +8,24 @@
 /// def.h); this file only carries what the driver touches.
 namespace astia::rtl8188cu {
     // ---- system registers ----
-    constexpr u32 reg_sys_iso_ctrl = 0x0000;
-    constexpr u32 reg_sys_func_en  = 0x0002;
-    constexpr u32 reg_aps_fsmco    = 0x0004;
-    constexpr u32 reg_9346cr       = 0x000a;
-    constexpr u32 reg_sps0_ctrl    = 0x0011;
-    constexpr u32 reg_rsv_ctrl     = 0x001c;
-    constexpr u32 reg_ldov12d_ctrl = 0x0021;
-    constexpr u32 reg_efuse_ctrl   = 0x0030;
-    constexpr u32 reg_mcufwdl      = 0x0080;
-    constexpr u32 reg_hpon_fsm     = 0x00ec;
-    constexpr u32 reg_sys_cfg      = 0x00f0;
-    constexpr u32 reg_cr           = 0x0100;
-    constexpr u32 reg_apsd_ctrl    = 0x0600;
-    constexpr u32 reg_macid        = 0x0610;
+    constexpr u32 reg_sys_iso_ctrl  = 0x0000;
+    constexpr u32 reg_sys_func_en   = 0x0002;
+    constexpr u32 reg_rf_ctrl       = 0x001f;
+    constexpr u32 reg_ldohci12_ctrl = 0x0022;
+    constexpr u32 reg_afe_xtal_ctrl = 0x0024;
+    constexpr u32 reg_afe_pll_ctrl  = 0x0028;
+    constexpr u32 reg_aps_fsmco     = 0x0004;
+    constexpr u32 reg_9346cr        = 0x000a;
+    constexpr u32 reg_sps0_ctrl     = 0x0011;
+    constexpr u32 reg_rsv_ctrl      = 0x001c;
+    constexpr u32 reg_ldov12d_ctrl  = 0x0021;
+    constexpr u32 reg_efuse_ctrl    = 0x0030;
+    constexpr u32 reg_mcufwdl       = 0x0080;
+    constexpr u32 reg_hpon_fsm      = 0x00ec;
+    constexpr u32 reg_sys_cfg       = 0x00f0;
+    constexpr u32 reg_cr            = 0x0100;
+    constexpr u32 reg_apsd_ctrl     = 0x0600;
+    constexpr u32 reg_macid         = 0x0610;
 
     // ---- REG_SYS_ISO_CTRL ----
     constexpr u32 iso_md2pp = 1u << 0;
