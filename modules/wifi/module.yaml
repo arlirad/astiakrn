@@ -5,6 +5,7 @@ depends:
   - ip
   - udp
   - tcp
+  - usb
 match:
   - bus: pci
     vendor: 0x8086
