@@ -92,9 +92,7 @@ namespace astia::arch {
 
                 for (const mmio_reservation& entry : mmio_reservations) {
                     if (entry.used &&
-                        overlaps(cursor, bytes, entry.virtual_address, entry.size)) {
-                        next = page_align_up(entry.virtual_address + entry.size);
-                    }
+                        overlaps(cursor, bytes, entry.virtual_address, entry.size)) next = page_align_up(entry.virtual_address + entry.size);
                 }
 
                 if (next == cursor)
@@ -410,8 +408,9 @@ namespace astia::arch {
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
             if (!map->map_4k(virtual_base + page, cpu_base + page,
                              mmio_device_page_flags())) {
-                for (u64 done = 0; done < page; done += mm::page_size)
+                for (u64 done = 0; done < page; done += mm::page_size) {
                     (void) map->unmap(virtual_base + done);
+                }
 
                 (void) mmio_release_locked(virtual_base, mapped_bytes);
 
@@ -428,6 +427,7 @@ namespace astia::arch {
         interrupt_spinlock_guard guard(mmio_table_lock);
 
         page_map* map  = kernel_page_map();
+
         const u64 base = virtual_address & ~static_cast<u64>(mm::page_mask);
 
         // The caller may pass the BAR length while the reservation is the
@@ -441,8 +441,9 @@ namespace astia::arch {
         }
 
         if (map != nullptr) {
-            for (u64 page = 0; page < size; page += mm::page_size)
+            for (u64 page = 0; page < size; page += mm::page_size) {
                 (void) map->unmap(base + page);
+            }
         }
 
         (void) mmio_release_locked(base, size);

@@ -118,8 +118,10 @@ namespace astia::boot::sparc64::sun4u {
             };
 
             astia::u32 count = 0;
-            for (astia::u32 i = 0; i < 4; ++i)
+
+            for (astia::u32 i = 0; i < 4; ++i) {
                 count = (count << 8) | read_byte();
+            }
 
             constexpr const char* wanted = "opt/astia/initrd";
             astia::u16            select = 0;
@@ -127,25 +129,33 @@ namespace astia::boot::sparc64::sun4u {
 
             for (astia::u32 entry = 0; entry < count; ++entry) {
                 astia::u32 entry_size = 0;
-                for (astia::u32 i = 0; i < 4; ++i)
+
+                for (astia::u32 i = 0; i < 4; ++i) {
                     entry_size = (entry_size << 8) | read_byte();
+                }
 
                 astia::u16 entry_select = 0;
-                for (astia::u32 i = 0; i < 2; ++i)
+
+                for (astia::u32 i = 0; i < 2; ++i) {
                     entry_select =
                         static_cast<astia::u16>((entry_select << 8) | read_byte());
+                }
 
                 (void) read_byte();
                 (void) read_byte();
 
                 char name[57]{};
-                for (astia::u32 i = 0; i < 56; ++i)
+
+                for (astia::u32 i = 0; i < 56; ++i) {
                     name[i] = static_cast<char>(read_byte());
+                }
 
                 bool matches = true;
+
                 for (astia::u32 i = 0; wanted[i] != '\0' || name[i] != '\0'; ++i) {
                     if (wanted[i] != name[i]) {
                         matches = false;
+
                         break;
                     }
                 }
@@ -167,8 +177,9 @@ namespace astia::boot::sparc64::sun4u {
                              : "r"(file_swapped), "r"(fw_cfg_selector_port)
                              : "memory");
 
-            for (astia::u32 i = 0; i < size; ++i)
+            for (astia::u32 i = 0; i < size; ++i) {
                 destination[i] = read_byte();
+            }
 
             copied = size;
 
@@ -197,6 +208,7 @@ namespace astia::boot::sparc64::sun4u {
             // The loaded image (entry, trap table, TSB, stacks) is live.
             boot_information.memory.add(0x400000, image_size,
                                         astia::mm::memory_type::reserved);
+
             // The initrd can arrive two ways.  OpenBIOS publishes one via
             // fw_cfg entries 0x0a/0x0b, but that address is a firmware
             // address, not a physical one (see docs/sparc64-sun4u-boot.md).

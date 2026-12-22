@@ -198,6 +198,7 @@ namespace astia::arch {
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         map_state*               state = state_of(_root);
         interrupt_spinlock_guard guard(state_lock);
+
         if (state == nullptr)
             return false;
 
@@ -231,6 +232,7 @@ namespace astia::arch {
     bool page_map::unmap(vaddr_t virt) {
         map_state*               state = state_of(_root);
         interrupt_spinlock_guard guard(state_lock);
+
         if (state == nullptr)
             return false;
 
@@ -254,6 +256,7 @@ namespace astia::arch {
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
         map_state*               state = state_of(_root);
         interrupt_spinlock_guard guard(state_lock);
+
         if (state == nullptr)
             return false;
 
@@ -275,6 +278,7 @@ namespace astia::arch {
     paddr_t page_map::translate(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
             interrupt_spinlock_guard guard(state_lock);
+
             if (const entry* found = find_entry(*state, virt))
                 return found->phys + (virt - found->virt);
         }
@@ -288,6 +292,7 @@ namespace astia::arch {
     bool page_map::writable(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
             interrupt_spinlock_guard guard(state_lock);
+
             if (const entry* found = find_entry(*state, virt))
                 return has_flag(found->flags, page_flags::writable);
         }
@@ -298,6 +303,7 @@ namespace astia::arch {
     bool page_map::user_accessible(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
             interrupt_spinlock_guard guard(state_lock);
+
             if (const entry* found = find_entry(*state, virt))
                 return has_flag(found->flags, page_flags::user);
         }
@@ -308,6 +314,7 @@ namespace astia::arch {
     bool page_map::executable(vaddr_t virt) const {
         if (const map_state* state = state_of(_root)) {
             interrupt_spinlock_guard guard(state_lock);
+
             if (const entry* found = find_entry(*state, virt))
                 return !has_flag(found->flags, page_flags::no_execute);
         }
@@ -318,6 +325,7 @@ namespace astia::arch {
     void page_map::activate() const {
         map_state*               state = state_of(_root);
         interrupt_spinlock_guard guard(state_lock);
+
         if (state == nullptr)
             return;
 

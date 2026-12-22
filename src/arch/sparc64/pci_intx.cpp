@@ -136,7 +136,6 @@ namespace astia::arch::sparc64 {
             --claims[line];
 
             remaining = claims[line];
-
             if (remaining == 0) {
                 sabre_write(imap_offset(line), imap_value(line));
                 sabre_acknowledge(line);
