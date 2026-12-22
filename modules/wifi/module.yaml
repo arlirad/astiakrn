@@ -10,3 +10,7 @@ match:
   - bus: pci
     vendor: 0x8086
     device: 0x24fd
+  - bus: usb
+    vendor: 0x0bda
+    device: 0x8176
+    class: 0xff

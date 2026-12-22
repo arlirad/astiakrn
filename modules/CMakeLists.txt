@@ -81,6 +81,7 @@ if(ASTIA_BUILD_TESTS)
             rtl8188cu_chip_unit_target
             rtl8188cu_firmware_unit_target
             rtl8188cu_loader_unit_target
+            rtl8188cu_mac_init_unit_target
             intel8265_unit_target
             intel8265_transport_unit_target
             intel8265_firmware_loader_unit_target
