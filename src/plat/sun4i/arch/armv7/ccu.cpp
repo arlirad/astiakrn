@@ -66,8 +66,14 @@ namespace astia::plat::sun4i::ccu {
 
         volatile u32* const usb = register_at(usb_clock_reset);
 
-        *usb |= usb_clock_phy;
-        *usb &= ~(usb_reset_phy0 | usb_reset_phy1 | usb_reset_phy2);
+        // The vendor driver opens both PHY interface clocks (bits 8 and 9).
+        *usb |= usb_clock_phy | usb_clock_phy1;
+
+        // Leave the PHY reset bits as the loader set them.  A/B on the
+        // tablet: clearing them drops the WiFi module off the EHCI port
+        // (PORTSC 0x1000), while the loader's value keeps it connected
+        // (0x1003).  A cold bring-up that needs to pulse them can do so
+        // explicitly once the reset polarity is verified.
 
         settle();
     }

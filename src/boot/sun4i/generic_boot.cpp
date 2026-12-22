@@ -13,6 +13,7 @@
 #include "arch/armv7/sun4i_display.hpp"
 #include "arch/armv7/sun4i_intc.hpp"
 #include "arch/armv7/sun4i_timer.hpp"
+#include "arch/armv7/sun4i_usb.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
 #include "sun4i_rtc.hpp"
@@ -327,6 +328,12 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
     console.write_line("");
 
     astia::plat::sun4i::intc::initialize();
+
+    // The module loader runs before the usb_host init step, so a usb.km in
+    // mod/boot would probe EHCI with the PHY and clocks still closed and
+    // never see the controller halt.  Open them here; the init step repeats
+    // this later and the writes are idempotent.
+    astia::plat::sun4i::usb::initialize();
 
     console.write("intc: base=0x");
     console.write_hex(astia::plat::sun4i::intc_base, 8);

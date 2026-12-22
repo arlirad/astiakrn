@@ -28,8 +28,31 @@ namespace astia::plat::sun4i::usb {
         constexpr u32 pmu_incrx_align_en = 1u << 8;
         constexpr u32 pmu_ulpi_bypass_en = 1u << 0;
 
+        // VBUS of usbc2 (the WiFi port) is switched by PH3, active high.
+        constexpr u32 pio_bank_stride = 0x24;
+        constexpr u32 pio_cfg_offset  = 0x00;
+        constexpr u32 pio_data_offset = 0x10;
+        constexpr u32 pio_bank_h      = 7;
+        constexpr u32 vbus_pin        = 3;
+
         volatile u32* register_at(u64 base) {
             return reinterpret_cast<volatile u32*>(base);
+        }
+
+        void drive_wifi_vbus() {
+            ccu::enable_pio();
+
+            volatile u32* const cfg =
+                register_at(pio_base + pio_bank_h * pio_bank_stride + pio_cfg_offset);
+
+            const u32 shift = (vbus_pin & 7u) * 4u;
+
+            *cfg = (*cfg & ~(0xfu << shift)) | (1u << shift); // GPIO output
+
+            volatile u32* const data =
+                register_at(pio_base + pio_bank_h * pio_bank_stride + pio_data_offset);
+
+            *data |= 1u << vbus_pin;
         }
 
         /// Shift one bit into the PHY: present the address and data, then
@@ -85,8 +108,19 @@ namespace astia::plat::sun4i::usb {
         // WiFi port).  PHY0 serves the OTG controller and stays untouched
         // until there is a MUSB port.  PHY0's 45 ohm calibration is
         // OTG-specific, so the host PHYs only need the shared tuning.
-        configure_phy(1, usb_pmu1_base);
-        configure_phy(2, usb_pmu2_base);
+        // A/B on the tablet: with U-Boot's PHY state untouched the EHCI port
+        // reports the WiFi module connected (PORTSC 0x1003), while rewriting
+        // the tuning here drops it (0x1000).  Keep the loader's configuration
+        // until the bit-bang sequence is validated against the vendor driver.
+        constexpr bool retune_phys = false;
+        if (retune_phys) {
+            configure_phy(1, usb_pmu1_base);
+            configure_phy(2, usb_pmu2_base);
+        }
+
+        // Power the WiFi port before the EHCI driver probes it: the port's
+        // VBUS switch is PH3, active high.
+        drive_wifi_vbus();
     }
 #else
     void initialize() {}
