@@ -181,7 +181,8 @@ namespace astia::usb::ehci {
             uint32_t transferred = 0;
         };
 
-        class controller final : public function_host {
+        class controller final : public function_host,
+                                 public astia::hw::usb_function_host {
             public:
             bool start(uintptr_t base) {
                 base_ = reinterpret_cast<volatile uint8_t*>(base);
@@ -843,10 +844,10 @@ namespace astia::usb::ehci {
                 }
 
                 // Vendor and product strings start at byte 8 (8 bytes each).
-                const uint32_t vendor = static_cast<uint32_t>(buffer[8]) |
-                                        (static_cast<uint32_t>(buffer[9]) << 8) |
-                                        (static_cast<uint32_t>(buffer[10]) << 16) |
-                                        (static_cast<uint32_t>(buffer[11]) << 24);
+                const uint32_t vendor  = static_cast<uint32_t>(buffer[8]) |
+                                         (static_cast<uint32_t>(buffer[9]) << 8) |
+                                         (static_cast<uint32_t>(buffer[10]) << 16) |
+                                         (static_cast<uint32_t>(buffer[11]) << 24);
                 const uint32_t product = static_cast<uint32_t>(buffer[16]) |
                                          (static_cast<uint32_t>(buffer[17]) << 8) |
                                          (static_cast<uint32_t>(buffer[18]) << 16) |
@@ -1152,7 +1153,10 @@ namespace astia::usb::ehci {
 
                     active_interface_ = item;
 
-                    if (!publish_hid_function(port, item)) {
+                    if (!publish_function(
+                            port, item, astia::hw::usb_function_kind::hid,
+                            static_cast<astia::hw::usb_function_host*>(this),
+                            device.vendor_id, device.product_id, 0)) {
                         ehci_logs::error("HID function publish failed");
 
                         return true;
@@ -1202,6 +1206,35 @@ namespace astia::usb::ehci {
                     return true;
                 }
 
+                // Vendor-specific interfaces (WLAN adapters and the like) are
+                // published as functions so a class driver owned by another
+                // module can bind to them and run transfers through the host
+                // view.
+                for (unsigned index = 0; index < configuration.interface_descriptors;
+                     ++index) {
+                    const interface_model& item = configuration.interfaces[index];
+
+                    if (item.interface_class != 0xff)
+                        continue;
+
+                    active_interface_ = item;
+
+                    if (!publish_function(
+                            port, item, astia::hw::usb_function_kind::unknown,
+                            static_cast<astia::hw::usb_function_host*>(this),
+                            device.vendor_id, device.product_id, 0)) {
+                        ehci_logs::error("vendor function publish failed");
+
+                        return true;
+                    }
+
+                    if (!bind_function())
+                        ehci_logs::info("no class driver for vendor interface=%u",
+                                        item.number);
+
+                    return true;
+                }
+
                 ehci_logs::info("no class driver for the attached device");
 
                 return true;
@@ -1229,7 +1262,10 @@ namespace astia::usb::ehci {
                 }
             }
 
-            bool publish_hid_function(uint8_t port, const interface_model& item) {
+            bool publish_function(uint8_t port, const interface_model& item,
+                                  astia::hw::usb_function_kind  kind,
+                                  astia::hw::usb_function_host* host, uint16_t vendor,
+                                  uint16_t product, uint64_t protocol) {
                 detach_function();
 
                 usb_node_ = astia::hw::make_usb_device("usb:ehci", next_usb_identity_++);
@@ -1240,9 +1276,8 @@ namespace astia::usb::ehci {
                     return false;
                 }
 
-                function_node_ =
-                    astia::hw::make_usb_function("usb:ehci:f0", usb_node_->identity(),
-                                                 astia::hw::usb_function_kind::hid);
+                function_node_ = astia::hw::make_usb_function(
+                    "usb:ehci:f0", usb_node_->identity(), kind);
                 if (!function_node_) {
                     detach_function();
 
@@ -1254,8 +1289,10 @@ namespace astia::usb::ehci {
                 // to function_host* and a secondary base needs the
                 // adjustment.
                 function_node_->context(static_cast<function_host*>(this));
-                function_node_->argument(static_cast<astia::u64>(port));
-
+                function_node_->host(host);
+                function_node_->argument(static_cast<astia::u64>(port) | (protocol << 8));
+                function_node_->vendor_id          = vendor;
+                function_node_->product_id         = product;
                 function_node_->interface_class    = item.interface_class;
                 function_node_->interface_subclass = item.interface_subclass;
                 function_node_->interface_protocol = item.interface_protocol;
@@ -1419,6 +1456,111 @@ namespace astia::usb::ehci {
                 detach_function();
             }
 
+            // ---- public transfer view (astia::hw::usb_function_host) ----
+
+            astia::usz endpoint_count() const override {
+                return active_interface_.endpoint_count;
+            }
+
+            bool endpoint_at(astia::usz                    index,
+                             astia::hw::usb_endpoint_info& out) const override {
+                if (index >= active_interface_.endpoint_count)
+                    return false;
+
+                const endpoint_model& source = active_interface_.endpoints[index];
+
+                out            = {};
+                out.address    = source.address;
+                out.max_packet = source.max_packet_size;
+                out.interval   = source.interval;
+                out.direction  = source.in ? astia::hw::usb_direction::in
+                                           : astia::hw::usb_direction::out;
+
+                switch (source.type) {
+                case transfer_type::isochronous:
+                    out.type = astia::hw::usb_transfer_type::isochronous;
+                    break;
+                case transfer_type::bulk:
+                    out.type = astia::hw::usb_transfer_type::bulk;
+                    break;
+                case transfer_type::interrupt:
+                    out.type = astia::hw::usb_transfer_type::interrupt;
+                    break;
+                default:
+                    out.type = astia::hw::usb_transfer_type::control;
+                    break;
+                }
+
+                return true;
+            }
+
+            astia::i64 control(const astia::hw::usb_setup& setup, void* data,
+                               astia::usz               length,
+                               astia::hw::usb_direction direction) override {
+                if (length > 0xffffu)
+                    return -22; // EINVAL
+
+                const setup_packet request{setup.request_type, setup.request, setup.value,
+                                           setup.index,
+                                           static_cast<uint16_t>(setup.length)};
+
+                const transfer_result result =
+                    control(active_address_, active_max_packet_, request, data,
+                            static_cast<uint16_t>(length),
+                            direction == astia::hw::usb_direction::in);
+
+                if (!result.completed || result.failed)
+                    return -5; // EIO
+
+                return static_cast<astia::i64>(result.transferred);
+            }
+
+            astia::i64 bulk(uint8_t address, void* data, astia::usz length) override {
+                const endpoint_model* endpoint = endpoint_for(address);
+
+                if (endpoint == nullptr || length > 0xffffu)
+                    return -19; // ENODEV
+
+                bool& toggle =
+                    endpoint->in ? function_bulk_in_toggle_ : function_bulk_out_toggle_;
+
+                const transfer_result result =
+                    bulk(active_address_, endpoint->number, endpoint->max_packet_size,
+                         data, static_cast<uint16_t>(length), endpoint->in, toggle);
+
+                if (!result.completed || result.failed)
+                    return -5;
+
+                return static_cast<astia::i64>(result.transferred);
+            }
+
+            astia::i64 interrupt(uint8_t address, void* data,
+                                 astia::usz length) override {
+                const endpoint_model* endpoint = endpoint_for(address);
+
+                if (endpoint == nullptr || !endpoint->in || length > 0xffffu)
+                    return -19;
+
+                if (!interrupt_in(active_address_, endpoint->number,
+                                  endpoint->max_packet_size, endpoint->interval, data,
+                                  static_cast<uint16_t>(length)))
+                    return -5;
+
+                return static_cast<astia::i64>(length);
+            }
+
+            const endpoint_model* endpoint_for(uint8_t address) const {
+                for (unsigned index = 0; index < active_interface_.endpoint_count;
+                     ++index) {
+                    const endpoint_model& endpoint = active_interface_.endpoints[index];
+
+                    if (endpoint.address == address)
+                        return &endpoint;
+                }
+
+                return nullptr;
+            }
+
             volatile uint8_t*                         base_ = nullptr;
             volatile uint8_t*                         op_   = nullptr;
             astia::mm::dma_buffer                     memory_{};
@@ -1426,17 +1568,19 @@ namespace astia::usb::ehci {
             astia::mm::shptr<astia::hw::usb_function> function_node_{};
             astia::hw::device_handle                  active_function_{};
             interface_model                           active_interface_{};
-            unsigned                                  ports_              = 0;
-            unsigned                                  qtd_index_          = 0;
-            uint8_t                                   next_address_       = 1;
-            uint8_t                                   speed_              = speed_high;
-            uint8_t                                   active_address_     = 0;
-            uint8_t                                   active_max_packet_  = 64;
-            astia::u32                                next_usb_identity_  = 0;
-            bool                                      bulk_in_toggle_     = false;
-            bool                                      bulk_out_toggle_    = false;
-            bool                                      interrupt_toggle_   = false;
-            bool                                      port_power_control_ = false;
+            unsigned                                  ports_             = 0;
+            unsigned                                  qtd_index_         = 0;
+            uint8_t                                   next_address_      = 1;
+            uint8_t                                   speed_             = speed_high;
+            uint8_t                                   active_address_    = 0;
+            uint8_t                                   active_max_packet_ = 64;
+            astia::u32                                next_usb_identity_ = 0;
+            bool                                      bulk_in_toggle_    = false;
+            bool                                      bulk_out_toggle_   = false;
+            bool                                      function_bulk_in_toggle_  = false;
+            bool                                      function_bulk_out_toggle_ = false;
+            bool                                      interrupt_toggle_         = false;
+            bool                                      port_power_control_       = false;
         };
     } // namespace
 

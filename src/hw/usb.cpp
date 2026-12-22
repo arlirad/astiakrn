@@ -8,6 +8,16 @@ namespace astia::hw {
         return &marker;
     }
 
+    void usb_function::describe(device_attribute_sink& sink) const {
+        device::describe(sink);
+
+        (void) sink.number("vendor", vendor_id, 4);
+        (void) sink.number("device", product_id, 4);
+        (void) sink.number("class", interface_class, 2);
+        (void) sink.number("subclass", interface_subclass, 2);
+        (void) sink.number("prog-if", interface_protocol, 2);
+    }
+
     mm::shptr<usb_device> make_usb_device(const char* name, u32 identity) {
         return mm::share<usb_device>(name, identity);
     }
