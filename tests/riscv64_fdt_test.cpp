@@ -328,4 +328,411 @@ namespace {
         ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
                                info) == fdt::error::bad_console);
     }
+
+    void add_root_cells(dtb_builder& builder) {
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+    }
+
+    void add_memory_node(dtb_builder& builder, const char* name, u64 base, u64 size) {
+        builder.begin_node(name);
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, base, size);
+        builder.end_node();
+    }
+
+    void add_serial_node(dtb_builder& builder, const char* name, u64 base, u32 size,
+                         const char* status = nullptr) {
+        builder.begin_node(name);
+        builder.property_string("compatible", "ns16550a");
+        builder.property_cells("reg", 2, 2, base, size);
+
+        if (status != nullptr)
+            builder.property_string("status", status);
+
+        builder.end_node();
+    }
+
+    void add_plic_node(dtb_builder& builder) {
+        builder.begin_node("plic@c000000");
+        builder.property_string("compatible", "riscv,plic0");
+        builder.property_cells("reg", 2, 2, trusted_plic.base, trusted_plic.minimum_size);
+        builder.property_u32("#interrupt-cells", 1);
+        builder.end_node();
+    }
+
+    bool text_is(const char* first, const char* second) {
+        while (*first != '\0' && *first == *second) {
+            ++first;
+            ++second;
+        }
+
+        return *first == *second;
+    }
+
+    ASTIA_TEST(riscv64_fdt_stdout_path_only_from_chosen) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        // A stdout-path outside /chosen must not steer console selection.
+        builder.property_string("stdout-path", "/soc/serial@deadbeef");
+        builder.end_node();
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.console.base == trusted_console.base);
+        ASTIA_CHECK(text_is(info.console_path, "/soc/serial@10000000"));
+    }
+
+    ASTIA_TEST(riscv64_fdt_nested_chosen_is_ignored) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "/soc/serial@deadbeef");
+        builder.property_u32("initrd-start", 0x90000000U);
+        builder.property_u32("initrd-end", 0x91000000U);
+        builder.end_node();
+        builder.end_node();
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.console.base == trusted_console.base);
+        ASTIA_CHECK(info.initrd_start == 0);
+        ASTIA_CHECK(info.initrd_end == 0);
+    }
+
+    ASTIA_TEST(riscv64_fdt_alias_stdout_path) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.begin_node("aliases");
+        builder.property_string("serial0", "/soc/serial@10000000");
+        builder.end_node();
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "serial0:115200n8");
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.console.base == trusted_console.base);
+        ASTIA_CHECK(text_is(info.console_path, "/soc/serial@10000000"));
+    }
+
+    ASTIA_TEST(riscv64_fdt_alias_stdout_selects_wrong_uart) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_serial_node(builder, "serial@10001000", trusted_console.base + 0x1000,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.begin_node("aliases");
+        builder.property_string("serial0", "/soc/serial@10001000");
+        builder.end_node();
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "serial0");
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::bad_console);
+    }
+
+    ASTIA_TEST(riscv64_fdt_alias_to_unknown_path) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.begin_node("aliases");
+        builder.property_string("serial0", "/soc/serial@deadbeef");
+        builder.end_node();
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "serial0");
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::bad_console);
+    }
+
+    ASTIA_TEST(riscv64_fdt_extra_uart_does_not_fail) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_serial_node(builder, "serial@10001000", trusted_console.base + 0x1000,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "/soc/serial@10000000");
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.console.base == trusted_console.base);
+    }
+
+    ASTIA_TEST(riscv64_fdt_disabled_uart_is_not_a_console) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size, "disabled");
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::no_console);
+    }
+
+    ASTIA_TEST(riscv64_fdt_disabled_extra_uart_does_not_fail) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_serial_node(builder, "serial@10001000", trusted_console.base + 0x1000,
+                        trusted_console.minimum_size, "disabled");
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.console.base == trusted_console.base);
+    }
+
+    ASTIA_TEST(riscv64_fdt_memory_must_be_root_child) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_memory_node(builder, "memory@90000000", 0x90000000ULL, 0x1000ULL);
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.memory_count == 1);
+        ASTIA_CHECK(info.memory[0].base == 0x80000000ULL);
+    }
+
+    ASTIA_TEST(riscv64_fdt_stdout_selects_wrong_uart) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_serial_node(builder, "serial@10001000", trusted_console.base + 0x1000,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "/soc/serial@10001000");
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::bad_console);
+    }
+
+    ASTIA_TEST(riscv64_fdt_mismatching_uart_without_match) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10001000", trusted_console.base + 0x1000,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::bad_console);
+    }
+
+    ASTIA_TEST(riscv64_fdt_missing_console) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::no_console);
+    }
+
+    ASTIA_TEST(riscv64_fdt_chosen_initrd) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        add_plic_node(builder);
+        builder.end_node();
+        builder.begin_node("chosen");
+        builder.property_string("stdout-path", "/soc/serial@10000000");
+        builder.property_u32("initrd-start", 0x90000000U);
+        builder.property_u32("initrd-end", 0x91000000U);
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::none);
+        ASTIA_CHECK(info.initrd_start == 0x90000000ULL);
+        ASTIA_CHECK(info.initrd_end == 0x91000000ULL);
+    }
+
+    ASTIA_TEST(riscv64_fdt_disabled_plic_is_not_a_plic) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        add_root_cells(builder);
+        add_memory_node(builder, "memory@80000000", 0x80000000ULL, 0x10000000ULL);
+        builder.begin_node("soc");
+        add_serial_node(builder, "serial@10000000", trusted_console.base,
+                        trusted_console.minimum_size);
+        builder.begin_node("plic@c000000");
+        builder.property_string("compatible", "riscv,plic0");
+        builder.property_cells("reg", 2, 2, trusted_plic.base, trusted_plic.minimum_size);
+        builder.property_string("status", "disabled");
+        builder.end_node();
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, trusted_plic,
+                               info) == fdt::error::no_plic);
+    }
 } // namespace
