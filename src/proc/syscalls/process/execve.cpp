@@ -82,19 +82,33 @@ namespace astia::proc::syscalls {
             if (!result)
                 co_return -errno_value(result.error);
 
-            arch::interrupt_guard gate;
+            {
+                arch::interrupt_guard gate;
 
-            const u64 stack_bytes = owner_ref->stack_mapping_bytes();
+                const u64 stack_bytes = owner_ref->stack_mapping_bytes();
 
-            self_ref->user_stack_top(result.value.stack);
-            self_ref->user_stack_metadata(user_stack_top - stack_bytes, stack_bytes);
-            arch::context_set_fs_base(self_ref->context(), owner_ref->tls_tp());
-            // execve resumes the caller's saved exception frame directly
-            // instead of switching contexts, so the thread pointer must reach
-            // the register or trap-frame slot that return path restores.
-            trap.image.set_resume_point(result.value.entry, result.value.stack,
-                                        arch::user_resume_flags());
-            arch::context_activate_fs_base(self_ref->context(), trap.image);
+                self_ref->user_stack_top(result.value.stack);
+                self_ref->user_stack_metadata(user_stack_top - stack_bytes, stack_bytes);
+                arch::context_set_fs_base(self_ref->context(), owner_ref->tls_tp());
+                // The resume image is set before the fs-base hook runs: on
+                // SPARC64 that hook enters ring 3 through the user-entry
+                // trampoline and never returns, because an async door can
+                // resume in an arbitrary window and the ta return path cannot
+                // rebuild the ring from there (astiakrn#1114).
+                trap.image.set_resume_point(result.value.entry, result.value.stack,
+                                            arch::user_resume_flags());
+            }
+
+            // The hook below never returns on SPARC64, so the references the
+            // abandoned stack would have destroyed are dropped here.  The
+            // coroutine frame and the path/staging buffers still leak once per
+            // exec: accepted until a scheduler-based entry replaces this.
+            arch::context* const entry_context = self_ref->context();
+
+            self_ref  = decltype(self_ref){};
+            owner_ref = decltype(owner_ref){};
+
+            arch::context_activate_fs_base(entry_context, trap.image);
 
             co_return 0;
         }
