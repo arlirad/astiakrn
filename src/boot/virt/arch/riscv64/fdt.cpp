@@ -6,7 +6,8 @@
 
 namespace astia::boot::riscv64::fdt {
     namespace {
-        constexpr u32 max_depth = 32;
+        constexpr u32 max_depth   = 32;
+        constexpr u32 max_aliases = 8;
 
         constexpr u64 board_ram_base = astia::plat::riscv64_virt::ram_base;
         constexpr u64 board_ram_end =
@@ -110,6 +111,17 @@ namespace astia::boot::riscv64::fdt {
         struct node_frame {
             const char* name = "";
 
+            /// Exact-path identity: /chosen and /aliases only count as direct
+            /// children of the root, never as a same-named node elsewhere.
+            bool is_chosen  = false;
+            bool is_aliases = false;
+
+            /// `status` gates the node: absent means enabled, "okay"/"ok"
+            /// mean enabled, anything else (disabled, fail, fail-sss, ...)
+            /// means the hardware is not usable.
+            const u8* status        = nullptr;
+            u32       status_length = 0;
+
             const u8* reg        = nullptr;
             u32       reg_length = 0;
 
@@ -144,6 +156,14 @@ namespace astia::boot::riscv64::fdt {
             u32 size_cells    = 1;
         };
 
+        /// One /aliases entry.  Names and values point into the FDT blob,
+        /// which outlives the walk, so no text is copied.
+        struct alias_entry {
+            const char* name   = nullptr;
+            const u8*   value  = nullptr;
+            u32         length = 0;
+        };
+
         class platform_visitor final : public astia::boot::fdt::visitor {
             public:
             platform_visitor(console_policy console, plic_policy plic,
@@ -161,6 +181,8 @@ namespace astia::boot::riscv64::fdt {
                 frames_[depth_].name          = value.name;
                 frames_[depth_].address_cells = value.address_cells;
                 frames_[depth_].size_cells    = value.size_cells;
+                frames_[depth_].is_chosen     = equal_text(value.path, "/chosen");
+                frames_[depth_].is_aliases    = equal_text(value.path, "/aliases");
 
                 ++depth_;
 
@@ -176,7 +198,11 @@ namespace astia::boot::riscv64::fdt {
 
                 node_frame& frame = frames_[depth_ - 1];
 
-                if (equal_text(value.name, "reg")) {
+                if (equal_text(value.name, "status")) {
+                    frame.status        = value.value;
+                    frame.status_length = value.length;
+                }
+                else if (equal_text(value.name, "reg")) {
                     frame.reg        = value.value;
                     frame.reg_length = value.length;
                 }
@@ -240,27 +266,30 @@ namespace astia::boot::riscv64::fdt {
                         frame.has_timebase       = true;
                     }
                 }
-                else if (equal_text(value.name, "stdout-path") ||
-                         equal_text(value.name, "stdout")) {
+                else if (frame.is_chosen && (equal_text(value.name, "stdout-path") ||
+                                             equal_text(value.name, "stdout"))) {
                     char text[virt::console_path_capacity]{};
 
-                    // An alias such as "serial0:115200n8" is not a path; only
-                    // absolute paths are comparable with the console node.
-                    if (!has_stdout_path_ &&
+                    // The value may carry an option suffix (":115200n8") and
+                    // may name an alias; both forms are resolved after the
+                    // walk, when /aliases has been seen too.
+                    if (!has_stdout_target_ &&
                         read_string(value.value, value.length, text,
-                                    virt::console_path_capacity) &&
-                        text[0] == '/') {
+                                    virt::console_path_capacity)) {
                         usz used = 0;
 
                         while (text[used] != '\0' && text[used] != ':') {
-                            stdout_path_[used] = text[used];
+                            stdout_target_[used] = text[used];
 
                             ++used;
                         }
 
-                        stdout_path_[used] = '\0';
-                        has_stdout_path_   = true;
+                        stdout_target_[used] = '\0';
+                        has_stdout_target_   = used != 0;
                     }
+                }
+                else if (frame.is_aliases) {
+                    add_alias(value.name, value.value, value.length);
                 }
 
                 return true;
@@ -321,13 +350,14 @@ namespace astia::boot::riscv64::fdt {
                 if (info_.memory_count == 0)
                     return error::no_memory;
 
-                if (console_mismatch_)
-                    return error::bad_console;
-
+                // A mismatching UART is only fatal when no UART matched the
+                // trusted policy: a multi-UART tree may carry extra nodes.
                 if (!found_console_)
-                    return error::no_console;
+                    return console_mismatch_ ? error::bad_console : error::no_console;
 
-                if (has_stdout_path_ && !equal_text(stdout_path_, info_.console_path))
+                const char* selected = resolved_stdout_path();
+
+                if (selected != nullptr && !equal_text(selected, info_.console_path))
                     return error::bad_console;
 
                 if (plic_mismatch_)
@@ -352,6 +382,48 @@ namespace astia::boot::riscv64::fdt {
                 result.size_cells    = frame.size_cells;
 
                 return result;
+            }
+
+            /// `status` gates the node: absent means enabled, "okay"/"ok"
+            /// mean enabled, everything else means unusable hardware
+            /// (devicetree specification 2.3.4).
+            [[nodiscard]] bool frame_enabled(const node_frame& frame) const {
+                if (frame.status == nullptr)
+                    return true;
+
+                return property_equals(frame.status, frame.status_length, "okay") ||
+                       property_equals(frame.status, frame.status_length, "ok");
+            }
+
+            void add_alias(const char* name, const u8* value, u32 length) {
+                if (name == nullptr || value == nullptr || alias_count_ >= max_aliases)
+                    return;
+
+                aliases_[alias_count_++] = {name, value, length};
+            }
+
+            /// /chosen's stdout selection as an absolute path.  An alias is
+            /// looked up in /aliases; an unresolvable one leaves the console
+            /// to the trusted platform policy.
+            [[nodiscard]] const char* resolved_stdout_path() {
+                if (!has_stdout_target_)
+                    return nullptr;
+
+                if (stdout_target_[0] == '/')
+                    return stdout_target_;
+
+                for (u32 index = 0; index < alias_count_; ++index) {
+                    if (!equal_text(aliases_[index].name, stdout_target_))
+                        continue;
+
+                    if (read_string(aliases_[index].value, aliases_[index].length,
+                                    resolved_path_, virt::console_path_capacity))
+                        return resolved_path_;
+
+                    break;
+                }
+
+                return nullptr;
             }
 
             [[nodiscard]] bool decode_first_range(const node_frame&    frame,
@@ -509,7 +581,11 @@ namespace astia::boot::riscv64::fdt {
                     has_pci_interrupt_map_     = true;
                 }
 
-                if (base_name_is(frame.name, "memory") &&
+                const bool enabled = frame_enabled(frame);
+
+                // Memory nodes describe the root's physical map: only a
+                // direct child of the root is a memory bank.
+                if (index == 1 && enabled && base_name_is(frame.name, "memory") &&
                     property_equals(frame.device_type, frame.device_type_length,
                                     "memory")) {
                     decode_memory(frame);
@@ -517,7 +593,7 @@ namespace astia::boot::riscv64::fdt {
                     return;
                 }
 
-                if (base_name_is(frame.name, "serial") &&
+                if (enabled && base_name_is(frame.name, "serial") &&
                     astia::boot::fdt::compatible_contains(
                         view(frame.compatible, frame.compatible_length), "ns16550a")) {
                     virt::address_range range{};
@@ -540,11 +616,12 @@ namespace astia::boot::riscv64::fdt {
                     return;
                 }
 
-                if (astia::boot::fdt::compatible_contains(
-                        view(frame.compatible, frame.compatible_length), "riscv,plic0") ||
-                    astia::boot::fdt::compatible_contains(
-                        view(frame.compatible, frame.compatible_length),
-                        "sifive,plic-1.0.0")) {
+                if (enabled && (astia::boot::fdt::compatible_contains(
+                                    view(frame.compatible, frame.compatible_length),
+                                    "riscv,plic0") ||
+                                astia::boot::fdt::compatible_contains(
+                                    view(frame.compatible, frame.compatible_length),
+                                    "sifive,plic-1.0.0"))) {
                     virt::address_range range{};
 
                     if (!decode_first_range(frame, range))
@@ -571,13 +648,12 @@ namespace astia::boot::riscv64::fdt {
                     return;
                 }
 
-                if (base_name_is(frame.name, "chosen") && frame.has_initrd_start &&
-                    frame.has_initrd_end) {
+                if (frame.is_chosen && frame.has_initrd_start && frame.has_initrd_end) {
                     info_.initrd_start = frame.initrd_start;
                     info_.initrd_end   = frame.initrd_end;
                 }
 
-                if (base_name_is(frame.name, "chosen") && frame.rng_seed != nullptr &&
+                if (frame.is_chosen && frame.rng_seed != nullptr &&
                     frame.rng_seed_length >= sizeof(info_.boot_entropy_seed)) {
                     for (u32 index = 0; index < 4; ++index) {
                         info_.boot_entropy_seed[index] =
@@ -610,7 +686,6 @@ namespace astia::boot::riscv64::fdt {
             bool             found_plic_                = false;
             bool             plic_mismatch_             = false;
             bool             memory_mismatch_           = false;
-            bool             has_stdout_path_           = false;
             bool             has_pci_interrupt_map_     = false;
             bool             pci_has_interrupt_cells_   = false;
             bool             plic_has_interrupt_cells_  = false;
@@ -623,7 +698,11 @@ namespace astia::boot::riscv64::fdt {
             const u8*        pci_interrupt_mask_        = nullptr;
             u32              pci_interrupt_mask_length_ = 0;
             error            platform_error_            = error::none;
-            char             stdout_path_[virt::console_path_capacity]{};
+            alias_entry      aliases_[max_aliases]{};
+            u32              alias_count_ = 0;
+            char             stdout_target_[virt::console_path_capacity]{};
+            char             resolved_path_[virt::console_path_capacity]{};
+            bool             has_stdout_target_ = false;
         };
     } // namespace
 
