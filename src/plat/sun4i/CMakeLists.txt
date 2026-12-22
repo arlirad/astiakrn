@@ -7,6 +7,7 @@ add_library(plat_sun4i STATIC
         rtc.cpp
         arch/armv7/timer.cpp
         arch/armv7/usb.cpp
+        arch/armv7/sun4i_mmc.cpp
         uart.cpp
         panel.cpp
 )

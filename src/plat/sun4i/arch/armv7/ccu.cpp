@@ -61,6 +61,39 @@ namespace astia::plat::sun4i::ccu {
         *register_at(apb0_gate) |= apb0_pio;
     }
 
+    namespace {
+        /// SDC0 clock register value for `hz` from the OSC24M source: the
+        /// largest N with M = rate / 2^N <= 16.
+        u32 mmc_clock_value(u32 hz) {
+            if (hz == 0)
+                hz = 400000;
+
+            u32 divider  = (24000000u + hz - 1) / hz;
+            u32 exponent = 0;
+
+            while (divider > 16) {
+                ++exponent;
+
+                divider = (divider + 1) / 2;
+            }
+
+            return mmc_clock_enable | mmc_clock_osc24m | (exponent << 16) | (divider - 1);
+        }
+    } // namespace
+
+    void set_mmc0_clock(u32 hz) {
+        *register_at(sdc0_clock) = mmc_clock_value(hz);
+    }
+
+    void enable_mmc0(u32 hz) {
+        *register_at(ahb_gate0) |= ahb_gate0_mmc0;
+
+        *register_at(ahb_reset0) |= ahb_reset0_mmc0;
+        *register_at(ahb_reset0) &= ~ahb_reset0_mmc0;
+
+        set_mmc0_clock(hz);
+    }
+
     void enable_usb_host() {
         *register_at(ahb_gate0) |= ahb_gate0_ehci0 | ahb_gate0_ehci1;
 
