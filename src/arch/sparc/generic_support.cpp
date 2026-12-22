@@ -298,18 +298,24 @@ namespace astia::arch {
                                               u64 a4, u64 a5, syscall_return* image)
             __attribute__((weak));
 
+        /// Capture the live floating-point file into the signal-context
+        /// extension (context.S).
+        extern "C" void astia_sparc_capture_signal_fp(fpu_state* storage);
+
         /// Saved signal context handed to a handler and back through
         /// sigreturn.  `image` is the syscall_return prefix the entry
         /// restores; the trailing fields describe what restoring it implies.
+        /// `fp` is the versioned FP extension after the frozen 256-byte base.
         struct signal_context {
             user_image image;
             u64        blocked;
             u64        flags; // bit 0: alt stack, bit 1: fault
             u64        fault_pc;
+            fpu_state  fp;
         };
 
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
-        static_assert(sizeof(signal_context) == sizeof(astia_sparc_signal_context_t));
+        static_assert(sizeof(signal_context) == sizeof(astia_sparc_signal_context_v2_t));
 
         // The generic signal code treats the context as opaque words, but
         // sigreturn writes it back field by field through
@@ -344,6 +350,20 @@ namespace astia::arch {
                       __builtin_offsetof(astia_sparc_signal_context_t, flags));
         static_assert(__builtin_offsetof(signal_context, fault_pc) ==
                       __builtin_offsetof(astia_sparc_signal_context_t, fault_pc));
+
+        // The FP tail is the versioned extension: fpu_state.valid is the
+        // header's version word, and regs[] must start 8-byte aligned
+        // because the assembly moves it as doubleword pairs.
+        static_assert(__builtin_offsetof(signal_context, fp) ==
+                      __builtin_offsetof(astia_sparc_signal_context_v2_t, fp));
+        static_assert(__builtin_offsetof(fpu_state, regs) ==
+                      __builtin_offsetof(astia_sparc_signal_fp_t, regs));
+        static_assert(__builtin_offsetof(fpu_state, fsr) ==
+                      __builtin_offsetof(astia_sparc_signal_fp_t, fsr));
+        static_assert(__builtin_offsetof(fpu_state, fprs) ==
+                      __builtin_offsetof(astia_sparc_signal_fp_t, fprs));
+        static_assert(__builtin_offsetof(fpu_state, valid) ==
+                      __builtin_offsetof(astia_sparc_signal_fp_t, version));
 
         constexpr u64 signal_context_alt_stack = 1u << 0;
         constexpr u64 signal_context_fault     = 1u << 1;
@@ -518,6 +538,10 @@ namespace astia::arch {
         out.blocked  = blocked;
         out.flags    = alt_stack ? signal_context_alt_stack : 0;
         out.fault_pc = 0;
+
+        // The handler runs on the same FPU file, so the interrupted image
+        // must ride with the context or handler FP writes clobber it.
+        astia_sparc_capture_signal_fp(&out.fp);
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
@@ -614,6 +638,8 @@ namespace astia::arch {
         out.blocked  = blocked;
         out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_pc = frame.pc;
+
+        astia_sparc_capture_signal_fp(&out.fp);
     }
 
     signal_restore_state validate_signal_context(const void* storage) {

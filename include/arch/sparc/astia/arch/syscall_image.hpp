@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -98,6 +99,10 @@ namespace astia::arch {
                 return -1;
 
             raw_ = *static_cast<const layout*>(storage);
+
+            // The FP file lives in the versioned extension past the layout;
+            // restore it from the full context, not from raw_.
+            astia_sparc_restore_signal_fp(storage);
 
             // A syscall-delivered context keeps the interrupted TA address in
             // the high half of `mode` (%y rides in the unused thread-pointer
