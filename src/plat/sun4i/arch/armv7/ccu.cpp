@@ -76,6 +76,7 @@ namespace astia::plat::sun4i::ccu {
 
         while (divider > 16) {
             ++exponent;
+
             divider = (divider + 1) / 2;
         }
 

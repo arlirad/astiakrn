@@ -22,7 +22,8 @@ namespace astia::plat::sun4i {
 
         explicit sun4i_mmc(u64 base) : base_(base) {}
 
-        /// Soft-reset the controller, enable its clock and FIFO.
+        /// Soft-reset the controller and clear its FIFO.  The module clock
+        /// is the caller's job (sun4i_ccu::enable_mmc0).
         bool initialize();
 
         /// Bring the card from idle to transfer state: CMD0/CMD8/ACMD41,
@@ -52,10 +53,6 @@ namespace astia::plat::sun4i {
         /// kind, data direction); returns false on timeout or no-response
         /// when a response was required.
         bool command(u32 index, u32 argument, u32 extra, response* out);
-
-        /// Poll until every bit of `wanted` shows in the raw status, failing
-        /// on the controller's error bits.
-        bool wait_status(u32 wanted);
 
         /// Clear the raw status bits a transfer is about to use.
         void clear_status();

@@ -33,12 +33,28 @@ namespace astia::plat::sun4i {
         constexpr u32 cmdr_index_mask    = 0x3f;
 
         // Raw interrupt status bits.
-        constexpr u32 risr_data_complete = 1u << 3;
-        constexpr u32 risr_cmd_complete  = 1u << 2;
-        constexpr u32 risr_no_response   = 1u << 1;
+        constexpr u32 risr_no_response      = 1u << 1;
+        constexpr u32 risr_cmd_complete     = 1u << 2;
+        constexpr u32 risr_data_complete    = 1u << 3;
+        constexpr u32 risr_response_crc     = 1u << 6;
+        constexpr u32 risr_data_crc         = 1u << 7;
+        constexpr u32 risr_response_timeout = 1u << 8;
+        constexpr u32 risr_data_timeout     = 1u << 9;
+        constexpr u32 risr_fifo_run_error   = 1u << 11;
+        constexpr u32 risr_hardware_locked  = 1u << 12;
+        constexpr u32 risr_start_bit_error  = 1u << 13;
+        constexpr u32 risr_end_bit_error    = 1u << 15;
+
+        /// Every bit that means the transfer failed (Linux's
+        /// SDXC_INTERRUPT_ERROR_BIT).
+        constexpr u32 risr_error_bits =
+            risr_no_response | risr_response_crc | risr_data_crc | risr_response_timeout |
+            risr_data_timeout | risr_fifo_run_error | risr_hardware_locked |
+            risr_start_bit_error | risr_end_bit_error;
 
         // Status register bits.
         constexpr u32 star_fifo_empty = 1u << 2;
+        constexpr u32 star_fifo_full  = 1u << 3;
 
         // Command argument flags for ACMD41.
         constexpr u32 ocr_voltage_window = 0x00ff8000;
@@ -108,9 +124,11 @@ namespace astia::plat::sun4i {
         for (u32 spin = 0; spin < spin_limit; ++spin) {
             const u32 raw = read(reg_interrupt_raw);
 
-            if ((raw & risr_no_response) != 0 && (extra & cmdr_response) != 0 &&
-                out != nullptr)
+            if ((raw & risr_error_bits) != 0) {
+                write(reg_interrupt_raw, raw);
+
                 return false;
+            }
 
             if ((raw & risr_cmd_complete) == 0)
                 continue;
@@ -134,7 +152,8 @@ namespace astia::plat::sun4i {
         if (!command(0, 0, 0, nullptr))
             return false;
 
-        response   reply{};
+        response reply{};
+
         const bool version2 = command(8, if_cond_argument, cmdr_response, &reply) &&
                               (reply.words[0] & if_cond_mask) == if_cond_argument;
 
@@ -227,27 +246,37 @@ namespace astia::plat::sun4i {
         if (!command(index, argument, extra, nullptr))
             return false;
 
-        auto*     words = static_cast<u32*>(buffer);
+        auto* words = static_cast<u32*>(buffer);
+
         const u32 total = bytes / 4;
 
         for (u32 i = 0; i < total; ++i) {
-            if (!to_card) {
-                u32 spin = 0;
+            const u32 blocked = to_card ? star_fifo_full : star_fifo_empty;
+            u32       spin    = 0;
 
-                while ((read(reg_status) & star_fifo_empty) != 0) {
-                    if (++spin == spin_limit)
-                        return false;
-                }
-
-                words[i] = read(reg_fifo);
+            // Wait for the FIFO to have room (write) or data (read).
+            while ((read(reg_status) & blocked) != 0) {
+                if ((read(reg_interrupt_raw) & risr_error_bits) != 0 ||
+                    ++spin == spin_limit)
+                    return false;
             }
-            else {
+
+            if (to_card)
                 write(reg_fifo, words[i]);
-            }
+            else
+                words[i] = read(reg_fifo);
         }
 
         for (u32 spin = 0; spin < spin_limit; ++spin) {
-            if ((read(reg_interrupt_raw) & risr_data_complete) != 0)
+            const u32 raw = read(reg_interrupt_raw);
+
+            if ((raw & risr_error_bits) != 0) {
+                write(reg_interrupt_raw, raw);
+
+                return false;
+            }
+
+            if ((raw & risr_data_complete) != 0)
                 return true;
         }
 

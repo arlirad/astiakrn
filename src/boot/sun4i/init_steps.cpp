@@ -247,25 +247,32 @@ namespace astia::boot::armv7::sun4i::early {
 
         // The block device (and its devfs node) live for the whole boot, so
         // the host outlives this step.
-        static sun4i_mmc               host{mmc0_base};
-        static sd_block                block{host};
+        static sun4i_mmc host{mmc0_base};
+        static sd_block  block{host};
+
         static astia::dev::device_file file{&block};
 
         ccu::enable_mmc0(400000);
 
         if (!host.initialize()) {
             logs::error("controller init failed");
+
             co_return astia::error_t::eio;
         }
 
         if (!host.identify()) {
             logs::error("no card");
+
             co_return astia::error_t::enone;
         }
 
         logs::info("card sectors=%llu high_capacity=%u",
                    static_cast<unsigned long long>(host.sector_count()),
                    host.high_capacity() ? 1u : 0u);
+
+        // Identification runs at the 400 kHz the card requires; data
+        // transfers go at the full 24 MHz source rate.
+        ccu::enable_mmc0(24000000);
 
         block.configure_geometry(host.sector_count() * host.block_size(),
                                  host.block_size());
@@ -283,6 +290,7 @@ namespace astia::boot::armv7::sun4i::early {
 
         if (astia::fs::register_device_node(node, handle) < 0) {
             logs::error("node registration failed");
+
             co_return astia::error_t::eio;
         }
 
@@ -290,10 +298,11 @@ namespace astia::boot::armv7::sun4i::early {
 
         if (block.read(sector, sizeof sector, 0) != static_cast<long>(sizeof sector)) {
             logs::error("block read failed");
+
             co_return astia::error_t::eio;
         }
 
-        logs::info("mmb0 sector0: %08x %08x %08x %08x", sector[0], sector[1], sector[2],
+        logs::info("mmb0 sector0: %x %x %x %x", sector[0], sector[1], sector[2],
                    sector[3]);
 
         co_return astia::error_t::enone;
