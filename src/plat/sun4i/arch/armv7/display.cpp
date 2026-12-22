@@ -1,3 +1,5 @@
+#include <astia/log.hpp>
+
 #include "../../../../arch/armv7/cache.hpp"
 #include "board.hpp"
 #include "sun4i_ccu.hpp"
@@ -75,6 +77,10 @@ namespace astia::plat::sun4i::display {
 
         u64 scanout_base = 0;
 
+        // Set only once the loader's geometry has actually been adopted; a
+        // mismatch falls back to the full bring-up path.
+        bool loader_scanout_adopted = false;
+
         volatile u32* tcon(u32 offset) {
             return reinterpret_cast<volatile u32*>(tcon0_base + offset);
         }
@@ -89,11 +95,24 @@ namespace astia::plat::sun4i::display {
         }
 
         // The frontend holds the scanout address as a plain 32-bit pointer.
+        // The address only latches between frames: the ready bit is set while
+        // a frame is being fetched and clears itself when it has loaded, so
+        // wait for it to clear, write the address, then start the next frame
+        // with a single control write (the other control bits belong to the
+        // hardware/loader and must not be read-modify-written back).
         void program_frontend_address(u64 address) {
             volatile u32* const fe = reinterpret_cast<volatile u32*>(de_fe0_base);
 
+            for (u32 spin = 0; spin < 1000000; ++spin) {
+                if ((fe[fe_frame_ctrl / 4] & fe_frame_ctrl_ready) == 0)
+                    break;
+            }
+
             fe[fe_ch0_addr / 4] = static_cast<u32>(address);
-            fe[fe_frame_ctrl / 4] |= fe_frame_ctrl_ready;
+
+            // There is no vblank sync here: the first frame after the switch
+            // can tear.
+            fe[fe_frame_ctrl / 4] = fe_frame_ctrl_ready;
         }
 
         void program_pin_mux() {
@@ -118,6 +137,26 @@ namespace astia::plat::sun4i::display {
         constexpr u32 vertical_total() {
             return panel.height + panel.v_back_porch + panel.v_front_porch + panel.v_sync;
         }
+
+        // The loader's TCON0 timing and DE-BE0 layer tell which mode it is
+        // scanning out.  Adopting a mode that disagrees with the compiled
+        // panel or the kernel framebuffer would show garbage or run the DMA
+        // past the end of the buffer.
+        bool loader_geometry_matches() {
+            constexpr u32 expected_basic0 =
+                ((panel.width - 1) << 16) | (panel.height - 1);
+            constexpr u32 expected_basic1 = ((horizontal_total() - 1) << 16) |
+                                            (panel.h_back_porch + panel.h_sync - 1);
+            constexpr u32 expected_basic2 =
+                ((2 * vertical_total()) << 16) | (panel.v_back_porch + panel.v_sync - 1);
+            constexpr u32 expected_basic3 =
+                ((panel.h_sync - 1) << 16) | (panel.v_sync - 1);
+
+            return *tcon(basic0) == expected_basic0 && *tcon(basic1) == expected_basic1 &&
+                   *tcon(basic2) == expected_basic2 && *tcon(basic3) == expected_basic3 &&
+                   *debe(laysize) == (((panel.height - 1) << 16) | (panel.width - 1)) &&
+                   *debe(laylinewidth) == pitch_bytes * 8;
+        }
     } // namespace
 
     bool initialize(u64 framebuffer, u64 bytes) {
@@ -136,11 +175,22 @@ namespace astia::plat::sun4i::display {
             // Keep the loader's TCON0 timing and DE-BE0 layer: it is already
             // scanning the panel out.  Only the frontend DMA address is ours,
             // so the loader's raster reads the buffer the console draws into.
-            program_frontend_address(framebuffer);
+            if (loader_geometry_matches()) {
+                loader_scanout_adopted = true;
 
-            panel::enable();
+                // The framebuffer is mapped cached: write the console's pixels
+                // back before the display engine reads them.
+                astia::arch::armv7::cache::clean_data(framebuffer, framebuffer_bytes);
 
-            return true;
+                program_frontend_address(framebuffer);
+
+                panel::enable();
+
+                return true;
+            }
+
+            astia::log::context<"sun4i">::child<"display">::warning(
+                "loader display mode does not match the panel; reprogramming");
         }
 
         // 0. Route the LCD0 pins to the display controller.
@@ -226,10 +276,13 @@ namespace astia::plat::sun4i::display {
 
         const u64 address = scanout_base + static_cast<u64>(source_y) * pitch_bytes;
 
-        if (loader_owns_display)
+        if (loader_scanout_adopted) {
+            astia::arch::armv7::cache::clean_data(scanout_base, framebuffer_bytes);
             program_frontend_address(address);
-        else
+        }
+        else {
             program_layer_address(address);
+        }
     }
 
     u32 pixel_clock_hz() {
@@ -243,7 +296,7 @@ namespace astia::plat::sun4i::display {
 
         // In adopt mode the TCON and DE belong to the loader; stopping them
         // would leave the hardware in a state the next boot does not expect.
-        if (!loader_owns_display) {
+        if (!loader_scanout_adopted) {
             *debe(modctl)    = 0;
             *tcon(tcon0_ctl) = 0;
             *tcon(gctl)      = 0;
