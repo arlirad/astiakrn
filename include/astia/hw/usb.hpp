@@ -9,6 +9,11 @@ namespace astia::hw {
     /// A device enumerated on the shared USB bus.  The object lives in kernel
     /// text so it can outlive a module unload; loadable modules create one
     /// through the factory below rather than constructing it themselves.
+    ///
+    /// The ids are the device descriptor's.  `describe` publishes them as
+    /// vendor/device/class/subclass/prog-if - the same attribute names the
+    /// function node uses for its *interface* descriptor, exactly as USB
+    /// itself defines a device class and an interface class separately.
     class usb_device final : public device {
         public:
         usb_device(const char* name, u32 identity) : device(name), _identity(identity) {}
@@ -26,6 +31,14 @@ namespace astia::hw {
         u32 identity() const {
             return _identity;
         }
+
+        void describe(device_attribute_sink& sink) const override;
+
+        u16 vendor_id       = 0;
+        u16 product_id      = 0;
+        u8  device_class    = 0;
+        u8  device_subclass = 0;
+        u8  device_protocol = 0;
 
         private:
         u32 _identity;
@@ -191,7 +204,10 @@ namespace astia::hw {
         u16 vendor_id  = 0;
         u16 product_id = 0;
 
-        /// Publishes bus/class/vendor attributes for devd matching.
+        /// Publishes bus plus the interface descriptor's class triple and the
+        /// device ids.  `class`/`subclass`/`prog-if` here are the *interface*
+        /// class (the device node reports the device descriptor's), which is
+        /// the triple a class driver actually binds to.
         void describe(device_attribute_sink& sink) const override;
 
         u8 interface_class    = 0;

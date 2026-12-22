@@ -1202,9 +1202,8 @@ namespace astia::usb::ehci {
                     active_interface_ = item;
 
                     if (!publish_function(
-                            port, item, astia::hw::usb_function_kind::hid,
-                            static_cast<astia::hw::usb_function_host*>(this),
-                            device.vendor_id, device.product_id, 0)) {
+                            port, device, item, astia::hw::usb_function_kind::hid,
+                            static_cast<astia::hw::usb_function_host*>(this), 0)) {
                         ehci_logs::error("HID function publish failed");
 
                         return true;
@@ -1268,9 +1267,8 @@ namespace astia::usb::ehci {
                     active_interface_ = item;
 
                     if (!publish_function(
-                            port, item, astia::hw::usb_function_kind::unknown,
-                            static_cast<astia::hw::usb_function_host*>(this),
-                            device.vendor_id, device.product_id, 0)) {
+                            port, device, item, astia::hw::usb_function_kind::unknown,
+                            static_cast<astia::hw::usb_function_host*>(this), 0)) {
                         ehci_logs::error("vendor function publish failed");
 
                         return true;
@@ -1310,15 +1308,26 @@ namespace astia::usb::ehci {
                 }
             }
 
-            bool publish_function(uint8_t port, const interface_model& item,
+            bool publish_function(uint8_t port, const device_descriptor& device,
+                                  const interface_model&        item,
                                   astia::hw::usb_function_kind  kind,
-                                  astia::hw::usb_function_host* host, uint16_t vendor,
-                                  uint16_t product, uint64_t protocol) {
+                                  astia::hw::usb_function_host* host, uint64_t protocol) {
                 detach_function();
 
                 usb_node_ = astia::hw::make_usb_device("usb:ehci", next_usb_identity_++);
 
-                if (!usb_node_ || !usb_bus().add_child(usb_node_)) {
+                if (!usb_node_)
+                    return false;
+
+                // describe() runs when the node is published, so the ids must
+                // be in place before it joins the bus.
+                usb_node_->vendor_id       = device.vendor_id;
+                usb_node_->product_id      = device.product_id;
+                usb_node_->device_class    = device.device_class;
+                usb_node_->device_subclass = device.device_subclass;
+                usb_node_->device_protocol = device.device_protocol;
+
+                if (!usb_bus().add_child(usb_node_)) {
                     usb_node_ = {};
 
                     return false;
@@ -1340,8 +1349,8 @@ namespace astia::usb::ehci {
                 function_node_->host(host);
                 function_node_->argument(static_cast<astia::u64>(port) | (protocol << 8));
 
-                function_node_->vendor_id          = vendor;
-                function_node_->product_id         = product;
+                function_node_->vendor_id          = device.vendor_id;
+                function_node_->product_id         = device.product_id;
                 function_node_->interface_class    = item.interface_class;
                 function_node_->interface_subclass = item.interface_subclass;
                 function_node_->interface_protocol = item.interface_protocol;
