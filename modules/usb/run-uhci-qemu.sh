@@ -36,6 +36,7 @@ monitor=$monitor_dir/astia-uhci-monitor-$$.sock
 staging=$artifacts/uhci-$kind-initrd
 initrd=$artifacts/uhci-$kind-initrd.cpio
 disk=$artifacts/uhci-storage.img
+disk2=$artifacts/uhci-storage2.img
 qemu=${QEMU:-qemu-system-x86_64}
 module_target=${ASTIA_USB_MODULE_TARGET:-usb_module}
 case "$module_target" in
@@ -58,7 +59,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 cleanup() {
-    rm -rf "$staging" "$initrd" "$log" "$monitor" "$disk"
+    rm -rf "$staging" "$initrd" "$log" "$monitor" "$disk" "$disk2"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -92,6 +93,7 @@ image[446:462] = struct.pack("<B3sB3sII", 0x80, b"\0\0\0", 0x83, b"\0\0\0",
 image[510:512] = b"\x55\xaa"
 open(sys.argv[1], "wb").write(image)
 PY
+    cp "$disk" "$disk2"
 fi
 
 rm -f "$log" "$monitor"
@@ -101,10 +103,58 @@ if [ "$kind" = "storage" ]; then
         -machine pc -m 128M -kernel "$kernel" \
         -initrd "$initrd" -usb \
         -drive "if=none,id=disk,file=$disk,format=raw" \
-        -device usb-storage,drive=disk \
-        -serial "file:$log" -display none -monitor none \
-        -device isa-debug-exit -no-reboot
+        -drive "if=none,id=disk2,file=$disk2,format=raw" \
+        -device usb-storage,drive=disk,id=msd \
+        -serial "file:$log" -display none \
+        -monitor "unix:$monitor,server=on,wait=off" \
+        -device isa-debug-exit -no-reboot &
+    qemu_pid=$!
+    python3 - "$monitor" "$log" <<'PY' &
+import socket
+import sys
+import time
+
+path, log = sys.argv[1], sys.argv[2]
+deadline = time.time() + 5
+connection = None
+while time.time() < deadline:
+    try:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.connect(path)
+        break
+    except OSError:
+        connection = None
+        time.sleep(0.01)
+if connection is None:
+    sys.exit(1)
+replugged = False
+try:
+    while True:
+        if not replugged:
+            try:
+                with open(log, "rb") as stream:
+                    registered = stream.read().count(b"block device registered")
+            except FileNotFoundError:
+                registered = 0
+            # Unplug and replug once the first registration is in the log: the
+            # hotplug worker runs while the probe's test window is open.
+            if registered >= 1:
+                connection.sendall(b"device_del msd\n")
+                # A drive cannot be reused after device_del, so the replug
+                # uses the second pre-created one.
+                time.sleep(0.3)
+                connection.sendall(
+                    b"device_add usb-storage,id=msd2,drive=disk2\n")
+                replugged = True
+        time.sleep(0.05)
+except OSError:
+    pass
+PY
+    injector_pid=$!
+    wait "$qemu_pid"
     status=$?
+    kill "$injector_pid" 2>/dev/null
+    wait "$injector_pid" 2>/dev/null
 elif [ "$kind" = "ehci" ]; then
     timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
         -machine q35 -m 256M -kernel "$kernel" \
@@ -118,17 +168,17 @@ else
     # guest boots so the interrupt endpoint has a report to deliver.
     timeout "${ASTIA_USB_TIMEOUT:-30}" "$qemu" \
         -machine pc -m 128M -kernel "$kernel" \
-        -initrd "$initrd" -usb -device usb-kbd \
+        -initrd "$initrd" -usb -device usb-kbd,id=kbd \
         -serial "file:$log" -display none \
         -monitor "unix:$monitor,server=on,wait=off" \
         -device isa-debug-exit -no-reboot &
     qemu_pid=$!
-    python3 - "$monitor" <<'PY' &
+    python3 - "$monitor" "$log" <<'PY' &
 import socket
 import sys
 import time
 
-path = sys.argv[1]
+path, log = sys.argv[1], sys.argv[2]
 deadline = time.time() + 5
 connection = None
 while time.time() < deadline:
@@ -141,8 +191,23 @@ while time.time() < deadline:
         time.sleep(0.01)
 if connection is None:
     sys.exit(1)
+replugged = False
 try:
     while True:
+        if not replugged:
+            try:
+                with open(log, "rb") as stream:
+                    bound = stream.read().count(b"HID class bound interface=0")
+            except FileNotFoundError:
+                bound = 0
+            # Unplug and replug once the first bind is in the log: the hotplug
+            # worker runs while the probe's test window is open.
+            if bound >= 1:
+                connection.sendall(b"device_del kbd\n")
+                time.sleep(0.3)
+                connection.sendall(
+                    b"device_add usb-kbd,id=kbd,bus=usb-bus.0,port=1\n")
+                replugged = True
         connection.sendall(b"sendkey a 200\n")
         time.sleep(0.05)
 except OSError:
@@ -169,7 +234,11 @@ if [ "$kind" = "storage" ]; then
     grep -qE 'usb::uhci: mass-storage blocks=[1-9][0-9]* block_bytes=512' "$log"
     grep -qE 'usb::uhci: block device registered /dev/usbstor[0-9]+ partitions=1' "$log"
     grep -qF 'usb::uhci: storage round trip write=1 read=1 same=1' "$log"
-    printf '%s\n' 'QEMU UHCI mass-storage inquiry, capacity, block registration and write round trip passed'
+    # The monitor unplugs and replugs the disk during the test window, so the
+    # block device is torn down and registered again.
+    test "$(grep -cF 'usb::uhci: block device registered' "$log")" -ge 2
+    grep -qF 'usb::uhci: port 1 detached kind=2' "$log"
+    printf '%s\n' 'QEMU UHCI mass-storage inquiry, capacity, block registration, write round trip and replug passed'
 elif [ "$kind" = "ehci" ]; then
     grep -qF 'usb::xhci: EHCI PCI driver=0' "$log"
     grep -qF 'usb::ehci: controller ready ports=6' "$log"
@@ -185,6 +254,11 @@ else
     grep -qF 'usb::uhci: interrupt polling started' "$log"
     grep -qE 'usb::uhci: interrupt report .*keys=4 ' "$log"
     grep -qF 'usb::uhci: HID class bound interface=0' "$log"
+    grep -qF 'usb::uhci: hotplug thread started' "$log"
+    # The monitor unplugs and replugs the keyboard during the test window, so
+    # the first bind is torn down and a second one follows.
+    test "$(grep -cF 'usb::uhci: HID class bound interface=0' "$log")" -ge 2
+    grep -qF 'usb::uhci: port 1 detached kind=1' "$log"
     grep -qF 'usb::uhci: enumeration finished devices=1' "$log"
     printf '%s\n' 'QEMU UHCI enumeration, HID binding and interrupt report passed'
 fi
