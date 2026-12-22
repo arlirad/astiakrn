@@ -23,6 +23,16 @@ namespace astia::proc {
                                bool cancellation_point, bool shared);
     i64             futex_wake(u64 address, u32 count, bool shared);
 
+    /// Wake private futex waiters of `owner` on `address` from kernel context.
+    ///
+    /// The AIO completion path may run in another process's context (a
+    /// detached operation resumed by a foreign ready-queue poll), so the
+    /// owning address space cannot be recovered from the current process.
+    /// The caller names the owner explicitly; waiters are matched by
+    /// (owner, address), exactly like the private FUTEX_WAKE path.  No user
+    /// memory is dereferenced.
+    i64 futex_wake_for(process* owner, u64 address, u32 count);
+
     bool futex_interrupt_process(process* owner, signal_number signal);
 
     /// Completes any futex wait belonging to `target` with -EINTR.  Used by

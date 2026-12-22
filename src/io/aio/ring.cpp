@@ -6,8 +6,10 @@
 #include <astia/proc/user_layout.hpp>
 #include <astia/rcu/tree.hpp>
 
+#include "../../ipc/futex.hpp"
 #include "runner.hpp"
 
+#include <cstddef>
 #include <new>
 
 extern "C" void astia_readiness_notify() __attribute__((weak));
@@ -468,6 +470,20 @@ namespace astia::io::aio::ring {
 
             (void) slot.owner->signals().send(signal_number::aio);
             slot.owner->wake_signal_waiters();
+
+            // Userspace can also park on the generation word with FUTEX_WAIT
+            // instead of owning SIGAIO.  Wake those waiters here: this is the
+            // one place the generation moves, so a waiter that samples the
+            // word before re-checking the CQ can never lose this wakeup.
+            // The slot names its owner explicitly - this may run in another
+            // process's context (detached completion from a foreign poll).
+            if (slot.user_base != 0) {
+                const u64 generation_address = slot.user_base + slot.layout.cq_off +
+                                               offsetof(astia_cq_ring, notify_generation);
+
+                (void) proc::futex_wake_for(slot.owner.get(), generation_address,
+                                            UINT32_MAX);
+            }
         }
     }
 
