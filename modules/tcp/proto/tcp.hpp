@@ -394,6 +394,12 @@ namespace astia::tcp {
         /// Read one connection's state under the protocol lock.
         connection_state state_of(connection& value) const;
 
+        /// Whether a passive-open child is ready to be accepted right now.
+        /// Level-triggered readiness for a listener: the event latch a wake
+        /// sets is not consumed by accept(), so poll() must ask the queue,
+        /// not the latch, or it reports readable forever.
+        bool acceptable(connection& listener) const;
+
         /// Await one of `events` on `value`; consumes the matching bit.
         core::task<i64> wait(connection& value, u32 events, core::cltoken token = {});
 

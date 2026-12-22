@@ -531,6 +531,23 @@ namespace astia::tcp {
         return value.state;
     }
 
+    bool tcp_protocol::acceptable(connection& listener) const {
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
+        if (!listener.used || listener.state != connection_state::listen)
+            return false;
+
+        const u16 parent = static_cast<u16>(&listener - _connections);
+
+        for (const connection& value : _connections) {
+            if (value.used && value.parent == parent && !value.accepted &&
+                value.state == connection_state::established)
+                return true;
+        }
+
+        return false;
+    }
+
     u32 tcp_protocol::connection_count() const {
         arch::interrupt_spinlock_guard guard(_state_lock);
 

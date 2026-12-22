@@ -3849,6 +3849,53 @@ void test_time_unit_conversions() {
     assert(astia::tcp::cookie_epoch(120000) == 2);
 }
 
+void test_listener_readiness_follows_the_accept_queue() {
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+    assert(!protocol.acceptable(*listener));
+
+    u8  segment[128]{};
+    usz length = build_segment(segment, 40000, 80, 100, 0, astia::tcp::flag_syn, nullptr,
+                               0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    // A half-open child is not acceptable until the final ACK.
+    assert(!protocol.acceptable(*listener));
+
+    auto* child = protocol.child_for_test(*listener);
+
+    assert(child != nullptr);
+
+    length = build_segment(segment, 40000, 80, 101, child->snd_nxt, astia::tcp::flag_ack,
+                           nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    // The event latch is set, and the accept queue really holds a child.
+    assert((listener->events & astia::tcp::tcp_protocol::event_child) != 0);
+    assert(protocol.acceptable(*listener));
+
+    assert(protocol.accept(*listener) == child);
+
+    // accept() hands the child out without consuming the latch, so a
+    // poll() driven by the latch would report readable forever.  Readiness
+    // must follow the queue.
+    assert((listener->events & astia::tcp::tcp_protocol::event_child) != 0);
+    assert(!protocol.acceptable(*listener));
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -3877,6 +3924,7 @@ int main() {
     test_peer_window_blocks_send();
     test_retransmit_queue_and_backoff();
     test_listener_backlog_and_accept_once();
+    test_listener_readiness_follows_the_accept_queue();
     test_rtt_estimation();
     test_slow_start_and_congestion_avoidance();
     test_fast_retransmit();

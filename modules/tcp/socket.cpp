@@ -195,15 +195,11 @@ namespace astia::tcp {
                 u32 ready = 0;
 
                 if (state == connection_state::listen) {
-                    u32 pending;
-
-                    {
-                        core::spinlock_guard guard(_connection->wait_lock);
-
-                        pending = _connection->events;
-                    }
-
-                    if ((pending & tcp_protocol::event_child) != 0)
+                    // Accept() hands out children without consuming the
+                    // event latch, so a latch-driven poll would report
+                    // readable forever after the first connection and spin
+                    // the listener.  Ask the accept queue instead.
+                    if (_owner.acceptable(*_connection))
                         ready |= POLLIN;
                 }
                 else if (_connection->buffered() != 0 ||
@@ -558,7 +554,6 @@ namespace astia::tcp {
                     }
 
                     net::link_lease lease = net::resolve_link(_connection->egress);
-
                     if (lease)
                         result.pktinfo.ifindex = net::devices().index_of(*lease);
                 }
