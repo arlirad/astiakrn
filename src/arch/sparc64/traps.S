@@ -1293,6 +1293,17 @@ tick_irq:
     srlx  %g6, 1, %g6
     wr    %g6, %tick_cmpr
 
+    /* Record whether this tick interrupted user mode: the deferred drain in
+       the scheduler runs later, in process context, and cannot read this
+       trap's TSTATE.  PSTATE.PRIV is TSTATE bit 10. */
+    rdpr  %tstate, %g4
+    srlx  %g4, 10, %g4
+    and   %g4, 1, %g4
+    xor   %g4, 1, %g4
+    sethi %hi(tick_from_user), %g5
+    or    %g5, %lo(tick_from_user), %g5
+    stx   %g4, [%g5]
+
     retry
 
 #ifdef ASTIA_SPARC64_GENERIC
@@ -1328,6 +1339,11 @@ timer_ticks:
     .globl timer_interval
 timer_interval:
     .xword 1000000
+    /* Set by the %tick trap: 1 when it interrupted user mode (astiakrn#1194).
+       One word is enough for this uniprocessor port. */
+    .globl tick_from_user
+tick_from_user:
+    .xword 0
     .globl bad_trap_count
 bad_trap_count:
     .xword 0
