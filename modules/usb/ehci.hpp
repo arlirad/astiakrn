@@ -88,6 +88,64 @@ namespace astia::usb::ehci {
     constexpr uint8_t speed_low  = 1;
     constexpr uint8_t speed_high = 2;
 
+    // ---- Port ownership (EHCI <-> companion) ----
+    // A root port with a companion controller is owned by EHCI while POWNER
+    // is clear and by the companion while it is set.  EHCI may only drive a
+    // port it owns; a device that does not come up high speed must be handed
+    // back, and a handoff only counts when the POWNER read-back confirms it.
+    enum class port_action : uint8_t {
+        none,
+        reset,
+        hand_off,
+    };
+
+    struct port_ownership {
+        bool connected      = false; // PORTSC.CCS
+        bool companion      = false; // PORTSC.POWNER
+        bool enabled        = false; // PORTSC.PED after a reset
+        bool reset_done     = false;
+        bool handoff_failed = false;
+
+        /// Samples the port.  A disconnect forgets the attempt history, so a
+        /// later reconnect starts a fresh handoff.
+        void observe(bool port_connected, bool companion_owned) {
+            if (!port_connected) {
+                reset_done     = false;
+                enabled        = false;
+                handoff_failed = false;
+            }
+
+            connected = port_connected;
+            companion = companion_owned;
+        }
+
+        /// The next action: nothing for an empty or companion-owned port, a
+        /// reset for an owned connected port, and a handoff once the reset did
+        /// not enable it.
+        port_action step() const {
+            if (!connected || companion || handoff_failed)
+                return port_action::none;
+
+            if (enabled)
+                return port_action::none; // ready to enumerate
+
+            return reset_done ? port_action::hand_off : port_action::reset;
+        }
+
+        void reset_finished(bool port_enabled) {
+            reset_done = true;
+            enabled    = port_enabled;
+        }
+
+        /// Records the POWNER read-back after the handoff write.
+        void handoff_finished(bool companion_owned) {
+            reset_done     = false;
+            enabled        = false;
+            companion      = companion_owned;
+            handoff_failed = !companion_owned;
+        }
+    };
+
     // qTD token bits.
     constexpr uint32_t qtd_active            = 1u << 7;
     constexpr uint32_t qtd_halted            = 1u << 6;
@@ -283,4 +341,9 @@ namespace astia::usb::ehci {
     /// port's board table) publishes the controllers and the driver registry
     /// binds them; returns 0 or the registration error.
     int register_platform_driver();
+
+    /// Register the PCI EHCI driver, whose root ports are routed between the
+    /// controller and the UHCI/OHCI companions.  Returns 0 or the
+    /// registration error.
+    int register_pci_driver();
 } // namespace astia::usb::ehci

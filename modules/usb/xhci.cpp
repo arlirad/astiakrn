@@ -3839,6 +3839,15 @@ astia::core::task<void> module_main() {
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
 
+    // The PCI EHCI function routes its root ports between itself and the
+    // UHCI/OHCI companions, so register it before the port drivers.  The
+    // rollback fixture links only this translation unit with an injected xHCI
+    // failure, so it skips it.
+#ifndef ASTIA_USB_TEST_BAR_MAP_FAILURE
+    log_value<xhci_logs>("EHCI PCI driver", static_cast<astia::u64>(
+                                                astia::usb::ehci::register_pci_driver()));
+#endif
+
 #if defined(ASTIA_USB_EHCI_SUN4I) && !defined(ASTIA_USB_OHCI_TEST)
     // The A10 has no PCI host bridge: its EHCI controllers are platform
     // devices (device tree on hardware, the port's board table on QEMU).
