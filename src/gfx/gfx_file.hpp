@@ -167,11 +167,17 @@ namespace astia::gfx {
         bool retire_vblank();
 
         /// Serialized body of vt_switch().  Takes _vt_busy for its duration.
-        bool vt_switch_now(u32 previous, u32 next);
+        /// `generation` identifies the master the request was queued for;
+        /// ~u32{0} means the caller is synchronous.
+        bool vt_switch_now(u32 previous, u32 next, u32 generation);
 
         /// Run a VT request queued from interrupt context.  Called by the
         /// service coroutine, which is task context.
         void service_vt();
+
+        /// Timer callback for retrying a deferred switch on devices with no
+        /// vblank interrupt.
+        static void vt_retry_entry(void* context);
 
         /// Release the scanout for a VT switch and keep the master's buffer.
         bool park(u32 vt);
@@ -243,11 +249,20 @@ namespace astia::gfx {
         // One VT switch runs at a time.  A request from interrupt context is
         // queued for the service coroutine instead of running the console
         // handoff there.
-        bool _vt_busy             = false;
-        bool _vt_pending          = false;
-        bool _vt_retry            = false;
-        u32  _vt_pending_previous = 0;
-        u32  _vt_pending_next     = 0;
+        bool _vt_busy               = false;
+        bool _vt_pending            = false;
+        bool _vt_retry              = false;
+        u32  _vt_pending_previous   = 0;
+        u32  _vt_pending_next       = 0;
+        u32  _vt_pending_generation = 0;
+
+        // Master changes invalidate a request that was already dequeued.
+        u32 _master_generation = 0;
+
+        // Devices without a vblank interrupt retry a blocked switch from a
+        // one-shot timer instead.
+        bool _vt_timer_armed    = false;
+        u8   _vt_timer_attempts = 0;
 
         mm::shptr<gfx_buffer> _latch_buffer{};
         bool                  _latching         = false;

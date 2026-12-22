@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/timer.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
@@ -22,6 +23,11 @@ namespace astia::gfx {
         constexpr u32 poll_err = 0x008;
 
         constexpr u32 vblank_service_event = 1u << 0;
+
+        // A switch deferred by an in-flight flip retries from a timer when the
+        // device has no vblank interrupt to wake the service loop.
+        constexpr u64 vt_retry_delay_ns  = 10ull * 1000 * 1000;
+        constexpr u8  vt_retry_max_tries = 3;
 
         /// The ABI names formats by value order; the boot framebuffer names
         /// them by memory order.  XRGB8888 is B,G,R,X in little-endian
@@ -196,10 +202,13 @@ namespace astia::gfx {
             _master    = &file;
             _master_vt = ~u32{0};
 
+            ++_master_generation;
+
             // A request queued by the previous master must not run for
             // this one.
-            _vt_pending = false;
-            _vt_retry   = false;
+            _vt_pending        = false;
+            _vt_retry          = false;
+            _vt_timer_attempts = 0;
 
             console = _console;
         }
@@ -258,10 +267,14 @@ namespace astia::gfx {
                 if (_latching)
                     return -EBUSY;
 
-                _master         = nullptr;
-                _master_vt      = ~u32{0};
-                _vt_pending     = false;
-                _vt_retry       = false;
+                _master            = nullptr;
+                _master_vt         = ~u32{0};
+                _vt_pending        = false;
+                _vt_retry          = false;
+                _vt_timer_attempts = 0;
+
+                ++_master_generation;
+
                 _service_needed = false;
                 _flip_armed     = false;
 
@@ -326,9 +339,11 @@ namespace astia::gfx {
                 if (_master != nullptr && _master_vt == ~u32{0})
                     _master_vt = previous;
 
-                _vt_pending          = true;
-                _vt_pending_previous = previous;
-                _vt_pending_next     = next;
+                _vt_pending            = true;
+                _vt_pending_previous   = previous;
+                _vt_pending_next       = next;
+                _vt_pending_generation = _master_generation;
+                _vt_timer_attempts     = 0;
             }
 
             _service_waiters.wake(vblank_service_event);
@@ -336,12 +351,17 @@ namespace astia::gfx {
             return true;
         }
 
-        return vt_switch_now(previous, next);
+        return vt_switch_now(previous, next, ~u32{0});
     }
 
-    bool display::vt_switch_now(u32 previous, u32 next) {
+    bool display::vt_switch_now(u32 previous, u32 next, u32 generation) {
         {
             arch::interrupt_spinlock_guard guard(_lock);
+
+            // The request was dequeued for a master that has since changed:
+            // it must not touch the new master's parked state.
+            if (generation != ~u32{0} && generation != _master_generation)
+                return true;
 
             if (_vt_busy)
                 return false;
@@ -395,9 +415,10 @@ namespace astia::gfx {
     }
 
     void display::service_vt() {
-        u32  previous = 0;
-        u32  next     = 0;
-        bool pending  = false;
+        u32  previous   = 0;
+        u32  next       = 0;
+        u32  generation = 0;
+        bool pending    = false;
 
         {
             arch::interrupt_spinlock_guard guard(_lock);
@@ -408,33 +429,71 @@ namespace astia::gfx {
                 _vt_pending = false;
                 previous    = _vt_pending_previous;
                 next        = _vt_pending_next;
+                generation  = _vt_pending_generation;
             }
         }
 
         if (!pending)
             return;
 
-        if (vt_switch_now(previous, next)) {
+        if (vt_switch_now(previous, next, generation)) {
             arch::interrupt_spinlock_guard guard(_lock);
 
-            _vt_retry = false;
+            _vt_retry          = false;
+            _vt_timer_attempts = 0;
 
             return;
         }
 
         // Retry on the next service.  If a flip or latch is what blocked the
         // switch, arm the vblank wake so the retry cannot be lost.
+        bool arm_timer = false;
+
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
             if (!_vt_pending) {
-                _vt_pending          = true;
-                _vt_pending_previous = previous;
-                _vt_pending_next     = next;
-                _vt_retry =
+                _vt_pending            = true;
+                _vt_pending_previous   = previous;
+                _vt_pending_next       = next;
+                _vt_pending_generation = generation;
+
+                const bool blocked =
                     _latching || _pending.active || _flip_armed || _service_needed;
+
+                _vt_retry = blocked && _vblank_interrupt;
+
+                // With no vblank interrupt there is nothing to consume
+                // _vt_retry; poll a few times from the timer instead.
+                if (blocked && !_vblank_interrupt && !_vt_timer_armed &&
+                    _vt_timer_attempts < vt_retry_max_tries) {
+                    _vt_timer_armed = true;
+
+                    ++_vt_timer_attempts;
+
+                    arm_timer = true;
+                }
             }
         }
+
+        if (arm_timer && !core::detail::arm_timer_callback(this, &display::vt_retry_entry,
+                                                           vt_retry_delay_ns)) {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            _vt_timer_armed = false;
+        }
+    }
+
+    void display::vt_retry_entry(void* context) {
+        auto* self = static_cast<display*>(context);
+
+        {
+            arch::interrupt_spinlock_guard guard(self->_lock);
+
+            self->_vt_timer_armed = false;
+        }
+
+        self->_service_waiters.wake(vblank_service_event);
     }
 
     bool display::park(u32 vt) {
@@ -616,8 +675,8 @@ namespace astia::gfx {
         }
 
         if (result != 0) {
-            logs::warning("unpark: scanout restore failed (%lld)",
-                          static_cast<long long>(result));
+            logs::warning("unpark: scanout restore failed (%d)",
+                          static_cast<int>(result));
 
             // Drop any scanout built for a master that disappeared before
             // the console gets the display back.
@@ -708,10 +767,14 @@ namespace astia::gfx {
                     return;
 
                 // Never dereference `file` here: it may be mid-destruction.
-                _master      = nullptr;
-                _master_vt   = ~u32{0};
-                _vt_pending  = false;
-                _vt_retry    = false;
+                _master            = nullptr;
+                _master_vt         = ~u32{0};
+                _vt_pending        = false;
+                _vt_retry          = false;
+                _vt_timer_attempts = 0;
+
+                ++_master_generation;
+
                 _flip_armed  = false;
                 _armed_owner = {};
 
