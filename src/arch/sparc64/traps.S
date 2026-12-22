@@ -455,6 +455,117 @@ astia_sparc64_reset_window_state:
     nop
 
 /*
+ * Window return probe: build a ta return image with canaries, leak four
+ * windows the way an async C door does, unwind back to the entry window,
+ * restore the image, and return the mismatch mask (0 = every %o register
+ * came back).
+ *
+ *   %o0 = image buffer (SYSCALL_IMAGE_SIZE bytes)
+ *   %o1 = canary base; %oN must read back canary + N
+ *
+ * Destructive to the window ring and to the AG1 globals by design: it runs
+ * at the top level, before anything else owns them.
+ */
+    .globl astia_sparc64_window_return_probe
+astia_sparc64_window_return_probe:
+    mov   %o0, %o2
+    mov   %o1, %o3
+    /* Stash the caller's stack pointer in the image's unused mode slot. */
+    stx   %o6, [%o2 + SYSCALL_IMAGE_MODE]
+    wrpr  %g0, 1, %tl
+    /* From here the AG1 globals are scratch.  %o7 must survive the image
+       restore and UNWIND_TO clobbers %g5, so park the return address in an
+       unused callee slot of the image itself. */
+    mov   %o2, %g7
+    mov   %o3, %g6
+    stx   %o7, [%g7 + SYSCALL_IMAGE_CALLEE + 0x00]
+    stx   %g6, [%g7 + SYSCALL_IMAGE_O + 0x00]
+    add   %g6, 1, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_O + 0x08]
+    add   %g6, 2, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_O + 0x10]
+    add   %g6, 3, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_O + 0x18]
+    add   %g6, 4, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_O + 0x20]
+    add   %g6, 5, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_O + 0x28]
+    add   %g6, 6, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_SP]
+    add   %g6, 7, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_O7]
+    sethi %hi(.Lprobe_resume), %g1
+    or    %g1, %lo(.Lprobe_resume), %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_TPC]
+    add   %g1, 4, %g1
+    stx   %g1, [%g7 + SYSCALL_IMAGE_TNPC]
+    rdpr  %cwp, %g1
+    rdpr  %pstate, %g2
+    andn  %g2, 0x7, %g2
+    or    %g2, 0x2, %g2
+    sllx  %g2, 8, %g2
+    or    %g2, %g1, %g2
+    stx   %g2, [%g7 + SYSCALL_IMAGE_TSTATE]
+    /* Leak ten windows: more than the ring holds, so the LIFO is exercised
+       the way an async C door that resumed elsewhere exercises it. */
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    save  %sp, -176, %sp
+    /* What a context switch does to the ring: everything but the current
+       window goes into the LIFO and the ring becomes canonical. */
+    flushw
+    ldx   [%g7 + SYSCALL_IMAGE_TSTATE], %g4
+    and   %g4, 0x7, %g4
+    UNWIND_TO %g4
+    ldx   [%g7 + SYSCALL_IMAGE_O + 0x00], %o0
+    ldx   [%g7 + SYSCALL_IMAGE_O + 0x08], %o1
+    ldx   [%g7 + SYSCALL_IMAGE_O + 0x10], %o2
+    ldx   [%g7 + SYSCALL_IMAGE_O + 0x18], %o3
+    ldx   [%g7 + SYSCALL_IMAGE_O + 0x20], %o4
+    ldx   [%g7 + SYSCALL_IMAGE_O + 0x28], %o5
+    ldx   [%g7 + SYSCALL_IMAGE_SP], %o6
+    ldx   [%g7 + SYSCALL_IMAGE_O7], %o7
+    /* Fold every mismatch into %g2. */
+    mov   %g6, %g1
+    xor   %o0, %g1, %g2
+    add   %g6, 1, %g1
+    xor   %o1, %g1, %g3
+    or    %g2, %g3, %g2
+    add   %g6, 2, %g1
+    xor   %o2, %g1, %g3
+    or    %g2, %g3, %g2
+    add   %g6, 3, %g1
+    xor   %o3, %g1, %g3
+    or    %g2, %g3, %g2
+    add   %g6, 4, %g1
+    xor   %o4, %g1, %g3
+    or    %g2, %g3, %g2
+    add   %g6, 5, %g1
+    xor   %o5, %g1, %g3
+    or    %g2, %g3, %g2
+    add   %g6, 6, %g1
+    xor   %o6, %g1, %g3
+    or    %g2, %g3, %g2
+    add   %g6, 7, %g1
+    xor   %o7, %g1, %g3
+    or    %g2, %g3, %g2
+    ldx   [%g7 + SYSCALL_IMAGE_MODE], %o6
+    ldx   [%g7 + SYSCALL_IMAGE_CALLEE + 0x00], %o7
+    mov   %g2, %o0
+    wrpr  %g0, 0, %tl
+    retl
+    nop
+.Lprobe_resume:
+    nop
+
+/*
  * Program the I/D TSB registers and open the miss gate.  The caller locks
  * this page in the TLB first, so no instruction fetch can miss between the
  * register writes and the flag store.
