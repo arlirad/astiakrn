@@ -1,7 +1,10 @@
 #include "context.hpp"
 
 #include <astia/arch/context.hpp>
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/platform.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/log.hpp>
 
 namespace astia::arch {
     namespace {
@@ -9,6 +12,19 @@ namespace astia::arch {
 
         context pool[context_pool_size]{};
         bool    used[context_pool_size]{};
+
+        // One save context per CPU.  The exec entry switches to the thread's
+        // own context while this one absorbs the abandoned kernel
+        // continuation, so it must never be shared between CPUs.
+        context* exec_save_contexts[platform::max_cpu_count]{};
+
+        // %sp sits 2047 bytes below the stack top (the V9 bias) and the entry
+        // window keeps its 128-byte save area below that, so a trap entry
+        // stack pointer is top - 0x87f.  A user stack pointer has the bias
+        // removed before the trampoline, which applies it itself.
+        constexpr u64 stack_bias              = 0x7ff;
+        constexpr u64 entry_window_save_area  = 0x80;
+        constexpr u64 trap_stack_entry_offset = stack_bias + entry_window_save_area;
     } // namespace
 
     context* context_create() {
@@ -103,13 +119,56 @@ namespace astia::arch {
     // alternate globals (AG1): the helper flips PSTATE.AG around the write.
     extern "C" void astia_sparc64_set_user_tp(u64 tp);
 
-    void context_activate_fs_base(const context* value, syscall_return&) {
+    void context_activate_fs_base(const context* value, syscall_return& image) {
         if (value == nullptr)
             return;
 
         // execve resumes the caller's saved frame directly, so the thread
         // pointer must be in %g7 before the ta return swaps the bank back.
         astia_sparc64_set_user_tp(value->tp);
+
+        // Enter the new image through the first-entry trampoline instead of
+        // replaying the ta image: an async door can resume in an arbitrary
+        // window, and the ta return path cannot rebuild the ring from there
+        // (astiakrn#1114).  The switch saves the abandoned kernel
+        // continuation into a per-CPU save context and loads this thread's
+        // context, prepared as a fresh ring-3 entry.
+        const u32 cpu = cpu::current_index();
+
+        if (cpu >= platform::max_cpu_count) {
+            log::error("exec entry: bad cpu index %d, keeping the ta image",
+                       static_cast<int>(cpu));
+
+            return;
+        }
+
+        if (exec_save_contexts[cpu] == nullptr)
+            exec_save_contexts[cpu] = context_create();
+
+        if (exec_save_contexts[cpu] == nullptr) {
+            log::error("exec entry: no save context, keeping the ta image");
+
+            return;
+        }
+
+        context* self = const_cast<context*>(value);
+
+        u64 stack_pointer = 0;
+
+        __asm__ volatile("mov %%sp, %0" : "=r"(stack_pointer));
+
+        // The image stores the biased %o6 (rsp - 0x7ff) for the ta return; the
+        // trampoline applies the ABI bias itself, so it wants the unbiased
+        // stack pointer.
+        if (!context_prepare_user(self, stack_pointer + trap_stack_entry_offset,
+                                  image.stack_pointer() + stack_bias, image.resume_pc(),
+                                  value->tp)) {
+            log::error("exec entry: context prepare failed, keeping the ta image");
+
+            return;
+        }
+
+        context_switch(exec_save_contexts[cpu], self);
     }
 
     u64 user_context::stack_pointer() const noexcept {

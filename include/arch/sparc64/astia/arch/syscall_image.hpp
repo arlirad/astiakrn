@@ -33,6 +33,10 @@ namespace astia::arch {
             return raw_.sp;
         }
 
+        u64 resume_pc() const noexcept {
+            return raw_.tpc;
+        }
+
         /// Caller-saved argument slot (0-5 = %o0-%o5).
         u64 argument(u32 index) const noexcept {
             return index < 6 ? raw_.o[index] : 0;

@@ -225,7 +225,6 @@ namespace astia::arch {
 
         // ivec_data[0] = (0x1f << 6) | ino.
         const u32 ino = static_cast<u32>(data & 0x3f);
-
         if (ino < 32)
             dispatch_line(static_cast<u8>(ino));
 

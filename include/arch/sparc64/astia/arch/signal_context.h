@@ -22,8 +22,8 @@ typedef struct astia_sparc64_signal_context {
 /* ABI pins: the signal entry and the sigreturn path consume this frame by
  * offset.  Never reorder or resize a field without updating that assembly.
  * (The C sources build as C89, so a negative-size array is the assert.) */
-#define ASTIA_SPARC64_SIGNAL_ABI(field, offset)                                   \
-    typedef char astia_sparc64_signal_abi_##field                                 \
+#define ASTIA_SPARC64_SIGNAL_ABI(field, offset)   \
+    typedef char astia_sparc64_signal_abi_##field \
         [(offsetof(astia_sparc64_signal_context_t, field) == (offset)) ? 1 : -1]
 
 ASTIA_SPARC64_SIGNAL_ABI(mode, 0x00);
@@ -41,5 +41,6 @@ ASTIA_SPARC64_SIGNAL_ABI(blocked, 0xe0);
 ASTIA_SPARC64_SIGNAL_ABI(flags, 0xe8);
 ASTIA_SPARC64_SIGNAL_ABI(fault_tpc, 0xf0);
 
-typedef char astia_sparc64_signal_abi_size
-    [(sizeof(astia_sparc64_signal_context_t) == 0xf8) ? 1 : -1];
+typedef char
+    astia_sparc64_signal_abi_size[(sizeof(astia_sparc64_signal_context_t) == 0xf8) ? 1
+                                                                                   : -1];

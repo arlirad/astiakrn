@@ -26,8 +26,8 @@ namespace astia::arch {
         static_assert(sizeof(signal_context) == sizeof(astia_sparc64_signal_context_t));
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
 
-#define ASTIA_SPARC64_SIGNAL_FIELD(field)                                         \
-    static_assert(__builtin_offsetof(signal_context, field) ==                    \
+#define ASTIA_SPARC64_SIGNAL_FIELD(field)                      \
+    static_assert(__builtin_offsetof(signal_context, field) == \
                   __builtin_offsetof(astia_sparc64_signal_context_t, field))
 
         ASTIA_SPARC64_SIGNAL_FIELD(mode);
