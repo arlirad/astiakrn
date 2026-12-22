@@ -642,6 +642,7 @@ namespace astia::elf::loader {
                 u8* address;
                 u64 symbol;
                 u32 instruction;
+                u64 addend; ///< RELA: this entry's own r_addend.
             };
 
             hi16_pending pending_hi16[max_pending_hi16];
@@ -1589,7 +1590,8 @@ namespace astia::elf::loader {
 
                         pending_hi16[pending_hi16_count++] = {
                             reinterpret_cast<u8*>(p), s,
-                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big)};
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big),
+                            is_rela ? static_cast<u64>(a) : 0};
 
                         break;
                     }
@@ -1604,10 +1606,11 @@ namespace astia::elf::loader {
                             u32 value = 0;
 
                             if (is_rela) {
-                                // The pair shares the LO16 addend; the
-                                // HI16 entry's own addend is not used.
+                                // binutils resolves each RELA entry with its
+                                // own r_addend: the HI16 carries its own
+                                // addend and does not inherit the LO16 one.
                                 value = static_cast<u32>(pending_hi16[j].symbol) +
-                                        static_cast<u32>(lo);
+                                        static_cast<u32>(pending_hi16[j].addend);
                             }
                             else {
                                 const u32 ahl =

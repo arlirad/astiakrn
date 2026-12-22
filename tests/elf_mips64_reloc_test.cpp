@@ -491,9 +491,9 @@ namespace {
         ASTIA_CHECK(get_u32(text, mips26_site) ==
                     (0x0c000000u | (static_cast<u32>(branch_value >> 2) & 0x03ffffffu)));
 
-        // The HI16 addend (0x11110000) is deliberately different: the pair
-        // must use the LO16 addend, 0x8000, giving HI = 2 and LO = 0xffff.
-        ASTIA_CHECK((get_u32(text, hi_site) & 0xffffu) == 2u);
+        // binutils resolves each RELA entry with its own addend: the HI16
+        // uses 0x11110000 (HI = 0x1112) and the LO16 uses 0x8000 (LO = 0xffff).
+        ASTIA_CHECK((get_u32(text, hi_site) & 0xffffu) == 0x1112u);
         ASTIA_CHECK((get_u32(text, lo_site) & 0xffffu) == 0xffffu);
 
         // R_MIPS_PC16 with A = 0: S - P.
