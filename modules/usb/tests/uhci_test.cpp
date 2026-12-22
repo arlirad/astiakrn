@@ -143,9 +143,10 @@ namespace {
         // Two packets (the second short) land back on the same bit.
         assert(!advance_toggle(false, 9, 8));
         assert(advance_toggle(true, 9, 8));
-        // Nothing moved, or no packet size: the toggle is unchanged.
-        assert(!advance_toggle(false, 0, 64));
-        assert(advance_toggle(true, 0, 64));
+        // A completed zero-length packet is one packet, so it flips too.
+        assert(advance_toggle(false, 0, 64));
+        assert(!advance_toggle(true, 0, 64));
+        // No packet size: the toggle is unchanged.
         assert(!advance_toggle(false, 8, 0));
         // A control data stage that is an even number of packets keeps it.
         assert(advance_toggle(true, 64, 8));
@@ -174,11 +175,11 @@ namespace {
         assert(!state.toggle);
         assert(state.length == 4);
 
-        // A zero-length packet moves nothing, so the toggle stays.
+        // A zero-length packet is still one completed packet: it flips.
         done = (make_td_status(false) & ~status_active) | status_actual_length_mask;
 
         assert(state.step(done, 8, 8) == interrupt_action::report);
-        assert(!state.toggle);
+        assert(state.toggle);
         assert(state.length == 0);
 
         // The report length is clamped to the buffer.
