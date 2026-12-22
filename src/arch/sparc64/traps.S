@@ -844,11 +844,11 @@ nested_miss:
     retry
 
 .Lnest_park:
-    /* Report target:slot:tpc on the UART and halt.  The monitor read of
-       miss_debug from this state was unreliable, and the park is the last
+    /* Report target:slot:tpc:tstate on the UART and halt.  The monitor read
+       of miss_debug from this state was unreliable, and the park is the last
        thing this CPU does.  PUTHEX destroys its argument and %g3, and PUTC
-       clobbers %g4/%g6/%g7 - so %g3 is copied to %g5 first and %g1 holds
-       %tpc before anything is printed. */
+       clobbers %g4/%g6/%g7 - so %g3 is copied to %g5 first, %g1 holds %tpc,
+       and %tstate is read again just before its print (it does not change). */
     rdpr  %tpc, %g1
     mov   %g3, %g5
     PUTHEX %g5
@@ -858,6 +858,10 @@ nested_miss:
     mov   0x3a, %g5
     PUTC  %g5
     PUTHEX %g1
+    mov   0x3a, %g5
+    PUTC  %g5
+    rdpr  %tstate, %g5
+    PUTHEX %g5
     mov   0xd, %g5
     PUTC  %g5
     mov   0xa, %g5
