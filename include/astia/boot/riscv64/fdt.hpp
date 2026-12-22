@@ -17,9 +17,11 @@ namespace astia::boot::riscv64::fdt {
         bad_cells,
         too_many_regions,
         no_memory,
+        bad_memory,
         no_console,
         bad_console,
         no_plic,
+        bad_plic,
     };
 
     const char* describe(error value);
@@ -33,9 +35,17 @@ namespace astia::boot::riscv64::fdt {
         u32 minimum_size = 0;
     };
 
+    /// Trusted platform interrupt-controller rule, the same shape as the
+    /// console policy: a PLIC node is accepted only when its `reg` matches
+    /// this exact MMIO base and covers at least this many bytes.
+    struct plic_policy {
+        u64 base         = 0;
+        u32 minimum_size = 0;
+    };
+
     /// Parses an untrusted flattened device tree.  `window_size` bounds every
     /// read; the blob's own totalsize must fit inside it.  On success `info`
     /// carries only supported fields; on failure its contents are unspecified.
-    error parse(const u8* blob, u32 window_size, console_policy console,
+    error parse(const u8* blob, u32 window_size, console_policy console, plic_policy plic,
                 virt::boot_info& info);
 } // namespace astia::boot::riscv64::fdt
