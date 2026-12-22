@@ -106,6 +106,25 @@ ASTIA_TEST(thread_signal_park_with_pending_resume_keeps_it_for_the_caller) {
     ASTIA_CHECK(resumed);
 }
 
+// The futex/signal arm must observe a continuation that is already queued,
+// like the generic park: parking anyway would strand the resume behind a
+// wait whose only drain point is the wait_park loop it bypasses.
+ASTIA_TEST(thread_arm_wait_with_pending_resume_keeps_it_for_the_caller) {
+    astia::proc::thread value(nullptr, 13);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    value.request_resume(pending.handle);
+    ASTIA_CHECK(!value.arm_wait(pending.handle, true));
+    ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
+    ASTIA_CHECK(!resumed);
+
+    value.resume_pending();
+    ASTIA_CHECK(resumed);
+}
+
 ASTIA_TEST(thread_park_after_draining_a_resume_blocks) {
     astia::proc::thread value(nullptr, 3);
 
