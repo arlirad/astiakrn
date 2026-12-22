@@ -270,6 +270,14 @@ namespace astia::usb::uhci {
                 return storage_ready_;
             }
 
+            /// Marks the storage function gone, waiting for an in-flight BOT
+            /// sequence to finish first.  New transfers then fail fast.
+            void storage_shutdown() {
+                astia::core::spinlock_guard guard(storage_lock_);
+
+                storage_ready_ = false;
+            }
+
             u64 storage_size_bytes() const {
                 return static_cast<u64>(storage_blocks_) * storage_block_bytes_;
             }
@@ -1037,12 +1045,22 @@ namespace astia::usb::uhci {
                     clear_endpoint_halt(static_cast<uint8_t>(storage_bulk_in_ | 0x80));
                 const bool out_ok = clear_endpoint_halt(storage_bulk_out_);
 
+                // A cleared halt resets that endpoint's toggle to DATA0, and
+                // the host side has to follow (Linux usb_reset_endpoint).
+                if (in_ok)
+                    storage_in_toggle_ = false;
+
+                if (out_ok)
+                    storage_out_toggle_ = false;
+
                 return reset_ok && in_ok && out_ok;
             }
 
-            /// One Bulk-Only Transport command: CBW out (DATA0), optional data
-            /// stage (DATA1), CSW in (always DATA1, whatever toggle the data
-            /// stage ended on).  `transferred` is the data-stage byte count.
+            /// One Bulk-Only Transport command: CBW out, optional data stage,
+            /// CSW in.  The bulk toggles are per endpoint and persist across
+            /// the phases and across commands (USB 2.0 8.6.1); only a
+            /// cleared halt re-seeds them.  `transferred` is the data-stage
+            /// byte count.
             bool bot_command(const uint8_t* command, unsigned command_length, void* data,
                              unsigned data_length, bool data_in, unsigned& transferred) {
                 transferred = 0;
@@ -1064,12 +1082,10 @@ namespace astia::usb::uhci {
 
                 copy_bytes(cbw + 15, command, command_length);
 
-                bool toggle = false;
-
                 transfer_result step =
                     bulk(storage_address_, storage_bulk_out_, storage_bulk_out_max_,
-                         storage_low_speed_, cbw, bot_cbw_bytes, false, toggle,
-                         bot_timeout_milliseconds);
+                         storage_low_speed_, cbw, bot_cbw_bytes, false,
+                         storage_out_toggle_, bot_timeout_milliseconds);
 
                 if (!step.completed || step.failed || step.transferred != bot_cbw_bytes) {
                     uhci_logs::error("bulk CBW failed");
@@ -1082,14 +1098,11 @@ namespace astia::usb::uhci {
                 bool stage_ok = true;
 
                 if (data_length != 0 && data != nullptr) {
-                    // The data stage opens at DATA1, following the CBW's DATA0.
-                    bool data_toggle = true;
-
                     if (data_in) {
                         step = bulk(storage_address_, storage_bulk_in_,
                                     storage_bulk_in_max_, storage_low_speed_,
                                     page(data_page), static_cast<uint16_t>(data_length),
-                                    true, data_toggle, bot_timeout_milliseconds);
+                                    true, storage_in_toggle_, bot_timeout_milliseconds);
 
                         if (step.completed && !step.failed) {
                             transferred = step.transferred;
@@ -1103,7 +1116,7 @@ namespace astia::usb::uhci {
                         step = bulk(storage_address_, storage_bulk_out_,
                                     storage_bulk_out_max_, storage_low_speed_,
                                     page(data_page), static_cast<uint16_t>(data_length),
-                                    false, data_toggle, bot_timeout_milliseconds);
+                                    false, storage_out_toggle_, bot_timeout_milliseconds);
 
                         if (step.completed && !step.failed)
                             transferred = data_length;
@@ -1116,11 +1129,9 @@ namespace astia::usb::uhci {
 
                 zero_bytes(csw, bot_csw_bytes);
 
-                bool status_toggle = true;
-
                 step = bulk(storage_address_, storage_bulk_in_, storage_bulk_in_max_,
-                            storage_low_speed_, csw, bot_csw_bytes, true, status_toggle,
-                            bot_timeout_milliseconds);
+                            storage_low_speed_, csw, bot_csw_bytes, true,
+                            storage_in_toggle_, bot_timeout_milliseconds);
 
                 if (!step.completed || step.failed || step.transferred != bot_csw_bytes) {
                     uhci_logs::error("bulk CSW failed");
@@ -1157,15 +1168,20 @@ namespace astia::usb::uhci {
                 const uint32_t residue = le32(csw + 8);
 
                 if (data_length != 0 && residue != 0) {
-                    // A short write is not a success: the device kept part of
-                    // the data.  An IN stage already reports its real length,
-                    // so only the OUT count needs the residue correction.
+                    // The effective residual is the larger of what the bulk
+                    // stage actually left and what the device reports: a
+                    // short write is not a success, and an IN stage must not
+                    // claim more bytes than the CSW accounts for.
+                    const unsigned urb_residue = data_length - transferred;
+                    const unsigned effective =
+                        residue > urb_residue ? residue : urb_residue;
+
+                    transferred = data_length > effective ? data_length - effective : 0;
+
                     uhci_logs::info("bulk command residue=%u",
                                     static_cast<unsigned>(residue));
 
                     if (!data_in) {
-                        transferred = data_length > residue ? data_length - residue : 0;
-
                         (void) bot_reset_recovery();
 
                         return false;
@@ -1263,6 +1279,8 @@ namespace astia::usb::uhci {
                 storage_bulk_out_max_ = bulk_out.max_packet_size;
                 storage_tag_          = 0;
                 storage_ready_        = false;
+                storage_in_toggle_    = false;
+                storage_out_toggle_   = false;
 
                 if (storage_bulk_in_max_ == 0 || storage_bulk_out_max_ == 0)
                     return false;
@@ -1944,6 +1962,8 @@ namespace astia::usb::uhci {
             uint32_t                 storage_tag_          = 0;
             bool                     storage_low_speed_    = false;
             bool                     storage_ready_        = false;
+            bool                     storage_in_toggle_    = false;
+            bool                     storage_out_toggle_   = false;
             astia::core::spinlock    storage_lock_{};
         };
 
@@ -2078,6 +2098,11 @@ namespace astia::usb::uhci {
                 return;
 
             storage_registration& entry = storage_registrations[index];
+
+            // Drain an in-flight BOT transfer (the transfer lock is held for
+            // the whole sequence) and refuse new ones before the node goes
+            // away.
+            instance.storage_shutdown();
 
             entry.partitions.withdraw();
             (void) astia::fs::unregister_device_node(entry.node);

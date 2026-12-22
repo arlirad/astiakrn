@@ -76,10 +76,12 @@ transfer the poll context cannot issue. A HID interface without an
 interrupt IN endpoint still binds, through control transfers, but delivers no
 key events.
 
-The bulk queue carries mass-storage traffic. Bulk-Only Transport sends the
-31-byte CBW as DATA0, the data stage from DATA1, and the 13-byte CSW always as
-DATA1 - a data stage that ends on DATA0 must not leak into the status stage -
-and recovers from a failure with the class reset plus endpoint-halt clears.
+The bulk queue carries mass-storage traffic. Bulk-Only Transport runs the
+31-byte CBW, the optional data stage and the 13-byte CSW over the same
+endpoints: the data toggle is per endpoint and persists across the phases and
+across commands (USB 2.0 §8.6.1), flipping after every successful packet -
+short or not - and only a cleared halt re-seeds it. A failed sequence recovers
+with the class reset plus endpoint-halt clears.
 Bulk packets are submitted one TD at a time because an IN TD's real length
 decides the next toggle; a short packet ends the stage. INQUIRY and READ
 CAPACITY bring the disk up, and it is registered as a `blkdev` node
