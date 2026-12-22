@@ -199,7 +199,7 @@ namespace astia::elf::loader {
         u64 interp_size   = 0;
 
         /// The loader applied the image's RELATIVE dynamic relocations
-        /// (published to userspace as AT_ASTIA_PAYLOAD_RELOCATED).
+        /// (published to userspace as AT_ASTIA_EXEC_RELOCATED).
         bool relative_applied = false;
 
         // Static TLS template (PT_TLS), materialized per thread by the
