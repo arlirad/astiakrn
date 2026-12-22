@@ -844,27 +844,24 @@ nested_miss:
     retry
 
 .Lnest_park:
-    /* Capture the failure inputs for the monitor: miss_debug =
-       {{slot PA, target, slot tag, %tpc, %tstate}}. */
+    /* Report target:slot:tpc on the UART and halt.  The monitor read of
+       miss_debug from this state was unreliable, and the park is the last
+       thing this CPU does.  PUTHEX destroys its argument and %g3, and PUTC
+       clobbers %g4/%g6/%g7 - so %g3 is copied to %g5 first and %g1 holds
+       %tpc before anything is printed. */
     rdpr  %tpc, %g1
-    rdpr  %tstate, %g6
-    sethi %hi(miss_debug), %g4
-    or    %g4, %lo(miss_debug), %g4
-    sethi %hi(KERNEL_LOAD_DELTA), %g5
-    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
-    sub   %g4, %g5, %g4
-    stxa  %g2, [%g4] 0x15
-    add   %g4, 8, %g5
-    stxa  %g3, [%g5] 0x15
-    ldxa  [%g2] 0x15, %g2
-    add   %g5, 8, %g5
-    stxa  %g2, [%g5] 0x15
-    add   %g5, 8, %g5
-    stxa  %g1, [%g5] 0x15       ! %tpc of the nested trap
-    add   %g5, 8, %g5
-    stxa  %g6, [%g5] 0x15       ! %tstate of the nested trap
-    ba    .Lnest_halt
-    nop
+    mov   %g3, %g5
+    PUTHEX %g5
+    mov   0x3a, %g5
+    PUTC  %g5
+    PUTHEX %g2
+    mov   0x3a, %g5
+    PUTC  %g5
+    PUTHEX %g1
+    mov   0xd, %g5
+    PUTC  %g5
+    mov   0xa, %g5
+    PUTC  %g5
 .Lnest_halt:
     /* Park without re-running the recording above: a second pass reloads
        %g2 from the slot and would dereference a tag value as an address. */
