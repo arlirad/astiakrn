@@ -1,6 +1,7 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/tls.hpp>
 #include <astia/elf.hpp>
+#include <astia/log.hpp>
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 #include <astia/mm/frame/allocator.hpp>
@@ -965,6 +966,7 @@ namespace astia::proc {
 
             // The image itself was rejected (format, segments, bounds):
             // report it as such rather than as a plain false.
+            astia::log::print(astia::log::level::error, "exec: enoexec at stream loader");
             co_return error_t::enoexec;
         }
 
@@ -984,6 +986,7 @@ namespace astia::proc {
         if (!validate_image_segments(image)) {
             cleanup_pending(stream.map, _address_space);
 
+            astia::log::print(astia::log::level::error, "exec: enoexec at validate segments");
             co_return error_t::enoexec;
         }
 
@@ -1002,6 +1005,7 @@ namespace astia::proc {
                 cleanup_pending(stream.map, _address_space);
                 discard_image();
 
+                astia::log::print(astia::log::level::error, "exec: enoexec at finalize mapping");
                 co_return error_t::enoexec;
             }
 
@@ -1089,8 +1093,10 @@ namespace astia::proc {
                 co_return error_from_errno(-permission_rc);
 
             auto interp = co_await exec::load_interpreter(*this, resolved);
-            if (!interp)
+            if (!interp) {
+                astia::log::print(astia::log::level::error, "exec: enoexec at interpreter");
                 co_return error_t::enoexec;
+            }
 
             _exec_image.interp = interp.value.base;
             entry              = interp.value.entry;
