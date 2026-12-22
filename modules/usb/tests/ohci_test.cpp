@@ -143,6 +143,10 @@ namespace {
         // No packet size: the toggle is unchanged.
         assert(advance_toggle(false, 8, 0) == false);
         assert(advance_toggle(true, 8, 0) == true);
+        // The packet count must not overflow at the top of the 32-bit range:
+        // 0xffffffff bytes on a 0xffff-byte pipe is 65537 packets (odd).
+        assert(advance_toggle(false, 0xffffffffu, 0xffff) == true);
+        assert(advance_toggle(true, 0xffffffffu, 0xffff) == false);
     }
 } // namespace
 

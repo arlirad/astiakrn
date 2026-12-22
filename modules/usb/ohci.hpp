@@ -269,9 +269,11 @@ namespace astia::usb::ohci {
             return toggle;
 
         // Every started transfer sends at least one packet, so a zero-byte
-        // success is one zero-length packet.
+        // success is one zero-length packet.  Compute the packet count as
+        // quotient plus remainder: `transferred + max_packet - 1` can wrap a
+        // 32-bit counter at the top of the address space.
         const uint32_t packets =
-            transferred == 0 ? 1 : (transferred + max_packet - 1) / max_packet;
+            transferred == 0 ? 1 : (transferred - 1) / max_packet + 1;
 
         return (packets & 1u) != 0 ? !toggle : toggle;
     }
