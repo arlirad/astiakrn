@@ -142,6 +142,22 @@ namespace astia::gfx {
         /// display back).
         bool vt_switch(u32 previous, u32 next);
 
+#ifdef ASTIA_HOST_TEST
+        /// Test seam: drive a queued request with an explicit master
+        /// generation, including a stale one.
+        bool vt_switch_for_test(u32 previous, u32 next, u32 generation) {
+            return vt_switch_now(previous, next, generation);
+        }
+
+        u32 master_generation_for_test() const {
+            return _master_generation;
+        }
+
+        bool vt_timer_armed_for_test() const {
+            return _vt_timer_armed;
+        }
+#endif
+
         /// Frames of the buffer currently scanned out, for mmap.  Borrowed;
         /// valid while the master keeps its scanout.
         mm::phys_region* scanout_region() const;
