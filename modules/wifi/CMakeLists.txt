@@ -17,6 +17,7 @@ set(ASTIA_WIFI_SOURCES
         ${CMAKE_SOURCE_DIR}/modules/intel8265/tx.cpp
         rtl8188cu/chip.cpp
         rtl8188cu/firmware.cpp
+        rtl8188cu/mac_init.cpp
         rtl8188cu/transport.cpp
         rtl8188cu/loader.cpp
         rtl8188cu/driver.cpp
@@ -30,6 +31,7 @@ set(ASTIA_WIFI_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/firmware.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/mac_init.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/transport.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/loader.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/driver.hpp)
@@ -192,6 +194,27 @@ astia_add_host_unit(
 add_custom_target(rtl8188cu_loader_unit_target ALL
         DEPENDS ${ASTIA_RTL8188CU_LOADER_UNIT})
 
+set(ASTIA_RTL8188CU_MAC_INIT_UNIT
+        ${CMAKE_CURRENT_BINARY_DIR}/rtl8188cu_mac_init_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_RTL8188CU_MAC_INIT_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/mac_init_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/mac_init.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/mac_init.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/transport.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/tests/fake_register_io.hpp)
+
+add_custom_target(rtl8188cu_mac_init_unit_target ALL
+        DEPENDS ${ASTIA_RTL8188CU_MAC_INIT_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME wifi_unit COMMAND ${ASTIA_WIFI_UNIT})
     astia_add_test_label(wifi_unit "module;wifi;host;deterministic")
@@ -210,4 +233,8 @@ if(ASTIA_BUILD_TESTS)
 
     add_test(NAME rtl8188cu_loader_unit COMMAND ${ASTIA_RTL8188CU_LOADER_UNIT})
     astia_add_test_label(rtl8188cu_loader_unit "module;wifi;host;deterministic")
+
+    add_test(NAME rtl8188cu_mac_init_unit
+            COMMAND ${ASTIA_RTL8188CU_MAC_INIT_UNIT})
+    astia_add_test_label(rtl8188cu_mac_init_unit "module;wifi;host;deterministic")
 endif()

@@ -66,6 +66,57 @@ namespace astia::rtl8188cu {
     constexpr u8  usb_vendor_write_type = 0x40;
     constexpr u16 usb_vendor_index      = 0x0000;
 
+    // ---- MAC bring-up ----
+    constexpr u32 reg_pbp                     = 0x0104;
+    constexpr u32 reg_trxdma_ctrl             = 0x010c;
+    constexpr u32 reg_trxff_bndy              = 0x0114;
+    constexpr u32 reg_himr                    = 0x0120;
+    constexpr u32 reg_himre                   = 0x0128;
+    constexpr u32 reg_llt_init                = 0x01e0;
+    constexpr u32 reg_rqpn                    = 0x0200;
+    constexpr u32 reg_tdectrl                 = 0x0208;
+    constexpr u32 reg_rqpn_npq                = 0x0214;
+    constexpr u32 reg_fwhw_txq_ctrl           = 0x0420;
+    constexpr u32 reg_txpktbuf_bcnq_bdny      = 0x0424;
+    constexpr u32 reg_txpktbuf_mgq_bdny       = 0x0425;
+    constexpr u32 reg_spec_sifs               = 0x0428;
+    constexpr u32 reg_rl                      = 0x042a;
+    constexpr u32 reg_darfrc                  = 0x0430;
+    constexpr u32 reg_rarfrc                  = 0x0438;
+    constexpr u32 reg_rrsr                    = 0x0440;
+    constexpr u32 reg_agglen_lmt              = 0x0458;
+    constexpr u32 reg_ampdu_min_space         = 0x045c;
+    constexpr u32 reg_txpktbuf_wmac_lbk_bf_hd = 0x045d;
+    constexpr u32 reg_prot_mode_ctrl          = 0x04c8;
+    constexpr u32 reg_bar_mode_ctrl           = 0x04cc;
+    constexpr u32 reg_edca_vo_param           = 0x0500;
+    constexpr u32 reg_edca_vi_param           = 0x0504;
+    constexpr u32 reg_edca_be_param           = 0x0508;
+    constexpr u32 reg_edca_bk_param           = 0x050c;
+    constexpr u32 reg_bcntcfg                 = 0x0510;
+    constexpr u32 reg_pifs                    = 0x0512;
+    constexpr u32 reg_sifs_cck                = 0x0514;
+    constexpr u32 reg_sifs_ofdm               = 0x0516;
+    constexpr u32 reg_aggr_break_time         = 0x051a;
+    constexpr u32 reg_rd_ctrl                 = 0x0524;
+    constexpr u32 reg_tbtt_prohibit           = 0x0540;
+    constexpr u32 reg_nav_prot_len            = 0x0546;
+    constexpr u32 reg_bcn_ctrl                = 0x0550;
+    constexpr u32 reg_drverlyint              = 0x0558;
+    constexpr u32 reg_bcndmatim               = 0x0559;
+    constexpr u32 reg_atimwnd                 = 0x055a;
+    constexpr u32 reg_bcn_max_err             = 0x055d;
+    constexpr u32 reg_rcr                     = 0x0608;
+    constexpr u32 reg_rx_drvinfo_sz           = 0x060f;
+    constexpr u32 reg_mar                     = 0x0620;
+    constexpr u32 reg_ackto                   = 0x0640;
+    constexpr u32 reg_rxfltmap0               = 0x06a0;
+    constexpr u32 reg_rxfltmap1               = 0x06a2;
+    constexpr u32 reg_rxfltmap2               = 0x06a4;
+
+    /// Media status register sits in the upper half of REG_CR.
+    constexpr u32 msr = reg_cr + 2;
+
     // ---- firmware download ----
     constexpr u32 fw_start_address    = 0x1000;
     constexpr u32 fw_page_size        = 4096;

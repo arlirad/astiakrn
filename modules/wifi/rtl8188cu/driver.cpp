@@ -9,6 +9,7 @@
 #include <astia/module.hpp>
 
 #include "loader.hpp"
+#include "mac_init.hpp"
 #include "registers.hpp"
 
 namespace {
@@ -74,8 +75,9 @@ namespace astia::rtl8188cu {
             co_return -ENODEV;
 
         // The data path needs one bulk pair; refuse the bind otherwise.
-        bool bulk_in  = false;
-        bool bulk_out = false;
+        bool bulk_in = false;
+
+        _out_endpoints = 0;
 
         astia::hw::usb_endpoint_info endpoint{};
 
@@ -87,11 +89,15 @@ namespace astia::rtl8188cu {
             if (endpoint.direction == astia::hw::usb_direction::in)
                 bulk_in = true;
             else
-                bulk_out = true;
+                ++_out_endpoints;
         }
 
-        if (!bulk_in || !bulk_out)
+        if (!bulk_in || _out_endpoints == 0)
             co_return -ENODEV;
+
+        // Two bulk OUT endpoints is the common layout: high and low queue.
+        // A single one maps everything onto the high queue.
+        _queue_select = _out_endpoints >= 2 ? tx_sele_hq | tx_sele_lq : tx_sele_hq;
 
         // The MCU cannot run without its image: refuse the bind instead of
         // driving a dead chip.  The module still loads (hwsim and the other
@@ -299,6 +305,15 @@ namespace astia::rtl8188cu {
         }
 
         if (!read_chip()) {
+            _io.close();
+
+            return false;
+        }
+
+        const mac_options options{_chip, _out_endpoints, _queue_select};
+
+        if (!init_mac(_io, options)) {
+            logs::error("MAC init failed");
             _io.close();
 
             return false;

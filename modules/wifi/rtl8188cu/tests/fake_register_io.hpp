@@ -20,8 +20,47 @@ namespace astia::rtl8188cu::test {
         bool report_checksum = true;
         bool report_ready    = true;
 
+        struct write_record {
+            u32 address;
+            u32 value;
+            u8  width;
+        };
+
+        static constexpr u32 log_max = 1024;
+
+        write_record log[log_max]{};
+        u32          log_count = 0;
+
+        u32 count_writes(u32 address) const {
+            u32 count = 0;
+
+            for (u32 index = 0; index < log_count; ++index) {
+                if (log[index].address == address)
+                    ++count;
+            }
+
+            return count;
+        }
+
+        bool last_write(u32 address, u32& value) const {
+            for (u32 index = log_count; index != 0; --index) {
+                if (log[index - 1].address == address) {
+                    value = log[index - 1].value;
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         bool read(u32 address, void* data, usz length) override {
             ++reads;
+
+            // The LLT engine finishes an entry write before the driver's
+            // poll reads it back: the operation field always reads idle.
+            if (address <= reg_llt_init && address + length > reg_llt_init)
+                registers[reg_llt_init + 3] &= 0x3f;
 
             auto* out = static_cast<u8*>(data);
 
@@ -50,6 +89,16 @@ namespace astia::rtl8188cu::test {
             ++writes;
 
             const auto* source = static_cast<const u8*>(data);
+
+            if (log_count < log_max) {
+                u32 value = 0;
+
+                for (usz index = 0; index < length && index < 4; ++index) {
+                    value |= static_cast<u32>(source[index]) << (index * 8);
+                }
+
+                log[log_count++] = {address, value, static_cast<u8>(length)};
+            }
 
             for (usz index = 0; index < length; ++index) {
                 const u32 at = address + static_cast<u32>(index);

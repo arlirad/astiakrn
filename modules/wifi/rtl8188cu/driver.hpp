@@ -7,6 +7,7 @@
 #include "../wifi.hpp"
 #include "chip.hpp"
 #include "firmware.hpp"
+#include "mac_init.hpp"
 #include "transport.hpp"
 
 namespace astia::rtl8188cu {
@@ -76,6 +77,8 @@ namespace astia::rtl8188cu {
 
         astia::hw::usb_function_host* _host = nullptr;
         chip_version                  _chip{};
+        u8                            _out_endpoints = 0;
+        u8                            _queue_select  = tx_sele_hq | tx_sele_lq;
         usb_register_io               _io{};
         radio                         _radio{};
         astia::mm::dma_buffer         _firmware_raw{};
