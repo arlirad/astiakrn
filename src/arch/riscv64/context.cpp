@@ -89,7 +89,6 @@ namespace astia::arch {
         value->s2 = argument0;
         value->s3 = argument1;
         value->s4 = user_thread_pointer(fs_base);
-        value->tp = user_thread_pointer(fs_base);
 
         return true;
     }
@@ -119,15 +118,15 @@ namespace astia::arch {
 
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
-            value->tp = user_thread_pointer(fs_base);
+            value->s4 = user_thread_pointer(fs_base);
 
         // In S-mode tp is this hart's per-CPU index while the kernel runs;
         // the saved user thread pointer lives in the trap frame (x4) and in
-        // user images.  context_switch() therefore does not switch tp: the
-        // field stored here is only consumed by the first-entry bootstrap
-        // (astia_riscv64_user_start loads s4 into tp).  execve resumes its
-        // own frame without switching, which is why
-        // context_activate_fs_base() updates the return image instead.
+        // user images.  context_switch() therefore does not switch tp, and
+        // the staging slot is s4 - the register astia_riscv64_user_start
+        // loads into tp on first entry.  execve resumes its own frame without
+        // switching, which is why context_activate_fs_base() updates the
+        // return image instead.
     }
 
     void context_activate_fs_base(const context* value, syscall_return& image) {
@@ -136,7 +135,7 @@ namespace astia::arch {
 
         // trap.S restores x4 from the frame, so the new thread pointer must
         // travel through the image the syscall return path applies.
-        image.set_thread_pointer(value->tp);
+        image.set_thread_pointer(value->s4);
     }
 
     u64 user_resume_flags() {

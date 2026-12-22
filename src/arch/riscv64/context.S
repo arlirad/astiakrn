@@ -3,12 +3,13 @@
  *
  * The C++ side owns the layout (src/arch/riscv64/context.hpp):
  *
- *   0x00 ra   0x08 sp   0x10 s0 ... 0x68 s11   0x70 tp
+ *   0x00 ra   0x08 sp   0x10 s0 ... 0x68 s11
  *
  * Only the callee-saved subset of the RISC-V calling convention survives a
  * normal call; sp is switched explicitly.  tp is not part of the switched
  * context: in S-mode it is this hart's per-CPU index (see cpu.cpp), and a
- * thread's user thread pointer travels in its trap frame or user image.
+ * thread's user thread pointer travels in its trap frame or user image.  The
+ * first-entry user bootstrap stages it in s4 (see astia_riscv64_user_start).
  */
 
 .equ CONTEXT_RA,  0x00

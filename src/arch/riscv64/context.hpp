@@ -6,7 +6,10 @@
 //
 // The scheduler context is kernel-only and therefore contains the
 // callee-saved integer subset. User FP state is captured in trap frames
-// and copied into user_image for fork/signal handling.
+// and copied into user_image for fork/signal handling. tp is deliberately
+// absent: in S-mode it is this hart's per-CPU index, not thread state, and
+// a thread's user thread pointer travels in its trap frame, user image and
+// the s4 staging register (see context.S).
 namespace astia::arch {
     struct context {
         u64 ra;
@@ -23,10 +26,9 @@ namespace astia::arch {
         u64 s9;
         u64 s10;
         u64 s11;
-        u64 tp;
     };
 
-    static_assert(sizeof(context) == 15 * sizeof(u64));
+    static_assert(sizeof(context) == 14 * sizeof(u64));
     static_assert(__builtin_offsetof(context, ra) == 0);
     static_assert(__builtin_offsetof(context, sp) == 8);
     static_assert(__builtin_offsetof(context, s0) == 16);
@@ -41,7 +43,6 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, s9) == 88);
     static_assert(__builtin_offsetof(context, s10) == 96);
     static_assert(__builtin_offsetof(context, s11) == 104);
-    static_assert(__builtin_offsetof(context, tp) == 112);
 
     /// Resumable user image stored inside arch::user_context. The first 25
     /// words mirror syscall_return; the FP tail preserves a forked caller.
