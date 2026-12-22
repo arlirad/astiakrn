@@ -10,9 +10,11 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/mmu.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -102,6 +104,34 @@ namespace astia::arch {
         u64            last_hash_status   = 0;
         u64            last_invalidate_ea = 0;
         core::spinlock global_lock{};
+
+        // High-half direct map for the frame allocator.  Physical memory is
+        // aliased at direct_map_base + physical; hash entries are inserted
+        // when the allocator hands a run out instead of covering all of RAM
+        // at boot, which the hypervisor HPT could not hold at 4 KiB apiece.
+        constexpr usz direct_max_segments      = max_kernel_segments;
+        constexpr usz direct_pages_per_segment = segment_size / astia::mm::page_size;
+        constexpr usz direct_max_pages = direct_max_segments * direct_pages_per_segment;
+        constexpr usz direct_bitmap_words = (direct_max_pages + 63) / 64;
+
+        struct direct_segment {
+            u64 esid      = 0;
+            u64 vsid      = 0;
+            u32 slb_index = 0;
+        };
+
+        struct usable_span {
+            u64 base = 0;
+            u64 end  = 0;
+        };
+
+        direct_segment direct_segments[direct_max_segments]{};
+        usz            direct_segment_count = 0;
+        u64            direct_covered       = 0;
+        usable_span    direct_usable[mm::memory_map::max_regions]{};
+        usz            direct_usable_count = 0;
+        core::spinlock direct_lock{};
+        u64            direct_bits[direct_bitmap_words]{};
 
         root_table* root_of(const page_map& map) {
             return reinterpret_cast<root_table*>(static_cast<usz>(map.root()));
@@ -974,6 +1004,244 @@ namespace astia::arch {
                 return;
 
             activate_root_locked(root);
+        }
+
+        namespace {
+            bool direct_usable_contains(u64 physical) {
+                for (usz index = 0; index < direct_usable_count; ++index) {
+                    if (physical >= direct_usable[index].base &&
+                        physical < direct_usable[index].end)
+                        return true;
+                }
+
+                return false;
+            }
+
+            /// Load the direct-map segment into this CPU's SLB when it is not
+            /// already there.  Kernel segments use the Kp key, like every
+            /// other segment the kernel root owns.
+            void ensure_direct_slb(const direct_segment& value) {
+                u64 esid_value = 0;
+                u64 vsid_value = 0;
+
+                asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(value.slb_index));
+                asm volatile("slbmfev %0, %1" : "=r"(vsid_value) : "r"(value.slb_index));
+
+                if ((esid_value & 0x08000000) != 0 &&
+                    (esid_value & segment_mask) == (value.esid & segment_mask) &&
+                    (vsid_value >> 12) == value.vsid)
+                    return;
+
+                const u64 vsid_data = (value.vsid << 12) | 0x400;
+                const u64 esid_data =
+                    (value.esid & segment_mask) | 0x08000000 | value.slb_index;
+
+                asm volatile("slbmte %0, %1"
+                             :
+                             : "r"(vsid_data), "r"(esid_data)
+                             : "memory");
+                asm volatile("isync" : : : "memory");
+            }
+
+            bool direct_page_mapped(u64 physical) {
+                const usz index =
+                    static_cast<usz>((physical / astia::mm::page_size) / 64);
+                const u64 mask = u64{1} << ((physical / astia::mm::page_size) % 64);
+
+                return (atomic_ref<u64>(direct_bits[index]).load(memory_order::acquire) &
+                        mask) != 0;
+            }
+
+            void publish_direct_page(u64 physical) {
+                const usz index =
+                    static_cast<usz>((physical / astia::mm::page_size) / 64);
+                const u64 mask = u64{1} << ((physical / astia::mm::page_size) % 64);
+
+                atomic_ref<u64>(direct_bits[index]).fetch_or(mask, memory_order::release);
+            }
+
+            /// Enter the hash mapping for one page.  Caller holds direct_lock.
+            /// `require_usable` rejects pages outside the published usable
+            /// spans; loader-owned RAM (initrd, modules) is mapped with it
+            /// clear because the firmware may describe it as reserved.
+            bool map_direct_page(u64 physical, bool require_usable) {
+                if (physical >= direct_covered)
+                    return false;
+
+                if (require_usable && !direct_usable_contains(physical))
+                    return false;
+
+                const usz index = static_cast<usz>(physical / segment_size);
+                if (index >= direct_segment_count)
+                    return false;
+
+                root_table& root = *root_of(kernel_map_storage);
+
+                segment* registered = find_segment(root, direct_segments[index].esid);
+
+                if (registered == nullptr)
+                    return false;
+
+                ensure_direct_slb(direct_segments[index]);
+
+                if (!enter_hpte(root, *registered, direct_map_base + physical, physical,
+                                page_flags::present | page_flags::writable |
+                                    page_flags::no_execute))
+                    return false;
+
+                publish_direct_page(physical);
+
+                return true;
+            }
+        } // namespace
+
+        u64 prepare_direct_map(const mm::memory_map& memory, u64 top) {
+            if (!kernel_map_storage.valid())
+                return 0;
+
+            interrupt_spinlock_guard guard(global_lock);
+
+            root_table& root = *root_of(kernel_map_storage);
+
+            direct_usable_count  = 0;
+            direct_segment_count = 0;
+            direct_covered       = 0;
+
+            for (const auto& region : memory) {
+                if (region.type != mm::memory_type::usable)
+                    continue;
+
+                u64 end = 0;
+
+                if (!mm::region_end(region, end))
+                    continue;
+
+                if (region.base >= top)
+                    continue;
+
+                if (end > top)
+                    end = top;
+
+                if (direct_usable_count >= mm::memory_map::max_regions)
+                    break;
+
+                direct_usable[direct_usable_count++] = {region.base, end};
+            }
+
+            u64 covered = 0;
+
+            // One kernel SLB segment per 256 MiB of physical memory.  The
+            // segment budget is shared with the heap window, the paging probe
+            // and the PCI MMIO window, so keep headroom for those and cover
+            // only what fits; the caller clips the published map to the
+            // result.
+            constexpr usz reserved_segments = 3;
+
+            for (u64 base = 0; base < top; base += segment_size) {
+                if (root.count + reserved_segments >= max_kernel_segments)
+                    break;
+
+                const u64 esid = (direct_map_base + base) & segment_mask;
+
+                segment* value = add_segment(root, esid);
+
+                if (value == nullptr)
+                    break;
+
+                if (!install_slb_entry(root, *value))
+                    break;
+
+                direct_segments[direct_segment_count++] = {
+                    esid, value->vsid, slb_index_base + segment_index(root, *value)};
+
+                covered = base + segment_size;
+            }
+
+            if (covered > top)
+                covered = top;
+
+            direct_covered = covered;
+
+            return covered;
+        }
+
+        void* direct_map_access(u64 physical) {
+            // The early identity window stays valid for the whole boot: user
+            // space starts at 4 GiB and the heap window at 512 MiB, so no
+            // later mapping can shadow it.
+            if (physical < early_identity_bytes)
+                return reinterpret_cast<void*>(static_cast<usz>(physical));
+
+            const u64 page = physical & ~(astia::mm::page_size - 1);
+
+            if (!direct_page_mapped(page)) {
+                interrupt_spinlock_guard guard(direct_lock);
+
+                if (!direct_page_mapped(page))
+                    (void) map_direct_page(page, true);
+            }
+
+            return reinterpret_cast<void*>(static_cast<usz>(direct_map_base + physical));
+        }
+
+        bool direct_map_map_range(u64 physical, usz count) {
+            if (count == 0)
+                return true;
+
+            const u64 first = physical & ~(astia::mm::page_size - 1);
+            const u64 end   = physical + count * astia::mm::page_size;
+
+            bool pending = false;
+
+            for (u64 page = first; page < end; page += astia::mm::page_size) {
+                if (page >= early_identity_bytes && !direct_page_mapped(page)) {
+                    pending = true;
+
+                    break;
+                }
+            }
+
+            if (!pending)
+                return true;
+
+            interrupt_spinlock_guard guard(direct_lock);
+
+            for (u64 page = first; page < end; page += astia::mm::page_size) {
+                if (page < early_identity_bytes || direct_page_mapped(page))
+                    continue;
+
+                if (!map_direct_page(page, true))
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool direct_map_map_boot_range(u64 physical, u64 size) {
+            if (size == 0)
+                return true;
+
+            const u64 first = physical & ~(astia::mm::page_size - 1);
+            const u64 end   = (physical + size + astia::mm::page_size - 1) &
+                            ~(astia::mm::page_size - 1);
+
+            interrupt_spinlock_guard guard(direct_lock);
+
+            for (u64 page = first; page < end; page += astia::mm::page_size) {
+                if (page < early_identity_bytes || direct_page_mapped(page))
+                    continue;
+
+                if (!map_direct_page(page, false))
+                    return false;
+            }
+
+            return true;
+        }
+
+        u64 direct_map_physical(const void* address) {
+            const u64 value = reinterpret_cast<u64>(address);
+
+            return value >= direct_map_base ? value - direct_map_base : value;
         }
     } // namespace ppc64
 } // namespace astia::arch

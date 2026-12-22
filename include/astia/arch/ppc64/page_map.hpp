@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/mm/memory_map.hpp>
 
 // ppc64 hash-MMU configuration shared by the boot stage and the generic
 // page-map implementation.
@@ -41,4 +42,31 @@ namespace astia::arch::ppc64 {
     /// this CPU's SLB.  False when `ea` is not a user address, no user
     /// address space is active, or the SLB has no user slot left.
     bool ensure_user_segment(u64 ea);
+
+    /// Base of the high-half direct map.  Physical memory is reachable at
+    /// direct_map_base + physical through lazily inserted hash entries, so
+    /// the frame allocator can use RAM beyond the early identity window.
+    inline constexpr u64 direct_map_base = 0xD000000000000000ull;
+
+    /// Register the kernel segments that will carry the direct map for
+    /// [0, top) and remember which parts of `memory` are usable.  Returns the
+    /// highest physical byte that is covered; a caller must not publish
+    /// memory above it to the frame allocator.  Idempotent per boot.
+    u64 prepare_direct_map(const mm::memory_map& memory, u64 top);
+
+    /// Frame-allocator accessor: a pointer to `physical`, inserting the hash
+    /// mapping on first touch.  The early identity window is returned as-is.
+    void* direct_map_access(u64 physical);
+
+    /// Map a whole run before the allocator hands it out: callers walk the
+    /// returned memory linearly, so mapping only the first touched page is
+    /// not enough.  False withdraws the allocation.
+    bool direct_map_map_range(u64 physical, usz count);
+
+    /// Map a loader-owned RAM range (initrd, modules, boot data) that the
+    /// firmware may describe as reserved rather than usable.
+    bool direct_map_map_boot_range(u64 physical, u64 size);
+
+    /// Reverse of direct_map_access() for pointers it returned.
+    u64 direct_map_physical(const void* address);
 } // namespace astia::arch::ppc64

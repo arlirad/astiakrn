@@ -7,6 +7,9 @@
 namespace astia::mm {
     using frame_access_fn   = void* (*) (u64 physical);
     using frame_physical_fn = u64 (*)(const void* virtual_address);
+    /// Make [physical, physical + count * frame_size) reachable before the
+    /// allocator hands it out.  False withdraws the allocation.
+    using frame_map_fn = bool (*)(u64 physical, usz count);
 
     /// Modifiers for allocator::alloc().
     enum class frame_flags : u32 {
@@ -107,6 +110,15 @@ namespace astia::mm {
         void configure_access(frame_access_fn   access,
                               frame_physical_fn physical = nullptr);
 
+        /// Install a hook that maps a run before alloc() returns it.  The
+        /// allocator itself only needs the accessor for metadata; callers
+        /// that receive a frame and then walk the whole run linearly (the
+        /// exec loader, the heap, DMA buffers) need every page reachable,
+        /// not just the first one an accessor happens to touch.
+        void configure_mapper(frame_map_fn mapper) {
+            _mapper = mapper;
+        }
+
         void* to_virt(u64 physical) const {
             return _access == nullptr
                        ? reinterpret_cast<void*>(static_cast<usz>(physical))
@@ -127,6 +139,19 @@ namespace astia::mm {
         }
 
         usz available_frames() const;
+
+        /// Number of free blocks at `order` (0 when the order is out of range).
+        /// Diagnostic only: the count is a snapshot under concurrent use.
+        usz free_blocks(unsigned order) const;
+
+        /// Largest order with at least one free block, or 0 when none is
+        /// known.  Diagnostic only, like free_blocks().
+        unsigned largest_free_order() const;
+
+        /// Largest order this allocator manages for its published extent.
+        unsigned max_order() const {
+            return _max_order;
+        }
 
         /// Physical address of the metadata blob (rover hints, then bitmaps).
         u64 metadata_physical() const {
@@ -177,6 +202,7 @@ namespace astia::mm {
 
         frame_access_fn   _access            = nullptr;
         frame_physical_fn _physical          = nullptr;
+        frame_map_fn      _mapper            = nullptr;
         word_t*           _metadata          = nullptr;
         u64               _metadata_physical = 0;
         word_t*           _hints             = nullptr;
