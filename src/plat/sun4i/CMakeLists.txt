@@ -1,4 +1,5 @@
 add_library(plat_sun4i STATIC
+        arch/armv7/axp209.cpp
         arch/armv7/ccu.cpp
         arch/armv7/display.cpp
         arch/armv7/intc.cpp
