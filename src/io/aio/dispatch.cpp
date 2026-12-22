@@ -555,6 +555,10 @@ namespace astia::io::aio::dispatch {
         }
 
         void retry_pending(ring_slot& slot, astia_rings* ring) {
+            // Reclaim first: a stalled driver is completed with -ECANCELED and
+            // its record marked ready, so the loop below posts that result.
+            (void) runner::reclaim_pending(slot, ring);
+
             for (u32 i = 0; i < kernel_ring_max_entries; ++i) {
                 auto& pending = slot.pending_detached[i];
 

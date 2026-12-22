@@ -35,7 +35,11 @@ namespace astia::io::aio::runner {
         astia::atomic<bool>       consumed{true};
         astia::atomic<bool>       result_sealed{false};
         u64                       user_data = 0;
-        detached_state*           next      = nullptr;
+        /// Completion record this operation reserved, and whether a reclaim
+        /// already completed it.  Both are guarded by the ring lock.
+        u32             pending_index = ~u32{0};
+        bool            abandoned     = false;
+        detached_state* next          = nullptr;
     };
 
     /// Create an operation state whose cancellation source is a child of the
@@ -61,4 +65,10 @@ namespace astia::io::aio::runner {
     /// caller must hold the ring lock.
     bool launch(core::task<aio_result> operation, mm::shptr<detached_state> state,
                 ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe);
+
+    /// Complete pending detached operations whose driver has not resumed
+    /// within the reclaim bound (or all of them when `force`, e.g. at process
+    /// exit) with -ECANCELED, releasing their completion records so a lost
+    /// wake can never wedge the ring.  The caller holds the ring lock.
+    bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring, bool force = false);
 } // namespace astia::io::aio::runner

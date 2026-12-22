@@ -1,6 +1,7 @@
 #include "runner.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/arch/timer.hpp>
 #include <astia/core/det_task.hpp>
 
 #include "ring.hpp"
@@ -67,6 +68,75 @@ namespace astia::io::aio::runner {
         return nullptr;
     }
 
+    bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring, bool force) {
+        const astia::u64 now = astia::arch::timer_ns();
+
+        bool reclaimed = false;
+
+        for (astia::u32 index = 0; index < kernel_ring_max_entries; ++index) {
+            ring::ring_slot::pending_detached_cqe& pending = slot.pending_detached[index];
+
+            if (!pending.used || pending.ready)
+                continue;
+
+            if (!force && now < pending.deadline_ns)
+                continue;
+
+            detached_state* state = nullptr;
+
+            for (detached_state* entry = slot.detached_head; entry != nullptr;
+                 entry                 = entry->next) {
+                if (entry->pending_index == index) {
+                    state = entry;
+
+                    break;
+                }
+            }
+
+            if (state == nullptr)
+                continue;
+
+            // A parked operation is legitimately waiting for its device and
+            // keeps its record; exit reclaims regardless because the process
+            // is gone.
+            bool parked = false;
+
+            for (astia::u32 park = 0; park < ring::parked_slot_count; ++park) {
+                const ring::parked_op& op = slot.park[park];
+
+                if (op.used && op.type == ring::parked_op::kind::operation &&
+                    op.token.source() == state->cancel.get()) {
+                    parked = true;
+
+                    break;
+                }
+            }
+
+            if (parked && !force)
+                continue;
+
+            state->abandoned = true;
+
+            if (state->cancel)
+                state->cancel->cancel(core::cancel_reason::request);
+
+            unlink(slot, state);
+            slot.detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
+
+            if (!ring::cq_post(ring, pending.user_data, -ECANCELED)) {
+                pending.result = -ECANCELED;
+                pending.ready  = true;
+            }
+            else {
+                pending = {};
+            }
+
+            reclaimed = true;
+        }
+
+        return reclaimed;
+    }
+
     bool launch(core::task<aio_result> operation, mm::shptr<detached_state> state,
                 ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe) {
         if (!operation.valid() || !state)
@@ -87,6 +157,8 @@ namespace astia::io::aio::runner {
             // left queued, never a replayed side effect.
             return ring::cq_post(ring, sqe.user_data, -EBUSY);
         }
+
+        state->pending_index = completion_index;
 
         // The submit batch holds the ring lock, so registration is serialized
         // against io_cancel and io_destroy.
@@ -111,6 +183,12 @@ namespace astia::io::aio::runner {
                     // The continuation resumes outside the submit batch, so
                     // the ring is re-locked only for publication.
                     ring::ring_guard guard(slot_ptr->lock);
+
+                    // A reclaim may already have completed this operation: it
+                    // unlinked the state, released the record and dropped the
+                    // detached count.  This late continuation owns nothing.
+                    if (state->abandoned)
+                        return;
 
                     unlink(*slot_ptr, state.get());
 
