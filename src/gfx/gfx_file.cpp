@@ -193,6 +193,8 @@ namespace astia::gfx {
     long display::take_master(gfx_file& file) {
         console_owner* console = nullptr;
 
+        cancel_vt_timer();
+
         {
             arch::interrupt_spinlock_guard guard(_lock);
 
@@ -247,6 +249,8 @@ namespace astia::gfx {
         console_owner* console = nullptr;
 
         bool parked = false;
+
+        cancel_vt_timer();
 
         // The surface, buffer and completion records must be released
         // before the console is resumed: a single-plane device cannot give
@@ -504,6 +508,20 @@ namespace astia::gfx {
         self->_service_waiters.wake(vblank_service_event);
     }
 
+    void display::cancel_vt_timer() {
+        bool armed = false;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            armed           = _vt_timer_armed;
+            _vt_timer_armed = false;
+        }
+
+        if (armed)
+            (void) core::detail::disarm_timer(this);
+    }
+
     bool display::park(u32 vt) {
         console_owner* console = nullptr;
 
@@ -759,6 +777,8 @@ namespace astia::gfx {
 
     void display::abandon_master(gfx_file& file) {
         console_owner* console = nullptr;
+
+        cancel_vt_timer();
 
         {
             scanout               released{};

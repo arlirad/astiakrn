@@ -37,6 +37,7 @@ namespace {
         void (*callback)(void*) = nullptr;
         astia::u64 delay        = 0;
         astia::u32 arms         = 0;
+        astia::u32 disarms      = 0;
         bool       accept       = true;
     };
 
@@ -67,6 +68,18 @@ namespace astia::core::detail {
         host_timer.delay    = nanoseconds;
 
         ++host_timer.arms;
+
+        return true;
+    }
+
+    bool disarm_timer(void* owner) {
+        if (host_timer.owner != owner || host_timer.callback == nullptr)
+            return false;
+
+        host_timer.owner    = nullptr;
+        host_timer.callback = nullptr;
+
+        ++host_timer.disarms;
 
         return true;
     }
@@ -815,6 +828,7 @@ ASTIA_TEST(gfx_vt_switch_clears_the_retry_timer_on_master_change) {
 
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
     ASTIA_CHECK(!f.display.vt_timer_armed_for_test());
+    ASTIA_CHECK(host_timer.disarms == 1);
 }
 
 ASTIA_TEST(gfx_vt_switch_reports_a_failed_scanout_restore) {
