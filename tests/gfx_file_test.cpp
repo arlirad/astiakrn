@@ -31,9 +31,44 @@ namespace astia::log::detail {
     void emit(level, const char*, astia::u32) {}
 } // namespace astia::log::detail
 
+namespace {
+    struct fake_timer {
+        void* owner             = nullptr;
+        void (*callback)(void*) = nullptr;
+        astia::u64 delay        = 0;
+        astia::u32 arms         = 0;
+        bool       accept       = true;
+    };
+
+    fake_timer host_timer;
+
+    void fire_host_timer() {
+        if (host_timer.callback == nullptr)
+            return;
+
+        void (*callback)(void*) = host_timer.callback;
+        void* owner             = host_timer.owner;
+
+        host_timer.callback = nullptr;
+        host_timer.owner    = nullptr;
+
+        callback(owner);
+    }
+} // namespace
+
 namespace astia::core::detail {
-    bool arm_timer_callback(void*, void (*)(void*), astia::u64) {
-        return false;
+    bool arm_timer_callback(void*      owner, void (*callback)(void*),
+                            astia::u64 nanoseconds) {
+        if (!host_timer.accept)
+            return false;
+
+        host_timer.owner    = owner;
+        host_timer.callback = callback;
+        host_timer.delay    = nanoseconds;
+
+        ++host_timer.arms;
+
+        return true;
     }
 } // namespace astia::core::detail
 
@@ -688,6 +723,98 @@ ASTIA_TEST(gfx_vt_switch_drops_a_pending_request_when_master_changes) {
     ASTIA_CHECK(f.console.resumes == 1);
 
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+}
+
+ASTIA_TEST(gfx_vt_switch_drops_a_stale_generation) {
+    fixture f;
+
+    take_master(f);
+
+    const u32 generation = f.display.master_generation_for_test();
+
+    // A request dequeued for an older master must not park this one.
+    ASTIA_CHECK(f.display.vt_switch_for_test(0, 1, generation ^ 1));
+    ASTIA_CHECK(f.console.resumes == 0);
+
+    ASTIA_CHECK(f.display.vt_switch_for_test(0, 1, generation));
+    ASTIA_CHECK(f.console.resumes == 1);
+}
+
+ASTIA_TEST(gfx_vt_switch_retries_from_a_timer_without_a_vblank_interrupt) {
+    fixture f;
+
+    f.device.accepts_vblank_handler = false;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    f.device.present_supported = true;
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
+
+    astia::arch::cpu::interrupt_enter();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    astia::arch::cpu::interrupt_exit();
+
+    host_timer = {};
+
+    // The service arms the plane flip, then the VT switch finds it blocked
+    // and falls back to the timer because there is no vblank interrupt.
+    f.display.vblank();
+
+    ASTIA_CHECK(host_timer.arms == 1);
+    ASTIA_CHECK(host_timer.callback != nullptr);
+    ASTIA_CHECK(host_timer.delay == 10ull * 1000 * 1000);
+    ASTIA_CHECK(f.display.vt_timer_armed_for_test());
+    ASTIA_CHECK(f.console.resumes == 0);
+
+    fire_host_timer();
+
+    // The retry runs on the next vblank and now parks.
+    f.display.vblank();
+
+    ASTIA_CHECK(f.console.resumes == 1);
+    ASTIA_CHECK(!f.display.vt_timer_armed_for_test());
+}
+
+ASTIA_TEST(gfx_vt_switch_clears_the_retry_timer_on_master_change) {
+    fixture f;
+
+    f.device.accepts_vblank_handler = false;
+
+    take_master(f);
+
+    const gfx_buffer_info first = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, first) == 0);
+
+    const gfx_buffer_info second = alloc(f);
+
+    f.device.present_supported = true;
+
+    ASTIA_CHECK(flip(f, second.handle, GFX_FLIP_EVENT) == 0);
+
+    astia::arch::cpu::interrupt_enter();
+
+    ASTIA_CHECK(f.display.vt_switch(0, 1));
+
+    astia::arch::cpu::interrupt_exit();
+
+    host_timer = {};
+
+    f.display.vblank();
+
+    ASTIA_CHECK(f.display.vt_timer_armed_for_test());
+
+    ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DROP_MASTER) == 0);
+    ASTIA_CHECK(!f.display.vt_timer_armed_for_test());
 }
 
 ASTIA_TEST(gfx_vt_switch_reports_a_failed_scanout_restore) {
