@@ -20,6 +20,13 @@ namespace astia::rtl8188cu::test {
         bool report_checksum = true;
         bool report_ready    = true;
 
+        /// Accesses covering this address fail, to exercise error paths.
+        u32 fail_address = 0xffffffffu;
+
+        bool failing(u32 address, usz length) const {
+            return address <= fail_address && fail_address < address + length;
+        }
+
         struct write_record {
             u32 address;
             u32 value;
@@ -57,6 +64,9 @@ namespace astia::rtl8188cu::test {
         bool read(u32 address, void* data, usz length) override {
             ++reads;
 
+            if (failing(address, length))
+                return false;
+
             // The LLT engine finishes an entry write before the driver's
             // poll reads it back: the operation field always reads idle.
             if (address <= reg_llt_init && address + length > reg_llt_init)
@@ -87,6 +97,9 @@ namespace astia::rtl8188cu::test {
 
         bool write(u32 address, const void* data, usz length) override {
             ++writes;
+
+            if (failing(address, length))
+                return false;
 
             const auto* source = static_cast<const u8*>(data);
 
@@ -159,6 +172,12 @@ namespace astia::rtl8188cu::test {
         public:
         u32 calls    = 0;
         u32 total_ms = 0;
+        u32 total_us = 0;
+
+        void microseconds(u32 value) override {
+            ++calls;
+            total_us += value;
+        }
 
         void milliseconds(u32 value) override {
             ++calls;

@@ -23,6 +23,7 @@ namespace astia::rtl8188cu {
         public:
         virtual ~delay() = default;
 
+        virtual void microseconds(u32 value) = 0;
         virtual void milliseconds(u32 value) = 0;
     };
 

@@ -10,6 +10,7 @@
 
 #include "loader.hpp"
 #include "mac_init.hpp"
+#include "phy_init.hpp"
 #include "registers.hpp"
 
 namespace {
@@ -17,6 +18,19 @@ namespace {
 
     class arch_delay final : public astia::rtl8188cu::delay {
         public:
+        void microseconds(astia::u32 value) override {
+            const astia::u64 span_ns = static_cast<astia::u64>(value) * 1000u;
+
+            if (span_ns == 0)
+                return;
+
+            const astia::u64 start = astia::arch::timer_ns();
+
+            while (astia::arch::timer_ns() - start < span_ns) {
+                astia::arch::cpu::relax();
+            }
+        }
+
         void milliseconds(astia::u32 value) override {
             const astia::u32 hz = astia::arch::timer_hz();
 
@@ -325,8 +339,14 @@ namespace astia::rtl8188cu {
             return false;
         }
 
-        // MAC/BB/RF configuration follows in the next bring-up slice: the
-        // table-driven init is what turns the firmware into a usable MAC.
+        if (!init_phy_mac(_io, wait_impl) || !init_phy_bb(_io, wait_impl)) {
+            logs::error("PHY init failed");
+            _io.close();
+
+            return false;
+        }
+
+        // The RF front end and the data path follow in the next slices.
 
         return true;
     }
