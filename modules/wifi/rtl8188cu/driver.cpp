@@ -24,6 +24,15 @@ namespace {
             if (span_ns == 0)
                 return;
 
+            // No timer source yet: timer_ns() would never advance.
+            if (astia::arch::timer_resolution_ns() == 0) {
+                for (astia::u32 spin = 0; spin < value * 8u; ++spin) {
+                    astia::arch::cpu::relax();
+                }
+
+                return;
+            }
+
             const astia::u64 start = astia::arch::timer_ns();
 
             while (astia::arch::timer_ns() - start < span_ns) {
@@ -339,14 +348,15 @@ namespace astia::rtl8188cu {
             return false;
         }
 
-        if (!init_phy_mac(_io, wait_impl) || !init_phy_bb(_io, wait_impl)) {
+        if (!init_phy_mac(_io, wait_impl) || !init_phy_bb(_io, wait_impl) ||
+            !init_phy_rf(_io, wait_impl)) {
             logs::error("PHY init failed");
             _io.close();
 
             return false;
         }
 
-        // The RF front end and the data path follow in the next slices.
+        // The data path follows in the next slices.
 
         return true;
     }
