@@ -51,17 +51,22 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings* ring,
                                              accept_view                   view,
                                              core::cltoken token) noexcept {
-            auto handle = file_for(view.fd());
+            // The ring slot names the process that submitted the SQE.  This
+            // coroutine can resume from another context (a detached
+            // completion drained by a foreign ready-queue poll), where
+            // current_process() is null: the owner must come from the slot,
+            // never from the resuming thread.
+            auto* current = slot.owner.get();
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            auto handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
             auto* stream = stream_for(handle);
             if (stream == nullptr)
                 co_return -EOPNOTSUPP;
-
-            auto* current = proc::current_process();
-            if (current == nullptr)
-                co_return -ESRCH;
 
             const auto address =
                 memory::user_ptr<astia_sockaddr>(view.address()).validate();
@@ -98,8 +103,8 @@ namespace astia::io::aio::operations {
             if (accepted.fd < 0)
                 co_return static_cast<i32>(accepted.fd);
 
-            if (address && !memory::copy_out_for(proc::current_process(),
-                                                 address.value.bytes(), &accepted.peer))
+            if (address &&
+                !memory::copy_out_for(current, address.value.bytes(), &accepted.peer))
                 co_return -EFAULT;
 
             rollback.commit();
