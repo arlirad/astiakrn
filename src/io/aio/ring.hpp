@@ -3,7 +3,6 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/platform.hpp>
-#include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/cancellation.hpp>
 #include <astia/core/spinlock.hpp>
@@ -30,10 +29,6 @@ namespace astia::io::aio::ring {
     inline astia::atomic<u32> reclaim_pending{0};
 
     inline constexpr u32 slot_count = resource_limits::queue::aio_ring_slots;
-    /// A detached completion whose driver has not resumed for this long is
-    /// reclaimed with -ECANCELED rather than wedging the ring forever.
-    inline constexpr u64 detached_reclaim_ns = 30'000'000'000ull;
-
     inline constexpr u32 parked_slot_count =
         resource_limits::queue::aio_parked_operations;
     inline constexpr u32 kernel_ring_slot_count = slot_count;
@@ -162,10 +157,6 @@ namespace astia::io::aio::ring {
             i32  result;
             bool used;
             bool ready;
-            /// When a driver that has not resumed becomes reclaimable.  A
-            /// parked operation keeps its record; one that stays active past
-            /// this bound is completed with -ECANCELED by the reclaim scan.
-            u64 deadline_ns = 0;
         };
 
         pending_detached_cqe pending_detached[aio::kernel_ring_max_entries];
@@ -197,8 +188,7 @@ namespace astia::io::aio::ring {
             if (slot.pending_detached[i].used)
                 continue;
 
-            slot.pending_detached[i] = {user_data, 0, true, false,
-                                        astia::arch::timer_ns() + detached_reclaim_ns};
+            slot.pending_detached[i] = {user_data, 0, true, false};
             index                    = i;
 
             return true;

@@ -1,7 +1,6 @@
 #include "runner.hpp"
 
 #include <astia/api/errno.h>
-#include <astia/arch/timer.hpp>
 #include <astia/core/det_task.hpp>
 
 #include "ring.hpp"
@@ -68,18 +67,13 @@ namespace astia::io::aio::runner {
         return nullptr;
     }
 
-    bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring, bool force) {
-        const astia::u64 now = astia::arch::timer_ns();
-
+    bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring) {
         bool reclaimed = false;
 
         for (astia::u32 index = 0; index < kernel_ring_max_entries; ++index) {
             ring::ring_slot::pending_detached_cqe& pending = slot.pending_detached[index];
 
             if (!pending.used || pending.ready)
-                continue;
-
-            if (!force && now < pending.deadline_ns)
                 continue;
 
             detached_state* state = nullptr;
@@ -96,12 +90,11 @@ namespace astia::io::aio::runner {
             if (state == nullptr)
                 continue;
 
-            // No parked exemption: the park sites do not publish their token
-            // into parked_op::token today, and a parked operation's
-            // continuation releases its detached record before the parked
-            // state persists.  If a park site ever stores the real token,
-            // this scan should skip parked operations again instead of
-            // reclaiming them.
+            // Only the exit path reclaims: a live operation waiting for its
+            // device (a tty read for input, a socket read for data) is
+            // indistinguishable from a lost wake by wall-clock time, and
+            // canceling it breaks a healthy long-lived wait (#1210).  A ring
+            // is still reclaimed once its process is gone.
             state->abandoned = true;
 
             if (state->cancel)
