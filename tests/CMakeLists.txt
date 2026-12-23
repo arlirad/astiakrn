@@ -1872,6 +1872,19 @@ astia_add_host_test(astia_elf_ppc_reloc_test
 )
 target_compile_definitions(astia_elf_ppc_reloc_test PRIVATE ASTIA_ELF_TEST_PPC32=1)
 astia_add_test_label(astia_elf_ppc_reloc_test "elf;ppc;host;deterministic")
+
+# ppc64: the REL24 byte-displacement encoding and the cross-TOC stub
+# reservation live in the PowerPC port code, which an x86_64 host build
+# compiles out.  This target rebuilds the shipping loader for PPC64 on the
+# host and drives big-endian ELF64 ET_REL objects through it.
+astia_add_host_test(astia_elf_ppc64_reloc_test
+        elf_ppc64_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_ppc64_reloc_test PRIVATE ASTIA_ELF_TEST_PPC64=1)
+astia_add_test_label(astia_elf_ppc64_reloc_test "elf;ppc;host;deterministic")
 astia_add_arena_test(astia_tlb_pair_test
         tlb_pair_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips/tlb_pair.cpp

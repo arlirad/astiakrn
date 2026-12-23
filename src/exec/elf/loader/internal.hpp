@@ -6,8 +6,9 @@
 // pick the port, but host tests build the shipping loader sources for a port
 // other than the one they run on: ASTIA_ELF_TEST_RISCV32 selects the RISC-V32
 // port on an x86_64 host so the shared RISC-V relocation code is testable.
-// ASTIA_ELF_TEST_MIPS32, ASTIA_ELF_TEST_MIPS64 and ASTIA_ELF_TEST_SPARC32 do
-// the same for the MIPS O32, MIPS N64 and SPARC V8 ports.
+// ASTIA_ELF_TEST_MIPS32, ASTIA_ELF_TEST_MIPS64, ASTIA_ELF_TEST_SPARC32,
+// ASTIA_ELF_TEST_PPC32 and ASTIA_ELF_TEST_PPC64 do the same for the MIPS O32,
+// MIPS N64, SPARC V8, PPC32 and PPC64 ports.
 #if defined(ASTIA_ELF_TEST_RISCV32)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN 32
@@ -22,6 +23,9 @@
 #define ASTIA_ELF_SPARC_XLEN 32
 #elif defined(ASTIA_ELF_TEST_PPC32)
 #define ASTIA_ELF_PPC 1
+#elif defined(ASTIA_ELF_TEST_PPC64)
+#define ASTIA_ELF_PPC 1
+#define ASTIA_ELF_PPC64 1
 #elif defined(__riscv)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN __riscv_xlen
@@ -41,6 +45,9 @@
 #endif
 #elif defined(__powerpc64__) || defined(__powerpc__)
 #define ASTIA_ELF_PPC 1
+#if defined(__powerpc64__)
+#define ASTIA_ELF_PPC64 1
+#endif
 #endif
 
 namespace astia::elf::loader::detail {
@@ -113,6 +120,11 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass_native   = elfclass32;
     inline constexpr u32 r_native_none     = 0;
     inline constexpr u32 r_native_relative = 22; // R_PPC_RELATIVE
+#elif defined(ASTIA_ELF_TEST_PPC64)
+    inline constexpr u16 em_native         = em_ppc64;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC64_RELATIVE
 #elif defined(__powerpc64__)
     inline constexpr u16 em_native         = em_ppc64;
     inline constexpr u8  elfclass_native   = elfclass64;
