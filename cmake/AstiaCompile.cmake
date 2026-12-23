@@ -83,6 +83,7 @@ function(astia_add_module_object)
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${_astia_module_target_flags} ${M_COMPILE_OPTIONS}
                     ${_astia_module_register_flags} ${_astia_module_api_flags}
+                    -fno-sanitize=all
                     -c "${M_SOURCE}" -o "${M_OUTPUT}"
             DEPENDS "${M_SOURCE}" ${M_DEPENDS}
             COMMENT "${M_COMMENT}")
