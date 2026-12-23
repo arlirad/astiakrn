@@ -4,6 +4,15 @@ Astia implements the POSIX realtime signal extension on top of the classic
 1..31 namespace. The public ABI lives in `include/astia/api/signal.h`; the
 kernel state machine is `signal_state` in `src/ipc/signal.hpp`.
 
+## Compatibility
+
+This extension changes the signal ABI in place: `astia_sigset_t` gained the
+`rt_mask` word, the namespace grew to 64, and `sigaction`/`siginfo` carry the
+realtime metadata. It is a **hard, unversioned ABI break** - there is no
+version negotiation or compatibility shim. The kernel and the libc must ship
+together, and old initrds (or any userland built against the previous ABI)
+are incompatible and must be rebuilt.
+
 ## Namespace
 
 Realtime signals are `ASTIA_SIGRTMIN..ASTIA_SIGRTMAX` = 34..64 (31 numbers).
@@ -83,5 +92,6 @@ arrives between the scan and the park is not lost.
 ## Limits
 
 - 31 realtime numbers; 32 and 33 are not addressable.
-- `queued_signals` instances per target queue.
+- `queued_signals` instances per target queue, shared by every realtime number
+  of that target (it is not 32 per signal).
 - `si_value` is pointer-sized: 64 bits on 64-bit ports, 32 bits on ILP32.
