@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -68,6 +69,10 @@ namespace astia::arch {
 
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
+
+            // Reinstall the FPSIMD file the handler was allowed to clobber.
+            // Only reached for a context validate_signal_context accepted.
+            astia_aarch64_restore_signal_fp(storage);
 
             return static_cast<i64>(raw_.x[0]);
         }
