@@ -13,19 +13,26 @@ function(astia_configure_kernel target)
     )
     target_link_libraries(${target} PRIVATE ${_astia_kernel_libs})
     target_link_options(${target} PRIVATE
-            -T ${ASTIA_LINKER_SCRIPT}
+            # -L must precede -T: ld resolves an INCLUDE in the script when
+            # it opens it, so the search path has to be known by then.  The
+            # attached -Wl form keeps CMake from deduplicating the repeated
+            # -L flag into one "-L a b".
             -L ${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker
+            -Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}
+            -T ${ASTIA_LINKER_SCRIPT}
     )
 endfunction()
 
 function(astia_generate_module_symbols target)
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
             ${ASTIA_LINKER_SCRIPT}
+            ${ASTIA_KERNEL_SYMBOLS_SIZE}
             ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
     add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${Python3_EXECUTABLE}
                     ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py
                     $<TARGET_FILE:${target}>
+                    ${ASTIA_KERNEL_SYMBOLS_SIZE}
             VERBATIM)
 endfunction()
 

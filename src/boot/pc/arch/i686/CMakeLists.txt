@@ -22,6 +22,7 @@ target_compile_options(astia_i686_bringup PRIVATE
 )
 
 target_link_options(astia_i686_bringup PRIVATE
+        "-Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}"
         "-T${ASTIA_LINKER_SCRIPT}"
         # port-common.ld is INCLUDE()d by the per-arch script; the linker
         # resolves includes through its search path.

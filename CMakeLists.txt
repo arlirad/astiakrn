@@ -215,6 +215,19 @@ if (NOT EXISTS "${ASTIA_LINKER_SCRIPT}")
             "${ASTIA_LINKER_SCRIPT}")
 endif ()
 
+# The .kernel_symbols reservation is measured, not guessed: the generator
+# records 25% headroom over the previous image's symbol table in this linker
+# fragment, and the scripts INCLUDE it.  Seed it at configure time so the
+# INCLUDE never sees a missing file; a build that grows the table records a
+# larger budget and re-links with it on the next run (astiakrn#85).
+set(ASTIA_KERNEL_SYMBOLS_DIR "${CMAKE_BINARY_DIR}/generated")
+set(ASTIA_KERNEL_SYMBOLS_SIZE
+        "${ASTIA_KERNEL_SYMBOLS_DIR}/kernel_symbols_size.ld")
+file(MAKE_DIRECTORY "${ASTIA_KERNEL_SYMBOLS_DIR}")
+if (NOT EXISTS "${ASTIA_KERNEL_SYMBOLS_SIZE}")
+    file(WRITE "${ASTIA_KERNEL_SYMBOLS_SIZE}" "__kernel_symbols_bytes = 1048576;\n")
+endif ()
+
 # ARMv7 kernel identity window.  The address-space port shares
 # [base, 4 GiB) into every process map, so a platform lowers it to its lowest
 # device address (the A10 peripherals start at 0x01c0_0000).  The user layout

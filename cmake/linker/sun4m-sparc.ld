@@ -1,3 +1,7 @@
+/* Measured module-symbol table reservation, written by
+   generate_module_symbols.py from the previous image's symbol count. */
+INCLUDE kernel_symbols_size.ld
+
 /*
  * SPARC V8 sun4m stage layout for the QEMU SS-5 target.
  *
@@ -85,7 +89,7 @@ SECTIONS
         __kernel_symbol_table_start = .;
         FILL(0)
         BYTE(0)
-        . += 1048575;
+        . += __kernel_symbols_bytes - 1;
         __kernel_symbol_table_end = .;
     } :rodata
 

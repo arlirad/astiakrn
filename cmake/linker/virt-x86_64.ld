@@ -1,3 +1,7 @@
+/* Measured module-symbol table reservation, written by
+   generate_module_symbols.py from the previous image's symbol count. */
+INCLUDE kernel_symbols_size.ld
+
 /* The UKI stub jumps to e_entry; PVH and Multiboot2 use their own entry
  * fields (.note.Xen and the multiboot2 entry-address tag). */
 ENTRY(_start_efi)
@@ -132,7 +136,7 @@ SECTIONS
         __kernel_symbol_table_start = .;
         FILL(0)
         BYTE(0)
-        . += 1048575;
+        . += __kernel_symbols_bytes - 1;
         __kernel_symbol_table_end = .;
     }
 
