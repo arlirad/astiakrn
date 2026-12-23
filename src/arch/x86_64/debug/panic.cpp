@@ -62,7 +62,10 @@ namespace astia::arch {
 
             dbg::record line{};
 
-            line.add("[PANIC] stack trace:");
+            // Without a fault frame the walk starts at the reporter, not at a
+            // panic site: say so instead of implying the first line is one.
+            line.add(state.fault ? "[PANIC] stack trace:"
+                                 : "[PANIC] stack trace (reporter context):");
             sink(context, line.text, line.length);
             line.clear();
 
