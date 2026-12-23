@@ -15,7 +15,7 @@
 namespace astia::proc::syscalls {
     struct sigsuspend : sys::syscall_handler<sigsuspend, sys::syscall_id::sigsuspend,
                                              sys::syscall_mode::async> {
-        static core::task<i64> invoke(sys::user_ptr<u32> mask_ptr) {
+        static core::task<i64> invoke(sys::user_ptr<astia_sigset_t> mask_ptr) {
             auto* self  = current_thread();
             auto* owner = current_process();
 
@@ -26,7 +26,7 @@ namespace astia::proc::syscalls {
             if (!range)
                 co_return -EFAULT;
 
-            signal_mask mask = 0;
+            astia_sigset_t mask{};
 
             if (!sys::copy_in(&mask, range.value.bytes()))
                 co_return -EFAULT;
@@ -35,13 +35,15 @@ namespace astia::proc::syscalls {
             // masked until either a pending signal is observed or this thread
             // is blocked, so delivery cannot fall between the check and the
             // waiter registration.
-            const signal_mask previous_mask = self->signals().blocked();
-            signal_mask_guard restore{*self, previous_mask};
+            const signal_mask    previous_mask = self->signals().blocked();
+            const rt_signal_mask previous_rt   = self->signals().rt_blocked();
+            signal_mask_guard    restore{*self, previous_mask, previous_rt};
 
             {
                 arch::interrupt_guard gate;
 
-                self->signals().set_blocked(mask);
+                self->signals().set_blocked(mask.mask);
+                self->signals().set_rt_blocked(mask.rt_mask);
 
                 if (!owner->add_signal_waiter(self))
                     co_return -EAGAIN;
@@ -57,7 +59,8 @@ namespace astia::proc::syscalls {
                 }
 
                 if (self->signals().has_unblocked_pending() ||
-                    owner->signals().has_pending_for(~self->signals().blocked()))
+                    owner->signals().has_pending_for(~self->signals().blocked(),
+                                                     ~self->signals().rt_blocked()))
                     break;
 
                 co_await signal_park{*owner, *self, gate};
