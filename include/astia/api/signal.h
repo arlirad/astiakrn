@@ -16,14 +16,19 @@
  * every send adds one instance carrying its own astia_siginfo_t (including
  * si_value), up to the target's queue limit.  Instances of one signal number
  * are delivered FIFO; across numbers the lowest number is delivered first.
- * A send that finds the queue full fails with EAGAIN. */
+ * A send that finds the queue full fails with EAGAIN.
+ *
+ * ABI: this is a hard, unversioned break - astia_sigset_t grew rt_mask and
+ * the namespace grew to 64 - so kernel and libc must ship together, and old
+ * initrds (built against the previous ABI) are incompatible. */
 #define ASTIA_SIGRTMIN 34
 #define ASTIA_SIGRTMAX 64
 #define ASTIA_SIGRT_COUNT (ASTIA_SIGRTMAX - ASTIA_SIGRTMIN + 1)
 
-/* Instances one target (thread or process) may have queued at once; the
- * kernel's SIGQUEUE_MAX.  A send past it fails with EAGAIN.  The kernel
- * asserts this equals its internal queue policy. */
+/* Instances one target (thread or process) may have queued at once, shared by
+ * every realtime number of that target; the kernel's SIGQUEUE_MAX.  A send
+ * past it fails with EAGAIN.  The kernel asserts this equals its internal
+ * queue policy. */
 #define ASTIA_SIGQUEUE_MAX 32
 
 /* Payload carried by sigqueue() and reported as si_value.  The union is
