@@ -11,19 +11,36 @@
 
 namespace astia::arch {
     namespace {
-        struct signal_context {
-            u64 mode;
-            u64 o0, o1, o2, o3, o4, o5, o7;
-            u64 tpc, tnpc, tstate;
-            u64 sp;
-            u64 l0, l1, l2, l3, l4, l5, l6, l7;
-            u64 i0, i1, i2, i3, i4, i5, i6, i7;
-            u64 blocked;
-            u64 flags;
-            u64 fault_tpc;
+        /// The versioned FP extension appended after the frozen base frame.
+        /// regs[] must stay 8-byte aligned: the assembly moves it as
+        /// doubleword registers.
+        struct signal_fp {
+            u64 regs[32];
+            u64 fsr;
+            u32 fprs;
+            u32 version;
+            u32 reserved;
         };
 
-        static_assert(sizeof(signal_context) == sizeof(astia_sparc64_signal_context_t));
+        struct signal_context {
+            u64       mode;
+            u64       o0, o1, o2, o3, o4, o5, o7;
+            u64       tpc, tnpc, tstate;
+            u64       sp;
+            u64       l0, l1, l2, l3, l4, l5, l6, l7;
+            u64       i0, i1, i2, i3, i4, i5, i6, i7;
+            u64       blocked;
+            u64       flags;
+            u64       fault_tpc;
+            signal_fp fp;
+        };
+
+        extern "C" void astia_sparc64_capture_signal_fp(signal_fp* storage);
+
+        static_assert(__builtin_offsetof(signal_context, fp) ==
+                      sizeof(astia_sparc64_signal_context_t));
+        static_assert(sizeof(signal_context) ==
+                      sizeof(astia_sparc64_signal_context_v2_t));
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
 
 #define ASTIA_SPARC64_SIGNAL_FIELD(field)                      \
@@ -49,6 +66,19 @@ namespace astia::arch {
         ASTIA_SPARC64_SIGNAL_FIELD(blocked);
         ASTIA_SPARC64_SIGNAL_FIELD(flags);
         ASTIA_SPARC64_SIGNAL_FIELD(fault_tpc);
+
+        // The FP tail is the versioned extension: version is the header's
+        // validity word and regs[] starts 8-byte aligned for the assembly.
+        static_assert(__builtin_offsetof(signal_context, fp) ==
+                      __builtin_offsetof(astia_sparc64_signal_context_v2_t, fp));
+        static_assert(__builtin_offsetof(signal_fp, regs) ==
+                      __builtin_offsetof(astia_sparc64_signal_fp_t, regs));
+        static_assert(__builtin_offsetof(signal_fp, fsr) ==
+                      __builtin_offsetof(astia_sparc64_signal_fp_t, fsr));
+        static_assert(__builtin_offsetof(signal_fp, fprs) ==
+                      __builtin_offsetof(astia_sparc64_signal_fp_t, fprs));
+        static_assert(__builtin_offsetof(signal_fp, version) ==
+                      __builtin_offsetof(astia_sparc64_signal_fp_t, version));
 
 #undef ASTIA_SPARC64_SIGNAL_FIELD
 
@@ -76,6 +106,10 @@ namespace astia::arch {
         saved.sp      = image.stack_pointer();
         saved.blocked = blocked;
         saved.flags   = alt_stack ? signal_context_alt_stack : 0;
+
+        // The handler runs on the same FP file, so the interrupted image
+        // must ride with the context or handler FP writes clobber it.
+        astia_sparc64_capture_signal_fp(&saved.fp);
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -90,6 +124,8 @@ namespace astia::arch {
         saved         = signal_context{};
         saved.blocked = blocked;
         saved.flags   = alt_stack ? signal_context_alt_stack : 0;
+
+        astia_sparc64_capture_signal_fp(&saved.fp);
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame*) {

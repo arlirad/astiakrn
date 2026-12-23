@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -93,6 +94,10 @@ namespace astia::arch {
 
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
+
+            // The FP file lives in the versioned extension past the layout;
+            // restore it from the full context, not from raw_.
+            astia_sparc64_restore_signal_fp(storage);
 
             return static_cast<i64>(raw_.o[0]);
         }

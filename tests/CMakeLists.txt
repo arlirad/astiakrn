@@ -451,6 +451,15 @@ astia_add_host_test(astia_sparc_mmu_access_test sparc_mmu_access_test.cpp)
 target_include_directories(astia_sparc_mmu_access_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
 astia_add_test_label(astia_sparc_mmu_access_test "sparc;deterministic;host")
+
+# sparc64 signal FP extension: the public header is the ABI contract between
+# the assembly save/restore and the C signal path.  Header-only compile test;
+# the host cannot execute SPARC instructions.
+astia_add_host_test(astia_sparc64_signal_context_test sparc64_signal_context_test.cpp)
+target_include_directories(astia_sparc64_signal_context_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/sparc64)
+astia_add_test_label(astia_sparc64_signal_context_test
+        "sparc64;arch;signal;host;deterministic")
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
