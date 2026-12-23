@@ -100,6 +100,16 @@ namespace astia::proc::scheduler {
                    value->owner()->state() != process_state::stopped;
         }
 
+        /// Raise the CPU's epoch to the dispatched minimum.  Caller holds
+        /// the queue lock.  The epoch only grows, so one long run cannot be
+        /// followed by a sleeper carrying credit from before it.
+        void advance_epoch(cpu_state& state) {
+            const u64 minimum = state.queue.minimum_vruntime();
+
+            if (minimum > state.epoch)
+                state.epoch = minimum;
+        }
+
         /// Admit `value` to its owner's run queue, deferring the wake when the
         /// queue is saturated.  Returns false only when the CPU cannot take it
         /// at all; the caller must then not leave the thread runnable.
@@ -219,16 +229,6 @@ namespace astia::proc::scheduler {
             }
 
             return false;
-        }
-
-        /// Raise the CPU's epoch to the dispatched minimum.  Caller holds
-        /// the queue lock.  The epoch only grows, so one long run cannot be
-        /// followed by a sleeper carrying credit from before it.
-        void advance_epoch(cpu_state& state) {
-            const u64 minimum = state.queue.minimum_vruntime();
-
-            if (minimum > state.epoch)
-                state.epoch = minimum;
         }
 
         thread* select_next(u32 index) {
