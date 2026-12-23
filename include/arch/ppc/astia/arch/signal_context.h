@@ -70,8 +70,13 @@ typedef struct astia_ppc_signal_context {
 
 typedef struct astia_ppc_signal_fp {
     uint64_t fpr[32]; /* f0..f31, one doubleword each. */
-    uint32_t fpscr;   /* Floating-point status and control register. */
+    /* mffs puts FPSCR in the low half of the doubleword and stfd is
+     * big-endian, so the FPSCR lands 4 bytes after the store: 0x100 holds
+     * the version tag (the store's undefined high word) and 0x104 holds
+     * FPSCR.  A restore reads the version first, then lfd 0x100 + mtfsf
+     * consumes the FPSCR half. */
     uint32_t version; /* ASTIA_PPC_SIGNAL_FP_VERSION when the file is live. */
+    uint32_t fpscr;   /* Floating-point status and control register. */
 } astia_ppc_signal_fp_t;
 
 /* The complete context a current kernel hands to a handler and reads back on

@@ -98,8 +98,8 @@ ASTIA_TEST(ppc_signal_context_fp_extension_is_pinned) {
     static_assert(sizeof(astia_ppc_signal_fp_t) == 264);
     static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr) == 0);
     static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr[31]) == 248);
-    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpscr) == 256);
-    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, version) == 260);
+    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, version) == 256);
+    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpscr) == 260);
     static_assert(__builtin_offsetof(astia_ppc_signal_context_v2_t, fp) == 168);
     static_assert(sizeof(astia_ppc_signal_context_v2_t) == 432);
 

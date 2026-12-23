@@ -312,9 +312,9 @@ astia_ppc_capture_signal_fp:
     stfd %f30, 0xf0(%r3)
     stfd %f31, 0xf8(%r3)
     mffs %f0
-    stfd %f0, 0x100(%r3)
+    stfd %f0, 0x100(%r3) /* FPSCR in the low (0x104) half, big-endian */
     li %r0, 1
-    stw %r0, 0x104(%r3) /* ASTIA_PPC_SIGNAL_FP_VERSION */
+    stw %r0, 0x100(%r3) /* ASTIA_PPC_SIGNAL_FP_VERSION, high half */
     mtmsr %r5
     isync
 1:
@@ -334,7 +334,7 @@ astia_ppc_capture_signal_fp:
 .global astia_ppc_restore_signal_fp
 .type astia_ppc_restore_signal_fp, @function
 astia_ppc_restore_signal_fp:
-    lwz %r0, 0x104(%r3)
+    lwz %r0, 0x100(%r3)
     cmpwi %r0, 1
     bne 1f
     andi. %r4, %r4, MSR_FP

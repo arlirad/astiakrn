@@ -140,12 +140,12 @@ namespace astia::arch {
         // The FP tail is a versioned extension after the frozen base: the 39
         // image words and the three bookkeeping words keep their positions,
         // and fpr[] starts at 168 (8-byte aligned for stfd/lfd).  context.S
-        // moves fpr[] as doublewords and reads the version word at 260.
+        // moves fpr[] as doublewords and reads the version word at 256.
         static_assert(sizeof(astia_ppc_signal_fp_t) == 264);
         static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr) == 0);
         static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr[31]) == 248);
-        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpscr) == 256);
-        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, version) == 260);
+        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, version) == 256);
+        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpscr) == 260);
         static_assert(__builtin_offsetof(astia_ppc_signal_context_v2_t, fp) == 168);
         static_assert(sizeof(astia_ppc_signal_context_v2_t) == 432);
         static_assert(__builtin_offsetof(signal_context, fp) ==
