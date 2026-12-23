@@ -145,13 +145,19 @@ namespace astia::core {
 
         arch::interrupt_spinlock_guard guard(queue.lock);
 
+        // Dedup only against queued slots.  A running slot's continuation can
+        // re-park on a new completion, and a fresh completion restarts its
+        // generation at 1: matching the running slot would silently drop the
+        // wake for the new park (astiakrn#1300).  A duplicate schedule for
+        // the same park cannot slip through either way - one completion
+        // completes at most once (begin_completion is a CAS from pending).
         for (u16 i = 0; i < queue_capacity * 2; ++i) {
             resume_slot& slot = queue.slots[i];
 
             const auto state = static_cast<slot_state>(
                 astia::atomic_ref<u8>(slot.state).load(astia::memory_order::acquire));
 
-            if ((state == slot_state::queued || state == slot_state::running) &&
+            if (state == slot_state::queued &&
                 slot.continuation.address() == continuation.address() &&
                 slot.generation == generation)
                 return true;

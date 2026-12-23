@@ -106,3 +106,87 @@ ASTIA_TEST(resume_queue_normal_boot_is_unchanged) {
     ASTIA_CHECK(flush_count == 0);
     ASTIA_CHECK(captured_size == 0);
 }
+
+namespace {
+    struct dedup_probe_state {
+        std::coroutine_handle<> handle{};
+        int                     resumed     = 0;
+        bool                    rescheduled = false;
+    };
+
+    struct dedup_probe {
+        struct promise_type {
+            dedup_probe get_return_object() {
+                return {std::coroutine_handle<promise_type>::from_promise(*this)};
+            }
+
+            std::suspend_always initial_suspend() {
+                return {};
+            }
+
+            std::suspend_always final_suspend() noexcept {
+                return {};
+            }
+
+            void return_void() {}
+
+            void unhandled_exception() {}
+        };
+
+        std::coroutine_handle<promise_type> handle;
+    };
+
+    struct capture_handle {
+        dedup_probe_state& state;
+
+        bool await_ready() const {
+            return false;
+        }
+
+        bool await_suspend(std::coroutine_handle<> value) {
+            state.handle = value;
+
+            return false; // do not suspend: only capture the handle
+        }
+
+        void await_resume() const {}
+    };
+
+    /// First resume runs while its own slot is RUNNING and asks for the same
+    /// continuation and generation again - the shape a re-parked wait has,
+    /// because a fresh completion restarts its generation at 1.
+    dedup_probe dedup_probe_body(dedup_probe_state& state) {
+        co_await capture_handle{state};
+
+        ++state.resumed;
+
+        if (state.resumed == 1) {
+            state.rescheduled = astia::core::schedule_resume(state.handle, 1);
+
+            co_await std::suspend_always{};
+
+            ++state.resumed; // only a second resume reaches here
+        }
+    }
+} // namespace
+
+ASTIA_TEST(resume_queue_running_slot_does_not_drop_the_new_resume) {
+    astia::core::detail::reset_resume_queues_for_test();
+
+    ASTIA_CHECK(astia::core::initialize_resume_queues() == astia::core::init_error::none);
+
+    dedup_probe_state state;
+    dedup_probe       probe = dedup_probe_body(state);
+
+    ASTIA_CHECK(astia::core::schedule_resume(probe.handle, 1));
+
+    // The probe runs with its slot RUNNING and re-schedules itself.
+    (void) astia::core::drain_resumes();
+    (void) astia::core::drain_resumes();
+
+    // A correct dedup only matches queued slots, so the second resume runs.
+    ASTIA_CHECK(state.rescheduled);
+    ASTIA_CHECK(state.resumed == 2);
+
+    probe.handle.destroy();
+}
