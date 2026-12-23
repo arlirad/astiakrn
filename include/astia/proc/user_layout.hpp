@@ -123,6 +123,13 @@ namespace astia::proc {
     static_assert(user_stack_top < user_address_limit);
     static_assert(user_stack_bytes != 0 && (user_stack_bytes % mm::page_size) == 0);
     static_assert(user_stack_top >= user_stack_bytes);
+    // The initial stack is mapped MAP_FIXED at [user_stack_top -
+    // user_stack_bytes, user_stack_top), and src/dl owns
+    // [user_dynamic_image_first, user_dynamic_image_last) without consulting
+    // process VMAs: the two windows must not overlap (astiakrn#1297).
+    static_assert(user_stack_top <= user_dynamic_image_first ||
+                      user_stack_top - user_stack_bytes >= user_dynamic_image_last,
+                  "the user stack must not overlap the dynamic-image window");
     static_assert(user_ring_slot_span != 0 &&
                   (user_ring_base % user_ring_slot_span) == 0);
     static_assert(user_ring_base + user_ring_slot_span <= user_address_limit);
