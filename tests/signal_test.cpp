@@ -501,6 +501,159 @@ ASTIA_TEST(signal_state_alarm_respects_ignore_and_block_mask) {
     ASTIA_CHECK(blocked.has_unblocked_interrupting());
 }
 
+ASTIA_TEST(signal_realtime_namespace_matches_the_public_abi) {
+    ASTIA_CHECK(ASTIA_SIGRTMIN == 34);
+    ASTIA_CHECK(ASTIA_SIGRTMAX == 64);
+    ASTIA_CHECK(astia::sigrtmin == ASTIA_SIGRTMIN);
+    ASTIA_CHECK(astia::sigrtmax == ASTIA_SIGRTMAX);
+    ASTIA_CHECK(astia::rt_signal_count == 31);
+    ASTIA_CHECK(astia::rt_signal(0) == astia::signal_number::rtmin);
+    ASTIA_CHECK(astia::rt_signal(astia::rt_signal_count - 1) ==
+                astia::signal_number::rtmax);
+    ASTIA_CHECK(astia::valid_signal(astia::signal_number::rtmin));
+    ASTIA_CHECK(astia::valid_signal(astia::signal_number::rtmax));
+    ASTIA_CHECK(!astia::valid_signal(static_cast<astia::signal_number>(32)));
+    ASTIA_CHECK(!astia::valid_signal(static_cast<astia::signal_number>(33)));
+    ASTIA_CHECK(!astia::valid_signal(static_cast<astia::signal_number>(65)));
+    ASTIA_CHECK(astia::signal_bit(astia::signal_number::rtmin) == 0);
+    ASTIA_CHECK(astia::rt_signal_bit(astia::signal_number::rtmin) == 1);
+    ASTIA_CHECK(astia::rt_signal_bit(astia::signal_number::rtmax) == 0x40000000u);
+    ASTIA_CHECK(astia::rt_signal_mask_all == 0x7fffffffu);
+}
+
+ASTIA_TEST(signal_state_queues_realtime_instances_fifo) {
+    astia::signal_state state;
+    const auto          rt = astia::rt_signal(0);
+
+    const astia::signal_info first{0, 0, ASTIA_SI_QUEUE, 11, 100, 0, 0xaa, 0x1111};
+    const astia::signal_info second{0, 0, ASTIA_SI_QUEUE, 22, 200, 0, 0xbb, 0x2222};
+    astia::signal_info       observed{};
+
+    ASTIA_CHECK(state.send(rt, first));
+    ASTIA_CHECK(state.send(rt, second));
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(rt));
+    ASTIA_CHECK(state.pending() == 0);
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.signo == static_cast<astia::i32>(rt));
+    ASTIA_CHECK(observed.pid == 11);
+    ASTIA_CHECK(observed.uid == 100);
+    ASTIA_CHECK(observed.addr == 0xaa);
+    ASTIA_CHECK(observed.value == 0x1111);
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(rt));
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.pid == 22);
+    ASTIA_CHECK(observed.value == 0x2222);
+    ASTIA_CHECK(state.rt_pending() == 0);
+    ASTIA_CHECK(state.take_unblocked() == static_cast<astia::signal_number>(0));
+}
+
+ASTIA_TEST(signal_state_prioritises_the_lowest_realtime_number) {
+    astia::signal_state state;
+    const auto          high = astia::rt_signal(5);
+    const auto          low  = astia::rt_signal(2);
+
+    ASTIA_CHECK(state.send(high, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 55}));
+    ASTIA_CHECK(state.send(low, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 22}));
+    ASTIA_CHECK(state.send(high, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 66}));
+
+    astia::signal_info observed{};
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == low);
+    ASTIA_CHECK(observed.value == 22);
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == high);
+    ASTIA_CHECK(observed.value == 55);
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == high);
+    ASTIA_CHECK(observed.value == 66);
+}
+
+ASTIA_TEST(signal_state_realtime_blocking_hides_and_keeps_instances) {
+    astia::signal_state state;
+    const auto          low  = astia::rt_signal(1);
+    const auto          high = astia::rt_signal(7);
+
+    ASTIA_CHECK(state.send(low, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 1}));
+    ASTIA_CHECK(state.send(high, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 7}));
+
+    state.block_rt(astia::rt_signal_bit(low));
+
+    ASTIA_CHECK(state.rt_blocked() == astia::rt_signal_bit(low));
+    ASTIA_CHECK(state.has_unblocked_pending());
+    ASTIA_CHECK(state.has_pending_for(0, astia::rt_signal_bit(low)));
+    ASTIA_CHECK(!state.has_pending_for(0, astia::rt_signal_bit(astia::rt_signal(2))));
+
+    astia::signal_info observed{};
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == high);
+    ASTIA_CHECK(observed.value == 7);
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(low));
+
+    state.unblock_rt(astia::rt_signal_bit(low));
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == low);
+    ASTIA_CHECK(observed.value == 1);
+    ASTIA_CHECK(state.rt_pending() == 0);
+}
+
+ASTIA_TEST(signal_state_realtime_wait_selects_matching_lowest) {
+    astia::signal_state state;
+    const auto          wanted = astia::rt_signal(4);
+    const auto          other  = astia::rt_signal(1);
+    astia::signal_info  observed{};
+
+    // The wait loop checks take_matching before parking; an empty queue
+    // reports 0 and keeps the waiter registered.
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(wanted), &observed) ==
+                static_cast<astia::signal_number>(0));
+
+    ASTIA_CHECK(state.send(other, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 11}));
+    ASTIA_CHECK(state.send(wanted, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 44}));
+
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(wanted), &observed) ==
+                wanted);
+    ASTIA_CHECK(observed.value == 44);
+    // A signal outside the requested set stays pending with its payload.
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(other));
+
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(wanted), &observed) ==
+                static_cast<astia::signal_number>(0));
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(other), &observed) == other);
+    ASTIA_CHECK(observed.value == 11);
+}
+
+ASTIA_TEST(signal_state_realtime_ignore_discards_every_instance) {
+    astia::signal_state state;
+    const auto          rt = astia::rt_signal(9);
+
+    for (astia::u32 i = 0; i < 3; ++i) {
+        ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, i}));
+    }
+
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(rt));
+    ASTIA_CHECK(state.disposition(rt, {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(state.rt_pending() == 0);
+    ASTIA_CHECK(state.take_unblocked() == static_cast<astia::signal_number>(0));
+}
+
+ASTIA_TEST(signal_state_realtime_queue_is_bounded_and_reports_full) {
+    astia::signal_state state;
+    const auto          rt = astia::rt_signal(3);
+
+    for (astia::u32 i = 0; i < astia::signal_state::queued_capacity; ++i) {
+        ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, i}));
+    }
+
+    ASTIA_CHECK(!state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 999}));
+
+    astia::signal_info observed{};
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.value == 0);
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 1234}));
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.value == 1);
+}
+
 ASTIA_TEST(signal_permission_matches_process_credentials) {
     ASTIA_CHECK(astia::proc::signal_permission(1, 1, 0, 0) == false);
     ASTIA_CHECK(astia::proc::signal_permission(1, 1, 1, 0));
@@ -660,7 +813,7 @@ ASTIA_TEST(signal_default_actions_match_posix_categories) {
 }
 
 ASTIA_TEST(signal_info_initialization_covers_full_abi_storage) {
-    const auto info = astia::proc::make_siginfo(11, 0, 1, 42, 1000, 7, 0x1234);
+    const auto info = astia::proc::make_siginfo(11, 0, 1, 42, 1000, 7, 0x1234, 0x5678);
 
     ASTIA_CHECK(info.signo == 11);
     ASTIA_CHECK(info.errno_value == 0);
@@ -669,6 +822,7 @@ ASTIA_TEST(signal_info_initialization_covers_full_abi_storage) {
     ASTIA_CHECK(info.uid == 1000);
     ASTIA_CHECK(info.status == 7);
     ASTIA_CHECK(info.addr == 0x1234);
+    ASTIA_CHECK(info.value.sival_ptr == 0x5678);
 
     const auto* bytes = reinterpret_cast<const astia::u8*>(&info);
 
@@ -687,6 +841,7 @@ ASTIA_TEST(signal_info_initialization_covers_full_abi_storage) {
     cover(offsetof(astia_siginfo_t, uid), sizeof(info.uid));
     cover(offsetof(astia_siginfo_t, status), sizeof(info.status));
     cover(offsetof(astia_siginfo_t, addr), sizeof(info.addr));
+    cover(offsetof(astia_siginfo_t, value), sizeof(info.value));
 
     for (astia::usz i = 0; i < sizeof(astia_siginfo_t); ++i) {
         ASTIA_CHECK(covered[i] || bytes[i] == 0);
@@ -706,8 +861,8 @@ ASTIA_TEST(x86_64_signal_abi_keeps_register_order_and_frame_size) {
     ASTIA_CHECK(offsetof(astia_x86_64_fx_t, mxcsr) == 24);
     ASTIA_CHECK(offsetof(astia_x86_64_fx_t, st) == 32);
     ASTIA_CHECK(offsetof(astia_x86_64_fx_t, xmm) == 160);
-    ASTIA_CHECK(sizeof(astia_sigaction_t) == 24);
-    ASTIA_CHECK(sizeof(astia_siginfo_t) == 32);
+    ASTIA_CHECK(sizeof(astia_sigaction_t) == 32);
+    ASTIA_CHECK(sizeof(astia_siginfo_t) == 40);
     ASTIA_CHECK(ASTIA_SA_NOCLDWAIT == 2);
     ASTIA_CHECK(ASTIA_SA_SIGINFO == 4);
     ASTIA_CHECK(ASTIA_SA_NOCLDSTOP == 8);

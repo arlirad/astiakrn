@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/api/signal.h>
 #include <astia/common.hpp>
 
 namespace astia {
@@ -36,11 +37,19 @@ namespace astia {
         io     = 29,
         pwr    = 30,
         sys    = 31,
+        rtmin  = ASTIA_SIGRTMIN,
+        rtmax  = ASTIA_SIGRTMAX,
     };
 
     inline constexpr u32 signal_count = 32;
-    using signal_mask                 = u32;
-    using signal_handler              = void (*)(int);
+    /// Realtime signals live in ASTIA_SIGRTMIN..ASTIA_SIGRTMAX; the classic
+    /// bitmask cannot name them, so they carry a parallel range-indexed mask.
+    inline constexpr u8  sigrtmin        = ASTIA_SIGRTMIN;
+    inline constexpr u8  sigrtmax        = ASTIA_SIGRTMAX;
+    inline constexpr u32 rt_signal_count = ASTIA_SIGRT_COUNT;
+    using signal_mask                    = u32;
+    using rt_signal_mask                 = u32;
+    using signal_handler                 = void (*)(int);
 
     struct signal_info {
         i32 signo       = 0;
@@ -50,6 +59,8 @@ namespace astia {
         u32 uid         = 0;
         i32 status      = 0;
         u64 addr        = 0;
+        /// sigqueue payload; zero for every non-queued source.
+        u64 value = 0;
     };
 
     enum class signal_mask_operation : u8 {
@@ -94,17 +105,50 @@ namespace astia {
         signal_handler handler  = nullptr;
         u64            restorer = 0;
         signal_mask    mask     = 0;
+        rt_signal_mask rt_mask  = 0;
         u32            flags    = 0;
     };
+
+    constexpr bool is_rt_signal(signal_number signal) {
+        const u8 value = static_cast<u8>(signal);
+
+        return value >= sigrtmin && value <= sigrtmax;
+    }
 
     constexpr bool valid_signal(signal_number signal) {
         const u8 value = static_cast<u8>(signal);
 
-        return value > 0 && value < signal_count;
+        return (value > 0 && value < signal_count) || is_rt_signal(signal);
     }
 
     constexpr signal_mask signal_bit(signal_number signal) {
-        return valid_signal(signal) ? (signal_mask{1} << static_cast<u8>(signal)) : 0;
+        return valid_signal(signal) && !is_rt_signal(signal)
+                   ? (signal_mask{1} << static_cast<u8>(signal))
+                   : 0;
+    }
+
+    /// The realtime half of a set: bit n names signal sigrtmin + n.
+    constexpr rt_signal_mask rt_signal_bit(signal_number signal) {
+        return is_rt_signal(signal)
+                   ? (rt_signal_mask{1} << (static_cast<u8>(signal) - sigrtmin))
+                   : 0;
+    }
+
+    constexpr rt_signal_mask rt_signal_mask_all =
+        (rt_signal_mask{1} << rt_signal_count) - 1;
+
+    constexpr signal_number rt_signal(u32 index) {
+        return static_cast<signal_number>(static_cast<u8>(sigrtmin + index));
+    }
+
+    /// Lowest-numbered signal in a realtime pending set, or 0 when empty.
+    constexpr signal_number lowest_rt_signal(rt_signal_mask mask) {
+        for (u32 index = 0; index < rt_signal_count; ++index) {
+            if ((mask & (rt_signal_mask{1} << index)) != 0)
+                return rt_signal(index);
+        }
+
+        return static_cast<signal_number>(0);
     }
 
     constexpr bool is_uncatchable(signal_number signal) {
@@ -157,7 +201,7 @@ namespace astia {
             return _fault_depth;
         }
 
-        void enter(u64 context, bool fault) {
+        void enter(u64 context, bool fault, rt_signal_mask rt_blocked = 0) {
             if (fault)
                 ++_fault_depth;
 
@@ -167,22 +211,36 @@ namespace astia {
                 return;
             }
 
-            _frames[_count++] = {context, _fault_depth};
+            _frames[_count++] = {context, _fault_depth, rt_blocked};
         }
 
-        void leave(u64 context) {
+        /// Resume the record for `context`.  When the frame is still tracked,
+        /// `restored_rt_blocked` receives the realtime mask that was blocked
+        /// when it was entered (the arch context only carries the classic
+        /// half).  Returns false when the frame was never tracked or the
+        /// record overflowed, in which case nothing is restored.
+        bool leave(u64 context, rt_signal_mask* restored_rt_blocked) {
             if (_overflow)
-                return;
+                return false;
 
             for (u32 index = _count; index > 0; --index) {
                 if (_frames[index - 1].context != context)
                     continue;
 
+                if (restored_rt_blocked != nullptr)
+                    *restored_rt_blocked = _frames[index - 1].rt_blocked;
+
                 _fault_depth = _frames[index - 1].saved_fault_depth;
                 _count       = index - 1;
 
-                return;
+                return true;
             }
+
+            return false;
+        }
+
+        void leave(u64 context) {
+            (void) leave(context, nullptr);
         }
 
         void reset() {
@@ -193,8 +251,9 @@ namespace astia {
 
         private:
         struct frame {
-            u64 context           = 0;
-            u32 saved_fault_depth = 0;
+            u64            context           = 0;
+            u32            saved_fault_depth = 0;
+            rt_signal_mask rt_blocked        = 0;
         };
 
         frame _frames[capacity]{};
@@ -204,6 +263,9 @@ namespace astia {
     };
 
     constexpr signal_default default_action(signal_number signal) {
+        // The realtime range terminates by default; only the two range
+        // markers are enumerators, and every other rt value falls through
+        // to the final return.
         switch (signal) {
         case signal_number::chld:
         case signal_number::cont:
@@ -239,6 +301,8 @@ namespace astia {
         case signal_number::vtalrm:
         case signal_number::prof:
         case signal_number::pwr:
+        case signal_number::rtmin:
+        case signal_number::rtmax:
             return signal_default::terminate;
         }
 

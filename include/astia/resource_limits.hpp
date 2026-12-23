@@ -56,10 +56,13 @@ namespace astia::resource_limits {
         inline constexpr u32 scheduler_runnable    = 32;
         inline constexpr u32 resume                = 256;
         inline constexpr u32 signal_waiters        = 16;
-        inline constexpr u32 unix_datagrams        = 32;
-        inline constexpr u32 rcu_retired           = 256;
-        inline constexpr u32 futex_waiters         = 64;
-        inline constexpr u32 futex_buckets         = 4;
+        /// Queued instances of realtime signals per target (thread or
+        /// process).  SIGQUEUE_MAX in POSIX terms; a send past it is EAGAIN.
+        inline constexpr u32 queued_signals = 32;
+        inline constexpr u32 unix_datagrams = 32;
+        inline constexpr u32 rcu_retired    = 256;
+        inline constexpr u32 futex_waiters  = 64;
+        inline constexpr u32 futex_buckets  = 4;
     }
 
     namespace coroutine {

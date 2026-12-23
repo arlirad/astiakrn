@@ -48,17 +48,19 @@ namespace astia::proc::syscalls {
             info.uid = owner->uid();
 
             if (!target->signals().send_pending(signal, info))
-                return -EINVAL;
+                return is_rt_signal(signal) ? -EAGAIN : -EINVAL;
 
             const bool interruptible =
                 disposition.action == signal_action::handler
                     ? (disposition.flags & ASTIA_SA_RESTART) == 0
                     : disposition.action == signal_action::default_action &&
                           default_action(signal) != signal_default::ignore;
+            const bool blocked =
+                is_rt_signal(signal)
+                    ? (target->signals().rt_blocked() & rt_signal_bit(signal)) != 0
+                    : (target->signals().blocked() & signal_bit(signal)) != 0;
             const bool futex_woken =
-                interruptible &&
-                (target->signals().blocked() & signal_bit(signal)) == 0 &&
-                futex_interrupt_thread(target.get());
+                interruptible && !blocked && futex_interrupt_thread(target.get());
 
             if (signal == signal_number::kill) {
                 owner->signal_termination(signal_number::kill);
