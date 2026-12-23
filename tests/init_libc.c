@@ -384,8 +384,6 @@ struct libc_getattr_race {
     pthread_t    target;
     volatile int release;
     volatile int started;
-    volatile int saw_success;
-    volatile int saw_esrch;
     volatile int failures;
 };
 
@@ -418,13 +416,8 @@ static void* libc_getattr_race_query(void* opaque) {
             if (pthread_attr_getstacksize(&attr, &stack_size) != 0 ||
                 stack_size < 64 * 1024)
                 __atomic_store_n(&race->failures, 1, __ATOMIC_RELEASE);
-
-            __atomic_store_n(&race->saw_success, 1, __ATOMIC_RELEASE);
         }
-        else if (result == ESRCH) {
-            __atomic_store_n(&race->saw_esrch, 1, __ATOMIC_RELEASE);
-        }
-        else {
+        else if (result != ESRCH) {
             __atomic_store_n(&race->failures, 1, __ATOMIC_RELEASE);
         }
 
@@ -6650,10 +6643,19 @@ int main(int argc, char** argv) {
     {
         struct libc_getattr_race race = {0};
         pthread_t                query;
+        pthread_attr_t           attr;
+
+        size_t stack_size = 0;
 
         if (pthread_create(&race.target, NULL, libc_getattr_race_target, &race) != 0 ||
             pthread_create(&query, NULL, libc_getattr_race_query, &race) != 0)
             return 82;
+
+        /* The target spins on release, so it is alive here: a live thread
+           must report a usable stack.  This half is deterministic. */
+        if (pthread_getattr_np(race.target, &attr) != 0 ||
+            pthread_attr_getstacksize(&attr, &stack_size) != 0 || stack_size < 64 * 1024)
+            return 83;
 
         while (__atomic_load_n(&race.started, __ATOMIC_ACQUIRE) == 0) {
             sched_yield();
@@ -6661,10 +6663,14 @@ int main(int argc, char** argv) {
 
         __atomic_store_n(&race.release, 1, __ATOMIC_RELEASE);
 
-        if (pthread_join(race.target, NULL) != 0 || pthread_join(query, NULL) != 0 ||
-            __atomic_load_n(&race.saw_success, __ATOMIC_ACQUIRE) == 0 ||
-            __atomic_load_n(&race.saw_esrch, __ATOMIC_ACQUIRE) == 0 ||
-            __atomic_load_n(&race.failures, __ATOMIC_ACQUIRE) != 0)
+        if (pthread_join(race.target, NULL) != 0 || pthread_join(query, NULL) != 0)
+            return 83;
+
+        /* Inside the window either outcome is legal: success while the
+           target still exists, ESRCH once it is gone.  A dead-but-unjoined
+           thread may keep reporting its stack, so requiring ESRCH made this
+           check racy; only an inconsistent observation fails. */
+        if (__atomic_load_n(&race.failures, __ATOMIC_ACQUIRE) != 0)
             return 83;
     }
 
