@@ -155,6 +155,43 @@ ASTIA_TEST(page_map_map_2m_round_trip) {
     ASTIA_CHECK(pm.translate(0x2fffff) == phys + 0xfffff);
 }
 
+ASTIA_TEST(page_map_map_2m_moves_pat_to_bit_12) {
+    auto                 pm   = make_map();
+    const astia::paddr_t phys = astia_test::arena_base + 0x400000; // 2 MiB aligned
+
+    ASTIA_CHECK(pm.map_2m(0x200000, phys, rw | page_flags::write_combining));
+
+    // Walk PML4 -> PDPT -> PD for 0x200000.  Host tests can dereference the
+    // table physical addresses because the arena is identity-mapped.
+    constexpr astia::u64 present      = 1ull << 0;
+    constexpr astia::u64 address_mask = 0x000FFFFFFFFFF000ull;
+
+    const auto*      pml4  = reinterpret_cast<const astia::u64*>(pm.root());
+    const astia::u64 pml4e = pml4[(0x200000ull >> 39) & 0x1ff];
+
+    ASTIA_CHECK((pml4e & present) != 0);
+
+    const auto*      pdpt  = reinterpret_cast<const astia::u64*>(pml4e & address_mask);
+    const astia::u64 pdpte = pdpt[(0x200000ull >> 30) & 0x1ff];
+
+    ASTIA_CHECK((pdpte & present) != 0);
+
+    const auto*      pd  = reinterpret_cast<const astia::u64*>(pdpte & address_mask);
+    const astia::u64 pde = pd[(0x200000ull >> 21) & 0x1ff];
+
+    // PS occupies bit 7 on a huge page, so PAT must be at bit 12.
+    ASTIA_CHECK((pde & (1ull << 7)) != 0);
+    ASTIA_CHECK((pde & (1ull << 12)) != 0);
+
+    // A plain 2 MiB mapping keeps the huge-page PAT bit clear.
+    ASTIA_CHECK(pm.map_2m(0x400000, phys + 0x200000, rw));
+
+    const astia::u64 plain = pd[(0x400000ull >> 21) & 0x1ff];
+
+    ASTIA_CHECK((plain & (1ull << 7)) != 0);
+    ASTIA_CHECK((plain & (1ull << 12)) == 0);
+}
+
 ASTIA_TEST(page_map_map_4k_splits_2m_page) {
     auto             pm        = make_map();
     const astia::u64 base_phys = astia_test::arena_base + 0x200000;

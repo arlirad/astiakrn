@@ -55,6 +55,7 @@ namespace astia::arch {
         using x86::paging::entry_huge;
         using x86::paging::entry_no_execute;
         using x86::paging::entry_pat;
+        using x86::paging::entry_pat_2m;
         using x86::paging::entry_present;
         using x86::paging::entry_user;
         using x86::paging::entry_writable;
@@ -194,6 +195,18 @@ namespace astia::arch {
         /// has no x86_64 encoding and is intentionally a no-op here.
         u64 to_leaf(page_flags flags) {
             return x86::paging::leaf_bits(flags);
+        }
+
+        /// The 2 MiB variant: PS occupies bit 7, so PAT moves to bit 12
+        /// (unlike a 4 KiB leaf, where bit 7 is PAT).  Without the move a
+        /// write-combining request would set PS twice and silently lose WC.
+        u64 to_leaf_2m(page_flags flags) {
+            u64 bits = x86::paging::leaf_bits(flags);
+
+            if (has_flag(flags, page_flags::write_combining))
+                bits = (bits & ~static_cast<u64>(entry_pat)) | entry_pat_2m;
+
+            return bits;
         }
 
 #ifndef ASTIA_HOST_TEST
@@ -698,7 +711,7 @@ namespace astia::arch {
 
             const u64 previous = pde;
             const u64 leaf     = with_kernel_global(slot, (phys & (~0ull << 21)) |
-                                                              to_leaf(flags) | entry_huge);
+                                                              to_leaf_2m(flags) | entry_huge);
 
             if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
                 return false; // a 4 KiB table already covers this 2 MiB slot.
