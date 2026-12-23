@@ -1009,10 +1009,6 @@ namespace astia::usb::musb {
         void acm_wake(void*) {
             g_gadget.pump();
         }
-
-        void musb_irq_entry() {
-            g_gadget.service();
-        }
 #else
         astia::core::spinlock g_lock;
 
@@ -1021,12 +1017,22 @@ namespace astia::usb::musb {
 
             g_gadget.pump();
         }
+#endif
 
+        // Only the sun4i platform provides the OTG interrupt hook the entry
+        // below is attached to, so other builds must not carry it.
+#if defined(ASTIA_USB_MUSB_SUN4I)
+#if defined(ASTIA_MUSB_HOST_TEST)
+        void musb_irq_entry() {
+            g_gadget.service();
+        }
+#else
         void musb_irq_entry() {
             astia::arch::interrupt_spinlock_guard guard(g_lock);
 
             g_gadget.service();
         }
+#endif
 #endif
     } // namespace
 
@@ -1034,14 +1040,22 @@ namespace astia::usb::musb {
         if (!g_gadget.start())
             return false;
 
-        // The OTG interrupt line is the controller's own IRQ: the platform
-        // claims it and unmasks it, and every MUSB event runs the service
-        // routine in interrupt context.
+            // The OTG interrupt line is the controller's own IRQ: the platform
+            // claims it and unmasks it, and every MUSB event runs the service
+            // routine in interrupt context.
+#if defined(ASTIA_USB_MUSB_SUN4I)
         if (!dev::otg_irq_attach(&musb_irq_entry)) {
             musb_logs::info("otg interrupt unavailable");
 
             return false;
         }
+#else
+        // Only the sun4i platform provides the OTG interrupt hook, and the
+        // driver is started only there (xhci.cpp guards the call).  Keeping
+        // the import out of other builds is what lets usb.km load on ports
+        // that have no OTG controller at all.
+        return false;
+#endif
 
         // The tty pokes the transport when it queues output or frees input
         // space; without it a packet left in the FIFO on a full ring would
