@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Matches the kernel's 22-word syscall_return prefix, followed by the
@@ -35,3 +36,36 @@ void astia_aarch64_restore_signal_fp(const void* context);
 #ifdef __cplusplus
 }
 #endif
+
+/* ABI pins (astiakrn#868): words 0..21 are the kernel's syscall_return
+ * layout (src/arch/aarch64/.../syscall_image.hpp), word 22 starts the signal
+ * bookkeeping and the FPSIMD image follows it.  The handler entry and
+ * sigreturn consume this frame by offset, so a reorder must fail the build.
+ * The C sources may build as C89, where a negative-size array is the assert. */
+#define ASTIA_AARCH64_SIGNAL_ABI(field, offset)   \
+    typedef char astia_aarch64_signal_abi_##field \
+        [(offsetof(astia_aarch64_signal_context_t, field) == (offset)) ? 1 : -1]
+
+ASTIA_AARCH64_SIGNAL_ABI(mode, 0);
+ASTIA_AARCH64_SIGNAL_ABI(x0, 8);
+ASTIA_AARCH64_SIGNAL_ABI(x5, 48);
+ASTIA_AARCH64_SIGNAL_ABI(elr, 56);
+ASTIA_AARCH64_SIGNAL_ABI(spsr, 64);
+ASTIA_AARCH64_SIGNAL_ABI(sp, 72);
+ASTIA_AARCH64_SIGNAL_ABI(x19, 80);
+ASTIA_AARCH64_SIGNAL_ABI(x28, 152);
+ASTIA_AARCH64_SIGNAL_ABI(x29, 160);
+ASTIA_AARCH64_SIGNAL_ABI(x30, 168);
+ASTIA_AARCH64_SIGNAL_ABI(tpidr, 176);
+ASTIA_AARCH64_SIGNAL_ABI(blocked, 184);
+ASTIA_AARCH64_SIGNAL_ABI(flags, 192);
+ASTIA_AARCH64_SIGNAL_ABI(fault_elr, 200);
+ASTIA_AARCH64_SIGNAL_ABI(fpsr, 208);
+ASTIA_AARCH64_SIGNAL_ABI(fpcr, 216);
+ASTIA_AARCH64_SIGNAL_ABI(q, 224);
+
+typedef char astia_aarch64_signal_abi_size[(sizeof(astia_aarch64_signal_context_t) == 736)
+                                               ? 1
+                                               : -1];
+
+#undef ASTIA_AARCH64_SIGNAL_ABI

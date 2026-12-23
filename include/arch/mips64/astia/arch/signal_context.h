@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Signal context saved across a handler on MIPS64: the n64 syscall return
@@ -29,6 +30,40 @@ typedef struct astia_mips64_signal_context {
     uint64_t f[32];
     uint64_t fcsr;
 } astia_mips64_signal_context_t;
+
+/* ABI pins (astiakrn#868): words 0..25 are exactly the kernel's n64
+ * syscall_return layout (src/arch/mips64/.../syscall_image.hpp); blocked
+ * starts the sigreturn bookkeeping and the CP1 tail follows it.  A field
+ * that moves under the signal entry or sigreturn must fail the build.  The
+ * C sources may build as C89, where a negative-size array is the assert. */
+#define ASTIA_MIPS64_SIGNAL_ABI(field, offset)   \
+    typedef char astia_mips64_signal_abi_##field \
+        [(offsetof(astia_mips64_signal_context_t, field) == (offset)) ? 1 : -1]
+
+ASTIA_MIPS64_SIGNAL_ABI(mode, 0);
+ASTIA_MIPS64_SIGNAL_ABI(v0, 8);
+ASTIA_MIPS64_SIGNAL_ABI(a0, 24);
+ASTIA_MIPS64_SIGNAL_ABI(arg5, 64);
+ASTIA_MIPS64_SIGNAL_ABI(epc, 72);
+ASTIA_MIPS64_SIGNAL_ABI(status, 80);
+ASTIA_MIPS64_SIGNAL_ABI(sp, 88);
+ASTIA_MIPS64_SIGNAL_ABI(callee, 96);
+ASTIA_MIPS64_SIGNAL_ABI(fp, 160);
+ASTIA_MIPS64_SIGNAL_ABI(ra, 168);
+ASTIA_MIPS64_SIGNAL_ABI(hi, 176);
+ASTIA_MIPS64_SIGNAL_ABI(lo, 184);
+ASTIA_MIPS64_SIGNAL_ABI(userlocal, 192);
+ASTIA_MIPS64_SIGNAL_ABI(t9, 200);
+ASTIA_MIPS64_SIGNAL_ABI(blocked, 208);
+ASTIA_MIPS64_SIGNAL_ABI(flags, 216);
+ASTIA_MIPS64_SIGNAL_ABI(fault_epc, 224);
+ASTIA_MIPS64_SIGNAL_ABI(f, 232);
+ASTIA_MIPS64_SIGNAL_ABI(fcsr, 488);
+
+typedef char
+    astia_mips64_signal_abi_size[(sizeof(astia_mips64_signal_context_t) == 496) ? 1 : -1];
+
+#undef ASTIA_MIPS64_SIGNAL_ABI
 
 /* Restore the CP1 register file from a saved signal context.  Called from
  * restore_signal() with the full context storage. */

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Matches the ppc kernel's syscall_return layout (mode, r3..r8, SRR0/SRR1,
@@ -97,3 +98,38 @@ void astia_ppc_restore_signal_fp(const astia_ppc_signal_fp_t* fp, uint32_t srr1)
 #ifdef __cplusplus
 }
 #endif
+
+/* ABI pins (astiakrn#868): words 0..38 of the base context are the kernel's
+ * syscall_return layout (src/arch/ppc/.../syscall_image.hpp pins every word
+ * on its side); blocked starts the signal bookkeeping.  The FP tail is a
+ * separate type appended after it.  The C sources may build as C89, where a
+ * negative-size array is the assert. */
+#define ASTIA_PPC_SIGNAL_ABI(field, offset)   \
+    typedef char astia_ppc_signal_abi_##field \
+        [(offsetof(astia_ppc_signal_context_t, field) == (offset)) ? 1 : -1]
+
+ASTIA_PPC_SIGNAL_ABI(mode, 0);
+ASTIA_PPC_SIGNAL_ABI(gpr, 4);
+ASTIA_PPC_SIGNAL_ABI(srr0, 28);
+ASTIA_PPC_SIGNAL_ABI(srr1, 32);
+ASTIA_PPC_SIGNAL_ABI(sp, 36);
+ASTIA_PPC_SIGNAL_ABI(callee, 40);
+ASTIA_PPC_SIGNAL_ABI(lr, 112);
+ASTIA_PPC_SIGNAL_ABI(cr, 116);
+ASTIA_PPC_SIGNAL_ABI(tp, 120);
+ASTIA_PPC_SIGNAL_ABI(r0, 124);
+ASTIA_PPC_SIGNAL_ABI(r2, 128);
+ASTIA_PPC_SIGNAL_ABI(r9, 132);
+ASTIA_PPC_SIGNAL_ABI(r10, 136);
+ASTIA_PPC_SIGNAL_ABI(r11, 140);
+ASTIA_PPC_SIGNAL_ABI(r12, 144);
+ASTIA_PPC_SIGNAL_ABI(xer, 148);
+ASTIA_PPC_SIGNAL_ABI(ctr, 152);
+ASTIA_PPC_SIGNAL_ABI(blocked, 156);
+ASTIA_PPC_SIGNAL_ABI(flags, 160);
+ASTIA_PPC_SIGNAL_ABI(fault_srr0, 164);
+
+typedef char
+    astia_ppc_signal_abi_size[(sizeof(astia_ppc_signal_context_t) == 168) ? 1 : -1];
+
+#undef ASTIA_PPC_SIGNAL_ABI
