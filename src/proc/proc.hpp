@@ -143,6 +143,12 @@ namespace astia::proc {
     i64 signal_all_processes(signal_number signal, signal_info info,
                              const signal_sender& sender, pid_t exclude);
 
+    /// Send a signal to one process.  Signal zero only checks that the
+    /// target exists and the caller may signal it.  A queued realtime send
+    /// that finds the target's queue full reports -EAGAIN.
+    i64 signal_process(pid_t target, signal_number signal, signal_info info = {},
+                       const signal_sender* sender = nullptr);
+
     /// Wait for a child of the current process to exit and reap it.
     /// pid > 0 waits for that child, pid == -1 for any child.  Returns
     /// the reaped pid with *status set, or -ECHILD/-EINVAL/-ESRCH.

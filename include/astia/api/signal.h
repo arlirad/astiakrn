@@ -4,22 +4,68 @@
 
 #include <stdint.h>
 
+/* Signal namespace.
+ *
+ * Classic signals are 1..31, exactly as before.  Realtime signals are
+ * ASTIA_SIGRTMIN..ASTIA_SIGRTMAX (34..64); 32 and 33 stay reserved so the
+ * range follows the conventional libc layout.  Signal 0 is the kill(pid, 0)
+ * liveness probe and is never pending.
+ *
+ * Queuing semantics: a classic signal has at most one pending instance per
+ * target and a later send replaces its metadata.  A realtime signal queues:
+ * every send adds one instance carrying its own astia_siginfo_t (including
+ * si_value), up to the target's queue limit.  Instances of one signal number
+ * are delivered FIFO; across numbers the lowest number is delivered first.
+ * A send that finds the queue full fails with EAGAIN. */
+#define ASTIA_SIGRTMIN 34
+#define ASTIA_SIGRTMAX 64
+#define ASTIA_SIGRT_COUNT (ASTIA_SIGRTMAX - ASTIA_SIGRTMIN + 1)
+
+/* Instances one target (thread or process) may have queued at once; the
+ * kernel's SIGQUEUE_MAX.  A send past it fails with EAGAIN.  The kernel
+ * asserts this equals its internal queue policy. */
+#define ASTIA_SIGQUEUE_MAX 32
+
+/* Payload carried by sigqueue() and reported as si_value.  The union is
+ * pointer-sized: sival_int is meaningful through its low 32 bits,
+ * sival_ptr is the whole word. */
+typedef union astia_sigval {
+    int32_t   sival_int;
+    uintptr_t sival_ptr;
+} astia_sigval_t;
+
+/* A signal set spanning both namespaces.
+ *
+ * `mask` is the classic set: bit n is signal n, n in 1..31.
+ * `rt_mask` is the realtime set: bit n is signal ASTIA_SIGRTMIN + n,
+ * n in 0..ASTIA_SIGRT_COUNT-1.  Bits for signals outside a range are
+ * ignored, and the two halves are independent: a signal lives in exactly
+ * one of them. */
+typedef struct astia_sigset {
+    uint32_t mask;
+    uint32_t rt_mask;
+} astia_sigset_t;
+
 /* User-facing signal disposition ABI. */
 typedef struct astia_sigaction {
-    uintptr_t handler; /* ASTIA_SIG_DFL, ASTIA_SIG_IGN, or function address */
-    uint32_t  mask;
-    uint32_t  flags;
-    uintptr_t restorer;
+    uintptr_t      handler; /* ASTIA_SIG_DFL, ASTIA_SIG_IGN, or function address */
+    astia_sigset_t mask;
+    uint32_t       flags;
+    uintptr_t      restorer;
 } astia_sigaction_t;
 
+/* The addr field is a fault address, a child status carrier, or zero.
+ * value is the sigqueue payload for a queued realtime signal and zero for
+ * every other source. */
 typedef struct astia_siginfo {
-    int32_t   signo;
-    int32_t   errno_value;
-    int32_t   code;
-    int32_t   pid;
-    uint32_t  uid;
-    int32_t   status;
-    uintptr_t addr;
+    int32_t        signo;
+    int32_t        errno_value;
+    int32_t        code;
+    int32_t        pid;
+    uint32_t       uid;
+    int32_t        status;
+    uintptr_t      addr;
+    astia_sigval_t value;
 } astia_siginfo_t;
 
 #include <astia/arch/signal_context.h>
@@ -56,7 +102,16 @@ typedef struct astia_siginfo {
 #define ASTIA_CLD_DUMPED 3
 #define ASTIA_CLD_STOPPED 5
 #define ASTIA_CLD_CONTINUED 6
+/* si_code for signals a process sent: USER from kill(), QUEUE from
+ * sigqueue() with a payload, TKILL from thread_kill().  Timer and AIO
+ * sources keep the conventional negative slots for future use. */
 #define ASTIA_SI_USER 0
+#define ASTIA_SI_QUEUE (-1)
+#define ASTIA_SI_TIMER (-2)
+#define ASTIA_SI_MESGQ (-3)
+#define ASTIA_SI_ASYNCIO (-4)
+#define ASTIA_SI_SIGIO (-5)
+#define ASTIA_SI_TKILL (-6)
 #define ASTIA_SEGV_MAPERR 1
 #define ASTIA_SEGV_ACCERR 2
 

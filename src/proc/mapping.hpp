@@ -22,7 +22,7 @@ namespace astia {
     template <>
     struct mapper<signal_number> {
         static optional<signal_number> from(i64 raw) {
-            if (raw < 0 || raw >= static_cast<i64>(signal_count) ||
+            if (raw < 0 || raw > static_cast<i64>(sigrtmax) ||
                 !valid_signal(static_cast<signal_number>(raw)))
                 return optional<signal_number>(error_t::einval);
 

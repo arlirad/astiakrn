@@ -1328,12 +1328,18 @@ namespace astia::proc {
         if (!interrupt)
             return;
 
-        const signal_mask bit = signal_bit(signal);
+        const signal_mask    bit    = signal_bit(signal);
+        const rt_signal_mask rt_bit = rt_signal_bit(signal);
 
         for (u32 i = 0; i < max_threads_per_process; ++i) {
             const auto value = thread_at(i);
+            if (!value)
+                continue;
 
-            if (value && (value->signals().blocked() & bit) == 0) {
+            const bool blocked = is_rt_signal(signal)
+                                     ? (value->signals().rt_blocked() & rt_bit) != 0
+                                     : (value->signals().blocked() & bit) != 0;
+            if (!blocked) {
                 sys::io_interrupt_process(this, -EINTR);
                 (void) futex_interrupt_process(this, signal);
                 wake_waiters();
@@ -2424,9 +2430,10 @@ namespace astia::proc {
     }
 
     mm::shptr<thread> process::create_fork_thread(const arch::user_context& uctx,
-                                                  signal_mask blocked_signals,
-                                                  u64         user_stack_base,
-                                                  usz         user_stack_size) {
+                                                  signal_mask    blocked_signals,
+                                                  rt_signal_mask blocked_rt_signals,
+                                                  u64            user_stack_base,
+                                                  usz            user_stack_size) {
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
         if (!value || !value->prepare_fork_user(uctx))
@@ -2438,6 +2445,7 @@ namespace astia::proc {
             value->user_stack_metadata_unsupported();
 
         value->signals().set_blocked(blocked_signals);
+        value->signals().set_rt_blocked(blocked_rt_signals);
 
         // The child inherits the parent's scheduling credit with a bounded
         // lead.  A fresh thread starts at vruntime 0, which out-ranks every

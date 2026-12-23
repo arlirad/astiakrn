@@ -64,7 +64,8 @@ namespace astia::proc::syscalls {
                     next_disposition.handler =
                         reinterpret_cast<signal_handler>(next.handler);
                     next_disposition.restorer = next.restorer;
-                    next_disposition.mask     = next.mask;
+                    next_disposition.mask     = next.mask.mask;
+                    next_disposition.rt_mask  = next.mask.rt_mask;
                     next_disposition.flags    = next.flags;
 
                     if (next_disposition.restorer == 0 ||
@@ -85,7 +86,7 @@ namespace astia::proc::syscalls {
                 fill_zero(&out, sizeof out);
 
                 out.handler  = user_handler_value(old);
-                out.mask     = old.mask;
+                out.mask     = {old.mask, old.rt_mask};
                 out.flags    = old.flags;
                 out.restorer = old.restorer;
 

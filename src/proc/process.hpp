@@ -744,8 +744,9 @@ namespace astia::proc {
         /// parent's ring-3 call site with rax = 0.
         mm::shptr<thread> create_fork_thread(const arch::user_context& uctx,
                                              signal_mask               blocked_signals,
-                                             u64 user_stack_base = 0,
-                                             usz user_stack_size = 0);
+                                             rt_signal_mask blocked_rt_signals = 0,
+                                             u64            user_stack_base    = 0,
+                                             usz            user_stack_size    = 0);
 
         /// Resolve a ring-3 write fault: a uniquely-held CoW page
         /// regains its write bit, otherwise the page is copied out and

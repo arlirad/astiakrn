@@ -68,6 +68,7 @@ namespace astia::proc {
                 disposition = owner->signals().disposition(signal);
             else
                 signal = owner->signals().take_unblocked_for(self->signals().blocked(),
+                                                             self->signals().rt_blocked(),
                                                              &disposition, &info);
 
             if (!valid_signal(signal))
@@ -76,6 +77,9 @@ namespace astia::proc {
             const bool suspended = self->has_signal_restore_mask();
             const u32  restore_mask =
                 suspended ? self->signal_restore_mask() : self->signals().blocked();
+
+            const rt_signal_mask restore_rt_mask =
+                suspended ? self->signal_restore_rt_mask() : self->signals().rt_blocked();
 
             if (disposition.action == signal_action::handler) {
                 const usz bytes =
@@ -112,7 +116,7 @@ namespace astia::proc {
 
                 const astia_siginfo_t user_info =
                     make_siginfo(info.signo, info.errno_value, info.code, info.pid,
-                                 info.uid, info.status, info.addr);
+                                 info.uid, info.status, info.addr, info.value);
 
                 if (!sys::user_span_ok(
                         span<u8>::bytes(info_address, sizeof(user_info))) ||
@@ -135,14 +139,18 @@ namespace astia::proc {
                 if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
                     owner->signals().change_disposition(signal, {});
 
-                const signal_mask automatic_mask =
-                    (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
+                const bool deferred = (disposition.flags & ASTIA_SA_NODEFER) == 0;
+
+                const signal_mask    automatic_mask = deferred ? signal_bit(signal) : 0;
+                const rt_signal_mask automatic_rt_mask =
+                    deferred ? rt_signal_bit(signal) : 0;
 
                 self->signals().block(automatic_mask | disposition.mask);
+                self->signals().block_rt(automatic_rt_mask | disposition.rt_mask);
                 // Ordinary delivery: the record restores the same depth on
                 // sigreturn, so a return nested inside a fault handler never
                 // releases the fault frame below it.
-                self->signal_frames().enter(context, false);
+                self->signal_frames().enter(context, false, restore_rt_mask);
                 // The context slot is always the saved context: the
                 // restorer locates it from there even for a plain handler.
                 image.enter_signal(
@@ -173,6 +181,7 @@ namespace astia::proc {
                 // into an ordinary ignored signal).
                 if (suspended) {
                     self->signals().set_blocked(restore_mask);
+                    self->signals().set_rt_blocked(restore_rt_mask);
                     self->clear_signal_restore_mask();
                 }
 
@@ -185,6 +194,7 @@ namespace astia::proc {
             if (default_action(signal) == signal_default::ignore) {
                 if (suspended) {
                     self->signals().set_blocked(restore_mask);
+                    self->signals().set_rt_blocked(restore_rt_mask);
                     self->clear_signal_restore_mask();
                 }
 
@@ -336,13 +346,20 @@ namespace astia::proc {
             if ((disposition.flags & ASTIA_SA_RESETHAND) != 0)
                 owner->signals().change_disposition(signal, {});
 
-            const signal_mask automatic_mask =
-                (disposition.flags & ASTIA_SA_NODEFER) != 0 ? 0 : signal_bit(signal);
+            const bool deferred = (disposition.flags & ASTIA_SA_NODEFER) == 0;
+
+            const signal_mask    automatic_mask    = deferred ? signal_bit(signal) : 0;
+            const rt_signal_mask automatic_rt_mask = deferred ? rt_signal_bit(signal) : 0;
+            // The arch context carries the classic mask; the realtime half is
+            // restored from this kernel-owned record, so capture it before
+            // the handler's mask is installed.
+            const rt_signal_mask restore_rt_mask = self->signals().rt_blocked();
 
             self->signals().block(automatic_mask | disposition.mask);
+            self->signals().block_rt(automatic_rt_mask | disposition.rt_mask);
             // Fault-delivered: the record keeps this frame's depth (after the
             // increment), so resuming it through sigreturn cannot undo it.
-            self->signal_frames().enter(context, true);
+            self->signal_frames().enter(context, true, restore_rt_mask);
             // The context slot is always the saved context: the restorer
             // locates it from there even for a plain handler.
             arch::interrupt_enter_signal(

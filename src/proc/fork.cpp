@@ -77,7 +77,8 @@ namespace astia::proc {
         }
 
         if (!child->create_fork_thread(uctx, parent_thread->signals().blocked(),
-                                       stack_base, stack_size)) {
+                                       parent_thread->signals().rt_blocked(), stack_base,
+                                       stack_size)) {
             (void) unregister_process(child.get());
             parent->wake_waiters();
 

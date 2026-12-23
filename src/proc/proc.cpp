@@ -248,12 +248,12 @@ namespace astia::proc {
             __builtin_unreachable();
         }
 
-        signal_number signal =
-            self->signals().pending_fatal_default_for(self->signals().blocked());
+        signal_number signal = self->signals().pending_fatal_default_for(
+            self->signals().blocked(), self->signals().rt_blocked());
 
         if (!valid_signal(signal))
-            signal =
-                owner->signals().pending_fatal_default_for(self->signals().blocked());
+            signal = owner->signals().pending_fatal_default_for(
+                self->signals().blocked(), self->signals().rt_blocked());
 
         if (!valid_signal(signal))
             return;
@@ -756,6 +756,8 @@ namespace astia::proc {
         u32  count           = 0;
         bool delivery_failed = false;
 
+        signal_number failed_signal{};
+
         signal_audience audience;
 
         registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
@@ -771,12 +773,14 @@ namespace astia::proc {
             ++count;
 
             if (value != signal_number{} && !delivery_failed &&
-                !deliver_signal(target, value, info))
+                !deliver_signal(target, value, info)) {
                 delivery_failed = true;
+                failed_signal   = value;
+            }
         });
 
         if (delivery_failed)
-            return -EINVAL;
+            return is_rt_signal(failed_signal) ? -EAGAIN : -EINVAL;
 
         if (sender != nullptr)
             return audience_error(audience.status());
@@ -794,6 +798,8 @@ namespace astia::proc {
 
         bool delivery_failed = false;
 
+        signal_number failed_signal{};
+
         signal_audience audience;
 
         registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
@@ -806,14 +812,38 @@ namespace astia::proc {
                 return;
 
             if (value != signal_number{} && !delivery_failed &&
-                !deliver_signal(target, value, info))
+                !deliver_signal(target, value, info)) {
                 delivery_failed = true;
+                failed_signal   = value;
+            }
         });
 
         if (delivery_failed)
-            return -EINVAL;
+            return is_rt_signal(failed_signal) ? -EAGAIN : -EINVAL;
 
         return audience_error(audience.status());
+    }
+
+    i64 signal_process(pid_t target_pid, signal_number value, signal_info info,
+                       const signal_sender* sender) {
+        auto target = retain_process(target_pid);
+        if (!target)
+            return -ESRCH;
+
+        if (sender != nullptr &&
+            !signal_permission(sender->uid, sender->euid, target->uid(), target->euid()))
+            return -EPERM;
+
+        if (value == signal_number{})
+            return 0;
+
+        if (!valid_signal(value))
+            return -EINVAL;
+
+        if (!deliver_signal(target.get(), value, info))
+            return is_rt_signal(value) ? -EAGAIN : -EINVAL;
+
+        return 0;
     }
 
     namespace {
@@ -984,11 +1014,12 @@ namespace astia::proc {
                 break;
             }
 
-            const signal_mask blocked = self->signals().blocked();
+            const signal_mask    blocked    = self->signals().blocked();
+            const rt_signal_mask rt_blocked = self->signals().rt_blocked();
 
             if (self->cancellation_pending() ||
-                self->signals().has_unblocked_eintr_for(blocked) ||
-                parent->signals().has_unblocked_eintr_for(blocked)) {
+                self->signals().has_unblocked_eintr_for(blocked, rt_blocked) ||
+                parent->signals().has_unblocked_eintr_for(blocked, rt_blocked)) {
                 parent->remove_waiter(self);
                 self->state(thread_state::running);
 

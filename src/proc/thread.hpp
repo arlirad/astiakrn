@@ -305,9 +305,14 @@ namespace astia::proc {
             return _signal_restore_mask;
         }
 
-        void signal_restore_mask(u32 value) {
-            _signal_restore_mask  = value;
-            _signal_restore_armed = true;
+        rt_signal_mask signal_restore_rt_mask() const {
+            return _signal_restore_rt_mask;
+        }
+
+        void signal_restore_mask(u32 value, rt_signal_mask rt_value = 0) {
+            _signal_restore_mask    = value;
+            _signal_restore_rt_mask = rt_value;
+            _signal_restore_armed   = true;
         }
 
         void clear_signal_restore_mask() {
@@ -490,27 +495,28 @@ namespace astia::proc {
         core::spinlock          _wait_lock;
         core::spinlock          _resume_lock;
         std::coroutine_handle<> _pending_resume[2]{};
-        u32                     _pending_resume_count = 0;
-        void*                   _result               = nullptr;
-        mutable u8              _detached             = 0;
-        u32                     _owner_slot           = ~u32{0};
-        mutable u8              _owns_user_stack      = 0;
-        mutable u8              _cancellation_pending = 0;
-        mutable u8              _exit_requested       = 0;
-        mutable u8              _kill_pending         = 0;
-        thread*                 _joining              = nullptr;
-        bool                    _join_cancel_wakeup   = false;
-        bool                    _idle                 = false;
-        bool                    _gate_open            = true;
-        bool                    _queued               = false;
-        bool                    _migratable           = false;
-        bool                    _wake_pending         = false;
-        thread*                 _wake_next            = nullptr;
-        core::spinlock          _lifecycle_lock       = {};
-        u32                     _cpu_owner            = 0;
-        u32                     _run_slot             = ~u32{0};
-        u32                     _signal_restore_mask  = 0;
-        bool                    _signal_restore_armed = false;
+        u32                     _pending_resume_count   = 0;
+        void*                   _result                 = nullptr;
+        mutable u8              _detached               = 0;
+        u32                     _owner_slot             = ~u32{0};
+        mutable u8              _owns_user_stack        = 0;
+        mutable u8              _cancellation_pending   = 0;
+        mutable u8              _exit_requested         = 0;
+        mutable u8              _kill_pending           = 0;
+        thread*                 _joining                = nullptr;
+        bool                    _join_cancel_wakeup     = false;
+        bool                    _idle                   = false;
+        bool                    _gate_open              = true;
+        bool                    _queued                 = false;
+        bool                    _migratable             = false;
+        bool                    _wake_pending           = false;
+        thread*                 _wake_next              = nullptr;
+        core::spinlock          _lifecycle_lock         = {};
+        u32                     _cpu_owner              = 0;
+        u32                     _run_slot               = ~u32{0};
+        u32                     _signal_restore_mask    = 0;
+        rt_signal_mask          _signal_restore_rt_mask = 0;
+        bool                    _signal_restore_armed   = false;
         signal_frame_records    _signal_frames{};
         signal_state            _signals{};
         uintptr_t               _signal_stack_sp     = 0;

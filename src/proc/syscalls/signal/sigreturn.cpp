@@ -75,15 +75,25 @@ namespace astia::proc::syscalls {
             const i64 resumed = trap.image.restore_signal(storage);
 
             if (auto* self = current_thread()) {
-                self->signals().set_blocked(state.blocked);
-                self->clear_signal_restore_mask();
-                self->signal_stack_on_alt(state.alt_stack);
                 // Restore the depth recorded for the exact frame resumed.  A
                 // nested ordinary handler restores the fault depth it was
                 // entered at (the fault frame below stays counted), and a
                 // fault frame restores its post-delivery depth (it can never
-                // release itself, even with a rewritten fault marker).
-                self->signal_frames().leave(restored_context);
+                // release itself, even with a rewritten fault marker).  The
+                // arch context carries only the classic mask, so the realtime
+                // half comes from the same kernel-owned record.
+                rt_signal_mask restored_rt = 0;
+
+                const bool tracked =
+                    self->signal_frames().leave(restored_context, &restored_rt);
+
+                self->signals().set_blocked(state.blocked);
+
+                if (tracked)
+                    self->signals().set_rt_blocked(restored_rt);
+
+                self->clear_signal_restore_mask();
+                self->signal_stack_on_alt(state.alt_stack);
             }
 
             return resumed;
