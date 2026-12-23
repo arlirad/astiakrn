@@ -176,6 +176,12 @@ endif()
 # object is kernel code for the same target as the kernel, not host code.
 separate_arguments(ASTIA_INTEL8265_TARGET_FLAGS NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
 
+# Sanitizer instrumentation cannot cross the module boundary (astiakrn#1310):
+# apply the same filter astia_add_module_object does.  -fno-sanitize=all is
+# also repeated after the option lists below so a later option cannot
+# re-enable it.
+list(FILTER ASTIA_INTEL8265_TARGET_FLAGS EXCLUDE REGEX "^-f(no-)?sanitize")
+
 add_custom_command(
         OUTPUT ${ASTIA_INTEL8265_DRIVER_OBJECT}
         COMMAND ${CMAKE_CXX_COMPILER} ${ASTIA_INTEL8265_TARGET_FLAGS}
@@ -189,6 +195,7 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR} -I${CMAKE_SOURCE_DIR}/modules/wifi
                 ${ASTIA_INTEL8265_REGISTER_FLAGS}
+                -fno-sanitize=all
                 -c ${CMAKE_CURRENT_SOURCE_DIR}/driver.cpp
                 -o ${ASTIA_INTEL8265_DRIVER_OBJECT}
                 -MMD -MF ${ASTIA_INTEL8265_DRIVER_OBJECT}.d
