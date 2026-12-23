@@ -40,6 +40,16 @@ namespace astia::ip {
                    (static_cast<u32>(bytes[1]) << 16) |
                    (static_cast<u32>(bytes[2]) << 8) | static_cast<u32>(bytes[3]);
         }
+
+        /// Byte copy for packet buffers, which are not aligned for the header
+        /// types (astiakrn#1322): never cast them to a struct pointer.
+        void copy_bytes(u8* destination, const void* source, usz count) {
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz index = 0; index < count; ++index) {
+                destination[index] = from[index];
+            }
+        }
     } // namespace
 
     raw_socket::raw_socket(u32 protocol) : _protocol(protocol) {
@@ -325,18 +335,21 @@ namespace astia::ip {
             if (header_bytes == nullptr)
                 co_return -E2BIG;
 
-            auto* header = reinterpret_cast<ipv4_header*>(header_bytes);
+            ipv4_header header{};
 
-            *header                = {};
-            header->version_ihl    = 0x45;
-            header->total_length   = static_cast<u16>(builder.length());
-            header->ttl            = header_ttl;
-            header->protocol       = static_cast<ip_protocol>(_protocol);
-            header->source         = ipv4_address::from_bytes(source.bytes);
-            header->destination    = ipv4_address::from_bytes(header_destination.bytes);
-            header->checksum_value = 0;
-            header->checksum_value =
-                net::internet_checksum_value(header_bytes, sizeof *header);
+            header.version_ihl  = 0x45;
+            header.total_length = static_cast<u16>(builder.length());
+            header.ttl          = header_ttl;
+            header.protocol     = static_cast<ip_protocol>(_protocol);
+            header.source       = ipv4_address::from_bytes(source.bytes);
+            header.destination  = ipv4_address::from_bytes(header_destination.bytes);
+
+            copy_bytes(header_bytes, &header, sizeof header);
+
+            header.checksum_value =
+                net::internet_checksum_value(header_bytes, sizeof header);
+
+            copy_bytes(header_bytes, &header, sizeof header);
         }
 
         core::task<void> operation =

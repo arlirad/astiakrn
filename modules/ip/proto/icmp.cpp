@@ -15,6 +15,16 @@ namespace astia::ip {
 
         u8   reply_buffer[max_datagram]{};
         bool reply_busy = false;
+
+        /// Byte copy for packet buffers, which are not aligned for the header
+        /// types (astiakrn#1322): never cast them to a struct pointer.
+        void copy_bytes(u8* destination, const void* source, usz count) {
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz index = 0; index < count; ++index) {
+                destination[index] = from[index];
+            }
+        }
     } // namespace
 
     void send_icmp_error(net::link& egress, const net::address& link_destination,
@@ -77,15 +87,18 @@ namespace astia::ip {
         if (message == nullptr)
             return;
 
-        auto* header = reinterpret_cast<icmp_header*>(message);
+        icmp_header header{};
 
-        *header                = {};
-        header->type           = type;
-        header->code           = code;
-        header->rest           = parameter;
-        header->checksum_value = 0;
-        header->checksum_value =
+        header.type = type;
+        header.code = code;
+        header.rest = parameter;
+
+        copy_bytes(message, &header, sizeof header);
+
+        header.checksum_value =
             net::internet_checksum_value(message, static_cast<usz>(builder.length()));
+
+        copy_bytes(message, &header, sizeof header);
 
         net::protocol_tx request{};
 
@@ -131,13 +144,16 @@ namespace astia::ip {
                  .copy_to(message.data() + sizeof icmp, body_length))
             return 0;
 
-        auto* out = reinterpret_cast<icmp_echo_header*>(message.data());
+        icmp_echo_header out = icmp;
 
-        *out                = icmp;
-        out->type           = icmp_type::echo_reply;
-        out->checksum_value = 0;
-        out->checksum_value =
-            net::internet_checksum_value(message.data(), request.length);
+        out.type           = icmp_type::echo_reply;
+        out.checksum_value = 0;
+
+        copy_bytes(message.data(), &out, sizeof out);
+
+        out.checksum_value = net::internet_checksum_value(message.data(), request.length);
+
+        copy_bytes(message.data(), &out, sizeof out);
 
         return request.length;
     }
