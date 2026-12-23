@@ -21,7 +21,6 @@ namespace astia::arch {
 
         constexpr u64 kseg0_start = 0x80000000ull;
         constexpr u64 kseg1_start = 0xa0000000ull;
-        constexpr u64 kseg2_start = 0xc0000000ull;
         constexpr u64 kseg_window = 0x20000000ull;
         constexpr u64 direct_mask = kseg_window - 1;
 
@@ -373,20 +372,6 @@ namespace astia::arch {
 
         return page_map(entry->table.root(), parent);
     }
-
-    namespace {
-        /// True when `address` would be translated through the TLB in the
-        /// KSEG2 window.  KSEG2 shares the page-table index with USEG, and
-        /// kernel TLB entries are global, so a global entry installed there
-        /// would also match a user access at the aliased USEG address
-        /// (astiakrn#598).  The port keeps every kernel mapping in the KSEG0
-        /// direct window instead.
-        bool kseg2_kernel_address(u64 address) {
-            const u32 low = static_cast<u32>(address);
-
-            return low >= 0xc0000000u && low < 0xe0000000u;
-        }
-    } // namespace
 
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (direct_mapped(virt))

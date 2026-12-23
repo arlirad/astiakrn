@@ -22,7 +22,6 @@ namespace astia::arch {
 
         constexpr u64 kseg0_start = 0x80000000ull;
         constexpr u64 kseg1_start = 0xa0000000ull;
-        constexpr u64 kseg2_start = 0xc0000000ull;
         constexpr u64 kseg_window = 0x20000000ull;
         constexpr u64 direct_mask = kseg_window - 1;
 

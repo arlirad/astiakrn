@@ -1,18 +1,6 @@
 #include "page_table.hpp"
 
 namespace astia::arch::mips {
-    namespace {
-        /// KSEG2 shares the index space with USEG and kernel TLB entries are
-        /// global, so a kernel mapping installed there could also match a
-        /// user access at the aliased USEG address (astiakrn#598).  The test
-        /// uses the low 32 bits, so a genuine USEG address is never refused.
-        bool kseg2_kernel_address(u64 address) {
-            const u32 low = static_cast<u32>(address);
-
-            return low >= 0xc0000000u && low < 0xe0000000u;
-        }
-    } // namespace
-
     u64* page_table::table(u64 physical) const {
         return static_cast<u64*>(direct_map(physical));
     }
@@ -115,6 +103,12 @@ namespace astia::arch::mips {
         constexpr u64 range = 2ull * 1024ull * 1024ull;
 
         if ((virtual_address & (range - 1)) != 0 || (physical_address & (range - 1)) != 0)
+            return false;
+
+        // The walk fills every L2 entry from the range base, so the whole
+        // 2 MiB range must stay inside one indexed window: an end past it
+        // would alias the next window.
+        if (!indexable(virtual_address + range - 1))
             return false;
 
         if ((physical_address >> pte_physical_bits) != 0 ||
