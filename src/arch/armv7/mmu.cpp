@@ -113,6 +113,24 @@ namespace astia::arch::armv7::mmu {
         __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(sctlr) : "memory");
         __asm__ volatile("isb");
 
+        // Observed on the Allwinner A10 (Cortex-A8): the write that enables
+        // the MMU can leave SCTLR.TE (Thumb exception enable) set even
+        // though the written value had it clear - the bit reads back with
+        // the value latched at reset from the SoC's CFGTE strap.  With TE
+        // set, exceptions are entered in Thumb state, and an ARM-state
+        // vector table hangs on the first fault or interrupt.  Clear it
+        // again now that the MMU is on; the second write sticks.
+        u32 after = 0;
+
+        __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(after));
+
+        if ((after & (1u << 30)) != 0) {
+            after &= ~(1u << 30);
+
+            __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(after) : "memory");
+            __asm__ volatile("isb");
+        }
+
         return true;
     }
 
