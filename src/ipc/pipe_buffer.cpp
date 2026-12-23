@@ -152,8 +152,12 @@ namespace astia::fs {
             if (nonblock)
                 co_return error_t::eagain;
 
+            // wait() returns 0 when a wake was missed between the condition
+            // check and arm(): re-check the ring and the writer count instead
+            // of mistaking that for a cancellation.
             const auto woke = co_await _waiters.wait(POLLIN, generation, token);
-            if (!woke)
+
+            if (!woke && token.canceled())
                 co_return error_t::ecanceled;
         }
     }
@@ -178,8 +182,10 @@ namespace astia::fs {
             if (nonblock)
                 co_return error_t::eagain;
 
+            // As in read_async: a missed wake (0) is not a cancellation.
             const auto woke = co_await _waiters.wait(POLLOUT, generation, token);
-            if (!woke)
+
+            if (!woke && token.canceled())
                 co_return error_t::ecanceled;
         }
     }
