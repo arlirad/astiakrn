@@ -34,14 +34,18 @@ namespace astia::arch {
         // Floating-point state: UltraSPARC has 32 double-precision registers
         // (%f0-%f62) plus the FSR and FPRS control/status words.  Nothing else
         // saves them, so a thread switch would leak one thread's FP values
-        // into the next.
+        // into the next.  `valid` distinguishes a saved image from a context
+        // that never executed FP (whose file is zeroed on load instead of
+        // being handed another thread's registers).
         u64 f[32];
         u64 fsr;
+        u32 fprs;
+        u32 valid;
         // Register-window images spilled while this context runs.
         spill_state spill;
     };
 
-    static_assert(sizeof(context) == 52 * sizeof(u64) + sizeof(spill_state));
+    static_assert(sizeof(context) == 53 * sizeof(u64) + sizeof(spill_state));
 
     // ABI pins: context.S saves and loads these fields at fixed offsets
     // (CONTEXT_* in context.S).  Keep both sides in step.
@@ -66,7 +70,14 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, tp) == 0x90);
     static_assert(__builtin_offsetof(context, f) == 0x98);
     static_assert(__builtin_offsetof(context, fsr) == 0x198);
-    static_assert(__builtin_offsetof(context, spill) == 0x1a0);
+    static_assert(__builtin_offsetof(context, fprs) == 0x1a0);
+    static_assert(__builtin_offsetof(context, valid) == 0x1a4);
+    static_assert(__builtin_offsetof(context, spill) == 0x1a8);
+    // The V9 load/store displacement is a signed 13-bit immediate and
+    // clang's integrated assembler truncates an out-of-range one silently:
+    // every byte the switch assembly touches must stay inside it.
+    static_assert(__builtin_offsetof(context, f) + 0xff <= 0xfff);
+    static_assert(__builtin_offsetof(context, valid) <= 0xfff);
 
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);
