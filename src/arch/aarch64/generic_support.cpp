@@ -218,7 +218,6 @@ namespace astia::arch {
                 return false;
 
             irq_callback* next = callback_next(*node);
-
             if (next == nullptr) {
                 publish_next(*node, &callback);
 
@@ -578,6 +577,10 @@ namespace astia::arch {
         value->sp    = reinterpret_cast<u64>(slot);
         value->daif  = 0x3c0; // D, A, I, F masked until the user trampoline.
         value->tpidr = slot->tpidr;
+
+        // The child resumes as if fork() returned in it, so it must inherit
+        // the parent's live FPSIMD image rather than a zeroed one.
+        astia_aarch64_context_snapshot_fp(value);
 
         return true;
     }
