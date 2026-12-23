@@ -29,10 +29,12 @@ namespace astia::plat::sun4i::ccu {
     constexpr u32 ahb_gate1        = 0x064;
     constexpr u32 ahb_gate1_lcd0   = 1u << 4;
     constexpr u32 ahb_gate1_de_be0 = 1u << 12;
+    constexpr u32 ahb_gate1_de_fe0 = 1u << 14;
 
     /// DRAM gate: the display engine backend's DRAM port.
     constexpr u32 dram_gate        = 0x100;
     constexpr u32 dram_gate_de_be0 = 1u << 26;
+    constexpr u32 dram_gate_de_fe0 = 1u << 25; // the A10 swaps FE0 and BE0 here
 
     /// AHB gate 0: the USB controllers (OTG and the two EHCI/OHCI pairs).
     constexpr u32 ahb_gate0       = 0x060;
@@ -56,6 +58,7 @@ namespace astia::plat::sun4i::ccu {
 
     /// DE-BE0 module clock: gate, reset deassert, PLL3 parent, divide by 1.
     constexpr u32 de_be0_clock = 0x104;
+    constexpr u32 de_fe0_clock = 0x10c;
     /// TCON0 channel 0 clock: gate, reset deassert, PLL3 parent.
     constexpr u32 lcd0_ch0_clock = 0x118;
 
@@ -74,6 +77,7 @@ namespace astia::plat::sun4i::ccu {
 
     /// Gate the display engine backend's clocks (bus, DRAM port, module).
     void enable_display_engine();
+    void enable_display_frontend();
 
     /// Gate TCON0's clocks (bus and module).
     void enable_tcon0();

@@ -34,8 +34,9 @@ namespace astia::plat::sun4i::display {
         // from; the backend layer address registers read back as zero on
         // hardware.
         constexpr u32 fe_ch0_addr         = 0x020;
-        constexpr u32 fe_frame_ctrl       = 0x004;
-        constexpr u32 fe_frame_ctrl_ready = 1u << 0;
+        constexpr u32 fe_frame_ctrl          = 0x004;
+        constexpr u32 fe_frame_ctrl_reg_rdy   = 1u << 0;  // latch the registers
+        constexpr u32 fe_frame_ctrl_frm_start = 1u << 16; // start the frame
 
         // DE-BE0 register offsets (A10 User Manual p.64).
         constexpr u32 modctl       = 0x800;
@@ -95,16 +96,16 @@ namespace astia::plat::sun4i::display {
         }
 
         // The frontend holds the scanout address as a plain 32-bit pointer.
-        // The address only latches between frames: the ready bit is set while
-        // a frame is being fetched and clears itself when it has loaded, so
-        // wait for it to clear, write the address, then start the next frame
-        // with a single control write (the other control bits belong to the
-        // hardware/loader and must not be read-modify-written back).
+        // frame_ctrl bit0 (REG_RDY) latches the new registers and bit16
+        // (FRM_START) starts the frame.  The loader leaves FRM_START set, so
+        // the latch write must keep it: clearing it stops the pipeline.
+        // Wait for a pending latch to clear, write the address, then latch and
+        // start with one full-word write instead of a read-modify-write.
         void program_frontend_address(u64 address) {
             volatile u32* const fe = reinterpret_cast<volatile u32*>(de_fe0_base);
 
             for (u32 spin = 0; spin < 1000000; ++spin) {
-                if ((fe[fe_frame_ctrl / 4] & fe_frame_ctrl_ready) == 0)
+                if ((fe[fe_frame_ctrl / 4] & fe_frame_ctrl_reg_rdy) == 0)
                     break;
             }
 
@@ -112,7 +113,7 @@ namespace astia::plat::sun4i::display {
 
             // There is no vblank sync here: the first frame after the switch
             // can tear.
-            fe[fe_frame_ctrl / 4] = fe_frame_ctrl_ready;
+            fe[fe_frame_ctrl / 4] = fe_frame_ctrl_reg_rdy | fe_frame_ctrl_frm_start;
         }
 
         void program_pin_mux() {
@@ -138,32 +139,42 @@ namespace astia::plat::sun4i::display {
             return panel.height + panel.v_back_porch + panel.v_front_porch + panel.v_sync;
         }
 
-        // The loader's TCON0 timing and DE-BE0 layer tell which mode it is
-        // scanning out.  Adopting a mode that disagrees with the compiled
-        // panel or the kernel framebuffer would show garbage or run the DMA
-        // past the end of the buffer.
+        // Can the loader's raster be adopted?  Its mode need not equal the
+        // panel's compiled mode: on this tablet U-Boot scans 1024x768 while
+        // the panel shows 1024x600.  What must agree is the horizontal
+        // timing and layer width (they define the pitch our console draws
+        // with), the raster must be running, and the loader's frame must fit
+        // the reserved scanout so the frontend DMA never leaves it.
         bool loader_geometry_matches() {
-            constexpr u32 expected_basic0 =
-                ((panel.width - 1) << 16) | (panel.height - 1);
-            constexpr u32 expected_basic1 = ((horizontal_total() - 1) << 16) |
-                                            (panel.h_back_porch + panel.h_sync - 1);
-            constexpr u32 expected_basic2 =
-                ((2 * vertical_total()) << 16) | (panel.v_back_porch + panel.v_sync - 1);
-            constexpr u32 expected_basic3 =
-                ((panel.h_sync - 1) << 16) | (panel.v_sync - 1);
+            const bool raster_running = (*tcon(gctl) & gctl_enable) != 0 &&
+                                        (*tcon(tcon0_ctl) & tcon0_ctl_enable) != 0;
 
-            return *tcon(basic0) == expected_basic0 && *tcon(basic1) == expected_basic1 &&
-                   *tcon(basic2) == expected_basic2 && *tcon(basic3) == expected_basic3 &&
-                   *debe(laysize) == (((panel.height - 1) << 16) | (panel.width - 1)) &&
-                   *debe(laylinewidth) == pitch_bytes * 8;
+            const u32 loader_width  = (*tcon(basic0) >> 16) + 1;
+            const u32 loader_height = (*tcon(basic0) & 0xffff) + 1;
+            const u32 loader_ht     = (*tcon(basic1) >> 16) + 1;
+            const u32 layer_width   = (*debe(laysize) & 0xffff) + 1;
+
+            return raster_running && loader_width == panel.width &&
+                   loader_ht == horizontal_total() && layer_width == panel.width &&
+                   static_cast<u64>(loader_height) * pitch_bytes <= scanout_bytes();
         }
     } // namespace
+
+    u64 scanout_bytes() {
+#if defined(ASTIA_SUN4I_LCD_ADOPT) && ASTIA_SUN4I_LCD_ADOPT
+        // The loader scans a taller frame than the panel shows; reserve its
+        // whole frame so the frontend DMA never runs past the buffer.
+        return static_cast<u64>(pitch_bytes) * 768;
+#else
+        return framebuffer_bytes;
+#endif
+    }
 
     bool initialize(u64 framebuffer, u64 bytes) {
         constexpr u32 address_alignment = 32; // layer address registers hold bits 31:3
 
         if (framebuffer == 0 || (framebuffer % address_alignment) != 0 ||
-            bytes < framebuffer_bytes)
+            bytes < scanout_bytes())
             return false;
 
         scanout_base = framebuffer;
@@ -175,12 +186,21 @@ namespace astia::plat::sun4i::display {
             // Keep the loader's TCON0 timing and DE-BE0 layer: it is already
             // scanning the panel out.  Only the frontend DMA address is ours,
             // so the loader's raster reads the buffer the console draws into.
+            // Un-gate the display clocks before reading TCON/DE/FE: touching
+            // a gated peripheral can hang the A10 bus.
+            ccu::enable_tcon0();
+            ccu::enable_display_engine();
+            ccu::enable_display_frontend();
+
             if (loader_geometry_matches()) {
                 loader_scanout_adopted = true;
 
+
                 // The framebuffer is mapped cached: write the console's pixels
                 // back before the display engine reads them.
-                astia::arch::armv7::cache::clean_data(framebuffer, framebuffer_bytes);
+                constexpr u64 visible_bytes = static_cast<u64>(pitch_bytes) * panel.height;
+
+                astia::arch::armv7::cache::clean_data(framebuffer, visible_bytes);
 
                 program_frontend_address(framebuffer);
 

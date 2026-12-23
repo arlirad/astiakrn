@@ -33,6 +33,14 @@ namespace astia::plat::sun4i::display {
     /// framebuffer, so the two sizes must agree.
     constexpr u64 framebuffer_bytes = static_cast<u64>(pitch_bytes) * panel.height;
 
+    /// Extent reserved for the scanout.  When adopting the loader's raster the
+    /// scanout is whatever mode the loader runs - on this tablet 1024x768,
+    /// taller than the visible panel - so its whole frame is reserved and the
+    /// frontend DMA stays inside it.  A function, not a constant: the option
+    /// is a build-wide definition and every user of this header must see the
+    /// same value.
+    u64 scanout_bytes();
+
     /// Placement granularity of the reserved scanout.
     constexpr u64 framebuffer_alignment = 0x1000;
 
@@ -51,4 +59,5 @@ namespace astia::plat::sun4i::display {
 
     /// Blank the layer again (used by the smoke tests before powering off).
     void disable();
+
 } // namespace astia::plat::sun4i::display
