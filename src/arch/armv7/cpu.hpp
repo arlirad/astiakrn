@@ -45,6 +45,18 @@ namespace astia::arch::armv7::cpu {
     /// ARMv7-A cores with the Security Extensions, which covers Cortex-A8 and
     /// Cortex-A15.
     inline void install_vector_base(const void* table) {
+        // The vector table is ARM code: with SCTLR.TE (Thumb exception
+        // enable) set - some loaders leave it that way - exceptions would
+        // enter in Thumb state and the first IRQ would execute garbage and
+        // hang the board silently.  Force ARM exception entry.
+        u32 sctlr = 0;
+
+        __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(sctlr));
+
+        sctlr &= ~(1u << 30);
+
+        __asm__ volatile("mcr p15, 0, %0, c1, c0, 0" : : "r"(sctlr) : "memory");
+
         __asm__ volatile("mcr p15, 0, %0, c12, c0, 0"
                          :
                          : "r"(reinterpret_cast<u32>(table))
