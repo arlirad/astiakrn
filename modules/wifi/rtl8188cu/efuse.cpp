@@ -2,6 +2,11 @@
 
 #include "registers.hpp"
 
+// The logical-map walk below is a port of read_efuse() from rtlwifi/efuse.c
+// (Linux rtl8192cu), which in turn follows Efuse_ReadAllMap in the Realtek
+// vendor driver.  The register-level read primitive is the vendor
+// ReadEFuseByte sequence.
+
 namespace astia::rtl8188cu {
     namespace {
         // RTL8192C EFUSE geometry (rtl8192ce/reg.h, efuse.h).
@@ -203,10 +208,13 @@ namespace astia::rtl8188cu {
                 }
             }
 
+            if (address >= efuse_real_content_len)
+                break;
+
             if (!read_efuse_byte(io, wait, address, header))
                 return false;
 
-            if (header != 0xff && address < efuse_real_content_len)
+            if (header != 0xff)
                 ++address;
         }
 

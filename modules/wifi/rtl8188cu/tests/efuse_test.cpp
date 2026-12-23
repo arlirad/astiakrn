@@ -54,7 +54,9 @@ int main() {
 
     image.add(0x0e, {0x29, 0x81}); // section 0 word 0: EEPROM id
     image.add(0x5e, {0x33, 0x44}); // section 5 word 0: channel plan
-    image.add(0x6e, {0x11, 0x55}); // section 6 word 0: version/customer
+    // Section 6 word 0 through an extended header: 0x0f in the low five
+    // bits, the section high bits in 7:5, then the word-enable byte.
+    image.add(0xcf, {0x0e, 0x11, 0x55});
     // MAC 0x67 starts at the high byte of section 12 word 3, then continues
     // through section 13 words 0-2.
     image.add(0xc7, {0x00, mac[0]});
