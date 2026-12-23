@@ -52,6 +52,12 @@ namespace astia::plat::sun4i::ccu {
         *register_at(de_be0_clock) = display_clock_enable;
     }
 
+    void enable_display_frontend() {
+        *register_at(ahb_gate1) |= ahb_gate1_de_fe0;
+        *register_at(dram_gate) |= dram_gate_de_fe0;
+        *register_at(de_fe0_clock) = display_clock_enable;
+    }
+
     void enable_tcon0() {
         *register_at(ahb_gate1) |= ahb_gate1_lcd0;
         *register_at(lcd0_ch0_clock) = display_clock_enable;
