@@ -347,6 +347,11 @@ astia_sparc64_restore_signal_fp:
     ldd   [%o0 + SIGNAL_FP + 0x0f8], %f62
     ldx   [%o0 + SIGNAL_FP_FSR], %fsr
     ld    [%o0 + SIGNAL_FP_FPRS], %o3
+    /* FPRS policy: FEF always comes back set, every other bit exactly as
+       saved.  %fprs is privileged, so a user image can never legitimately
+       carry FEF=0, and the dirty bits are hardware-owned with no lazy FP
+       switching to honour.  (saved & ~FEF) | FEF is saved | FEF. */
+    or    %o3, 0x4, %o3
     wr    %o3, %fprs
 9:
     retl
