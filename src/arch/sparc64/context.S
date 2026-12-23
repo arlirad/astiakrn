@@ -37,6 +37,17 @@
 .equ CONTEXT_FPRS, 0x1a0
 .equ CONTEXT_VALID, 0x1a4
 .equ CONTEXT_SPILL, 0x1a8
+// These two live after the spill area so the switched layout keeps main's
+// offsets (context.hpp pins 0x41e8/0x41f0), past the 13-bit immediate range.
+// The fork path materialises the high and low halves into a register before
+// adding the context base: HI = value >> 10 (sethi fills bits 31:10) and
+// LO = value & 0x3ff, giving 0x10/0x1e8 and 0x10/0x1f0.
+.equ CONTEXT_CWP, 0x41e8
+.equ CONTEXT_RESTORE, 0x41f0
+.equ CONTEXT_CWP_HI, (CONTEXT_CWP >> 10)
+.equ CONTEXT_CWP_LO, (CONTEXT_CWP & 0x3ff)
+.equ CONTEXT_RESTORE_HI, (CONTEXT_RESTORE >> 10)
+.equ CONTEXT_RESTORE_LO, (CONTEXT_RESTORE & 0x3ff)
 
 
 /*
@@ -207,6 +218,57 @@ context_switch:
 
     fpu_save %o0, %o2, %o3
 
+    /* Ordinary contexts keep the current window. */
+    sethi CONTEXT_RESTORE_HI, %g4
+    or    %g4, CONTEXT_RESTORE_LO, %g4
+    add   %o1, %g4, %g4
+    ldx   [%g4], %g1
+    brz   %g1, 1f
+    nop
+
+    /* Forked child: select the window its image saved BEFORE loading it.
+       From the wrpr on, %o belongs to the selected window, so the context
+       pointer stays in %g2 and the entry address in %g3 - globals are not
+       windowed. */
+    mov   %o1, %g2
+    sethi %hi(active_spill_state), %g1
+    or    %g1, %lo(active_spill_state), %g1
+    add   %g2, CONTEXT_SPILL, %g3
+    stx   %g3, [%g1]
+
+    sethi CONTEXT_CWP_HI, %g4
+    or    %g4, CONTEXT_CWP_LO, %g4
+    add   %g2, %g4, %g4
+    ldx   [%g4], %g1
+    wrpr  %g1, %cwp
+    /* One-shot: the context is ordinary again after this resume. */
+    sethi CONTEXT_RESTORE_HI, %g4
+    or    %g4, CONTEXT_RESTORE_LO, %g4
+    add   %g2, %g4, %g4
+    stx   %g0, [%g4]
+    ldx   [%g2 + CONTEXT_L0], %l0
+    ldx   [%g2 + CONTEXT_L1], %l1
+    ldx   [%g2 + CONTEXT_L2], %l2
+    ldx   [%g2 + CONTEXT_L3], %l3
+    ldx   [%g2 + CONTEXT_L4], %l4
+    ldx   [%g2 + CONTEXT_L5], %l5
+    ldx   [%g2 + CONTEXT_L6], %l6
+    ldx   [%g2 + CONTEXT_L7], %l7
+    ldx   [%g2 + CONTEXT_I0], %i0
+    ldx   [%g2 + CONTEXT_I1], %i1
+    ldx   [%g2 + CONTEXT_I2], %i2
+    ldx   [%g2 + CONTEXT_I3], %i3
+    ldx   [%g2 + CONTEXT_I4], %i4
+    ldx   [%g2 + CONTEXT_I5], %i5
+    ldx   [%g2 + CONTEXT_I6], %i6
+    ldx   [%g2 + CONTEXT_I7], %i7
+    fpu_load %g2, %g4, %g5
+    ldx   [%g2 + CONTEXT_SP], %o6
+    ldx   [%g2 + CONTEXT_PC], %g3
+    jmp   %g3 + 8
+    nop
+
+1:
     ldx   [%o1 + CONTEXT_SP], %sp
     ldx   [%o1 + CONTEXT_PC], %o7
     ldx   [%o1 + CONTEXT_L0], %l0

@@ -45,9 +45,14 @@ namespace astia::arch {
         u32 valid;
         // Register-window images spilled while this context runs.
         spill_state spill;
+        /// Window selection for the resume path.  Kept after the spill area so
+        /// the switched-register layout stays byte-identical to main; the
+        /// fork path materialises their full offsets before adding the context.
+        u64 cwp;
+        u64 restore_window_state;
     };
 
-    static_assert(sizeof(context) == 53 * sizeof(u64) + sizeof(spill_state));
+    static_assert(sizeof(context) == 55 * sizeof(u64) + sizeof(spill_state));
 
     // ABI pins: context.S saves and loads these fields at fixed offsets
     // (CONTEXT_* in context.S).  Keep both sides in step.
@@ -75,6 +80,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, fprs) == 0x1a0);
     static_assert(__builtin_offsetof(context, valid) == 0x1a4);
     static_assert(__builtin_offsetof(context, spill) == 0x1a8);
+    static_assert(__builtin_offsetof(context, cwp) == 0x41e8);
+    static_assert(__builtin_offsetof(context, restore_window_state) == 0x41f0);
     // The V9 load/store displacement is a signed 13-bit immediate and
     // clang's integrated assembler truncates an out-of-range one silently:
     // every byte the switch assembly touches must stay inside it.
