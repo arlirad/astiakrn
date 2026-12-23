@@ -313,15 +313,14 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
             st.generic.framebuffer.pitch  = astia::plat::sun4i::display::pitch_bytes;
             st.generic.framebuffer.pixel_format =
                 astia::boot::framebuffer_pixel_format::bgrx8888;
-            // DRAM is direct-mapped write-back, so the scanout can be cached
-            // and flushed; the device window is not involved.
-            st.generic.framebuffer.cpu_cached = true;
-
-            astia::gfx::set_boot_flush_hook(
-                [](void*, astia::u64 address, astia::u64 length) {
-                    astia::arch::armv7::cache::clean_data(address, length);
-                },
-                nullptr);
+            // The display engine fetches the scanout from the same window
+            // the CPU writes, and on the A10 tablet only a Device mapping
+            // displays correctly: a normal write-back mapping (flushed or
+            // not) and a normal non-cacheable one both show colored noise
+            // instead of the console.  The platform flush hook stays unused
+            // here; it serves platforms with a real cache-maintenance
+            // contract.
+            st.generic.framebuffer.cpu_cached = false;
 
             console.write("lcd: fb=0x");
             console.write_hex(static_cast<astia::u32>(st.framebuffer), 8);
