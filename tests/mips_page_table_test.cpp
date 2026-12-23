@@ -85,3 +85,52 @@ ASTIA_TEST(pte_allows_access_requires_dirty_for_stores) {
     ASTIA_CHECK(!pte_allows_access(pte_writable, false));
     ASTIA_CHECK(!pte_allows_access(0, false));
 }
+
+// The walk indexes VA[30:12] only.  A wider address must be refused, not
+// silently resolved to a different slot: VA and VA + 2/4 GiB share an index.
+ASTIA_TEST(page_table_rejects_aliased_virtual_addresses) {
+    reset_arena();
+
+    page_table table;
+
+    ASTIA_CHECK(table.create({nullptr, allocate, nullptr}));
+    ASTIA_CHECK(table.map_4k(0x10000000, 0x20000000, pte_present | pte_writable));
+
+    u64 physical = 0;
+    u64 flags    = 0;
+
+    ASTIA_CHECK(table.translate(0x10000000, physical, flags));
+    ASTIA_CHECK(physical == 0x20000000);
+
+    // Same L1/L2 index, 2 GiB and 4 GiB higher: no alias may resolve.
+    ASTIA_CHECK(!table.translate(0x90000000, physical, flags));
+    ASTIA_CHECK(!table.translate(0x110000000ull, physical, flags));
+
+    // Neither may they mutate the real entry through the alias.
+    ASTIA_CHECK(!table.protect(0x90000000, pte_present));
+    ASTIA_CHECK(!table.unmap(0x90000000));
+
+    ASTIA_CHECK(table.translate(0x10000000, physical, flags));
+    ASTIA_CHECK(physical == 0x20000000);
+    ASTIA_CHECK((flags & pte_writable) != 0);
+}
+
+ASTIA_TEST(page_table_indexes_only_the_documented_windows) {
+    // USEG: the 2 GiB the table actually covers.
+    ASTIA_CHECK(indexable(0));
+    ASTIA_CHECK(indexable(0x7fffffffull));
+
+    // KSEG0/KSEG1 are direct-mapped, KSEG3 is unused: never indexed here.
+    ASTIA_CHECK(!indexable(0x80000000ull));
+    ASTIA_CHECK(!indexable(0xbfffffffull));
+    ASTIA_CHECK(!indexable(0xe0000000ull));
+
+    // KSEG2 shares the index space by design (astiakrn#598), in both the
+    // zero- and sign-extended form.
+    ASTIA_CHECK(indexable(0xc0000000ull));
+    ASTIA_CHECK(indexable(0xffffffffc0001000ull));
+
+    // Anything wider than 32 bits would alias a USEG slot.
+    ASTIA_CHECK(!indexable(0x100000000ull));
+    ASTIA_CHECK(!indexable(0xffffffff80000000ull + 0x10000000ull));
+}

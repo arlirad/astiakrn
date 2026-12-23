@@ -29,7 +29,7 @@ namespace astia::arch::mips {
     }
 
     const u64* page_table::level2(u64 virtual_address) const {
-        if (root_ == 0)
+        if (root_ == 0 || !indexable(virtual_address))
             return nullptr;
 
         const u32 l1_index = static_cast<u32>(virtual_address >> level1_index_shift) &
@@ -45,7 +45,7 @@ namespace astia::arch::mips {
     }
 
     u64* page_table::level2(u64 virtual_address, bool create_if_missing) {
-        if (root_ == 0)
+        if (root_ == 0 || !indexable(virtual_address))
             return nullptr;
 
         auto* l1 = table(root_);
@@ -80,7 +80,7 @@ namespace astia::arch::mips {
     }
 
     bool page_table::map_4k(u64 virtual_address, u64 physical_address, u64 flags) {
-        if (kseg2_kernel_address(virtual_address))
+        if (!indexable(virtual_address) || kseg2_kernel_address(virtual_address))
             return false;
 
         if ((virtual_address & page_mask) != 0 || (physical_address & page_mask) != 0)
@@ -109,7 +109,7 @@ namespace astia::arch::mips {
     }
 
     bool page_table::map_2m(u64 virtual_address, u64 physical_address, u64 flags) {
-        if (kseg2_kernel_address(virtual_address))
+        if (!indexable(virtual_address) || kseg2_kernel_address(virtual_address))
             return false;
 
         constexpr u64 range = 2ull * 1024ull * 1024ull;
@@ -140,6 +140,9 @@ namespace astia::arch::mips {
     }
 
     bool page_table::protect(u64 virtual_address, u64 flags) {
+        if (!indexable(virtual_address))
+            return false;
+
         auto* l2 = const_cast<u64*>(level2(virtual_address));
         if (l2 == nullptr)
             return false;
@@ -157,7 +160,7 @@ namespace astia::arch::mips {
     }
 
     bool page_table::unmap(u64 virtual_address) {
-        if (root_ == 0)
+        if (root_ == 0 || !indexable(virtual_address))
             return false;
 
         const u32 l1_index = static_cast<u32>(virtual_address >> level1_index_shift) &
@@ -192,6 +195,9 @@ namespace astia::arch::mips {
 
     bool page_table::translate(u64 virtual_address, u64& physical_address,
                                u64& flags) const {
+        if (!indexable(virtual_address))
+            return false;
+
         const u64* l2 = level2(virtual_address);
         if (l2 == nullptr)
             return false;
