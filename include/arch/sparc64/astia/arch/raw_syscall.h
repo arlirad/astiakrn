@@ -2,7 +2,16 @@
 
 /* Raw six-argument trap for SPARC V9: %g1 carries the trap number, the
  * arguments are %o0..%o5 and the result comes back in %o0.  0x6d is the
- * sun4u software-trap vector the syscall entry will own (TT 0x16d). */
+ * sun4u software-trap vector the syscall entry will own (TT 0x16d).
+ *
+ * Register contract across the trap (astiakrn#865):
+ * - Preserved: V9 does not rotate CWP on a trap, so the handler runs in the
+ *   caller's window; syscall_entry saves %o0-%o7, %l0-%l7, %i0-%i7 and
+ *   %tpc/%tnpc/%tstate into the per-thread image and restores %o0-%o7 before
+ *   `done` (src/arch/sparc64/traps.S).  The caller's %l/%i window is left
+ *   intact, and %g1 is the caller's global (PSTATE.AG is flipped around the
+ *   read), so the number survives.
+ * - Clobbered: %o0 (result) and memory. */
 static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
                               long a5) {
     register long g1 __asm__("g1") = nr;
