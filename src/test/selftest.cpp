@@ -825,7 +825,14 @@ namespace astia::test {
             }
         };
 
-        sized_probe probe_node{};
+        // Function-local: namespace-scope file objects would register their
+        // destructors in .init_array, and the x86_64 entry runs no static
+        // constructors (astiakrn#419).
+        sized_probe& probe_node() {
+            static sized_probe value;
+
+            return value;
+        }
 
         struct parked_probe : fs::file, fs::readable, fs::writable {
             bool ready        = false;
@@ -857,7 +864,13 @@ namespace astia::test {
                     static_cast<u8*>(request.buffer())[0] = 0x5a;
                 return static_cast<long>(request.length());
             }
-        } parked_node{};
+        };
+
+        parked_probe& parked_node() {
+            static parked_probe value;
+
+            return value;
+        }
 
         bool aio_capacity_boundary_checks() {
             astia_rings* rings[ASTIA_AIO_MAX_RING_SLOTS]{};
@@ -1362,7 +1375,7 @@ namespace astia::test {
             constexpr u64     inline_tag    = 0xC0DE60;
             constexpr u64     parked_tag    = 0xC0DE61;
 
-            if (!register_device_probe(&parked_node, "aio_cq_full_probe")) {
+            if (!register_device_probe(&parked_node(), "aio_cq_full_probe")) {
                 logs::error("aio CQ fail (probe node)");
 
                 return false;
@@ -1430,7 +1443,7 @@ namespace astia::test {
                 return false;
             }
 
-            probe_node.submit_calls = 0;
+            probe_node().submit_calls = 0;
 
             u8 inline_buffer = 0;
 
@@ -1452,7 +1465,7 @@ namespace astia::test {
 
             astia_sq_publish(ring, 1);
 
-            if (sys::io_submit(ring, 1) != 1 || probe_node.submit_calls < 1 ||
+            if (sys::io_submit(ring, 1) != 1 || probe_node().submit_calls < 1 ||
                 astia_cq_ready(ring) != astia_rings_cq(ring)->entries) {
                 logs::error("aio CQ fail (inline retained)");
                 current->clear_descriptor(inline_fd);
@@ -1534,9 +1547,9 @@ namespace astia::test {
 
             u8 buffer = 0;
 
-            parked_node.ready        = false;
-            parked_node.submit_calls = 0;
-            s                        = astia_sqe_slot(ring);
+            parked_node().ready        = false;
+            parked_node().submit_calls = 0;
+            s                          = astia_sqe_slot(ring);
             if (s == nullptr) {
                 current->clear_descriptor(parked_fd);
                 (void) sys::io_destroy(ring);
@@ -1554,7 +1567,7 @@ namespace astia::test {
             astia_sq_publish(ring, 1);
 
             if (sys::io_submit(ring, 1) != 1 || astia_cq_ready(ring) != 0 ||
-                parked_node.submit_calls != 1 || !fill_cq(0xF100)) {
+                parked_node().submit_calls != 1 || !fill_cq(0xF100)) {
                 logs::error("aio CQ fail (parked setup)");
                 current->clear_descriptor(parked_fd);
                 (void) sys::io_destroy(ring);
@@ -1562,12 +1575,12 @@ namespace astia::test {
                 return false;
             }
 
-            parked_node.ready = true;
+            parked_node().ready = true;
 
-            sys::io_device_ready_context(&parked_node);
+            sys::io_device_ready_context(&parked_node());
 
             if (astia_cq_ready(ring) != astia_rings_cq(ring)->entries ||
-                parked_node.submit_calls < 1) {
+                parked_node().submit_calls < 1) {
                 logs::error("aio CQ fail (parked IRQ inline)");
                 current->clear_descriptor(parked_fd);
                 (void) sys::io_destroy(ring);
@@ -1578,7 +1591,7 @@ namespace astia::test {
             sys::io_process_deferred_ready();
 
             if (astia_cq_ready(ring) != astia_rings_cq(ring)->entries ||
-                parked_node.submit_calls < 2) {
+                parked_node().submit_calls < 2) {
                 logs::error("aio CQ fail (parked retained)");
                 current->clear_descriptor(parked_fd);
                 (void) sys::io_destroy(ring);
@@ -1590,7 +1603,7 @@ namespace astia::test {
 
             if (sys::io_submit(ring, 0) != 0 ||
                 astia_cq_ready(ring) != astia_rings_cq(ring)->entries ||
-                parked_node.submit_calls < 2) {
+                parked_node().submit_calls < 2) {
                 logs::error("aio CQ fail (parked retry)");
                 current->clear_descriptor(parked_fd);
                 (void) sys::io_destroy(ring);
@@ -1616,7 +1629,7 @@ namespace astia::test {
             astia_cq_consume(ring, 1);
 
             if (sys::io_submit(ring, 0) != 0 || astia_cq_ready(ring) != 0 ||
-                parked_node.submit_calls < 2) {
+                parked_node().submit_calls < 2) {
                 logs::error("aio CQ fail (parked duplicate)");
                 current->clear_descriptor(parked_fd);
                 (void) sys::io_destroy(ring);
@@ -1784,7 +1797,7 @@ namespace astia::test {
             static const char missing_path[] = "/dev/astia_no_such_node";
             constexpr u64     statx_tag      = 0xC0DE57;
 
-            if (!register_device_probe(&probe_node, "statx_probe")) {
+            if (!register_device_probe(&probe_node(), "statx_probe")) {
                 logs::error("statx fail (probe node)");
 
                 return false;
@@ -1915,7 +1928,7 @@ namespace astia::test {
             // An SQE is consumed when io_submit accepts it, not when its CQE
             // is reaped. Repeating the kick without publishing another SQE
             // must therefore produce neither another completion nor effect.
-            probe_node.stat_calls = 0;
+            probe_node().stat_calls = 0;
 
             astia_sqe* request = astia_sqe_slot(ring);
             if (request == nullptr) {
@@ -1934,14 +1947,14 @@ namespace astia::test {
 
             astia_sq_publish(ring, 1);
 
-            if (sys::io_submit(ring, 1) != 1 || probe_node.stat_calls != 1 ||
+            if (sys::io_submit(ring, 1) != 1 || probe_node().stat_calls != 1 ||
                 astia_cq_ready(ring) != 1) {
                 logs::error("io submit once fail (first kick)");
 
                 return false;
             }
 
-            if (sys::io_submit(ring, 1) != 0 || probe_node.stat_calls != 1 ||
+            if (sys::io_submit(ring, 1) != 0 || probe_node().stat_calls != 1 ||
                 astia_cq_ready(ring) != 1) {
                 logs::error("io submit once fail (repeat kick)");
 
@@ -1975,7 +1988,7 @@ namespace astia::test {
 
             astia_sq_publish(ring, 1);
 
-            if (sys::io_submit(ring, 1) != 1 || probe_node.stat_calls != 2 ||
+            if (sys::io_submit(ring, 1) != 1 || probe_node().stat_calls != 2 ||
                 astia_cq_ready(ring) != 1) {
                 logs::error("io submit once fail (reuse kick)");
 
