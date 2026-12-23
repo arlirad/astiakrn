@@ -142,6 +142,30 @@ ASTIA_TEST(panic_report_x86_records_every_register) {
     ASTIA_CHECK(output.contains("rflags: 0x0000000000000202"));
 }
 
+ASTIA_TEST(panic_report_x86_non_fault_omits_stale_context) {
+    capture output;
+
+    auto state = x86_state();
+
+    state.fault    = false;
+    state.frame.cs = 0;
+    state.frame.ss = 0;
+    state.cr2      = 0x7fffe026d100; // stale user address from the last #PF
+
+    astia::arch::x86_64::format_panic_registers(state, sink, &output);
+    ASTIA_CHECK(output.contains("[PANIC] registers at report (no fault frame):"));
+    ASTIA_CHECK(!output.contains("cr2:"));
+    ASTIA_CHECK(!output.contains("cs:"));
+    ASTIA_CHECK(!output.contains("ss:"));
+    ASTIA_CHECK(!output.contains("pc rip="));
+    ASTIA_CHECK(!output.contains("deadbeef"));
+    ASTIA_CHECK(output.contains("cr0: 0x0000000080000001"));
+    ASTIA_CHECK(output.contains("cr3: 0x0000000000005000"));
+    ASTIA_CHECK(output.contains("cr4: 0x0000000000000020"));
+    ASTIA_CHECK(output.contains("rflags: 0x0000000000000202"));
+    ASTIA_CHECK(output.contains("rax: 0x0000000000000100"));
+}
+
 ASTIA_TEST(panic_report_aarch64_records_every_register) {
     capture output;
 
