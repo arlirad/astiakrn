@@ -6,6 +6,8 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/log.hpp>
 
+#include "trap_frame_defs.h"
+
 namespace astia::arch {
     namespace {
         constexpr u32 context_pool_size = 8;
@@ -94,8 +96,58 @@ namespace astia::arch {
         return true;
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        return false;
+    // Pointer to the running context's spill LIFO (defined in traps.S).
+    extern "C" spill_state* active_spill_state;
+    // First entry of a forked user context (defined in traps.S).
+    extern "C" void astia_sparc64_fork_entry();
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
+            return false;
+
+        constexpr u64 image_bytes = syscall_return::bytes;
+        const u64     slot        = (kernel_stack_top - image_bytes) & ~u64{15};
+
+        if (slot == 0 || slot >= kernel_stack_top)
+            return false;
+
+        auto*       destination = reinterpret_cast<u8*>(slot);
+        const auto* source      = static_cast<const u8*>(image->data());
+
+        for (usz index = 0; index < image_bytes; ++index) {
+            destination[index] = source[index];
+        }
+
+        // The child's ring must be exactly the parent's: FLUSHW empties the
+        // live ring into the running context's LIFO, which is copied whole.
+        // The parent keeps running and refills from the same LIFO, exactly as
+        // it would after a real switch.
+        __asm__ volatile("flushw" ::: "memory");
+
+        *value = context{};
+
+        if (active_spill_state != nullptr)
+            value->spill = *active_spill_state;
+
+        const auto* words = reinterpret_cast<const u64*>(destination);
+
+        const u64 tstate = words[SYSCALL_IMAGE_TSTATE / sizeof(u64)];
+
+        // The switch selects this window before loading it, then enters the
+        // trampoline.  %o6 carries the image address to that trampoline.
+        value->sp  = slot;
+        value->pc  = reinterpret_cast<u64>(&astia_sparc64_fork_entry) - 8;
+        value->cwp = tstate & 0x7;
+        value->restore_window_state = 1;
+
+        __builtin_memcpy(&value->l0, destination + SYSCALL_IMAGE_CALLEE, 8 * sizeof(u64));
+        __builtin_memcpy(&value->i0, destination + SYSCALL_IMAGE_I0, 6 * sizeof(u64));
+
+        value->i6 = words[SYSCALL_IMAGE_I6 / sizeof(u64)];
+        value->i7 = words[SYSCALL_IMAGE_I7 / sizeof(u64)];
+
+        return true;
     }
 
     void context_destroy(context* value) {
@@ -172,7 +224,7 @@ namespace astia::arch {
     }
 
     u64 user_context::stack_pointer() const noexcept {
-        return 0;
+        return reinterpret_cast<const u64*>(storage_)[SYSCALL_IMAGE_SP / sizeof(u64)];
     }
 
     u64 user_resume_flags() {
@@ -210,8 +262,10 @@ namespace astia::arch {
 
     user_context caller_image(const syscall_return& image, u64, u64, u64, u64, u64, u64,
                               u64) {
-        (void) image;
+        user_context result;
 
-        return {};
+        *reinterpret_cast<decltype(image.raw_)*>(result.data()) = image.raw_;
+
+        return result;
     }
 } // namespace astia::arch

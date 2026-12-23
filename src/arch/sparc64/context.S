@@ -32,8 +32,10 @@
 .equ CONTEXT_I6, 0x80
 .equ CONTEXT_I7, 0x88
 .equ CONTEXT_TP, 0x90
-.equ CONTEXT_F, 0x98
-.equ CONTEXT_SPILL, 0x198
+.equ CONTEXT_CWP, 0x98
+.equ CONTEXT_RESTORE, 0xa0
+.equ CONTEXT_F, 0xa8
+.equ CONTEXT_SPILL, 0x1a8
 
     .section .text, "ax"
     .balign 4
@@ -80,25 +82,8 @@ context_switch:
     std   %f28, [%o0 + CONTEXT_F + 0xe0]
     std   %f30, [%o0 + CONTEXT_F + 0xf0]
 
-    ldx   [%o1 + CONTEXT_SP], %sp
-    ldx   [%o1 + CONTEXT_PC], %o7
-    ldx   [%o1 + CONTEXT_L0], %l0
-    ldx   [%o1 + CONTEXT_L1], %l1
-    ldx   [%o1 + CONTEXT_L2], %l2
-    ldx   [%o1 + CONTEXT_L3], %l3
-    ldx   [%o1 + CONTEXT_L4], %l4
-    ldx   [%o1 + CONTEXT_L5], %l5
-    ldx   [%o1 + CONTEXT_L6], %l6
-    ldx   [%o1 + CONTEXT_L7], %l7
-    ldx   [%o1 + CONTEXT_I0], %i0
-    ldx   [%o1 + CONTEXT_I1], %i1
-    ldx   [%o1 + CONTEXT_I2], %i2
-    ldx   [%o1 + CONTEXT_I3], %i3
-    ldx   [%o1 + CONTEXT_I4], %i4
-    ldx   [%o1 + CONTEXT_I5], %i5
-    ldx   [%o1 + CONTEXT_I6], %i6
-    ldx   [%o1 + CONTEXT_I7], %i7
-
+    /* Floating-point state first: %f is not windowed, so it can be moved
+       while %o still addresses the incoming context. */
     ldd   [%o1 + CONTEXT_F + 0x00], %f0
     ldd   [%o1 + CONTEXT_F + 0x10], %f2
     ldd   [%o1 + CONTEXT_F + 0x20], %f4
@@ -122,6 +107,61 @@ context_switch:
     or    %g1, %lo(active_spill_state), %g1
     add   %o1, CONTEXT_SPILL, %g2
     stx   %g2, [%g1]
+
+    /* Ordinary contexts keep the current window. */
+    ldx   [%o1 + CONTEXT_RESTORE], %g1
+    brz   %g1, 1f
+    nop
+
+    /* Forked child: select the window its image saved BEFORE loading it.
+       From the wrpr on, %o belongs to the selected window, so the context
+       pointer stays in %g2 and the entry address in %g3 - globals are not
+       windowed. */
+    mov   %o1, %g2
+    ldx   [%g2 + CONTEXT_CWP], %g1
+    wrpr  %g1, %cwp
+    /* One-shot: the context is ordinary again after this resume. */
+    stx   %g0, [%g2 + CONTEXT_RESTORE]
+    ldx   [%g2 + CONTEXT_L0], %l0
+    ldx   [%g2 + CONTEXT_L1], %l1
+    ldx   [%g2 + CONTEXT_L2], %l2
+    ldx   [%g2 + CONTEXT_L3], %l3
+    ldx   [%g2 + CONTEXT_L4], %l4
+    ldx   [%g2 + CONTEXT_L5], %l5
+    ldx   [%g2 + CONTEXT_L6], %l6
+    ldx   [%g2 + CONTEXT_L7], %l7
+    ldx   [%g2 + CONTEXT_I0], %i0
+    ldx   [%g2 + CONTEXT_I1], %i1
+    ldx   [%g2 + CONTEXT_I2], %i2
+    ldx   [%g2 + CONTEXT_I3], %i3
+    ldx   [%g2 + CONTEXT_I4], %i4
+    ldx   [%g2 + CONTEXT_I5], %i5
+    ldx   [%g2 + CONTEXT_I6], %i6
+    ldx   [%g2 + CONTEXT_I7], %i7
+    ldx   [%g2 + CONTEXT_SP], %o6
+    ldx   [%g2 + CONTEXT_PC], %g3
+    jmp   %g3 + 8
+    nop
+
+1:
+    ldx   [%o1 + CONTEXT_SP], %sp
+    ldx   [%o1 + CONTEXT_PC], %o7
+    ldx   [%o1 + CONTEXT_L0], %l0
+    ldx   [%o1 + CONTEXT_L1], %l1
+    ldx   [%o1 + CONTEXT_L2], %l2
+    ldx   [%o1 + CONTEXT_L3], %l3
+    ldx   [%o1 + CONTEXT_L4], %l4
+    ldx   [%o1 + CONTEXT_L5], %l5
+    ldx   [%o1 + CONTEXT_L6], %l6
+    ldx   [%o1 + CONTEXT_L7], %l7
+    ldx   [%o1 + CONTEXT_I0], %i0
+    ldx   [%o1 + CONTEXT_I1], %i1
+    ldx   [%o1 + CONTEXT_I2], %i2
+    ldx   [%o1 + CONTEXT_I3], %i3
+    ldx   [%o1 + CONTEXT_I4], %i4
+    ldx   [%o1 + CONTEXT_I5], %i5
+    ldx   [%o1 + CONTEXT_I6], %i6
+    ldx   [%o1 + CONTEXT_I7], %i7
 
     jmpl  %o7 + 8, %g0
     nop
