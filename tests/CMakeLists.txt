@@ -799,6 +799,19 @@ target_compile_definitions(astia_i686_irq_dispatch_test PRIVATE
         unmask_irq_handler=astia_i686_test_unmask_irq_handler
         unregister_irq_handler=astia_i686_test_unregister_irq_handler)
 astia_add_test_label(astia_i686_irq_dispatch_test "i686;host;deterministic")
+
+# i686 signal FP/SSE image: the compact conversion is header-only and shared
+# with the shipping context TU, so the 64-bit host assembles and executes the
+# same FXSAVE/FXRSTOR field copies.  Skipped in sanitizer builds: the runtime
+# clobbers the XMM registers under test.
+if (NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-fsanitize")
+astia_add_host_test(astia_i686_signal_fp_test i686_signal_fp_test.cpp)
+target_include_directories(astia_i686_signal_fp_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/i686)
+target_include_directories(astia_i686_signal_fp_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/cpu)
+astia_add_test_label(astia_i686_signal_fp_test "i686;arch;signal;host;deterministic")
+endif () # skipped in sanitizer builds
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
