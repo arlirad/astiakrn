@@ -9,7 +9,8 @@
 #include <syscall.hpp>
 
 namespace astia::sys::syscalls {
-    struct sysctl : syscall_handler<sysctl, syscall_id::sysctl, syscall_mode::sync> {
+    struct sysctl
+        : sys::syscall_handler<sysctl, sys::syscall_id::sysctl, sys::syscall_mode::sync> {
         static i64 invoke(user_ptr<char> path, user_ptr<u8> value, user_ptr<u64> length,
                           u32 flags) {
             auto* owner = proc::current_process();
