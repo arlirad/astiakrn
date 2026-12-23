@@ -128,4 +128,22 @@ namespace astia::usb::musb {
 
     /// Drop the D+ pull-up and stop driving the endpoints.
     void stop();
+
+#if defined(ASTIA_MUSB_HOST_TEST)
+    // Entry points for the host unit test, which supplies a simulated MUSB
+    // register file instead of real MMIO.
+    namespace test {
+        /// Reset the gadget's software state between cases.
+        void reset();
+
+        /// Run one interrupt-service pass over the simulated hardware.
+        void service();
+
+        /// Re-drive the data endpoints, as the tty wake hook does.
+        void pump();
+
+        /// Whether the host has configured the gadget.
+        bool configured();
+    } // namespace test
+#endif
 } // namespace astia::usb::musb
