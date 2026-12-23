@@ -1,4 +1,6 @@
 #include <astia/api/errno.h>
+#include <astia/api/signal.h>
+#include <astia/memory.hpp>
 
 #include "../../proc.hpp"
 #include "user_mem.hpp"
@@ -8,7 +10,7 @@
 namespace astia::proc::syscalls {
     struct sigpending : sys::syscall_handler<sigpending, sys::syscall_id::sigpending,
                                              sys::syscall_mode::sync> {
-        static i64 invoke(sys::user_ptr<u32> set_ptr) {
+        static i64 invoke(sys::user_ptr<astia_sigset_t> set_ptr) {
             auto* owner = current_process();
             auto* self  = current_thread();
 
@@ -19,11 +21,17 @@ namespace astia::proc::syscalls {
             if (!range)
                 return -EFAULT;
 
-            const signal_mask blocked = self->signals().blocked();
-            const signal_mask pending =
-                (self->signals().pending() | owner->signals().pending()) & blocked;
+            // Presence only: the classic half is one bit per signal and the
+            // realtime half reports a number, never multiplicity.
+            astia_sigset_t value;
 
-            const u32 value = pending;
+            fill_zero(&value, sizeof value);
+
+            value.mask = (self->signals().pending() | owner->signals().pending()) &
+                         self->signals().blocked();
+            value.rt_mask =
+                (self->signals().rt_pending() | owner->signals().rt_pending()) &
+                self->signals().rt_blocked();
 
             return sys::copy_out(range.value.bytes(), &value) ? 0 : -EFAULT;
         }
