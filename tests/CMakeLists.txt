@@ -548,6 +548,7 @@ if (NOT "${CMAKE_CXX_FLAGS} ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}" MATCHES "-f
 add_executable(astia_x86_64_signal_fp_test
         x86_64_signal_fp_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/context.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu/exception_fixup.cpp
         support/freestanding_new.cpp)
 set_target_properties(astia_x86_64_signal_fp_test PROPERTIES LINK_OPTIONS "")
 target_link_libraries(astia_x86_64_signal_fp_test PRIVATE c astia_test_support)

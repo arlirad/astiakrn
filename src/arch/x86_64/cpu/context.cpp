@@ -5,6 +5,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/syscall_image.hpp>
 
+#include "exception_fixup.hpp"
 #include "gdt.hpp"
 
 namespace astia::arch {
@@ -258,6 +259,23 @@ namespace astia::arch {
             return *static_cast<astia_x86_64_signal_context_t*>(storage);
         }
 
+        /// Load `image` with a recoverable fault window.  If the CPU raises
+        /// #GP, apply_exception_fixup() resumes at astia_fxrstor_fixup, right
+        /// after the load, instead of letting a ring-0 fault panic.  The
+        /// rejected image is simply not applied; the old FP state stays live.
+        extern "C" [[gnu::noinline]] void guarded_fxrstor(const void* image) {
+            asm volatile(".global astia_fxrstor_fault_start\n"
+                         ".global astia_fxrstor_fault_end\n"
+                         ".global astia_fxrstor_fixup\n"
+                         "astia_fxrstor_fault_start:\n"
+                         "fxrstor64 (%[image])\n"
+                         "astia_fxrstor_fault_end:\n"
+                         "astia_fxrstor_fixup:\n"
+                         :
+                         : [image] "r"(image)
+                         : "memory");
+        }
+
         /// Reload an FXSAVE image.  The handler can edit the saved image, so
         /// MXCSR is untrusted: FXRSTOR raises #GP on a reserved bit, which in
         /// ring 0 would be a kernel fault.  Clamp it to the bits the CPU
@@ -270,14 +288,18 @@ namespace astia::arch {
 
             asm volatile("fxsave64 %0" : "=m"(probe));
 
-            const u32 supported = probe.mxcsr_mask != 0 ? probe.mxcsr_mask : 0xFFFFu;
+            // Intel SDM: when MXCSR_MASK reads 0 the default mask is
+            // 0x0000FFBF (every defined bit but DAZ); Linux does the same in
+            // fpu__init_system_mxcsr().  The live MXCSR is a value, not a
+            // capability mask, so it cannot stand in here.
+            const u32 supported = probe.mxcsr_mask != 0 ? probe.mxcsr_mask : 0x0000FFBFu;
 
             sanitized.mxcsr &= supported;
 
             if ((sanitized.mxcsr & 0x1F80u) == 0)
                 sanitized.mxcsr |= 0x1F80u;
 
-            asm volatile("fxrstor64 %0" : : "m"(sanitized) : "memory");
+            guarded_fxrstor(&sanitized);
         }
     } // namespace
 

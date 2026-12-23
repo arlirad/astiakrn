@@ -15,6 +15,7 @@
 #include "../../../dbg/stacktrace.hpp"
 #include "../../../dev/chr/tty/uart16550_tty.hpp"
 #include "../../../proc/proc.hpp"
+#include "../cpu/exception_fixup.hpp"
 #include "debug_exit.hpp"
 #include "lapic.hpp"
 #include "pic.hpp"
@@ -247,6 +248,9 @@ namespace astia::arch {
                     }
                 }
             }
+
+            if (x86_64::apply_exception_fixup(*frame))
+                return;
 
             fatal_exception(*frame); // [[noreturn]]
         }

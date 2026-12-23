@@ -14,6 +14,7 @@
 #include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
 
+#include "cpu/exception_fixup.hpp"
 #include "support/test.hpp"
 
 namespace {
@@ -161,4 +162,38 @@ ASTIA_TEST(x86_64_signal_restore_masks_every_exception_when_none_are_masked) {
     asm volatile("fxsave64 %0" : "=m"(actual));
 
     ASTIA_CHECK(actual.mxcsr == 0x1F80u);
+}
+
+ASTIA_TEST(x86_64_signal_fixup_resumes_a_faulted_fxrstor) {
+    using astia::arch::x86_64::apply_exception_fixup;
+
+    interrupt_frame frame{};
+
+    frame.vector = 13;   // #GP
+    frame.cs     = 0x08; // ring-0 code selector
+    frame.rip    = reinterpret_cast<u64>(astia_fxrstor_fault_start);
+
+    ASTIA_CHECK(apply_exception_fixup(frame));
+    ASTIA_CHECK(frame.rip == reinterpret_cast<u64>(astia_fxrstor_fixup));
+
+    frame.rip = reinterpret_cast<u64>(astia_fxrstor_fault_start) - 1;
+
+    ASTIA_CHECK(!apply_exception_fixup(frame));
+
+    frame.rip = reinterpret_cast<u64>(astia_fxrstor_fault_end);
+
+    ASTIA_CHECK(!apply_exception_fixup(frame));
+
+    // Another exception with a RIP in the window is not ours to resume.
+    frame.vector = 14; // #PF
+    frame.rip    = reinterpret_cast<u64>(astia_fxrstor_fault_start);
+
+    ASTIA_CHECK(!apply_exception_fixup(frame));
+
+    // A ring-3 fault keeps its signal path even inside the window.
+    frame.vector = 13;
+    frame.rip    = reinterpret_cast<u64>(astia_fxrstor_fault_start);
+    frame.cs     = 0x23;
+
+    ASTIA_CHECK(!apply_exception_fixup(frame));
 }
