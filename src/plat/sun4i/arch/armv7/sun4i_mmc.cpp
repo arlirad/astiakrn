@@ -4,6 +4,7 @@ namespace astia::plat::sun4i {
     namespace {
         // Register offsets (A10 user manual "SD/MMC Controller").
         constexpr u32 reg_global_control = 0x000;
+        constexpr u32 reg_clock          = 0x004;
         constexpr u32 reg_timeout        = 0x008;
         constexpr u32 reg_bus_width      = 0x00c;
         constexpr u32 reg_block_size     = 0x010;
@@ -20,11 +21,19 @@ namespace astia::plat::sun4i {
         constexpr u32 reg_fifo           = 0x200;
 
         // Global control bits.
-        constexpr u32 gctl_soft_reset = 1u << 0;
-        constexpr u32 gctl_fifo_reset = 1u << 1;
+        constexpr u32 gctl_soft_reset    = 1u << 0;
+        constexpr u32 gctl_fifo_reset    = 1u << 1;
+        constexpr u32 gctl_access_by_ahb = 1u << 31;
+
+        // Clock control: the card clock gate and the controller divider (the
+        // module clock from the CCU is the source).
+        constexpr u32 clk_enable = 1u << 16;
 
         // Command register bits.
         constexpr u32 cmdr_load          = 1u << 31;
+        constexpr u32 cmdr_upclk_only    = 1u << 21;
+        constexpr u32 cmdr_send_init_seq = 1u << 15;
+        constexpr u32 cmdr_wait_pre_over = 1u << 13;
         constexpr u32 cmdr_auto_stop     = 1u << 12;
         constexpr u32 cmdr_write         = 1u << 10;
         constexpr u32 cmdr_data          = 1u << 9;
@@ -68,6 +77,11 @@ namespace astia::plat::sun4i {
         constexpr u32 spin_limit       = 1u << 22;
         constexpr u32 identify_retries = 1000;
 
+        // Busy-wait between ACMD41 retries: the driver has no clock of its
+        // own, and the card needs milliseconds, not the microseconds a
+        // tight retry loop gives it.
+        constexpr u32 acmd41_delay_spins = 100000;
+
         constexpr u32 default_timeout = 0xffffff40;
     } // namespace
 
@@ -103,13 +117,33 @@ namespace astia::plat::sun4i {
         }
 
         // Polled operation: interrupts stay masked, one-bit bus, longest
-        // command/data timeout.
-        write(reg_global_control, 0);
+        // command/data timeout.  The FIFO is accessed by the CPU and the
+        // card clock must be enabled (and its update handshake run) before
+        // the first command.
+        write(reg_global_control, gctl_access_by_ahb);
+        write(reg_clock, clk_enable);
+
+        if (!update_clock())
+            return false;
+
         write(reg_interrupt_mask, 0);
         write(reg_timeout, default_timeout);
         write(reg_bus_width, 0);
 
         return true;
+    }
+
+    bool sun4i_mmc::update_clock() {
+        // The controller latches a new clock setting only after this
+        // special command completes: START | UPCLK_ONLY | WAIT_PRE_OVER.
+        write(reg_command, cmdr_load | cmdr_upclk_only | cmdr_wait_pre_over);
+
+        for (u32 spin = 0; spin < spin_limit; ++spin) {
+            if ((read(reg_command) & cmdr_load) == 0)
+                return true;
+        }
+
+        return false;
     }
 
     void sun4i_mmc::clear_status() {
@@ -149,7 +183,8 @@ namespace astia::plat::sun4i {
     bool sun4i_mmc::identify() {
         // Idle the card, then probe the interface condition.  A card that
         // answers CMD8 is v2 (SDHC capable); one that does not is v1.
-        if (!command(0, 0, 0, nullptr))
+        // CMD0 also drives the 74+ initial clocks the card needs.
+        if (!command(0, 0, cmdr_send_init_seq, nullptr))
             return false;
 
         response reply{};
@@ -173,6 +208,13 @@ namespace astia::plat::sun4i {
                 return false;
 
             ready = (reply.words[0] & ocr_busy) != 0;
+
+            // A card already powered still needs time to finish its
+            // internal initialisation; QEMU answers at once, hardware
+            // does not.
+            for (u32 spin = 0; spin < acmd41_delay_spins; ++spin) {
+                __asm__ volatile("" ::: "memory");
+            }
         }
 
         if (!ready)

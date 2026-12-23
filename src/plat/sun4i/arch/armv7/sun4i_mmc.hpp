@@ -57,6 +57,9 @@ namespace astia::plat::sun4i {
         /// Clear the raw status bits a transfer is about to use.
         void clear_status();
 
+        /// Run the controller's clock-update handshake after a clock change.
+        bool update_clock();
+
         bool transfer_data(u32 sector, void* buffer, u32 count, bool to_card);
 
         u64 base_ = 0;
