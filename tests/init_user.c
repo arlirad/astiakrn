@@ -116,8 +116,12 @@ static long kick(astia_rings* ring, uint64_t tag, long* rc_out) {
 
 static long kick_sleep(astia_rings* ring, uint64_t tag, long* rc_out) {
     astia_cqe* c;
-    uint32_t   signal_set = (uint32_t) 1u << ASTIA_SIGAIO;
-    int32_t    signal;
+    /* astia_sigwait() takes the split set: the classic mask carries
+       ASTIA_SIGAIO, the realtime half stays empty. */
+    astia_sigset_t signal_set = {};
+    int32_t        signal;
+
+    signal_set.mask = (uint32_t) 1u << ASTIA_SIGAIO;
 
     astia_sq_publish(ring, 1);
 
