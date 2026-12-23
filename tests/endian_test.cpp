@@ -52,3 +52,14 @@ ASTIA_TEST(native_wire_volatile_access) {
         ASTIA_CHECK(memory[index] == raw[index]);
     }
 }
+
+ASTIA_TEST(endian_wire_storage_alignment) {
+    // The MMIO forms reinterpret the storage as the wire type, so the
+    // wrappers must carry that alignment instead of byte alignment.
+    ASTIA_CHECK(alignof(astia::core::le<astia::u16>) == alignof(astia::u16));
+    ASTIA_CHECK(alignof(astia::core::le<astia::u32>) == alignof(astia::u32));
+    ASTIA_CHECK(alignof(astia::core::be<astia::u32>) == alignof(astia::u32));
+    ASTIA_CHECK(alignof(astia::core::be<astia::u64>) == alignof(astia::u64));
+    ASTIA_CHECK(alignof(astia::core::native<astia::u32>) == alignof(astia::u32));
+    ASTIA_CHECK(alignof(astia::core::native<astia::u64>) == alignof(astia::u64));
+}
