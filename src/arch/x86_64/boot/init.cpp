@@ -42,7 +42,9 @@ namespace astia::arch {
         /// The kernel's own address space, built once by the paging step.
         /// Function-local: a namespace-scope page_map would register its
         /// destructor in .init_array, and the x86_64 entry runs no static
-        /// constructors (astiakrn#419/#1255).
+        /// constructors (astiakrn#419/#1255).  First use is single-threaded
+        /// (the paging step), and the kernel builds with
+        /// -fno-threadsafe-statics, so the .bss guard needs no lock.
         page_map& kernel_map_storage() {
             static page_map value;
 

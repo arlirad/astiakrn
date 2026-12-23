@@ -904,6 +904,8 @@ namespace astia::net {
             // register_socketer target must outlive the call) would register
             // its destructor in .init_array, and the x86_64 entry runs no
             // static constructors (astiakrn#419/#1255).
+            // First use is single-threaded (boot), and the kernel builds
+            // with -fno-threadsafe-statics, so the .bss guard needs no lock.
             static netlink_socketer factory;
 
             co_return astia::fs::register_socketer(factory) ? astia::error_t::enone

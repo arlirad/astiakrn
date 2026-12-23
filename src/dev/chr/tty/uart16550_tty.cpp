@@ -109,6 +109,14 @@ namespace astia::dev {
         // expression, so the polled console still works before (and without)
         // any constructor having run, while RX state and cursors stay
         // writable.
+        //
+        // First use is single-threaded: only boot code calls the polled
+        // console before threads exist, and the kernel builds with
+        // -fno-threadsafe-statics, so the .bss guard is read without a lock.
+        // The guard is valid from the first instruction: both boot paths
+        // zero .bss before entry (the EFI stub zeroes p_memsz - p_filesz in
+        // zero_segment_area(); QEMU's PVH ELF loader does the same), so the
+        // first call always sees a zero guard and runs the initializer.
 #ifndef ASTIA_UART16550_HOST_TEST
         uart16550_tty& com1() {
             static uart16550_tty value{"tts0", uart16550_platform_pio,

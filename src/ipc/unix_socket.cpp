@@ -1898,7 +1898,9 @@ namespace astia::fs {
 
         // Function-local: namespace-scope socketers would register their
         // destructors in .init_array, and the x86_64 entry runs no static
-        // constructors (astiakrn#419/#1255).
+        // constructors (astiakrn#419/#1255).  First use is single-threaded
+        // (boot registration), and the kernel builds with
+        // -fno-threadsafe-statics, so the .bss guard needs no lock.
         unix_socketer<SOCK_STREAM>& unix_stream_socketer() {
             static unix_socketer<SOCK_STREAM> value;
 
