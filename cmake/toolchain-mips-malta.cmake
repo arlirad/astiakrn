@@ -44,6 +44,24 @@ endif ()
 string(APPEND CMAKE_CXX_FLAGS_INIT
         " -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 
+# The host C++ headers still reach glibc's <features.h>, which includes
+# <bits/...> headers from the host's multiarch directory (on Ubuntu,
+# /usr/include/x86_64-linux-gnu).  Expose the host C directories with
+# -idirafter so they come after the shim and the C++ headers, keeping the
+# shim in charge of <features.h>, but the multiarch bits remain reachable.
+# The shim's <gnu/stubs.h> shadows the host multilib stub header, so a
+# 32-bit target does not pick up the host's stubs-32.h.
+execute_process(
+        COMMAND g++ -dumpmachine
+        OUTPUT_VARIABLE _astia_mips_host_triple
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+if (_astia_mips_host_triple)
+    string(APPEND CMAKE_CXX_FLAGS_INIT
+            " -idirafter /usr/include/${_astia_mips_host_triple}")
+endif ()
+string(APPEND CMAKE_CXX_FLAGS_INIT " -idirafter /usr/include")
+
 # MIPS32 has no 64-bit atomic instruction: clang lowers 8-byte atomics to
 # libatomic helpers, which the port provides in src/arch/mips/support.cpp.
 # The warning about non-lock-free access is expected and not an error here.
