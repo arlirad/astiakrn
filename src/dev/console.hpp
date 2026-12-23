@@ -67,7 +67,12 @@ namespace astia::dev {
     void console_handoff_resume(bool (*operation)(void* context), void* context);
     /// Write a byte to the diagnostic mirror only.  A console device that owns
     /// its own backend uses this so graphical output stays visible on serial.
-    bool                     console_mirror_putc(u8 byte);
+    bool console_mirror_putc(u8 byte);
+
+    /// Enable or disable the diagnostic mirror.  The mirror forwards
+    /// console bytes to the backend the graphical console took over from;
+    /// disabling it stops the (possibly slow) duplicate writes.
+    void                     console_mirror_set_enabled(bool enabled);
     mm::shptr<fs::open_file> open_console(u32 flags);
 
     /// Register a `/dev/console` tty node backed by `backend` and make it the
