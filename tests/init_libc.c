@@ -4591,9 +4591,10 @@ int main(int argc, char** argv) {
             return 62;
 
         action.sa_handler  = altstack_handler;
-        action.sa_mask     = 0;
         action.sa_flags    = SA_ONSTACK;
         action.sa_restorer = 0;
+
+        (void) sigemptyset(&action.sa_mask);
 
         if (sigaction(SIGUSR1, &action, NULL) != 0 || raise(SIGUSR1) != 0) {
             mark("astia: altstack signal setup failed\n");
