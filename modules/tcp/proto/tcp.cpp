@@ -111,6 +111,16 @@ namespace astia::tcp {
             return static_cast<u32>(window) << (value.ws_enabled ? value.snd_wscale : 0);
         }
 
+        /// Byte copy for packet buffers, which are not aligned for the header
+        /// types (astiakrn#1315): never cast them to a struct pointer.
+        void copy_bytes(u8* destination, const void* source, usz count) {
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz index = 0; index < count; ++index) {
+                destination[index] = from[index];
+            }
+        }
+
         /// One receive ring per TCB.  The pool lives in module BSS so
         /// protocol instances (including stack-hosted tests) stay small; a
         /// module runs exactly one protocol instance.
@@ -2582,17 +2592,16 @@ namespace astia::tcp {
         if (header_bytes == nullptr)
             co_return error_t::e2big;
 
-        auto* header = reinterpret_cast<tcp_header*>(header_bytes);
+        tcp_header header{};
 
-        *header                  = {};
-        header->source_port      = value.local.port.value();
-        header->destination_port = value.remote.port.value();
-        header->sequence         = seq;
-        header->acknowledgement  = ack;
-        header->data_offset_flags =
+        header.source_port      = value.local.port.value();
+        header.destination_port = value.remote.port.value();
+        header.sequence         = seq;
+        header.acknowledgement  = ack;
+        header.data_offset_flags =
             static_cast<u16>(((sizeof(tcp_header) + option_length) / 4) << 12);
 
-        header->set_flags(effective_flags);
+        header.set_flags(effective_flags);
 
         const u32 space = value.rx_space();
         u32 advertised  = value.ws_enabled ? space >> connection::window_shift : space;
@@ -2600,16 +2609,22 @@ namespace astia::tcp {
         if (advertised > 65535)
             advertised = 65535;
 
-        header->window         = static_cast<u16>(advertised);
-        header->checksum_value = 0;
-        header->urgent         = 0;
+        header.window         = static_cast<u16>(advertised);
+        header.checksum_value = 0;
+        header.urgent         = 0;
+
+        // The builder's buffer is not aligned for tcp_header: fill an aligned
+        // local and copy its bytes into the packet (astiakrn#1315).
+        copy_bytes(header_bytes, &header, sizeof header);
 
         value.advertised_window = space;
 
         const auto pseudo = pseudo_for(value.source, value.destination,
                                        static_cast<u16>(builder.length()));
 
-        header->checksum_value = tcp::checksum(pseudo, builder.data());
+        header.checksum_value = tcp::checksum(pseudo, builder.data());
+
+        copy_bytes(header_bytes, &header, sizeof header);
 
         net::protocol_tx request{};
 
