@@ -31,15 +31,23 @@ namespace astia::arch {
         u64 l0, l1, l2, l3, l4, l5, l6, l7;
         u64 i0, i1, i2, i3, i4, i5, i6, i7;
         u64 tp; // Userspace thread pointer (%g7, TLS variant I).
-        // Floating-point state: UltraSPARC-IIi has 32 double-precision
-        // registers.  Nothing else saves them, so a thread switch would leak
-        // one thread's FP values into the next.
+        // Floating-point state: UltraSPARC has 32 double-precision registers
+        // (%f0-%f62) plus the FSR and FPRS control/status words.  Nothing else
+        // saves them, so a thread switch would leak one thread's FP values
+        // into the next.  `valid` distinguishes a saved image from a context
+        // that never executed FP (whose file is zeroed on load instead of
+        // being handed another thread's registers).  The array is dense:
+        // f[k] is %f(2k), so assembly and C walk it with the same 8-byte
+        // stride.
         u64 f[32];
+        u64 fsr;
+        u32 fprs;
+        u32 valid;
         // Register-window images spilled while this context runs.
         spill_state spill;
     };
 
-    static_assert(sizeof(context) == 51 * sizeof(u64) + sizeof(spill_state));
+    static_assert(sizeof(context) == 53 * sizeof(u64) + sizeof(spill_state));
 
     // ABI pins: context.S saves and loads these fields at fixed offsets
     // (CONTEXT_* in context.S).  Keep both sides in step.
@@ -63,7 +71,15 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, i7) == 0x88);
     static_assert(__builtin_offsetof(context, tp) == 0x90);
     static_assert(__builtin_offsetof(context, f) == 0x98);
-    static_assert(__builtin_offsetof(context, spill) == 0x198);
+    static_assert(__builtin_offsetof(context, fsr) == 0x198);
+    static_assert(__builtin_offsetof(context, fprs) == 0x1a0);
+    static_assert(__builtin_offsetof(context, valid) == 0x1a4);
+    static_assert(__builtin_offsetof(context, spill) == 0x1a8);
+    // The V9 load/store displacement is a signed 13-bit immediate and
+    // clang's integrated assembler truncates an out-of-range one silently:
+    // every byte the switch assembly touches must stay inside it.
+    static_assert(__builtin_offsetof(context, f) + 0xff <= 0xfff);
+    static_assert(__builtin_offsetof(context, valid) <= 0xfff);
 
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);
