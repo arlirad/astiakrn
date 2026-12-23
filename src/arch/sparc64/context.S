@@ -33,7 +33,8 @@
 .equ CONTEXT_I7, 0x88
 .equ CONTEXT_TP, 0x90
 .equ CONTEXT_F, 0x98
-.equ CONTEXT_SPILL, 0x198
+.equ CONTEXT_FSR, 0x198
+.equ CONTEXT_SPILL, 0x1a0
 
     .section .text, "ax"
     .balign 4
@@ -62,23 +63,43 @@ context_switch:
     stx   %i7, [%o0 + CONTEXT_I7]
 
     /* Floating-point state.  FEF stays enabled globally (start.S), so the
-       plain FP loads/stores are always usable; no lazy switching. */
-    std   %f0, [%o0 + CONTEXT_F + 0x00]
-    std   %f2, [%o0 + CONTEXT_F + 0x10]
-    std   %f4, [%o0 + CONTEXT_F + 0x20]
-    std   %f6, [%o0 + CONTEXT_F + 0x30]
-    std   %f8, [%o0 + CONTEXT_F + 0x40]
-    std   %f10, [%o0 + CONTEXT_F + 0x50]
-    std   %f12, [%o0 + CONTEXT_F + 0x60]
-    std   %f14, [%o0 + CONTEXT_F + 0x70]
-    std   %f16, [%o0 + CONTEXT_F + 0x80]
-    std   %f18, [%o0 + CONTEXT_F + 0x90]
-    std   %f20, [%o0 + CONTEXT_F + 0xa0]
-    std   %f22, [%o0 + CONTEXT_F + 0xb0]
-    std   %f24, [%o0 + CONTEXT_F + 0xc0]
-    std   %f26, [%o0 + CONTEXT_F + 0xd0]
-    std   %f28, [%o0 + CONTEXT_F + 0xe0]
-    std   %f30, [%o0 + CONTEXT_F + 0xf0]
+       plain FP loads/stores are always usable; no lazy switching.  The file
+       is 32 doubleword registers (%f0-%f62, 0x08 apart) plus FSR.  FPRS is
+       left global: start.S keeps FEF enabled and the port does eager
+       switching, so the lazy-switch dirty bits carry no state. */
+    std   %f0, [%o0 + CONTEXT_F + 0x000]
+    std   %f2, [%o0 + CONTEXT_F + 0x008]
+    std   %f4, [%o0 + CONTEXT_F + 0x010]
+    std   %f6, [%o0 + CONTEXT_F + 0x018]
+    std   %f8, [%o0 + CONTEXT_F + 0x020]
+    std   %f10, [%o0 + CONTEXT_F + 0x028]
+    std   %f12, [%o0 + CONTEXT_F + 0x030]
+    std   %f14, [%o0 + CONTEXT_F + 0x038]
+    std   %f16, [%o0 + CONTEXT_F + 0x040]
+    std   %f18, [%o0 + CONTEXT_F + 0x048]
+    std   %f20, [%o0 + CONTEXT_F + 0x050]
+    std   %f22, [%o0 + CONTEXT_F + 0x058]
+    std   %f24, [%o0 + CONTEXT_F + 0x060]
+    std   %f26, [%o0 + CONTEXT_F + 0x068]
+    std   %f28, [%o0 + CONTEXT_F + 0x070]
+    std   %f30, [%o0 + CONTEXT_F + 0x078]
+    std   %f32, [%o0 + CONTEXT_F + 0x080]
+    std   %f34, [%o0 + CONTEXT_F + 0x088]
+    std   %f36, [%o0 + CONTEXT_F + 0x090]
+    std   %f38, [%o0 + CONTEXT_F + 0x098]
+    std   %f40, [%o0 + CONTEXT_F + 0x0a0]
+    std   %f42, [%o0 + CONTEXT_F + 0x0a8]
+    std   %f44, [%o0 + CONTEXT_F + 0x0b0]
+    std   %f46, [%o0 + CONTEXT_F + 0x0b8]
+    std   %f48, [%o0 + CONTEXT_F + 0x0c0]
+    std   %f50, [%o0 + CONTEXT_F + 0x0c8]
+    std   %f52, [%o0 + CONTEXT_F + 0x0d0]
+    std   %f54, [%o0 + CONTEXT_F + 0x0d8]
+    std   %f56, [%o0 + CONTEXT_F + 0x0e0]
+    std   %f58, [%o0 + CONTEXT_F + 0x0e8]
+    std   %f60, [%o0 + CONTEXT_F + 0x0f0]
+    std   %f62, [%o0 + CONTEXT_F + 0x0f8]
+    stx   %fsr, [%o0 + CONTEXT_FSR]
 
     ldx   [%o1 + CONTEXT_SP], %sp
     ldx   [%o1 + CONTEXT_PC], %o7
@@ -99,22 +120,39 @@ context_switch:
     ldx   [%o1 + CONTEXT_I6], %i6
     ldx   [%o1 + CONTEXT_I7], %i7
 
-    ldd   [%o1 + CONTEXT_F + 0x00], %f0
-    ldd   [%o1 + CONTEXT_F + 0x10], %f2
-    ldd   [%o1 + CONTEXT_F + 0x20], %f4
-    ldd   [%o1 + CONTEXT_F + 0x30], %f6
-    ldd   [%o1 + CONTEXT_F + 0x40], %f8
-    ldd   [%o1 + CONTEXT_F + 0x50], %f10
-    ldd   [%o1 + CONTEXT_F + 0x60], %f12
-    ldd   [%o1 + CONTEXT_F + 0x70], %f14
-    ldd   [%o1 + CONTEXT_F + 0x80], %f16
-    ldd   [%o1 + CONTEXT_F + 0x90], %f18
-    ldd   [%o1 + CONTEXT_F + 0xa0], %f20
-    ldd   [%o1 + CONTEXT_F + 0xb0], %f22
-    ldd   [%o1 + CONTEXT_F + 0xc0], %f24
-    ldd   [%o1 + CONTEXT_F + 0xd0], %f26
-    ldd   [%o1 + CONTEXT_F + 0xe0], %f28
-    ldd   [%o1 + CONTEXT_F + 0xf0], %f30
+    ldd   [%o1 + CONTEXT_F + 0x000], %f0
+    ldd   [%o1 + CONTEXT_F + 0x008], %f2
+    ldd   [%o1 + CONTEXT_F + 0x010], %f4
+    ldd   [%o1 + CONTEXT_F + 0x018], %f6
+    ldd   [%o1 + CONTEXT_F + 0x020], %f8
+    ldd   [%o1 + CONTEXT_F + 0x028], %f10
+    ldd   [%o1 + CONTEXT_F + 0x030], %f12
+    ldd   [%o1 + CONTEXT_F + 0x038], %f14
+    ldd   [%o1 + CONTEXT_F + 0x040], %f16
+    ldd   [%o1 + CONTEXT_F + 0x048], %f18
+    ldd   [%o1 + CONTEXT_F + 0x050], %f20
+    ldd   [%o1 + CONTEXT_F + 0x058], %f22
+    ldd   [%o1 + CONTEXT_F + 0x060], %f24
+    ldd   [%o1 + CONTEXT_F + 0x068], %f26
+    ldd   [%o1 + CONTEXT_F + 0x070], %f28
+    ldd   [%o1 + CONTEXT_F + 0x078], %f30
+    ldd   [%o1 + CONTEXT_F + 0x080], %f32
+    ldd   [%o1 + CONTEXT_F + 0x088], %f34
+    ldd   [%o1 + CONTEXT_F + 0x090], %f36
+    ldd   [%o1 + CONTEXT_F + 0x098], %f38
+    ldd   [%o1 + CONTEXT_F + 0x0a0], %f40
+    ldd   [%o1 + CONTEXT_F + 0x0a8], %f42
+    ldd   [%o1 + CONTEXT_F + 0x0b0], %f44
+    ldd   [%o1 + CONTEXT_F + 0x0b8], %f46
+    ldd   [%o1 + CONTEXT_F + 0x0c0], %f48
+    ldd   [%o1 + CONTEXT_F + 0x0c8], %f50
+    ldd   [%o1 + CONTEXT_F + 0x0d0], %f52
+    ldd   [%o1 + CONTEXT_F + 0x0d8], %f54
+    ldd   [%o1 + CONTEXT_F + 0x0e0], %f56
+    ldd   [%o1 + CONTEXT_F + 0x0e8], %f58
+    ldd   [%o1 + CONTEXT_F + 0x0f0], %f60
+    ldd   [%o1 + CONTEXT_F + 0x0f8], %f62
+    ldx   [%o1 + CONTEXT_FSR], %fsr
 
     /* Point the window spill LIFO at the incoming context.  The FLUSHW
        above already pushed the outgoing windows into the old state. */

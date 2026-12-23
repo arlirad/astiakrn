@@ -31,15 +31,17 @@ namespace astia::arch {
         u64 l0, l1, l2, l3, l4, l5, l6, l7;
         u64 i0, i1, i2, i3, i4, i5, i6, i7;
         u64 tp; // Userspace thread pointer (%g7, TLS variant I).
-        // Floating-point state: UltraSPARC-IIi has 32 double-precision
-        // registers.  Nothing else saves them, so a thread switch would leak
-        // one thread's FP values into the next.
+        // Floating-point state: UltraSPARC has 32 double-precision registers
+        // (%f0-%f62) plus the FSR and FPRS control/status words.  Nothing else
+        // saves them, so a thread switch would leak one thread's FP values
+        // into the next.
         u64 f[32];
+        u64 fsr;
         // Register-window images spilled while this context runs.
         spill_state spill;
     };
 
-    static_assert(sizeof(context) == 51 * sizeof(u64) + sizeof(spill_state));
+    static_assert(sizeof(context) == 52 * sizeof(u64) + sizeof(spill_state));
 
     // ABI pins: context.S saves and loads these fields at fixed offsets
     // (CONTEXT_* in context.S).  Keep both sides in step.
@@ -63,7 +65,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, i7) == 0x88);
     static_assert(__builtin_offsetof(context, tp) == 0x90);
     static_assert(__builtin_offsetof(context, f) == 0x98);
-    static_assert(__builtin_offsetof(context, spill) == 0x198);
+    static_assert(__builtin_offsetof(context, fsr) == 0x198);
+    static_assert(__builtin_offsetof(context, spill) == 0x1a0);
 
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);
