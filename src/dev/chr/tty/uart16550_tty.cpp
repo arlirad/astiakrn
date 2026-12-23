@@ -96,8 +96,12 @@ namespace astia::dev {
         constexpr u32 transmitter_ready_spin_limit = 1u << 22;
 
         // Upper bound on the busy hold of a break; reached only when the
-        // timer counter has stalled.
+        // nanosecond clock has stalled.
         constexpr u32 break_hold_spin_limit = 1u << 24;
+
+        // At least one character time at 115200 baud is ~87 us; a decisecond
+        // is the historical hold and comfortably covers any line rate.
+        constexpr u64 break_hold_ns = 100'000'000ull;
 
         // Constant-initialized, mutable, and placed in writable data:
         // the polled console works before (and without) any
@@ -606,16 +610,17 @@ namespace astia::dev {
         if (!_ports.write8(reg_lcr, static_cast<u8>(lcr.value | lcr_break)))
             return -EIO;
 
-        // The break is a level on TXD, not a timed pulse, and this layer has
-        // no sub-tick delay: hold it for one decisecond when the timer is up
-        // and bound the spin so a stalled clock cannot wedge the caller.
-        const u32 hz = arch::timer_hz();
-        if (hz != 0) {
-            const u64 deadline = arch::timer_ticks() + (hz + 9u) / 10u;
+        // The break is a level on TXD, and a receiver only recognizes it
+        // after at least one character time low.  The tty ioctl holds
+        // _ioctl_lock with interrupts disabled, so the timer tick cannot
+        // advance here; hold against the free-running nanosecond clock
+        // (TSC/HPET) instead, bounded so a dead clock cannot wedge the
+        // caller (astiakrn#1283).
+        const u64 start = arch::timer_ns();
 
-            for (u32 spin = 0;
-                 spin < break_hold_spin_limit && arch::timer_ticks() < deadline; ++spin) {
-            }
+        for (u32 spin = 0; spin < break_hold_spin_limit; ++spin) {
+            if (arch::timer_ns() - start >= break_hold_ns)
+                break;
         }
 
         return _ports.write8(reg_lcr, lcr.value) ? 0 : -EIO;
