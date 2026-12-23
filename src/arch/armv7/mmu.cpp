@@ -104,6 +104,12 @@ namespace astia::arch::armv7::mmu {
         // to 0xffff0000, which is not mapped here.
         sctlr &= ~(1u << 13);
 
+        // Thumb exception enable: with TE set (some loaders leave it that
+        // way) exceptions enter in Thumb state, but the vector table is ARM
+        // code - the first IRQ then executes garbage and the board hangs
+        // silently.  Force ARM exception entry.
+        sctlr &= ~(1u << 30);
+
         // MMU and caches on.  The Cortex-A8's exclusive monitor only
         // guarantees LDREX/STREX progress on cacheable memory: with the
         // data cache off the slab allocator and the lock-free reference
