@@ -46,6 +46,42 @@ namespace astia::boot {
         }
     } // namespace
 
+    bool console_mirror_enabled(const char* command_line) {
+        bool enabled = true;
+
+        if (command_line == nullptr)
+            return enabled;
+
+        const char* cursor = command_line;
+
+        while (*cursor != '\0') {
+            while (whitespace(*cursor)) {
+                ++cursor;
+            }
+
+            if (*cursor == '\0')
+                break;
+
+            const char* token = cursor;
+
+            while (*cursor != '\0' && !whitespace(*cursor)) {
+                ++cursor;
+            }
+
+            const usz token_length = static_cast<usz>(cursor - token);
+
+            constexpr char off_option[] = "--console-mirror=off";
+            constexpr char on_option[]  = "--console-mirror=on";
+
+            if (equal_token(token, token_length, off_option))
+                enabled = false;
+            else if (equal_token(token, token_length, on_option))
+                enabled = true;
+        }
+
+        return enabled;
+    }
+
     init_selection select_init(const char* command_line) {
         init_selection result{};
 

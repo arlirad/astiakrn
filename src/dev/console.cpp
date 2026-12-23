@@ -10,6 +10,7 @@ namespace astia::dev {
         bool             framebuffer_console = false;
         console_backend* selected_backend    = nullptr;
         console_backend* mirror_backend      = nullptr;
+        bool             mirror_enabled      = true;
 
         /// Bytes the diagnostic console accepted, retained so a graphical
         /// terminal that takes over later can be shown the boot log it
@@ -74,7 +75,8 @@ namespace astia::dev {
         }
 
         bool mirror_putc_locked(u8 byte) {
-            if (mirror_backend == nullptr || mirror_backend == selected_backend)
+            if (!mirror_enabled || mirror_backend == nullptr ||
+                mirror_backend == selected_backend)
                 return false;
 
             return mirror_backend->write_byte(byte);
@@ -200,6 +202,12 @@ namespace astia::dev {
         arch::interrupt_spinlock_guard guard(history_lock);
 
         return mirror_putc_locked(byte);
+    }
+
+    void console_mirror_set_enabled(bool enabled) {
+        arch::interrupt_spinlock_guard guard(history_lock);
+
+        mirror_enabled = enabled;
     }
 
     void console_flush() {

@@ -1,9 +1,11 @@
+#include <astia/boot/init.hpp>
 #include <astia/dev/uart_platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
 using logs = astia::log::context<"dev">::child<"framebuffer">;
 
+#include "../dev/console.hpp"
 #include "chr/pseudo.hpp"
 #include "chr/tty/framebuffer_console.hpp"
 #include "chr/tty/uart16550_tty.hpp"
@@ -32,7 +34,15 @@ namespace astia::dev {
         co_return (uart16550_init_irq()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
-    static core::task<void> step_virtual_tty(init::context&) {
+    static core::task<void> step_virtual_tty(init::context& ctx) {
+        // The graphical console keeps the previous backend as a diagnostic
+        // mirror; the boot command line can turn that off when the serial
+        // line is not watched (its baud-rate-bound writes throttle the
+        // console).
+        console_mirror_set_enabled(
+            ctx.info == nullptr ||
+            astia::boot::console_mirror_enabled(ctx.info->cmdline));
+
         co_return (virtual_tty_init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
