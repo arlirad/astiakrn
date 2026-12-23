@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* The 512-byte FXSAVE area (Intel SDM Vol. 1, 10.5.1) carried by the signal
@@ -34,8 +35,41 @@ typedef struct astia_x86_64_signal_context {
     astia_x86_64_fx_t fx __attribute__((aligned(16)));
 } astia_x86_64_signal_context_t;
 
-#if defined(__cplusplus)
-static_assert(sizeof(astia_x86_64_fx_t) == 512);
-#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(astia_x86_64_fx_t) == 512, "FXSAVE area is 512 bytes");
-#endif
+/* ABI pins: the signal entry and the sigreturn path consume these frames by
+ * offset.  Never reorder or resize a field without updating that assembly.
+ * (The C sources build as C89, so a negative-size array is the assert.) */
+#define ASTIA_X86_64_FX_ABI(field, offset)   \
+    typedef char astia_x86_64_fx_abi_##field \
+        [(offsetof(astia_x86_64_fx_t, field) == (offset)) ? 1 : -1]
+
+ASTIA_X86_64_FX_ABI(fcw, 0);
+ASTIA_X86_64_FX_ABI(fsw, 2);
+ASTIA_X86_64_FX_ABI(ftw, 4);
+ASTIA_X86_64_FX_ABI(fop, 6);
+ASTIA_X86_64_FX_ABI(fip, 8);
+ASTIA_X86_64_FX_ABI(fdp, 16);
+ASTIA_X86_64_FX_ABI(mxcsr, 24);
+ASTIA_X86_64_FX_ABI(mxcsr_mask, 28);
+ASTIA_X86_64_FX_ABI(st, 32);
+ASTIA_X86_64_FX_ABI(xmm, 160);
+
+typedef char astia_x86_64_fx_abi_size[(sizeof(astia_x86_64_fx_t) == 512) ? 1 : -1];
+
+#define ASTIA_X86_64_SIGNAL_ABI(field, offset)   \
+    typedef char astia_x86_64_signal_abi_##field \
+        [(offsetof(astia_x86_64_signal_context_t, field) == (offset)) ? 1 : -1]
+
+ASTIA_X86_64_SIGNAL_ABI(rax, 0);
+ASTIA_X86_64_SIGNAL_ABI(rdi, 40);
+ASTIA_X86_64_SIGNAL_ABI(r15, 104);
+ASTIA_X86_64_SIGNAL_ABI(rbp, 112);
+ASTIA_X86_64_SIGNAL_ABI(rip, 120);
+ASTIA_X86_64_SIGNAL_ABI(rsp, 128);
+ASTIA_X86_64_SIGNAL_ABI(rflags, 136);
+ASTIA_X86_64_SIGNAL_ABI(blocked, 144);
+ASTIA_X86_64_SIGNAL_ABI(reserved, 148);
+ASTIA_X86_64_SIGNAL_ABI(fault_rip, 152);
+ASTIA_X86_64_SIGNAL_ABI(fx, 160);
+
+typedef char astia_x86_64_signal_abi_size
+    [(sizeof(astia_x86_64_signal_context_t) == 160 + sizeof(astia_x86_64_fx_t)) ? 1 : -1];
