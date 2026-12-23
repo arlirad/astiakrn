@@ -36,7 +36,9 @@ namespace astia::arch {
         // saves them, so a thread switch would leak one thread's FP values
         // into the next.  `valid` distinguishes a saved image from a context
         // that never executed FP (whose file is zeroed on load instead of
-        // being handed another thread's registers).
+        // being handed another thread's registers).  The array is dense:
+        // f[k] is %f(2k), so assembly and C walk it with the same 8-byte
+        // stride.
         u64 f[32];
         u64 fsr;
         u32 fprs;
