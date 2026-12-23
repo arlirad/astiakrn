@@ -6,6 +6,7 @@
 #include <astia/hw/uart16550.hpp>
 
 #include "gdt.hpp"
+#include "signal_fp.hpp"
 
 // 32-bit x86 cooperative context: the callee-saved registers, stack
 // pointer and resume/entry instruction pointer, mirroring the x86_64 port.
@@ -41,54 +42,6 @@ namespace astia::arch {
     extern "C" void astia_context_switch_raw(context*, const context*);
 
     namespace {
-        /// The compact x87/MXCSR image the signal context carries.
-        void capture_fp(astia_i686_signal_context_t& saved) {
-            alignas(16) u8 area[512]{};
-
-            asm volatile("fxsave %0" : "=m"(area));
-
-            __builtin_memcpy(&saved.fp_control, area + 0, 2);
-            __builtin_memcpy(&saved.fp_status, area + 2, 2);
-            __builtin_memcpy(&saved.fp_tag, area + 4, 2);
-            __builtin_memcpy(&saved.mxcsr, area + 24, 4);
-
-            for (u32 i = 0; i < 8; ++i) {
-                __builtin_memcpy(saved.fp_st[i], area + 32 + i * 16, 10);
-            }
-        }
-
-        void restore_fp(const astia_i686_signal_context_t& saved) {
-            alignas(16) u8 area[512]{};
-
-            // The signal context is user-writable: MXCSR must be masked
-            // with the CPU's own MXCSR_MASK before FXRSTOR, or a reserved
-            // bit (or an unsupported FTZ/DAZ) raises #GP in ring 0.  The
-            // mask comes from the live CPU, never from the user image.
-            alignas(16) u8 current[512]{};
-
-            asm volatile("fxsave %0" : "=m"(current));
-
-            u32 mxcsr_mask = 0;
-
-            __builtin_memcpy(&mxcsr_mask, current + 28, 4);
-
-            if (mxcsr_mask == 0)
-                mxcsr_mask = 0x0000FFBF; // architectural default
-
-            const u32 mxcsr = saved.mxcsr & mxcsr_mask;
-
-            __builtin_memcpy(area + 0, &saved.fp_control, 2);
-            __builtin_memcpy(area + 2, &saved.fp_status, 2);
-            __builtin_memcpy(area + 4, &saved.fp_tag, 2);
-            __builtin_memcpy(area + 24, &mxcsr, 4);
-
-            for (u32 i = 0; i < 8; ++i) {
-                __builtin_memcpy(area + 32 + i * 16, saved.fp_st[i], 10);
-            }
-
-            asm volatile("fxrstor %0" : : "m"(area));
-        }
-
         /// Saved image caller_image() stores in the opaque user context.
         struct saved_user_image {
             u32 eax     = 0;
@@ -368,7 +321,7 @@ namespace astia::arch {
         saved.blocked   = blocked;
         saved.alt_stack = alt_stack ? 1u : 0u;
 
-        capture_fp(saved);
+        capture_signal_fp(saved);
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -397,14 +350,14 @@ namespace astia::arch {
         saved.alt_stack = alt_stack ? 1u : 0u;
         saved.fault_eip = frame.eip;
 
-        capture_fp(saved);
+        capture_signal_fp(saved);
     }
 
     extern "C" void astia_i686_restore_signal_fp(const void* storage) {
         if (storage == nullptr)
             return;
 
-        restore_fp(*static_cast<const astia_i686_signal_context_t*>(storage));
+        restore_signal_fp(*static_cast<const astia_i686_signal_context_t*>(storage));
     }
 
     signal_restore_state validate_signal_context(const void* storage) {

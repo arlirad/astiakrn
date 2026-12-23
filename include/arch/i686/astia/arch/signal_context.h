@@ -46,13 +46,17 @@ typedef struct astia_i686_signal_context {
      * treats a context that still resumes here as an unhandled fault. */
     uint32_t fault_eip;
     /* x87/MMX control state and the eight 80-bit registers (the low 10
-     * bytes of each FXSAVE slot), plus MXCSR: the compact form of the
-     * 512-byte FX area, which does not fit the 256-byte context budget. */
+     * bytes of each FXSAVE slot), MXCSR and the eight XMM registers: the
+     * compact form of the 512-byte FX area. */
     uint16_t fp_control;
     uint16_t fp_status;
     uint16_t fp_tag;
     uint32_t mxcsr;
     uint8_t  fp_st[8][10];
+    /* XMM0-7, the SSE register file an i686 user context can address.  A
+     * handler may use SSE (the port enables CR4.OSFXSR), so sigreturn has to
+     * put these back or the interrupted thread resumes corrupted. */
+    uint8_t fp_xmm[8][16];
 } astia_i686_signal_context_t;
 
 #ifdef __cplusplus
@@ -111,7 +115,9 @@ ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, mxcsr) 
                          "signal context: mxcsr offset");
 ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, fp_st) == 64,
                          "signal context: fp_st offset");
-ASTIA_I686_SIGNAL_ASSERT(sizeof(astia_i686_signal_context_t) == 144,
+ASTIA_I686_SIGNAL_ASSERT(__builtin_offsetof(astia_i686_signal_context_t, fp_xmm) == 144,
+                         "signal context: fp_xmm offset");
+ASTIA_I686_SIGNAL_ASSERT(sizeof(astia_i686_signal_context_t) == 272,
                          "signal context: size");
 
 #undef ASTIA_I686_SIGNAL_ASSERT
