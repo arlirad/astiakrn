@@ -906,6 +906,121 @@ ASTIA_TEST(realtime_namespace_helpers_pin_the_range) {
                 astia::rt_signal(0));
 }
 
+ASTIA_TEST(signal_pending_exposure_intersects_blocked_masks_per_half) {
+    astia::signal_state process_state;
+    astia::signal_state thread_state;
+    const auto          classic = astia::signal_number::usr2;
+    const auto          rt      = astia::rt_signal(3);
+
+    ASTIA_CHECK(process_state.send(classic));
+    ASTIA_CHECK(process_state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 5}));
+
+    const astia::signal_mask    classic_bit = astia::signal_bit(classic);
+    const astia::rt_signal_mask rt_bit      = astia::rt_signal_bit(rt);
+
+    // sigpending reports the intersection with the blocked set, per half.
+    ASTIA_CHECK(((thread_state.pending() | process_state.pending()) &
+                 thread_state.blocked()) == 0);
+    ASTIA_CHECK(((thread_state.rt_pending() | process_state.rt_pending()) &
+                 thread_state.rt_blocked()) == 0);
+
+    thread_state.block(classic_bit);
+    thread_state.block_rt(rt_bit);
+    ASTIA_CHECK(((thread_state.pending() | process_state.pending()) &
+                 thread_state.blocked()) == classic_bit);
+    ASTIA_CHECK(((thread_state.rt_pending() | process_state.rt_pending()) &
+                 thread_state.rt_blocked()) == rt_bit);
+
+    // Presence only: more queued instances still expose one bit.
+    ASTIA_CHECK(process_state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 6}));
+    ASTIA_CHECK(process_state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 7}));
+    ASTIA_CHECK(process_state.rt_pending() == rt_bit);
+
+    // has_pending_for is the same union across both halves, per target.
+    ASTIA_CHECK(process_state.has_pending_for(classic_bit, rt_bit));
+    ASTIA_CHECK(!thread_state.has_pending_for(classic_bit, rt_bit));
+
+    // Unblocking hides it from sigpending but does not consume it.
+    thread_state.unblock(classic_bit);
+    thread_state.unblock_rt(rt_bit);
+    ASTIA_CHECK(((thread_state.pending() | process_state.pending()) &
+                 thread_state.blocked()) == 0);
+    ASTIA_CHECK(process_state.pending() == classic_bit);
+    ASTIA_CHECK(process_state.rt_pending() == rt_bit);
+}
+
+ASTIA_TEST(signal_wait_timeout_sequence_expires_without_a_match) {
+    astia::signal_state                 state;
+    astia::proc::signal_waiter_registry waiters;
+    auto                                self = make_waiter(7);
+    astia::proc::signal_wake            observed[1]{};
+    astia::signal_info                  info{};
+
+    const astia::rt_signal_mask wanted = astia::rt_signal_bit(astia::rt_signal(4));
+
+    ASTIA_CHECK(waiters.add(self, true, 100));
+
+    // An unrelated instance neither matches the wait nor expires it.
+    ASTIA_CHECK(state.send(astia::rt_signal(1), {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 11}));
+    ASTIA_CHECK(state.take_matching(0, wanted, &info) ==
+                static_cast<astia::signal_number>(0));
+    ASTIA_CHECK(waiters.expire(99, observed, 1) == 0);
+    ASTIA_CHECK(!waiters.timed_out(self.get()));
+
+    // An unrelated unblocked signal is the -EINTR condition.
+    ASTIA_CHECK(state.has_unblocked_interrupting_for(0, 0));
+
+    // At the deadline the timed wait reports EAGAIN; the unrelated instance
+    // is still queued with its payload.
+    ASTIA_CHECK(waiters.expire(100, observed, 1) == 1);
+    ASTIA_CHECK(observed[0].value.get() == self.get());
+    ASTIA_CHECK(waiters.timed_out(self.get()));
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(astia::rt_signal(1)),
+                                    &info) == astia::rt_signal(1));
+    ASTIA_CHECK(info.value == 11);
+}
+
+ASTIA_TEST(signal_wait_wake_then_take_removes_the_registration) {
+    astia::signal_state                   state;
+    astia::proc::signal_waiter_registry   waiters;
+    auto                                  self = make_waiter(3);
+    astia::proc::signal_wake              wake_list[1]{};
+    astia::signal_info                    info{};
+    astia::mm::shptr<astia::proc::thread> removed[1];
+    const auto                            rt = astia::rt_signal(2);
+
+    ASTIA_CHECK(waiters.add(self, true, 50));
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(rt), &info) ==
+                static_cast<astia::signal_number>(0));
+
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 0xabc}));
+    ASTIA_CHECK(waiters.wake(wake_list, 1) == 1);
+    ASTIA_CHECK(waiters.registration_current(wake_list[0].registration, self.get()));
+    ASTIA_CHECK(waiters.consume_wake(self.get()));
+    ASTIA_CHECK(!waiters.consume_wake(self.get()));
+
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(rt), &info) == rt);
+    ASTIA_CHECK(info.value == 0xabc);
+    ASTIA_CHECK(waiters.remove(self.get(), removed, 1) == 1);
+    ASTIA_CHECK(waiters.snapshot(wake_list, 1) == 0);
+}
+
+ASTIA_TEST(signal_wait_scans_the_thread_queue_before_the_process_queue) {
+    astia::signal_state thread_state;
+    astia::signal_state process_state;
+    const auto          rt = astia::rt_signal(5);
+    astia::signal_info  info{};
+
+    ASTIA_CHECK(thread_state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 55}));
+    ASTIA_CHECK(process_state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 77}));
+
+    ASTIA_CHECK(thread_state.take_matching(0, astia::rt_signal_bit(rt), &info) == rt);
+    ASTIA_CHECK(info.value == 55);
+    ASTIA_CHECK(process_state.rt_pending() == astia::rt_signal_bit(rt));
+    ASTIA_CHECK(process_state.take_matching(0, astia::rt_signal_bit(rt), &info) == rt);
+    ASTIA_CHECK(info.value == 77);
+}
+
 ASTIA_TEST(signal_permission_matches_process_credentials) {
     ASTIA_CHECK(astia::proc::signal_permission(1, 1, 0, 0) == false);
     ASTIA_CHECK(astia::proc::signal_permission(1, 1, 1, 0));
