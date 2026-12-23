@@ -25,6 +25,23 @@ namespace astia::arch {
         u64 image[spill_windows][spill_capacity][16];
     };
 
+    /// One thread's floating-point register file: %f0-%f62 (the V9 double
+    /// register file), the FSR and the FPRS.  `valid` distinguishes a saved
+    /// image from a context that never executed floating point, whose file is
+    /// zeroed on load instead of being handed another thread's registers.
+    struct fpu_state {
+        u64 regs[32]; ///< %f0-%f62, one doubleword each.
+        u64 fsr;      ///< Floating-point state register.
+        u32 fprs;     ///< Floating-point register state.
+        u32 valid;    ///< Nonzero once regs/fsr/fprs hold a live image.
+    };
+
+    static_assert(sizeof(fpu_state) == 0x110);
+    static_assert(__builtin_offsetof(fpu_state, regs) == 0x000);
+    static_assert(__builtin_offsetof(fpu_state, fsr) == 0x100);
+    static_assert(__builtin_offsetof(fpu_state, fprs) == 0x108);
+    static_assert(__builtin_offsetof(fpu_state, valid) == 0x10c);
+
     struct context {
         u64 sp;
         u64 pc;
@@ -34,12 +51,12 @@ namespace astia::arch {
         // Floating-point state: UltraSPARC-IIi has 32 double-precision
         // registers.  Nothing else saves them, so a thread switch would leak
         // one thread's FP values into the next.
-        u64 f[32];
+        fpu_state fpu;
         // Register-window images spilled while this context runs.
         spill_state spill;
     };
 
-    static_assert(sizeof(context) == 51 * sizeof(u64) + sizeof(spill_state));
+    static_assert(sizeof(context) == 53 * sizeof(u64) + sizeof(spill_state));
 
     // ABI pins: context.S saves and loads these fields at fixed offsets
     // (CONTEXT_* in context.S).  Keep both sides in step.
@@ -62,8 +79,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, i6) == 0x80);
     static_assert(__builtin_offsetof(context, i7) == 0x88);
     static_assert(__builtin_offsetof(context, tp) == 0x90);
-    static_assert(__builtin_offsetof(context, f) == 0x98);
-    static_assert(__builtin_offsetof(context, spill) == 0x198);
+    static_assert(__builtin_offsetof(context, fpu) == 0x98);
+    static_assert(__builtin_offsetof(context, spill) == 0x1a8);
 
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);

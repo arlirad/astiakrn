@@ -32,8 +32,149 @@
 .equ CONTEXT_I6, 0x80
 .equ CONTEXT_I7, 0x88
 .equ CONTEXT_TP, 0x90
-.equ CONTEXT_F, 0x98
-.equ CONTEXT_SPILL, 0x198
+/* FPU image (context.hpp fpu_state): %f0-%f62, %fsr, %fprs, valid. */
+.equ CONTEXT_FPU, 0x98
+.equ FPU_FSR, 0x100
+.equ FPU_FPRS, 0x108
+.equ FPU_VALID, 0x10c
+.equ CONTEXT_SPILL, 0x1a8
+
+
+/*
+ * Save/load the V9 floating-point register file (%f0-%f62, %fsr, %fprs).
+ * FPRS.FEF gates the moves: it is forced on and the interrupted value is put
+ * back afterwards.  \tmp1/\tmp2 must be scratch %o registers the caller does
+ * not need across the macro.
+ *
+ * The image starts with a `valid` word.  A context that never executed
+ * floating point loads a zeroed file instead of the previous thread's
+ * registers; the zeroing writes the saved image first, so the very same load
+ * sequence hands back zeros.
+ */
+.macro fpu_save base, tmp1, tmp2
+    rd    %fprs, \tmp1
+    or    \tmp1, 0x4, \tmp2
+    wr    \tmp2, %fprs
+    nop
+    std   %f0, [\base + CONTEXT_FPU + 0x000]
+    std   %f2, [\base + CONTEXT_FPU + 0x008]
+    std   %f4, [\base + CONTEXT_FPU + 0x010]
+    std   %f6, [\base + CONTEXT_FPU + 0x018]
+    std   %f8, [\base + CONTEXT_FPU + 0x020]
+    std   %f10, [\base + CONTEXT_FPU + 0x028]
+    std   %f12, [\base + CONTEXT_FPU + 0x030]
+    std   %f14, [\base + CONTEXT_FPU + 0x038]
+    std   %f16, [\base + CONTEXT_FPU + 0x040]
+    std   %f18, [\base + CONTEXT_FPU + 0x048]
+    std   %f20, [\base + CONTEXT_FPU + 0x050]
+    std   %f22, [\base + CONTEXT_FPU + 0x058]
+    std   %f24, [\base + CONTEXT_FPU + 0x060]
+    std   %f26, [\base + CONTEXT_FPU + 0x068]
+    std   %f28, [\base + CONTEXT_FPU + 0x070]
+    std   %f30, [\base + CONTEXT_FPU + 0x078]
+    std   %f32, [\base + CONTEXT_FPU + 0x080]
+    std   %f34, [\base + CONTEXT_FPU + 0x088]
+    std   %f36, [\base + CONTEXT_FPU + 0x090]
+    std   %f38, [\base + CONTEXT_FPU + 0x098]
+    std   %f40, [\base + CONTEXT_FPU + 0x0a0]
+    std   %f42, [\base + CONTEXT_FPU + 0x0a8]
+    std   %f44, [\base + CONTEXT_FPU + 0x0b0]
+    std   %f46, [\base + CONTEXT_FPU + 0x0b8]
+    std   %f48, [\base + CONTEXT_FPU + 0x0c0]
+    std   %f50, [\base + CONTEXT_FPU + 0x0c8]
+    std   %f52, [\base + CONTEXT_FPU + 0x0d0]
+    std   %f54, [\base + CONTEXT_FPU + 0x0d8]
+    std   %f56, [\base + CONTEXT_FPU + 0x0e0]
+    std   %f58, [\base + CONTEXT_FPU + 0x0e8]
+    std   %f60, [\base + CONTEXT_FPU + 0x0f0]
+    std   %f62, [\base + CONTEXT_FPU + 0x0f8]
+    stx   %fsr, [\base + CONTEXT_FPU + FPU_FSR]
+    st    \tmp1, [\base + CONTEXT_FPU + FPU_FPRS]
+    mov   1, \tmp2
+    st    \tmp2, [\base + CONTEXT_FPU + FPU_VALID]
+    wr    \tmp1, %fprs
+.endm
+
+.macro fpu_load base, tmp1, tmp2
+    ld    [\base + CONTEXT_FPU + FPU_VALID], \tmp1
+    rd    %fprs, \tmp2
+    or    \tmp2, 0x4, \tmp2
+    wr    \tmp2, %fprs
+    nop
+    cmp   \tmp1, 0
+    bne   7f
+    nop
+    /* Never executed FP: clear the image, then load it below. */
+    stx   %g0, [\base + CONTEXT_FPU + 0x000]
+    stx   %g0, [\base + CONTEXT_FPU + 0x008]
+    stx   %g0, [\base + CONTEXT_FPU + 0x010]
+    stx   %g0, [\base + CONTEXT_FPU + 0x018]
+    stx   %g0, [\base + CONTEXT_FPU + 0x020]
+    stx   %g0, [\base + CONTEXT_FPU + 0x028]
+    stx   %g0, [\base + CONTEXT_FPU + 0x030]
+    stx   %g0, [\base + CONTEXT_FPU + 0x038]
+    stx   %g0, [\base + CONTEXT_FPU + 0x040]
+    stx   %g0, [\base + CONTEXT_FPU + 0x048]
+    stx   %g0, [\base + CONTEXT_FPU + 0x050]
+    stx   %g0, [\base + CONTEXT_FPU + 0x058]
+    stx   %g0, [\base + CONTEXT_FPU + 0x060]
+    stx   %g0, [\base + CONTEXT_FPU + 0x068]
+    stx   %g0, [\base + CONTEXT_FPU + 0x070]
+    stx   %g0, [\base + CONTEXT_FPU + 0x078]
+    stx   %g0, [\base + CONTEXT_FPU + 0x080]
+    stx   %g0, [\base + CONTEXT_FPU + 0x088]
+    stx   %g0, [\base + CONTEXT_FPU + 0x090]
+    stx   %g0, [\base + CONTEXT_FPU + 0x098]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0a0]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0a8]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0b0]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0b8]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0c0]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0c8]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0d0]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0d8]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0e0]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0e8]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0f0]
+    stx   %g0, [\base + CONTEXT_FPU + 0x0f8]
+7:
+    ldd   [\base + CONTEXT_FPU + 0x000], %f0
+    ldd   [\base + CONTEXT_FPU + 0x008], %f2
+    ldd   [\base + CONTEXT_FPU + 0x010], %f4
+    ldd   [\base + CONTEXT_FPU + 0x018], %f6
+    ldd   [\base + CONTEXT_FPU + 0x020], %f8
+    ldd   [\base + CONTEXT_FPU + 0x028], %f10
+    ldd   [\base + CONTEXT_FPU + 0x030], %f12
+    ldd   [\base + CONTEXT_FPU + 0x038], %f14
+    ldd   [\base + CONTEXT_FPU + 0x040], %f16
+    ldd   [\base + CONTEXT_FPU + 0x048], %f18
+    ldd   [\base + CONTEXT_FPU + 0x050], %f20
+    ldd   [\base + CONTEXT_FPU + 0x058], %f22
+    ldd   [\base + CONTEXT_FPU + 0x060], %f24
+    ldd   [\base + CONTEXT_FPU + 0x068], %f26
+    ldd   [\base + CONTEXT_FPU + 0x070], %f28
+    ldd   [\base + CONTEXT_FPU + 0x078], %f30
+    ldd   [\base + CONTEXT_FPU + 0x080], %f32
+    ldd   [\base + CONTEXT_FPU + 0x088], %f34
+    ldd   [\base + CONTEXT_FPU + 0x090], %f36
+    ldd   [\base + CONTEXT_FPU + 0x098], %f38
+    ldd   [\base + CONTEXT_FPU + 0x0a0], %f40
+    ldd   [\base + CONTEXT_FPU + 0x0a8], %f42
+    ldd   [\base + CONTEXT_FPU + 0x0b0], %f44
+    ldd   [\base + CONTEXT_FPU + 0x0b8], %f46
+    ldd   [\base + CONTEXT_FPU + 0x0c0], %f48
+    ldd   [\base + CONTEXT_FPU + 0x0c8], %f50
+    ldd   [\base + CONTEXT_FPU + 0x0d0], %f52
+    ldd   [\base + CONTEXT_FPU + 0x0d8], %f54
+    ldd   [\base + CONTEXT_FPU + 0x0e0], %f56
+    ldd   [\base + CONTEXT_FPU + 0x0e8], %f58
+    ldd   [\base + CONTEXT_FPU + 0x0f0], %f60
+    ldd   [\base + CONTEXT_FPU + 0x0f8], %f62
+    ldx   [\base + CONTEXT_FPU + FPU_FSR], %fsr
+    ld    [\base + CONTEXT_FPU + FPU_FPRS], \tmp2
+    or    \tmp2, 0x4, \tmp2
+    wr    \tmp2, %fprs
+.endm
 
     .section .text, "ax"
     .balign 4
@@ -61,24 +202,7 @@ context_switch:
     stx   %i6, [%o0 + CONTEXT_I6]
     stx   %i7, [%o0 + CONTEXT_I7]
 
-    /* Floating-point state.  FEF stays enabled globally (start.S), so the
-       plain FP loads/stores are always usable; no lazy switching. */
-    std   %f0, [%o0 + CONTEXT_F + 0x00]
-    std   %f2, [%o0 + CONTEXT_F + 0x10]
-    std   %f4, [%o0 + CONTEXT_F + 0x20]
-    std   %f6, [%o0 + CONTEXT_F + 0x30]
-    std   %f8, [%o0 + CONTEXT_F + 0x40]
-    std   %f10, [%o0 + CONTEXT_F + 0x50]
-    std   %f12, [%o0 + CONTEXT_F + 0x60]
-    std   %f14, [%o0 + CONTEXT_F + 0x70]
-    std   %f16, [%o0 + CONTEXT_F + 0x80]
-    std   %f18, [%o0 + CONTEXT_F + 0x90]
-    std   %f20, [%o0 + CONTEXT_F + 0xa0]
-    std   %f22, [%o0 + CONTEXT_F + 0xb0]
-    std   %f24, [%o0 + CONTEXT_F + 0xc0]
-    std   %f26, [%o0 + CONTEXT_F + 0xd0]
-    std   %f28, [%o0 + CONTEXT_F + 0xe0]
-    std   %f30, [%o0 + CONTEXT_F + 0xf0]
+    fpu_save %o0, %o2, %o3
 
     ldx   [%o1 + CONTEXT_SP], %sp
     ldx   [%o1 + CONTEXT_PC], %o7
@@ -99,22 +223,7 @@ context_switch:
     ldx   [%o1 + CONTEXT_I6], %i6
     ldx   [%o1 + CONTEXT_I7], %i7
 
-    ldd   [%o1 + CONTEXT_F + 0x00], %f0
-    ldd   [%o1 + CONTEXT_F + 0x10], %f2
-    ldd   [%o1 + CONTEXT_F + 0x20], %f4
-    ldd   [%o1 + CONTEXT_F + 0x30], %f6
-    ldd   [%o1 + CONTEXT_F + 0x40], %f8
-    ldd   [%o1 + CONTEXT_F + 0x50], %f10
-    ldd   [%o1 + CONTEXT_F + 0x60], %f12
-    ldd   [%o1 + CONTEXT_F + 0x70], %f14
-    ldd   [%o1 + CONTEXT_F + 0x80], %f16
-    ldd   [%o1 + CONTEXT_F + 0x90], %f18
-    ldd   [%o1 + CONTEXT_F + 0xa0], %f20
-    ldd   [%o1 + CONTEXT_F + 0xb0], %f22
-    ldd   [%o1 + CONTEXT_F + 0xc0], %f24
-    ldd   [%o1 + CONTEXT_F + 0xd0], %f26
-    ldd   [%o1 + CONTEXT_F + 0xe0], %f28
-    ldd   [%o1 + CONTEXT_F + 0xf0], %f30
+    fpu_load %o1, %o2, %o3
 
     /* Point the window spill LIFO at the incoming context.  The FLUSHW
        above already pushed the outgoing windows into the old state. */
@@ -126,6 +235,20 @@ context_switch:
     jmpl  %o7 + 8, %g0
     nop
     .size context_switch, .-context_switch
+
+/*
+ * Capture the live floating-point file into a context (fork inheritance,
+ * astiakrn#1172).  The caller runs in a trap on the thread whose file is
+ * being captured; FPRS.FEF is handled by fpu_save.  %o0 = context*.
+ */
+    .balign 4
+    .globl astia_sparc64_context_snapshot_fp
+    .type astia_sparc64_context_snapshot_fp, @function
+astia_sparc64_context_snapshot_fp:
+    fpu_save %o0, %o1, %o2
+    retl
+    nop
+    .size astia_sparc64_context_snapshot_fp, . - astia_sparc64_context_snapshot_fp
 
 /*
  * First user entry.  context_prepare_user points %o7 here (minus 8) and
