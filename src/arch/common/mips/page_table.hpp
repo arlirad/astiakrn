@@ -52,6 +52,27 @@ namespace astia::arch::mips {
         return reinterpret_cast<void*>(kseg0_base + physical);
     }
 
+    /// The windows the software table may be indexed with.  The walk uses
+    /// only VA[30:12], so a wider address silently aliases a USEG slot:
+    /// VA + 2 GiB and VA + 4 GiB resolve to the same PTE.  Accepted are
+    /// 32-bit MIPS64 addresses (zero- or sign-extended, as KSEG requires)
+    /// inside the 2 GiB USEG window or the KSEG2 window the port deliberately
+    /// shares with it (astiakrn#598); KSEG0/KSEG1 are direct-mapped and KSEG3
+    /// is not used, so they have no business in this table.
+    inline constexpr u32 useg_limit  = 0x80000000u;
+    inline constexpr u32 kseg2_start = 0xc0000000u;
+    inline constexpr u32 kseg2_end   = 0xe0000000u;
+
+    inline bool indexable(u64 virtual_address) {
+        const u32 high = static_cast<u32>(virtual_address >> 32);
+        const u32 low  = static_cast<u32>(virtual_address);
+
+        if (high != 0 && high != 0xffffffffu)
+            return false;
+
+        return low < useg_limit || (low >= kseg2_start && low < kseg2_end);
+    }
+
     /// True when a TLB entry built from these software PTE flags can complete
     /// the access.  A store additionally needs EntryLo.D, which the MIPS
     /// ports only set from pte_writable: a valid-but-clean entry makes the
