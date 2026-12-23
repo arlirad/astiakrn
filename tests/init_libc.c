@@ -4590,8 +4590,10 @@ int main(int argc, char** argv) {
             old.ss_size != stack.ss_size || old.ss_flags != 0)
             return 62;
 
-        action.sa_handler  = altstack_handler;
-        action.sa_mask     = 0;
+        action.sa_handler = altstack_handler;
+
+        sigemptyset(&action.sa_mask);
+
         action.sa_flags    = SA_ONSTACK;
         action.sa_restorer = 0;
 
