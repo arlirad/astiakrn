@@ -1271,6 +1271,12 @@ syscall_entry:
  */
 tick_irq:
     SET_NESTED_SCRATCH
+    /* Mask further interrupts for the duration of the handler: a %tick
+       taken at TL=2 has no entry and parks the kernel (astiakrn#1229).
+       PIL is saved in %g7 (unused below) and restored explicitly: retry's
+       PSTATE restore only covers PIL's low two bits. */
+    rdpr  %pil, %g7
+    wrpr  %g0, 15, %pil
     mov   1, %g2
     wr    %g2, 0, %clear_softint
     sllx  %g2, 14, %g2
@@ -1292,6 +1298,8 @@ tick_irq:
     sllx  %g6, 1, %g6
     srlx  %g6, 1, %g6
     wr    %g6, %tick_cmpr
+
+    wrpr  %g7, %g0, %pil
 
     /* Record whether this tick interrupted user mode: the deferred drain in
        the scheduler runs later, in process context, and cannot read this
