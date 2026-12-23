@@ -141,52 +141,61 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        include:
+        include: &port-matrix
           - arch: aarch64
             toolchain: aarch64-virt
             platform: virt
             boot: virt
             apt_extra: g++-aarch64-linux-gnu gcc-aarch64-linux-gnu
+            generic_flag: ASTIA_AARCH64_GENERIC
           - arch: armv7
             toolchain: armv7-virt
             platform: virt
             boot: virt
             apt_extra: gcc-arm-none-eabi
+            generic_flag: ASTIA_ARMV7_GENERIC
           - arch: i686
             toolchain: i686-pc
             platform: pc
             boot: pc
             apt_extra: gcc-multilib
+            generic_flag: ASTIA_I686_GENERIC
           - arch: mips
             toolchain: mips-malta
             platform: malta
             boot: malta
             apt_extra: ""
+            generic_flag: ASTIA_MIPS_GENERIC
           - arch: mips64
             toolchain: mips64-malta
             platform: malta
             boot: malta
             apt_extra: ""
+            generic_flag: ASTIA_MIPS64_GENERIC
           - arch: ppc
             toolchain: ppc-e500
             platform: e500
             boot: virt
             apt_extra: ""
+            generic_flag: ASTIA_PPC_GENERIC
           - arch: ppc64
             toolchain: ppc64-pseries
             platform: pseries
             boot: pseries
             apt_extra: ""
+            generic_flag: ASTIA_PPC64_GENERIC
           - arch: riscv32
             toolchain: riscv32-virt
             platform: virt
             boot: virt
             apt_extra: ""
+            generic_flag: ASTIA_RISCV32_GENERIC
           - arch: riscv64
             toolchain: riscv64-virt
             platform: virt
             boot: virt
             apt_extra: ""
+            generic_flag: ASTIA_RISCV64_GENERIC
     steps:
       - name: Check out this kernel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
