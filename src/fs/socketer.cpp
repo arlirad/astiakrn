@@ -14,6 +14,11 @@ namespace astia::fs {
 
         using socketer_vector = rcu::vector<socketer_slot>;
 
+        /// Single-threaded first use (astiakrn#479): -fno-threadsafe-statics
+        /// leaves this function-local static without an initialization
+        /// guard.  find_socketer() reads it without the publisher lock, which
+        /// is only safe because the first touch happens during boot-time fs
+        /// init, before another thread can run.
         socketer_vector& socketer_registry() {
             static socketer_vector value;
 
