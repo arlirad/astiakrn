@@ -42,13 +42,29 @@ namespace astia::core {
         };
 
         template <typename T>
-        T load(const u8* source, byte_order order) {
+        T assemble(const u8* source) {
             T     native{};
             auto* destination = reinterpret_cast<u8*>(&native);
 
             for (usz index = 0; index < sizeof(T); ++index) {
                 destination[index] = source[index];
             }
+
+            return native;
+        }
+
+        template <typename T>
+        void disassemble(u8* destination, T value) {
+            const auto* source = reinterpret_cast<const u8*>(&value);
+
+            for (usz index = 0; index < sizeof(T); ++index) {
+                destination[index] = source[index];
+            }
+        }
+
+        template <typename T>
+        T load(const u8* source, byte_order order) {
+            T native = assemble<T>(source);
 
             const bool little = order == byte_order::little;
             if (little != host_little_endian)
@@ -63,11 +79,7 @@ namespace astia::core {
             if (little != host_little_endian)
                 value = byteswap(value);
 
-            const auto* source = reinterpret_cast<const u8*>(&value);
-
-            for (usz index = 0; index < sizeof(T); ++index) {
-                destination[index] = source[index];
-            }
+            disassemble(destination, value);
         }
     } // namespace detail
 
@@ -152,7 +164,9 @@ namespace astia::core {
         }
 
         private:
-        u8 _bytes[sizeof(T)]{};
+        // The MMIO forms cast this storage to storage_type*, so it must carry
+        // the wire type's alignment, not just byte alignment.
+        alignas(storage_type) u8 _bytes[sizeof(T)]{};
     };
 
     template <typename T>
@@ -236,7 +250,9 @@ namespace astia::core {
         }
 
         private:
-        u8 _bytes[sizeof(T)]{};
+        // The MMIO forms cast this storage to storage_type*, so it must carry
+        // the wire type's alignment, not just byte alignment.
+        alignas(storage_type) u8 _bytes[sizeof(T)]{};
     };
 
     /// The CPU's own byte order: no swap on load or store.  This is the right
@@ -259,13 +275,7 @@ namespace astia::core {
         }
 
         T get() const {
-            storage_type value{};
-
-            for (usz index = 0; index < sizeof(storage_type); ++index) {
-                reinterpret_cast<u8*>(&value)[index] = _bytes[index];
-            }
-
-            return static_cast<T>(value);
+            return static_cast<T>(detail::assemble<storage_type>(_bytes));
         }
 
         /// MMIO form: one wide volatile access, because a device register is a
@@ -295,11 +305,7 @@ namespace astia::core {
         }
 
         void set(T value) {
-            const storage_type wire = static_cast<storage_type>(value);
-
-            for (usz index = 0; index < sizeof(storage_type); ++index) {
-                _bytes[index] = reinterpret_cast<const u8*>(&wire)[index];
-            }
+            detail::disassemble(_bytes, static_cast<storage_type>(value));
         }
 
         /// MMIO form: one wide volatile access, because a device register is a
@@ -319,26 +325,18 @@ namespace astia::core {
         }
 
         static T load(const void* source) {
-            storage_type value{};
-
-            for (usz index = 0; index < sizeof(storage_type); ++index) {
-                reinterpret_cast<u8*>(&value)[index] =
-                    static_cast<const u8*>(source)[index];
-            }
-
-            return static_cast<T>(value);
+            return static_cast<T>(
+                detail::assemble<storage_type>(static_cast<const u8*>(source)));
         }
 
         void store(void* destination) const {
-            const storage_type wire = static_cast<storage_type>(get());
-
-            for (usz index = 0; index < sizeof(storage_type); ++index) {
-                static_cast<u8*>(destination)[index] =
-                    reinterpret_cast<const u8*>(&wire)[index];
-            }
+            detail::disassemble(static_cast<u8*>(destination),
+                                static_cast<storage_type>(get()));
         }
 
         private:
-        u8 _bytes[sizeof(T)]{};
+        // The MMIO forms cast this storage to storage_type*, so it must carry
+        // the wire type's alignment, not just byte alignment.
+        alignas(storage_type) u8 _bytes[sizeof(T)]{};
     };
 } // namespace astia::core

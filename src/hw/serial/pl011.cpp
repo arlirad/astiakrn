@@ -32,18 +32,12 @@ namespace astia::hw::pl011 {
     } // namespace
 
     void pl011_uart::initialize(u32 clock_hz, u32 baud_rate) const {
-        auto* control = reinterpret_cast<volatile u32*>(base_ + control_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        *control = 0;
-
-        auto* interrupts =
-            reinterpret_cast<volatile u32*>(base_ + interrupt_mask_register);
-
-        *interrupts = 0;
-
-        auto* clear = reinterpret_cast<volatile u32*>(base_ + interrupt_clear_register);
-
-        *clear = interrupt_mask_all;
+        registers.ref(reg<control_register, core::native<u32>>{})        = 0;
+        registers.ref(reg<interrupt_mask_register, core::native<u32>>{}) = 0;
+        registers.ref(reg<interrupt_clear_register, core::native<u32>>{}) =
+            interrupt_mask_all;
 
         if (clock_hz != 0 && baud_rate != 0) {
             u64       divider = static_cast<u64>(clock_hz) / (16ull * baud_rate);
@@ -58,16 +52,16 @@ namespace astia::hw::pl011 {
                 ++divider;
             }
 
-            *reinterpret_cast<volatile u32*>(base_ + integer_baud_register) =
+            registers.ref(reg<integer_baud_register, core::native<u32>>{}) =
                 static_cast<u32>(divider);
-            *reinterpret_cast<volatile u32*>(base_ + fractional_baud_register) =
+            registers.ref(reg<fractional_baud_register, core::native<u32>>{}) =
                 static_cast<u32>(fraction);
         }
 
-        *reinterpret_cast<volatile u32*>(base_ + line_control_register) =
+        registers.ref(reg<line_control_register, core::native<u32>>{}) =
             line_eight_bits_fifo;
-
-        *control = control_enable | control_transmit_enable | control_receive_enable;
+        registers.ref(reg<control_register, core::native<u32>>{}) =
+            control_enable | control_transmit_enable | control_receive_enable;
     }
 
     void pl011_uart::write_char(char value) const {
@@ -109,34 +103,38 @@ namespace astia::hw::pl011 {
     }
 
     u32 pl011_uart::read_flags() const {
-        const auto* flags = reinterpret_cast<volatile const u32*>(base_ + flags_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        return *flags;
+        return static_cast<u32>(registers.ref(reg<flags_register, core::native<u32>>{}));
     }
 
     void pl011_uart::enable_receive_interrupt() const {
-        auto* mask = reinterpret_cast<volatile u32*>(base_ + interrupt_mask_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        *mask |= receive_interrupt_mask;
+        auto mask = registers.ref(reg<interrupt_mask_register, core::native<u32>>{});
+
+        mask = static_cast<u32>(mask) | receive_interrupt_mask;
     }
 
     void pl011_uart::disable_receive_interrupt() const {
-        auto* mask = reinterpret_cast<volatile u32*>(base_ + interrupt_mask_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        *mask &= ~receive_interrupt_mask;
+        auto mask = registers.ref(reg<interrupt_mask_register, core::native<u32>>{});
+
+        mask = static_cast<u32>(mask) & ~receive_interrupt_mask;
     }
 
     u32 pl011_uart::interrupt_status() const {
-        const auto* status =
-            reinterpret_cast<volatile const u32*>(base_ + interrupt_status_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        return *status;
+        return static_cast<u32>(
+            registers.ref(reg<interrupt_status_register, core::native<u32>>{}));
     }
 
     void pl011_uart::clear_interrupts(u32 mask) const {
-        auto* clear = reinterpret_cast<volatile u32*>(base_ + interrupt_clear_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        *clear = mask;
+        registers.ref(reg<interrupt_clear_register, core::native<u32>>{}) = mask;
     }
 
     bool pl011_uart::receive_empty() const {
@@ -144,8 +142,8 @@ namespace astia::hw::pl011 {
     }
 
     u8 pl011_uart::read_byte() const {
-        const auto* data = reinterpret_cast<volatile const u32*>(base_ + data_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        return static_cast<u8>(*data);
+        return static_cast<u8>(registers.ref(reg<data_register, core::native<u32>>{}));
     }
 } // namespace astia::hw::pl011
