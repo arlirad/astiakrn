@@ -73,6 +73,16 @@ namespace astia::arch::mips {
         return low < useg_limit || (low >= kseg2_start && low < kseg2_end);
     }
 
+    /// True for the KSEG2 window in either the zero- or sign-extended 32-bit
+    /// form.  The window shares the table's index space with USEG by design
+    /// (astiakrn#598): callers that must not install kernel TLB aliases use
+    /// this to refuse it, while translate/unmap still resolve it.
+    inline bool kseg2_kernel_address(u64 address) {
+        const u32 low = static_cast<u32>(address);
+
+        return low >= kseg2_start && low < kseg2_end;
+    }
+
     /// True when a TLB entry built from these software PTE flags can complete
     /// the access.  A store additionally needs EntryLo.D, which the MIPS
     /// ports only set from pte_writable: a valid-but-clean entry makes the

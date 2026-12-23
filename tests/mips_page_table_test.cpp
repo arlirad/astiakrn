@@ -134,3 +134,28 @@ ASTIA_TEST(page_table_indexes_only_the_documented_windows) {
     ASTIA_CHECK(!indexable(0x100000000ull));
     ASTIA_CHECK(!indexable(0xffffffff80000000ull + 0x10000000ull));
 }
+
+// The 2 MiB walk fills a whole L2 table from the range base, so the range end
+// must stay in the same indexed window as the base.
+ASTIA_TEST(page_table_map_2m_keeps_the_range_end_indexed) {
+    reset_arena();
+
+    page_table table;
+
+    ASTIA_CHECK(table.create({nullptr, allocate, nullptr}));
+
+    // Last 2 MiB slot of USEG: base and end are both inside the window.
+    ASTIA_CHECK(indexable(0x7fe00000ull));
+    ASTIA_CHECK(indexable(0x7fe00000ull + 0x1fffffull));
+    ASTIA_CHECK(!indexable(0x80000000ull));
+
+    ASTIA_CHECK(table.map_2m(0x7fe00000, 0x200000, pte_present | pte_writable));
+
+    u64 physical = 0;
+    u64 flags    = 0;
+
+    ASTIA_CHECK(table.translate(0x7fe00000, physical, flags));
+    ASTIA_CHECK(physical == 0x200000);
+    ASTIA_CHECK(table.translate(0x7fffffffull, physical, flags));
+    ASTIA_CHECK(physical == 0x3fffffull);
+}
