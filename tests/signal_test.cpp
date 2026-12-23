@@ -654,6 +654,258 @@ ASTIA_TEST(signal_state_realtime_queue_is_bounded_and_reports_full) {
     ASTIA_CHECK(observed.value == 1);
 }
 
+ASTIA_TEST(signal_state_classic_outranks_realtime_and_keeps_the_queue) {
+    astia::signal_state state;
+    const auto          rt = astia::rt_signal(2);
+
+    ASTIA_CHECK(state.send(astia::signal_number::term));
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 22}));
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 33}));
+
+    astia::signal_info observed{};
+
+    // A classic number is lower than every realtime number.
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == astia::signal_number::term);
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(rt));
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.value == 22);
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.value == 33);
+    ASTIA_CHECK(state.rt_pending() == 0);
+}
+
+ASTIA_TEST(signal_state_blocks_the_classic_and_realtime_halves_independently) {
+    astia::signal_state state;
+    const auto          rt     = astia::rt_signal(3);
+    const auto          rt_bit = astia::rt_signal_bit(rt);
+
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 7}));
+
+    // Blocking the realtime half leaves the classic signal deliverable.
+    state.block_rt(rt_bit);
+    ASTIA_CHECK(state.blocked() == 0);
+    ASTIA_CHECK(state.take_unblocked() == astia::signal_number::usr1);
+
+    // And the reverse: the realtime queue is unaffected by a classic block.
+    state.unblock_rt(rt_bit);
+    state.block(astia::signal_bit(astia::signal_number::usr1));
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+    ASTIA_CHECK(state.take_unblocked() == rt);
+
+    state.unblock(astia::signal_bit(astia::signal_number::usr1));
+    ASTIA_CHECK(state.take_unblocked() == astia::signal_number::usr1);
+    ASTIA_CHECK(state.take_unblocked() == static_cast<astia::signal_number>(0));
+}
+
+ASTIA_TEST(signal_state_realtime_capacity_is_shared_across_numbers) {
+    astia::signal_state state;
+    const auto          low  = astia::rt_signal(1);
+    const auto          high = astia::rt_signal(5);
+
+    for (astia::u32 i = 0; i < astia::signal_state::queued_capacity; ++i) {
+        const auto signal = (i % 2 == 0) ? low : high;
+
+        ASTIA_CHECK(state.send(signal, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, i}));
+    }
+
+    // One queue per target, not one per signal number.
+    ASTIA_CHECK(!state.send(astia::rt_signal(9), {}));
+    // The classic half keeps its own bit and record while the queue is full.
+    ASTIA_CHECK(state.send(astia::signal_number::int_));
+
+    astia::signal_info observed{};
+
+    // The classic instance is delivered first and leaves the queue full.
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == astia::signal_number::int_);
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == low);
+    ASTIA_CHECK(observed.value == 0);
+    // Taking one instance frees capacity for any realtime number.
+    ASTIA_CHECK(state.send(astia::rt_signal(9), {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 999}));
+}
+
+ASTIA_TEST(signal_state_mixed_matching_wait_returns_each_payload) {
+    astia::signal_state state;
+    const auto          rt = astia::rt_signal(4);
+
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 0x44}));
+    ASTIA_CHECK(
+        state.send(astia::signal_number::usr2, {0, 0, ASTIA_SI_USER, 7, 1, 0, 0, 0x22}));
+
+    astia::signal_info observed{};
+
+    // A classic match is taken first and leaves the realtime queue alone.
+    ASTIA_CHECK(state.take_matching(astia::signal_bit(astia::signal_number::usr2),
+                                    astia::rt_signal_bit(rt),
+                                    &observed) == astia::signal_number::usr2);
+    ASTIA_CHECK(observed.value == 0x22);
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(rt));
+
+    // A request that excludes the queued realtime number consumes nothing.
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(astia::rt_signal(1)),
+                                    &observed) == static_cast<astia::signal_number>(0));
+    ASTIA_CHECK(state.rt_pending() == astia::rt_signal_bit(rt));
+
+    ASTIA_CHECK(state.take_matching(0, astia::rt_signal_bit(rt), &observed) == rt);
+    ASTIA_CHECK(observed.value == 0x44);
+    ASTIA_CHECK(state.rt_pending() == 0);
+}
+
+ASTIA_TEST(signal_state_coalesces_classic_while_realtime_queues) {
+    astia::signal_state state;
+    const auto          rt = astia::rt_signal(3);
+
+    ASTIA_CHECK(
+        state.send(astia::signal_number::usr1, {0, 0, ASTIA_SI_USER, 1, 1, 0, 0, 11}));
+    ASTIA_CHECK(
+        state.send(astia::signal_number::usr1, {0, 0, ASTIA_SI_USER, 2, 2, 0, 0, 22}));
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 3, 3, 0, 0, 33}));
+    ASTIA_CHECK(state.send(rt, {0, 0, ASTIA_SI_QUEUE, 4, 4, 0, 0, 44}));
+
+    astia::signal_info observed{};
+
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == astia::signal_number::usr1);
+    ASTIA_CHECK(observed.value == 22); // classic keeps only the last payload
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.value == 33); // realtime keeps every instance
+    ASTIA_CHECK(state.take_unblocked(nullptr, &observed) == rt);
+    ASTIA_CHECK(observed.value == 44);
+}
+
+ASTIA_TEST(signal_state_realtime_feeds_the_interrupt_and_fatal_predicates) {
+    astia::signal_state state;
+    const auto          rt      = astia::rt_signal(6);
+    const auto          rt_bit  = astia::rt_signal_bit(rt);
+    const auto          handler = reinterpret_cast<astia::signal_handler>(0x400123);
+
+    ASTIA_CHECK(state.send(rt, {}));
+
+    // Default realtime action terminates: interrupting and fatal.
+    ASTIA_CHECK(state.has_unblocked_interrupting_for(0, 0));
+    ASTIA_CHECK(state.has_unblocked_eintr_for(0, 0));
+    ASTIA_CHECK(state.pending_fatal_default_for(0, 0) == rt);
+
+    // Blocking the realtime half hides it from all three predicates.
+    ASTIA_CHECK(!state.has_unblocked_interrupting_for(0, rt_bit));
+    ASTIA_CHECK(!state.has_unblocked_eintr_for(0, rt_bit));
+    ASTIA_CHECK(state.pending_fatal_default_for(0, rt_bit) ==
+                static_cast<astia::signal_number>(0));
+
+    // A plain handler interrupts with -EINTR and is not a fatal default.
+    ASTIA_CHECK(state.disposition(rt, {astia::signal_action::handler, handler}));
+    ASTIA_CHECK(state.has_unblocked_interrupting_for(0, 0));
+    ASTIA_CHECK(state.has_unblocked_eintr_for(0, 0));
+    ASTIA_CHECK(state.pending_fatal_default_for(0, 0) ==
+                static_cast<astia::signal_number>(0));
+
+    // SA_RESTART suppresses only the -EINTR predicate.
+    ASTIA_CHECK(state.disposition(
+        rt, {astia::signal_action::handler, handler, 0, 0, 0, ASTIA_SA_RESTART}));
+    ASTIA_CHECK(state.has_unblocked_interrupting_for(0, 0));
+    ASTIA_CHECK(!state.has_unblocked_eintr_for(0, 0));
+
+    // SIG_IGN drops the queued instance; a later send queues nothing.
+    ASTIA_CHECK(state.disposition(rt, {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(state.send(rt, {}));
+    ASTIA_CHECK(state.rt_pending() == 0);
+    ASTIA_CHECK(!state.has_unblocked_interrupting_for(0, 0));
+}
+
+ASTIA_TEST(signal_state_fork_and_exec_treat_realtime_dispositions_like_classic) {
+    astia::signal_state parent;
+    const auto          handled = astia::rt_signal(8);
+    const auto          ignored = astia::rt_signal(9);
+    const auto          handler = reinterpret_cast<astia::signal_handler>(0x400123);
+
+    ASTIA_CHECK(parent.disposition(handled, {astia::signal_action::handler, handler}));
+    ASTIA_CHECK(parent.disposition(ignored, {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(parent.send(handled, {0, 0, ASTIA_SI_QUEUE, 0, 0, 0, 0, 1}));
+
+    astia::signal_state child;
+
+    child.inherit_dispositions_from(parent);
+
+    ASTIA_CHECK(child.disposition(handled).action == astia::signal_action::handler);
+    ASTIA_CHECK(child.disposition(ignored).action == astia::signal_action::ignore);
+    // Pending instances are per-process state and never inherited.
+    ASTIA_CHECK(child.rt_pending() == 0);
+
+    // exec resets a caught realtime disposition, keeps an ignored one, and
+    // leaves pending instances queued.
+    parent.reset_caught_for_exec();
+    ASTIA_CHECK(parent.disposition(handled).action ==
+                astia::signal_action::default_action);
+    ASTIA_CHECK(parent.disposition(ignored).action == astia::signal_action::ignore);
+    ASTIA_CHECK(parent.rt_pending() == astia::rt_signal_bit(handled));
+}
+
+ASTIA_TEST(signal_frame_records_round_trip_the_realtime_mask) {
+    astia::signal_frame_records records;
+    const astia::rt_signal_mask first  = astia::rt_signal_bit(astia::rt_signal(2));
+    const astia::rt_signal_mask second = astia::rt_signal_bit(astia::rt_signal(7));
+
+    records.enter(0x1000, false, first);
+    records.enter(0x2000, false, second);
+    ASTIA_CHECK(records.fault_depth() == 0);
+
+    astia::rt_signal_mask restored = 0;
+
+    ASTIA_CHECK(records.leave(0x2000, &restored));
+    ASTIA_CHECK(restored == second);
+    ASTIA_CHECK(records.leave(0x1000, &restored));
+    ASTIA_CHECK(restored == first);
+    ASTIA_CHECK(!records.leave(0x3000, &restored));
+    ASTIA_CHECK(restored == first); // an untracked context writes nothing
+}
+
+ASTIA_TEST(signal_state_realtime_masks_drop_bits_outside_the_namespace) {
+    astia::signal_state state;
+
+    state.block_rt(~astia::rt_signal_mask{0});
+    ASTIA_CHECK(state.rt_blocked() == astia::rt_signal_mask_all);
+
+    state.set_rt_blocked(astia::rt_signal_mask{1} << 31);
+    ASTIA_CHECK(state.rt_blocked() == 0);
+
+    state.set_rt_blocked(astia::rt_signal_mask_all | (astia::rt_signal_mask{1} << 31));
+    ASTIA_CHECK(state.rt_blocked() == astia::rt_signal_mask_all);
+
+    state.unblock_rt(~astia::rt_signal_mask{0});
+    ASTIA_CHECK(state.rt_blocked() == 0);
+}
+
+ASTIA_TEST(realtime_namespace_helpers_pin_the_range) {
+    using astia::signal_number;
+
+    ASTIA_CHECK(astia::sigrtmin == 34);
+    ASTIA_CHECK(astia::sigrtmax == 64);
+    ASTIA_CHECK(astia::rt_signal_count == 31);
+    ASTIA_CHECK(astia::rt_signal_mask_all == 0x7fffffffu);
+
+    ASTIA_CHECK(!astia::is_rt_signal(static_cast<signal_number>(31)));
+    ASTIA_CHECK(!astia::is_rt_signal(static_cast<signal_number>(32)));
+    ASTIA_CHECK(!astia::is_rt_signal(static_cast<signal_number>(33)));
+    ASTIA_CHECK(astia::is_rt_signal(astia::rt_signal(0)));
+    ASTIA_CHECK(astia::is_rt_signal(astia::rt_signal(30)));
+    ASTIA_CHECK(!astia::is_rt_signal(astia::rt_signal(31)));
+
+    ASTIA_CHECK(astia::rt_signal(0) == signal_number::rtmin);
+    ASTIA_CHECK(astia::rt_signal(30) == signal_number::rtmax);
+
+    // The two halves never share a bit: a realtime number has no classic bit
+    // and a classic number has no realtime bit.
+    ASTIA_CHECK(astia::signal_bit(astia::rt_signal(0)) == 0);
+    ASTIA_CHECK(astia::rt_signal_bit(astia::signal_number::term) == 0);
+    ASTIA_CHECK(astia::rt_signal_bit(astia::rt_signal(0)) == 1);
+    ASTIA_CHECK(astia::rt_signal_bit(astia::rt_signal(30)) ==
+                (astia::rt_signal_mask{1} << 30));
+
+    ASTIA_CHECK(astia::lowest_rt_signal(0) == static_cast<signal_number>(0));
+    ASTIA_CHECK(astia::lowest_rt_signal(astia::rt_signal_mask_all) ==
+                astia::rt_signal(0));
+}
+
 ASTIA_TEST(signal_permission_matches_process_credentials) {
     ASTIA_CHECK(astia::proc::signal_permission(1, 1, 0, 0) == false);
     ASTIA_CHECK(astia::proc::signal_permission(1, 1, 1, 0));
