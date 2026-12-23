@@ -11,10 +11,19 @@ namespace astia::arch::ppc {
     inline constexpr u32 msr_data_space         = 1u << 4;  // DS
     inline constexpr u32 msr_instruction_space  = 1u << 5;  // IS
     inline constexpr u32 msr_debug_interrupt    = 1u << 9;  // DE
+    inline constexpr u32 msr_floating_point     = 1u << 13; // FP
     inline constexpr u32 msr_problem_state      = 1u << 14; // PR
-    inline constexpr u32 msr_wait               = 1u << 13; // WE
     inline constexpr u32 msr_external_interrupt = 1u << 15; // EE
     inline constexpr u32 msr_critical_interrupt = 1u << 17; // CE
+    inline constexpr u32 msr_wait               = 1u << 18; // WE
+
+    /// Whether the saved MSR says the FPR file belongs to the context: with
+    /// MSR[FP] clear an FP instruction is unavailable, so the file is neither
+    /// live nor restorable.  The context switch and the signal/fork helpers
+    /// guard every stfd/lfd/mffs/mtfsf on this test.
+    constexpr bool floating_point_enabled(u32 msr) {
+        return (msr & msr_floating_point) != 0;
+    }
 
     /// Every software-maskable interrupt class.  MSR[EE] alone gates the
     /// external input and the decrementer; a critical input (CE) or debug

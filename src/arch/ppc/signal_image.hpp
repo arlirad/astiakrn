@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/arch/user_layout.hpp>
 #include <astia/common.hpp>
 
@@ -45,5 +46,28 @@ namespace astia::arch::ppc {
             return false;
 
         return true;
+    }
+
+    /// The FP tail and the return image must agree.  Version 0 is a context
+    /// captured without a live FPR file, so it may only resume an image that
+    /// cannot use one; a current version requires MSR[FP] in the image (the
+    /// file was captured because FP was enabled) and any other version is
+    /// unknown.  A forged mismatch would leave the resumed thread with an FP
+    /// file that does not belong to it, so sigreturn rejects it.
+    constexpr bool fp_image_consistent(u32 version, u32 srr1) {
+        const bool fp_enabled = floating_point_enabled(srr1);
+
+        if (version == 0)
+            return !fp_enabled;
+
+        return version == ASTIA_PPC_SIGNAL_FP_VERSION && fp_enabled;
+    }
+
+    /// Whether restore_signal may install the FP tail: only a consistent,
+    /// current image.  The context.S helper re-checks both conditions before
+    /// executing an FP instruction.
+    constexpr bool fp_image_restorable(u32 version, u32 srr1) {
+        return version == ASTIA_PPC_SIGNAL_FP_VERSION &&
+               fp_image_consistent(version, srr1);
     }
 } // namespace astia::arch::ppc

@@ -342,23 +342,25 @@ namespace astia::arch {
             u32 r6;
             u32 r7;
             u32 r8;
-            u32 pad[3];
+            u32 context; ///< FPR image the bootstrap installs when srr1 has FP.
+            u32 pad[2];
         };
 
         // Pinned against the FORK_* constants in src/arch/ppc/context.S,
         // which loads these words off the child's kernel stack in this order
-        // (SRR0 before SRR1, then r4..r8, LR, and finally SP).  A reorder here
-        // would rfi into the wrong NIP/MSR pair.
+        // (SRR0 before SRR1, then r4..r8, LR, SP and the FP context pointer).
+        // A reorder here would rfi into the wrong NIP/MSR pair.
         static_assert(sizeof(fork_frame) == 48);
-        static_assert(__builtin_offsetof(fork_frame, srr0) == 0); // FORK_SRR0
-        static_assert(__builtin_offsetof(fork_frame, srr1) == 4); // FORK_SRR1
-        static_assert(__builtin_offsetof(fork_frame, sp) == 8);   // FORK_SP
-        static_assert(__builtin_offsetof(fork_frame, lr) == 12);  // FORK_LR
-        static_assert(__builtin_offsetof(fork_frame, r4) == 16);  // FORK_R4
-        static_assert(__builtin_offsetof(fork_frame, r5) == 20);  // FORK_R5
-        static_assert(__builtin_offsetof(fork_frame, r6) == 24);  // FORK_R6
-        static_assert(__builtin_offsetof(fork_frame, r7) == 28);  // FORK_R7
-        static_assert(__builtin_offsetof(fork_frame, r8) == 32);  // FORK_R8
+        static_assert(__builtin_offsetof(fork_frame, srr0) == 0);     // FORK_SRR0
+        static_assert(__builtin_offsetof(fork_frame, srr1) == 4);     // FORK_SRR1
+        static_assert(__builtin_offsetof(fork_frame, sp) == 8);       // FORK_SP
+        static_assert(__builtin_offsetof(fork_frame, lr) == 12);      // FORK_LR
+        static_assert(__builtin_offsetof(fork_frame, r4) == 16);      // FORK_R4
+        static_assert(__builtin_offsetof(fork_frame, r5) == 20);      // FORK_R5
+        static_assert(__builtin_offsetof(fork_frame, r6) == 24);      // FORK_R6
+        static_assert(__builtin_offsetof(fork_frame, r7) == 28);      // FORK_R7
+        static_assert(__builtin_offsetof(fork_frame, r8) == 32);      // FORK_R8
+        static_assert(__builtin_offsetof(fork_frame, context) == 36); // FORK_CONTEXT
 
         if (value == nullptr || image == nullptr || kernel_stack_top == 0 ||
             kernel_stack_top < sizeof(fork_frame) || (kernel_stack_top & 15u) != 0)
@@ -377,11 +379,12 @@ namespace astia::arch {
         // gpr[0] is the fork() return value: the child must read 0.  The
         // remaining argument registers are the parent's entry values, which
         // the parent's own return path restores as well.
-        frame->r4 = in.gpr[1];
-        frame->r5 = in.gpr[2];
-        frame->r6 = in.gpr[3];
-        frame->r7 = in.gpr[4];
-        frame->r8 = in.gpr[5];
+        frame->r4      = in.gpr[1];
+        frame->r5      = in.gpr[2];
+        frame->r6      = in.gpr[3];
+        frame->r7      = in.gpr[4];
+        frame->r8      = in.gpr[5];
+        frame->context = static_cast<u32>(reinterpret_cast<usz>(value));
 
         *value = context{};
 
@@ -391,6 +394,12 @@ namespace astia::arch {
         for (u32 index = 0; index < 18; ++index) {
             value->gpr[index] = in.callee[index];
         }
+
+        // The child resumes as if fork() returned in it, so it inherits the
+        // parent's FPR file.  The helper guards on MSR[FP] in the saved user
+        // image and enables FP only around the stores: on e500v2 (no classic
+        // FPR facility) the guard is never true, so no FP instruction runs.
+        astia_ppc_context_snapshot_fp(value, in.srr1);
 
         value->sp  = static_cast<u32>(reinterpret_cast<usz>(frame));
         value->lr  = reinterpret_cast<u32>(&astia_ppc_user_fork_bootstrap);
