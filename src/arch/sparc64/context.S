@@ -34,6 +34,11 @@
 .equ CONTEXT_TP, 0x90
 .equ CONTEXT_F, 0x98
 .equ CONTEXT_SPILL, 0x198
+// These two live after the spill area so the switched layout keeps main's
+// offsets (context.hpp pins 0x41d8/0x41e0), past the 13-bit load/store
+// immediate range: the fork path addresses them with ADD.
+.equ CONTEXT_CWP, 0x41d8
+.equ CONTEXT_RESTORE, 0x41e0
 
     .section .text, "ax"
     .balign 4
@@ -80,6 +85,92 @@ context_switch:
     std   %f28, [%o0 + CONTEXT_F + 0xe0]
     std   %f30, [%o0 + CONTEXT_F + 0xf0]
 
+    /* Fork-only resume.  context.cpp leaves CONTEXT_RESTORE set when the
+       image carries the parent's window: rotate the ring with SAVE until the
+       image CWP is current, then canonicalise exactly like the first-entry
+       trampoline (astia_sparc64_user_entry) does before `done`.
+
+       SAVE is used because it is the only way to select a window that also
+       maintains the ring bookkeeping (CANSAVE/CANRESTORE/WSTATE/OTHERWIN);
+       a bare `wrpr %cwp` leaves them describing the old window, and the
+       selected window would still hold stale contents after the FLUSHW
+       above.  At most one SAVE (the seventh) spills, and the handler reads
+       active_spill_state, which points at the incoming context. */
+    add   %o1, CONTEXT_RESTORE, %g4
+    ldx   [%g4], %g1
+    brz   %g1, 1f
+    nop
+
+    mov   %o1, %g2
+    sethi %hi(active_spill_state), %g1
+    or    %g1, %lo(active_spill_state), %g1
+    add   %g2, CONTEXT_SPILL, %g3
+    stx   %g3, [%g1]
+
+    add   %g2, CONTEXT_CWP, %g4
+    ldx   [%g4], %g5          ! image CWP
+    rdpr  %cwp, %g6
+    sub   %g6, %g5, %g7
+    and   %g7, 7, %g7          ! SAVEs needed to reach it (ring is 8)
+2:
+    brz   %g7, 3f
+    nop
+    save  %sp, -176, %sp
+    ba    2b
+    sub   %g7, 1, %g7
+3:
+    // Canonical ring, as the first user entry leaves it: the selected window
+    // is current, windows above are discarded, deeper frames refill from the
+    // spill LIFO on demand.
+    wrpr  %g0, 0, %otherwin
+    wrpr  %g0, 0, %wstate
+    wrpr  %g0, 6, %cansave
+    wrpr  %g0, 0, %canrestore
+    wrpr  %g0, 7, %cleanwin
+
+    add   %g2, CONTEXT_RESTORE, %g4
+    stx   %g0, [%g4]          ! one-shot: ordinary again after this resume
+
+    ldx   [%g2 + CONTEXT_L0], %l0
+    ldx   [%g2 + CONTEXT_L1], %l1
+    ldx   [%g2 + CONTEXT_L2], %l2
+    ldx   [%g2 + CONTEXT_L3], %l3
+    ldx   [%g2 + CONTEXT_L4], %l4
+    ldx   [%g2 + CONTEXT_L5], %l5
+    ldx   [%g2 + CONTEXT_L6], %l6
+    ldx   [%g2 + CONTEXT_L7], %l7
+    ldx   [%g2 + CONTEXT_I0], %i0
+    ldx   [%g2 + CONTEXT_I1], %i1
+    ldx   [%g2 + CONTEXT_I2], %i2
+    ldx   [%g2 + CONTEXT_I3], %i3
+    ldx   [%g2 + CONTEXT_I4], %i4
+    ldx   [%g2 + CONTEXT_I5], %i5
+    ldx   [%g2 + CONTEXT_I6], %i6
+    ldx   [%g2 + CONTEXT_I7], %i7
+
+    ldd   [%g2 + CONTEXT_F + 0x00], %f0
+    ldd   [%g2 + CONTEXT_F + 0x10], %f2
+    ldd   [%g2 + CONTEXT_F + 0x20], %f4
+    ldd   [%g2 + CONTEXT_F + 0x30], %f6
+    ldd   [%g2 + CONTEXT_F + 0x40], %f8
+    ldd   [%g2 + CONTEXT_F + 0x50], %f10
+    ldd   [%g2 + CONTEXT_F + 0x60], %f12
+    ldd   [%g2 + CONTEXT_F + 0x70], %f14
+    ldd   [%g2 + CONTEXT_F + 0x80], %f16
+    ldd   [%g2 + CONTEXT_F + 0x90], %f18
+    ldd   [%g2 + CONTEXT_F + 0xa0], %f20
+    ldd   [%g2 + CONTEXT_F + 0xb0], %f22
+    ldd   [%g2 + CONTEXT_F + 0xc0], %f24
+    ldd   [%g2 + CONTEXT_F + 0xd0], %f26
+    ldd   [%g2 + CONTEXT_F + 0xe0], %f28
+    ldd   [%g2 + CONTEXT_F + 0xf0], %f30
+
+    ldx   [%g2 + CONTEXT_SP], %o6
+    ldx   [%g2 + CONTEXT_PC], %g3
+    jmp   %g3 + 8
+    nop
+
+1:
     ldx   [%o1 + CONTEXT_SP], %sp
     ldx   [%o1 + CONTEXT_PC], %o7
     ldx   [%o1 + CONTEXT_L0], %l0

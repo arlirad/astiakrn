@@ -1259,6 +1259,46 @@ syscall_entry:
     done
 #endif
 
+#ifdef ASTIA_SPARC64_GENERIC
+/*
+ * First entry of a forked user context.  context_prepare_fork selects the
+ * parent image's CWP in context_switch and enters here with %o6 pointing at
+ * the copied ta image on the child's kernel stack.  The selected window was
+ * loaded from the child context (the parent's %l and %i); this restores the
+ * parent's %o registers - with %o0 = 0, the child's fork return - and
+ * returns to the instruction after the ta.
+ */
+    .globl astia_sparc64_fork_entry
+    .type astia_sparc64_fork_entry, @function
+astia_sparc64_fork_entry:
+    mov   %o6, %g1
+    ldx   [%g1 + SYSCALL_IMAGE_TPC], %g2
+    ldx   [%g1 + SYSCALL_IMAGE_TNPC], %g3
+    ldx   [%g1 + SYSCALL_IMAGE_O + 0x08], %o1
+    ldx   [%g1 + SYSCALL_IMAGE_O + 0x10], %o2
+    ldx   [%g1 + SYSCALL_IMAGE_O + 0x18], %o3
+    ldx   [%g1 + SYSCALL_IMAGE_O + 0x20], %o4
+    ldx   [%g1 + SYSCALL_IMAGE_O + 0x28], %o5
+    ldx   [%g1 + SYSCALL_IMAGE_SP], %o6
+    ldx   [%g1 + SYSCALL_IMAGE_O7], %o7
+    mov   %g0, %o0
+    /* Enter ring 3 from this window: TSTATE is composed from the live
+       PSTATE plus the CWP context_switch selected (the image's). */
+    wrpr  %g0, 1, %tl
+    wrpr  %g2, %tpc
+    wrpr  %g3, %tnpc
+    rdpr  %pstate, %g5
+    andn  %g5, 0x7, %g5
+    or    %g5, 0x2, %g5
+    rdpr  %cwp, %g4
+    sllx  %g5, 8, %g5
+    or    %g5, %g4, %g5
+    wrpr  %g5, %tstate
+    done
+    nop
+    .size astia_sparc64_fork_entry, . - astia_sparc64_fork_entry
+#endif
+
 /*
  * Level-14 interrupt (%tick compare or another softint source): clear the
  * TICK_INT and softint-14 pending bits, count the tick, and re-arm the
