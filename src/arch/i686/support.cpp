@@ -9,7 +9,9 @@
 // The definitions are weak: the generic kernel graph links libcore's strong
 // ones, while the bring-up image (no libc) resolves to these.
 
+#include <astia/arch/cpu.hpp>
 #include <astia/common.hpp>
+#include <astia/log.hpp>
 
 extern "C" {
 __attribute__((weak)) void* memset(void* destination, int value, astia::usz count) {
@@ -308,4 +310,122 @@ bool astia_atomic_compare_exchange(astia::usz size, void* pointer, void* expecte
         __builtin_trap();
     }
 }
+
+// ---- size-specific 8-byte entry points ------------------------------------
+//
+// clang also emits the size-specific __atomic_*_8 names directly on i386
+// (the generic __atomic_* forms above are not always chosen).  They run on
+// the same interrupt-masked load/store pair; the *_fetch forms differ only in
+// whether the old or the updated value is returned.
+astia::u64 astia_atomic_load_8(const volatile void*, int) __asm__("__atomic_load_8");
+void astia_atomic_store_8(volatile void*, astia::u64, int) __asm__("__atomic_store_8");
+astia::u64 astia_atomic_exchange_8(volatile void*, astia::u64, int)
+    __asm__("__atomic_exchange_8");
+bool astia_atomic_compare_exchange_8(volatile void*, void*, astia::u64, bool, int, int)
+    __asm__("__atomic_compare_exchange_8");
+
+#define ASTIA_ATOMIC_FETCH_DECLARE(operation)                                       \
+    astia::u64 astia_atomic_fetch_##operation##_8(volatile void*, astia::u64, int)   \
+        __asm__("__atomic_fetch_" #operation "_8");                                 \
+    astia::u64 astia_atomic_##operation##_fetch_8(volatile void*, astia::u64, int)   \
+        __asm__("__atomic_" #operation "_fetch_8")
+
+ASTIA_ATOMIC_FETCH_DECLARE(add);
+ASTIA_ATOMIC_FETCH_DECLARE(sub);
+ASTIA_ATOMIC_FETCH_DECLARE(and);
+ASTIA_ATOMIC_FETCH_DECLARE(or);
+ASTIA_ATOMIC_FETCH_DECLARE(xor);
+
+astia::u64 astia_atomic_load_8(const volatile void* pointer, int) {
+    const astia::u32 flags = interrupt_save();
+    const astia::u64 value = load_64(static_cast<const volatile astia::u64*>(pointer));
+
+    interrupt_restore(flags);
+
+    return value;
+}
+
+void astia_atomic_store_8(volatile void* pointer, astia::u64 value, int) {
+    const astia::u32 flags = interrupt_save();
+
+    store_64(static_cast<volatile astia::u64*>(pointer), value);
+
+    interrupt_restore(flags);
+}
+
+astia::u64 astia_atomic_exchange_8(volatile void* pointer, astia::u64 value, int) {
+    auto* slot = static_cast<volatile astia::u64*>(pointer);
+
+    const astia::u32 flags    = interrupt_save();
+    const astia::u64 previous = load_64(slot);
+
+    store_64(slot, value);
+
+    interrupt_restore(flags);
+
+    return previous;
+}
+
+bool astia_atomic_compare_exchange_8(volatile void* pointer, void* expected,
+                                    astia::u64 desired, bool, int, int) {
+    auto* slot           = static_cast<volatile astia::u64*>(pointer);
+    auto* expected_value = static_cast<astia::u64*>(expected);
+
+    const astia::u32 flags   = interrupt_save();
+    const astia::u64 current = load_64(slot);
+
+    const bool exchanged = current == *expected_value;
+
+    if (exchanged)
+        store_64(slot, desired);
+    else
+        *expected_value = current;
+
+    interrupt_restore(flags);
+
+    return exchanged;
+}
+
+#define ASTIA_ATOMIC_FETCH_DEFINE(operation, operator)                              \
+    astia::u64 astia_atomic_fetch_##operation##_8(volatile void* pointer,           \
+                                                 astia::u64 value, int) {           \
+        auto* slot = static_cast<volatile astia::u64*>(pointer);                    \
+        const astia::u32 flags    = interrupt_save();                               \
+        const astia::u64 previous = load_64(slot);                                  \
+        store_64(slot, previous operator value);                                    \
+        interrupt_restore(flags);                                                  \
+        return previous;                                                           \
+    }                                                                              \
+    astia::u64 astia_atomic_##operation##_fetch_8(volatile void* pointer,           \
+                                                 astia::u64 value, int) {           \
+        auto* slot = static_cast<volatile astia::u64*>(pointer);                    \
+        const astia::u32 flags   = interrupt_save();                                \
+        const astia::u64 updated = load_64(slot) operator value;                    \
+        store_64(slot, updated);                                                   \
+        interrupt_restore(flags);                                                  \
+        return updated;                                                            \
+    }
+
+ASTIA_ATOMIC_FETCH_DEFINE(add, +)
+ASTIA_ATOMIC_FETCH_DEFINE(sub, -)
+ASTIA_ATOMIC_FETCH_DEFINE(and, &)
+ASTIA_ATOMIC_FETCH_DEFINE(or, |)
+ASTIA_ATOMIC_FETCH_DEFINE(xor, ^)
+
+#undef ASTIA_ATOMIC_FETCH_DEFINE
+#undef ASTIA_ATOMIC_FETCH_DECLARE
+
+#if !defined(ASTIA_HOST_TEST)
+// The vendored decoders call assert(), and the host <assert.h> that reaches
+// them through -idirafter references this symbol.  The kernel image links no
+// C library, so provide it: report the assertion and stop the CPU.
+[[noreturn]] void __assert_fail(const char* assertion, const char* file,
+                               unsigned int line, const char* function) {
+    astia::log::error("assertion failed: %s at %s:%u in %s", assertion, file, line,
+                      function);
+
+    for (;;)
+        astia::arch::cpu::halt();
+}
+#endif
 }
