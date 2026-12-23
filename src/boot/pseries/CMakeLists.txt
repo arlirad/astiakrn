@@ -60,6 +60,7 @@ target_link_libraries(astia_ppc64_bringup PRIVATE
 )
 
 target_link_options(astia_ppc64_bringup PRIVATE
+        "-Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}"
         "-T${ASTIA_LINKER_SCRIPT}"
         "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
         "-Wl,--gc-sections"

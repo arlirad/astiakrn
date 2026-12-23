@@ -39,6 +39,7 @@ target_compile_options(astia_ppc_bringup PRIVATE
 )
 
 target_link_options(astia_ppc_bringup PRIVATE
+        "-Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}"
         "-T${ASTIA_LINKER_SCRIPT}"
         "-Wl,--gc-sections"
         "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"

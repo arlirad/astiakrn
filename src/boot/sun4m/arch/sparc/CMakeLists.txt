@@ -37,6 +37,7 @@ target_compile_options(astia_sparc_bringup PRIVATE
 )
 
 target_link_options(astia_sparc_bringup PRIVATE
+        "-Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}"
         "-T${ASTIA_LINKER_SCRIPT}"
         "--gc-sections"
 )
