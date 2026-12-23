@@ -33,8 +33,8 @@ namespace astia::plat::sun4i::display {
         // programs.  On the A10 this is the address the display actually reads
         // from; the backend layer address registers read back as zero on
         // hardware.
-        constexpr u32 fe_ch0_addr         = 0x020;
-        constexpr u32 fe_frame_ctrl          = 0x004;
+        constexpr u32 fe_ch0_addr             = 0x020;
+        constexpr u32 fe_frame_ctrl           = 0x004;
         constexpr u32 fe_frame_ctrl_reg_rdy   = 1u << 0;  // latch the registers
         constexpr u32 fe_frame_ctrl_frm_start = 1u << 16; // start the frame
 
@@ -143,20 +143,41 @@ namespace astia::plat::sun4i::display {
         // panel's compiled mode: on this tablet U-Boot scans 1024x768 while
         // the panel shows 1024x600.  What must agree is the horizontal
         // timing and layer width (they define the pitch our console draws
-        // with), the raster must be running, and the loader's frame must fit
-        // the reserved scanout so the frontend DMA never leaves it.
+        // with), the layer format must be the 32-bpp mode the console draws,
+        // the raster and the layer must be running, and the loader's frame
+        // must fit the reserved scanout so the frontend DMA never leaves it.
         bool loader_geometry_matches() {
             const bool raster_running = (*tcon(gctl) & gctl_enable) != 0 &&
                                         (*tcon(tcon0_ctl) & tcon0_ctl_enable) != 0;
+
+            const u32  modctl_value = *debe(modctl);
+            const bool layer_running =
+                (modctl_value & (modctl_enable | modctl_start | modctl_layer0)) ==
+                (modctl_enable | modctl_start | modctl_layer0);
 
             const u32 loader_width  = (*tcon(basic0) >> 16) + 1;
             const u32 loader_height = (*tcon(basic0) & 0xffff) + 1;
             const u32 loader_ht     = (*tcon(basic1) >> 16) + 1;
             const u32 layer_width   = (*debe(laysize) & 0xffff) + 1;
 
-            return raster_running && loader_width == panel.width &&
-                   loader_ht == horizontal_total() && layer_width == panel.width &&
-                   static_cast<u64>(loader_height) * pitch_bytes <= scanout_bytes();
+            // Line width is in bits.  The loader leaves it zero on this
+            // tablet, which the hardware reads as the layer width at 32 bpp;
+            // a real value must equal our pitch or the console's rows would
+            // not line up with the scanout.
+            const u32 line_width_bits = *debe(laylinewidth);
+            const u64 line_width =
+                line_width_bits == 0 ? pitch_bytes : line_width_bits / 8;
+
+            // ATTR1 zero is the loader's default, a 32-bpp mode (the console
+            // renders correctly into it); the other accepted value is the
+            // XRGB8888 mode the non-adopt path programs.
+            const u32  format    = *debe(attctl1);
+            const bool format_ok = format == 0 || format == attctl1_xrgb8888;
+
+            return raster_running && layer_running && format_ok &&
+                   loader_width == panel.width && loader_ht == horizontal_total() &&
+                   layer_width == panel.width &&
+                   loader_height <= adopted_scanout_height && line_width == pitch_bytes;
         }
     } // namespace
 
@@ -164,7 +185,7 @@ namespace astia::plat::sun4i::display {
 #if defined(ASTIA_SUN4I_LCD_ADOPT) && ASTIA_SUN4I_LCD_ADOPT
         // The loader scans a taller frame than the panel shows; reserve its
         // whole frame so the frontend DMA never runs past the buffer.
-        return static_cast<u64>(pitch_bytes) * 768;
+        return static_cast<u64>(pitch_bytes) * adopted_scanout_height;
 #else
         return framebuffer_bytes;
 #endif
@@ -195,10 +216,10 @@ namespace astia::plat::sun4i::display {
             if (loader_geometry_matches()) {
                 loader_scanout_adopted = true;
 
-
                 // The framebuffer is mapped cached: write the console's pixels
                 // back before the display engine reads them.
-                constexpr u64 visible_bytes = static_cast<u64>(pitch_bytes) * panel.height;
+                constexpr u64 visible_bytes =
+                    static_cast<u64>(pitch_bytes) * panel.height;
 
                 astia::arch::armv7::cache::clean_data(framebuffer, visible_bytes);
 

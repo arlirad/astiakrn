@@ -161,7 +161,7 @@ namespace astia::boot::armv7::sun4i {
         // engine reads it in place, and the frame allocator reserves the
         // published framebuffer extent (pitch * height), which is exactly
         // framebuffer_bytes, so the two must stay the same number.
-        const astia::u64 scanout_bytes = astia::plat::sun4i::display::scanout_bytes();
+        const astia::u64     scanout_bytes = astia::plat::sun4i::display::scanout_bytes();
         constexpr astia::u64 scanout_alignment =
             astia::plat::sun4i::display::framebuffer_alignment;
 

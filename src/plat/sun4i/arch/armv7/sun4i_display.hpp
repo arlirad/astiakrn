@@ -27,6 +27,12 @@ namespace astia::plat::sun4i::display {
     constexpr u32 bytes_per_pixel = 4;
     constexpr u32 pitch_bytes     = panel.width * bytes_per_pixel;
 
+    /// Height of the loader's raster when it is adopted: on the Chuwi V7 the
+    /// loader scans 1024x768 while the panel shows 1024x600.  The whole frame
+    /// is reserved so the frontend DMA never runs past the buffer;
+    /// loader_geometry_matches() keeps the loader within it.
+    constexpr u32 adopted_scanout_height = 768;
+
     /// Scanout memory: exactly the visible frame.  The console renders a
     /// linear buffer (there is no ring panning yet), and the frame allocator
     /// reserves `framebuffer.pitch * framebuffer.height` for the published

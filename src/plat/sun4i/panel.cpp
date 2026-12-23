@@ -26,7 +26,7 @@ namespace astia::plat::sun4i::panel {
         constexpr u32 pwm_ch0  = 0x04;
 
         constexpr u32 pwm_en              = 1u << 4;
-        constexpr u32 pwm_active          = 1u << 5;
+        constexpr u32 pwm_polarity        = 1u << 5; // 1 = inverted output
         constexpr u32 pwm_clk_gate        = 1u << 6;
         constexpr u32 pwm_prescaler_shift = 0;
 
@@ -132,7 +132,8 @@ namespace astia::plat::sun4i::panel {
         void pwm_enable(bool enabled) {
             u32 ctrl = pwm_read(pwm_ctrl);
 
-            ctrl |= pwm_clk_gate | pwm_active;
+            ctrl |= pwm_clk_gate;
+            ctrl &= ~pwm_polarity; // active-high duty: the loader leaves it so
             ctrl &= ~(0xfu << pwm_prescaler_shift); // prescaler 0
             ctrl &= ~(pwm_en << pwm_prescaler_shift);
 
