@@ -465,3 +465,73 @@ ASTIA_TEST(run_queue_deferred_wakes_are_fifo) {
     ASTIA_CHECK(values.take_deferred_wake() == &second);
     ASTIA_CHECK(values.take_deferred_wake() == nullptr);
 }
+
+ASTIA_TEST(run_queue_bounded_wake_vruntime_keeps_earned_positions) {
+    // At or ahead of the epoch: verbatim, the bound never touches it.
+    ASTIA_CHECK(queue::bounded_wake_vruntime(5000, 5000, 1024) == 5000);
+    ASTIA_CHECK(queue::bounded_wake_vruntime(6000, 5000, 1024) == 6000);
+
+    // Inside the bound: raised exactly to the epoch.
+    ASTIA_CHECK(queue::bounded_wake_vruntime(4500, 5000, 1024) == 5000);
+
+    // Beyond the bound: raised only to the bound.
+    ASTIA_CHECK(queue::bounded_wake_vruntime(0, 5000, 1024) == 5000 - 1024);
+
+    // A zero bound is the full clamp (never below the epoch).
+    ASTIA_CHECK(queue::bounded_wake_vruntime(0, 5000, 0) == 5000);
+
+    // Never lowers a vruntime, whatever the inputs.
+    for (u64 vruntime = 0; vruntime < 8192; vruntime += 512) {
+        ASTIA_CHECK(queue::bounded_wake_vruntime(vruntime, 5000, 1024) >= vruntime);
+    }
+}
+
+ASTIA_TEST(run_queue_wake_credit_bounds_monopolisation) {
+    constexpr u64 charge = 1024;   // one nice-0 slice
+    constexpr u64 bound  = 4096;   // the production bound, four slices
+    constexpr u64 epoch  = 100000; // the runner's vruntime
+    constexpr u64 stale  = 0;      // a sleeper that has not run in ages
+
+    // Dispatch rounds the woken sleeper gets before the runner runs again.
+    const auto sleeper_rounds = [&](u64 placed) {
+        queue values;
+        item  runner;
+        item  sleeper;
+
+        runner.vruntime  = epoch;
+        sleeper.vruntime = placed;
+
+        u32 inserted = 0;
+
+        insert(values, runner, inserted);
+        insert(values, sleeper, inserted);
+
+        u32 rounds = 0;
+
+        while (true) {
+            item* next = values.pick(eligible{});
+
+            if (next == nullptr || next == &runner)
+                break;
+
+            ++rounds;
+
+            next->vruntime += charge;
+
+            insert(values, *next, inserted);
+        }
+
+        return rounds;
+    };
+
+    // Unbounded wake: the sleeper carries the whole lag as credit and runs
+    // for about epoch/charge rounds before the runner is scheduled again.
+    const u32 unbounded = sleeper_rounds(stale);
+
+    // Bounded wake: at most bound/charge rounds (plus one for rounding).
+    const u32 bounded = sleeper_rounds(queue::bounded_wake_vruntime(stale, epoch, bound));
+
+    ASTIA_CHECK(unbounded >= 90);
+    ASTIA_CHECK(bounded <= static_cast<u32>(bound / charge) + 1);
+    ASTIA_CHECK(bounded < unbounded);
+}

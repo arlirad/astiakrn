@@ -50,6 +50,18 @@ namespace astia::proc {
             return _queue.sequence_at(slot);
         }
 
+        /// Lowest vruntime among active normal-class entries (0 when none).
+        u64 minimum_vruntime() const {
+            return _queue.minimum_vruntime();
+        }
+
+        /// Raise a woken thread's vruntime to at most `bound` behind the
+        /// epoch, never past it (see run_queue::bounded_wake_vruntime).
+        static constexpr u64 bounded_wake_vruntime(u64 vruntime, u64 epoch, u64 bound) {
+            return run_queue<Value, Capacity>::bounded_wake_vruntime(vruntime, epoch,
+                                                                     bound);
+        }
+
         u32 deferred_wake_count() const {
             return _queue.deferred_wake_count();
         }
