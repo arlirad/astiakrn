@@ -196,3 +196,11 @@ namespace astia::core {
 extern "C" __attribute__((weak)) bool astia_timer_tick_from_user() {
     return false;
 }
+
+// Ports whose timer trap only counts the tick and defers its callbacks to
+// schedule points (astiakrn#1194) override this to true.  The default
+// services the tick from the interrupt, so schedule points must not run its
+// callbacks a second time (astiakrn#1256).
+extern "C" __attribute__((weak)) bool astia_timer_tick_deferred() {
+    return false;
+}
