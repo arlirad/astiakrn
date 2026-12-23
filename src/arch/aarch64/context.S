@@ -7,6 +7,7 @@
  *   0x20 x23   0x28 x24   0x30 x25   0x38 x26
  *   0x40 x27   0x48 x28   0x50 x29   0x58 x30 (LR)
  *   0x60 SP    0x68 DAIF  0x70 TPIDR_EL0
+ *   0x80 q0-q31 (two doublewords each)   0x280 FPSR   0x288 FPCR
  *
  * Only x19-x28/FP/LR are callee-saved across an AAPCS64 call (Arm DDI 0487,
  * §5.1.1); SP is switched explicitly and DAIF is carried with the context so
@@ -31,6 +32,9 @@
 .equ CONTEXT_SP,   0x60
 .equ CONTEXT_DAIF, 0x68
 .equ CONTEXT_TPIDR, 0x70
+.equ CONTEXT_FPSIMD,   0x80
+.equ CONTEXT_FPSR, 0x280
+.equ CONTEXT_FPCR, 0x288
 
 .section .text
 .balign 4
@@ -51,6 +55,29 @@ context_switch:
     mrs x9, tpidr_el0
     str x9, [x0, #CONTEXT_TPIDR]
 
+    /* The FPSIMD file belongs to the user thread being switched out: EL0 may
+       use it (CPACR_EL1.FPEN) even though the kernel never does. */
+    stp q0, q1, [x0, #CONTEXT_FPSIMD + 0]
+    stp q2, q3, [x0, #CONTEXT_FPSIMD + 32]
+    stp q4, q5, [x0, #CONTEXT_FPSIMD + 64]
+    stp q6, q7, [x0, #CONTEXT_FPSIMD + 96]
+    stp q8, q9, [x0, #CONTEXT_FPSIMD + 128]
+    stp q10, q11, [x0, #CONTEXT_FPSIMD + 160]
+    stp q12, q13, [x0, #CONTEXT_FPSIMD + 192]
+    stp q14, q15, [x0, #CONTEXT_FPSIMD + 224]
+    stp q16, q17, [x0, #CONTEXT_FPSIMD + 256]
+    stp q18, q19, [x0, #CONTEXT_FPSIMD + 288]
+    stp q20, q21, [x0, #CONTEXT_FPSIMD + 320]
+    stp q22, q23, [x0, #CONTEXT_FPSIMD + 352]
+    stp q24, q25, [x0, #CONTEXT_FPSIMD + 384]
+    stp q26, q27, [x0, #CONTEXT_FPSIMD + 416]
+    stp q28, q29, [x0, #CONTEXT_FPSIMD + 448]
+    stp q30, q31, [x0, #CONTEXT_FPSIMD + 480]
+    mrs x9, fpsr
+    str x9, [x0, #CONTEXT_FPSR]
+    mrs x9, fpcr
+    str x9, [x0, #CONTEXT_FPCR]
+
     ldp x19, x20, [x1, #CONTEXT_X19]
     ldp x21, x22, [x1, #CONTEXT_X21]
     ldp x23, x24, [x1, #CONTEXT_X23]
@@ -63,9 +90,63 @@ context_switch:
     msr daif, x9
     ldr x9, [x1, #CONTEXT_TPIDR]
     msr tpidr_el0, x9
+
+    ldp q0, q1, [x1, #CONTEXT_FPSIMD + 0]
+    ldp q2, q3, [x1, #CONTEXT_FPSIMD + 32]
+    ldp q4, q5, [x1, #CONTEXT_FPSIMD + 64]
+    ldp q6, q7, [x1, #CONTEXT_FPSIMD + 96]
+    ldp q8, q9, [x1, #CONTEXT_FPSIMD + 128]
+    ldp q10, q11, [x1, #CONTEXT_FPSIMD + 160]
+    ldp q12, q13, [x1, #CONTEXT_FPSIMD + 192]
+    ldp q14, q15, [x1, #CONTEXT_FPSIMD + 224]
+    ldp q16, q17, [x1, #CONTEXT_FPSIMD + 256]
+    ldp q18, q19, [x1, #CONTEXT_FPSIMD + 288]
+    ldp q20, q21, [x1, #CONTEXT_FPSIMD + 320]
+    ldp q22, q23, [x1, #CONTEXT_FPSIMD + 352]
+    ldp q24, q25, [x1, #CONTEXT_FPSIMD + 384]
+    ldp q26, q27, [x1, #CONTEXT_FPSIMD + 416]
+    ldp q28, q29, [x1, #CONTEXT_FPSIMD + 448]
+    ldp q30, q31, [x1, #CONTEXT_FPSIMD + 480]
+    ldr x9, [x1, #CONTEXT_FPSR]
+    msr fpsr, x9
+    ldr x9, [x1, #CONTEXT_FPCR]
+    msr fpcr, x9
+
     ldr x30, [x1, #CONTEXT_LR]
     ret
 .size context_switch, . - context_switch
+
+/* void astia_aarch64_context_snapshot_fp(context* value)
+ *
+ * Fork helper: copy the caller's live FPSIMD file into the child context.
+ * It only stores the registers, so it leaves both the FP file and every
+ * callee-saved GPR untouched; x9 is caller-saved scratch. */
+.balign 4
+.global astia_aarch64_context_snapshot_fp
+.type astia_aarch64_context_snapshot_fp, %function
+astia_aarch64_context_snapshot_fp:
+    stp q0, q1, [x0, #CONTEXT_FPSIMD + 0]
+    stp q2, q3, [x0, #CONTEXT_FPSIMD + 32]
+    stp q4, q5, [x0, #CONTEXT_FPSIMD + 64]
+    stp q6, q7, [x0, #CONTEXT_FPSIMD + 96]
+    stp q8, q9, [x0, #CONTEXT_FPSIMD + 128]
+    stp q10, q11, [x0, #CONTEXT_FPSIMD + 160]
+    stp q12, q13, [x0, #CONTEXT_FPSIMD + 192]
+    stp q14, q15, [x0, #CONTEXT_FPSIMD + 224]
+    stp q16, q17, [x0, #CONTEXT_FPSIMD + 256]
+    stp q18, q19, [x0, #CONTEXT_FPSIMD + 288]
+    stp q20, q21, [x0, #CONTEXT_FPSIMD + 320]
+    stp q22, q23, [x0, #CONTEXT_FPSIMD + 352]
+    stp q24, q25, [x0, #CONTEXT_FPSIMD + 384]
+    stp q26, q27, [x0, #CONTEXT_FPSIMD + 416]
+    stp q28, q29, [x0, #CONTEXT_FPSIMD + 448]
+    stp q30, q31, [x0, #CONTEXT_FPSIMD + 480]
+    mrs x9, fpsr
+    str x9, [x0, #CONTEXT_FPSR]
+    mrs x9, fpcr
+    str x9, [x0, #CONTEXT_FPCR]
+    ret
+.size astia_aarch64_context_snapshot_fp, . - astia_aarch64_context_snapshot_fp
 
 /*
  * First entry of a fresh kernel context.  context_prepare_kernel_entry stores
