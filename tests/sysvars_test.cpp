@@ -26,7 +26,6 @@ ASTIA_TEST(sysvars_u32_round_trip) {
     ASTIA_CHECK(entry.value.uid == 7);
     ASTIA_CHECK(entry.value.gid == 9);
     ASTIA_CHECK(entry.value.storage == &value);
-    ASTIA_CHECK(entry.value.capacity == 0);
     ASTIA_CHECK(astia::sysvars::value_size(entry.value) == 4);
 
     u64 loaded = 0;
@@ -90,21 +89,17 @@ ASTIA_TEST(sysvars_bool_normalizes) {
 }
 
 ASTIA_TEST(sysvars_string_round_trip) {
-    char buffer[16]{};
+    astia::sysvars::string_cell cell;
 
-    ASTIA_CHECK(
-        astia::sysvars::register_string("test.string", buffer, sizeof buffer, 0644));
+    ASTIA_CHECK(astia::sysvars::register_string("test.string", &cell, 0644));
 
     auto entry = find("test.string");
 
     ASTIA_CHECK(entry);
     ASTIA_CHECK(entry.value.type == kind::string);
-    ASTIA_CHECK(entry.value.capacity == sizeof buffer);
     ASTIA_CHECK(astia::sysvars::value_size(entry.value) == 1);
 
-    const char text[] = "astia";
-    ASTIA_CHECK(astia::sysvars::store_string(entry.value, span<const char>(text, 5)));
-    ASTIA_CHECK(buffer[5] == '\0');
+    ASTIA_CHECK(cell.write("astia"));
     ASTIA_CHECK(astia::sysvars::value_size(entry.value) == 6);
 
     char out[16]{};
@@ -115,6 +110,17 @@ ASTIA_TEST(sysvars_string_round_trip) {
     ASTIA_CHECK(length == 5);
     ASTIA_CHECK(out[0] == 'a' && out[4] == 'a' && out[5] == '\0');
 
+    // A published snapshot keeps the old immutable text alive and unchanged
+    // even after the cell moves on.
+    const auto old = cell.read();
+    ASTIA_CHECK(old);
+    ASTIA_CHECK(cell.write("kernel"));
+
+    ASTIA_CHECK(old->length == 5);
+    ASTIA_CHECK(old->bytes[0] == 'a');
+
+    ASTIA_CHECK(astia::sysvars::value_size(entry.value) == 7);
+
     // Too small an output span is a clean failure, not a truncation.
     char small[4]{};
     ASTIA_CHECK(!astia::sysvars::load_string(entry.value, span<char>(small, sizeof small),
@@ -122,12 +128,15 @@ ASTIA_TEST(sysvars_string_round_trip) {
 
     // A value that does not leave room for the terminator is rejected, and
     // the stored value survives.
-    const char long_text[] = "0123456789abcdef";
-    ASTIA_CHECK(!astia::sysvars::store_string(
-        entry.value, span<const char>(long_text, sizeof long_text)));
+    char long_text[astia::sysvars::string_capacity_max]{};
+
+    for (usz i = 0; i < sizeof long_text; ++i)
+        long_text[i] = 'x';
+
+    ASTIA_CHECK(!cell.write(span<const char>(long_text, sizeof long_text)));
     ASTIA_CHECK(
         astia::sysvars::load_string(entry.value, span<char>(out, sizeof out), length));
-    ASTIA_CHECK(length == 5);
+    ASTIA_CHECK(length == 6);
 
     // Scalar accessors refuse string leaves.
     u64 loaded = 0;
@@ -167,14 +176,11 @@ ASTIA_TEST(sysvars_rejects_duplicate_and_invalid_registrations) {
     long_path[astia::sysvars::path_capacity - 1] = '\0';
     ASTIA_CHECK(astia::sysvars::register_u32(long_path, &first));
 
-    // String capacities outside [2, max] are rejected.
-    char buffer[4]{};
+    // A null cell is rejected; the registry never owns string storage.
+    ASTIA_CHECK(!astia::sysvars::register_string("test.bad.null", nullptr));
 
-    ASTIA_CHECK(!astia::sysvars::register_string("test.bad.zero", buffer, 0));
-    ASTIA_CHECK(!astia::sysvars::register_string("test.bad.one", buffer, 1));
-    ASTIA_CHECK(!astia::sysvars::register_string(
-        "test.bad.max", buffer, astia::sysvars::string_capacity_max + 1));
-    ASTIA_CHECK(astia::sysvars::register_string("test.good", buffer, sizeof buffer));
+    astia::sysvars::string_cell cell;
+    ASTIA_CHECK(astia::sysvars::register_string("test.good", &cell));
 }
 
 ASTIA_TEST(sysvars_find_is_exact) {

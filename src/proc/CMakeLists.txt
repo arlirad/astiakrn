@@ -13,6 +13,7 @@ add_library(proc STATIC
         signal_delivery.cpp
         thread.cpp
         user_mem.cpp
+        utsname.cpp
         fd_table.cpp
         scheduler.cpp
         shutdown_executor.cpp

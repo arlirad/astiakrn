@@ -3,15 +3,13 @@
 #include <astia/rcu/tree.hpp>
 #include <astia/sysvars.hpp>
 
+#include <new>
+
 namespace astia::sysvars {
     namespace {
         using registry = rcu::tree<u64, leaf>;
 
         constinit registry entries;
-
-        /// Serialises every string read and write.  Scalars never take it:
-        /// their access is atomic on the storage itself.
-        constinit core::spinlock string_lock;
 
         constexpr u16 permission_mask = 07777;
 
@@ -46,8 +44,8 @@ namespace astia::sysvars {
             }
         }
 
-        bool register_leaf(const char* path, kind type, void* storage, u32 capacity,
-                           u16 mode, u32 uid, u32 gid) {
+        bool register_leaf(const char* path, kind type, void* storage, u16 mode, u32 uid,
+                           u32 gid) {
             if (path == nullptr || storage == nullptr)
                 return false;
 
@@ -56,60 +54,92 @@ namespace astia::sysvars {
             if (length == 0 || length >= path_capacity)
                 return false;
 
-            if (type == kind::string) {
-                if (capacity < 2 || capacity > string_capacity_max)
-                    return false;
-            }
-            else if (capacity != 0) {
-                return false;
-            }
-
             leaf entry{};
 
             for (usz i = 0; i <= length; ++i)
                 entry.path[i] = path[i];
 
-            entry.storage  = storage;
-            entry.hash     = hash_path(path);
-            entry.capacity = capacity;
-            entry.uid      = uid;
-            entry.gid      = gid;
-            entry.type     = type;
-            entry.mode     = static_cast<u16>(mode & permission_mask);
+            entry.storage = storage;
+            entry.hash    = hash_path(path);
+            entry.uid     = uid;
+            entry.gid     = gid;
+            entry.type    = type;
+            entry.mode    = static_cast<u16>(mode & permission_mask);
 
             // A duplicate path - or, defensively, a hash collision - keeps
             // the first registration and reports failure.
             return entries.insert(entry.hash, 0, entry);
         }
 
-        usz stored_length(const leaf& entry) {
-            const auto* buffer = static_cast<const char*>(entry.storage);
-
-            usz length = 0;
-
-            while (length + 1 < entry.capacity && buffer[length] != '\0')
-                ++length;
-
-            return length;
+        string_cell* string_storage(const leaf& entry) {
+            return static_cast<string_cell*>(entry.storage);
         }
     } // namespace
 
+    bool string_cell::write(span<const char> value) {
+        if (value.size() + 1 > string_capacity_max)
+            return false;
+
+        auto* payload = new (std::nothrow) text;
+        if (payload == nullptr)
+            return false;
+
+        payload->length = static_cast<u32>(value.size());
+
+        for (usz i = 0; i < value.size(); ++i)
+            payload->bytes[i] = value[i];
+
+        payload->bytes[value.size()] = '\0';
+
+        // A failed control-block allocation destroys the payload and leaves
+        // the previous value published.
+        text_ptr next(payload);
+
+        if (!next)
+            return false;
+
+        text_ptr previous;
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            previous = static_cast<text_ptr&&>(_value);
+            _value   = static_cast<text_ptr&&>(next);
+        }
+
+        // `previous` is released here, outside the lock: the last snapshot
+        // may free the old text in this thread.
+        return true;
+    }
+
+    bool string_cell::write(const char* value) {
+        if (value == nullptr)
+            return false;
+
+        usz length = 0;
+
+        while (length < string_capacity_max && value[length] != '\0')
+            ++length;
+
+        return write(span<const char>(value, length));
+    }
+
     bool register_u32(const char* path, atomic<u32>* value, u16 mode, u32 uid, u32 gid) {
-        return register_leaf(path, kind::u32, value, 0, mode, uid, gid);
+        return register_leaf(path, kind::u32, value, mode, uid, gid);
     }
 
     bool register_u64(const char* path, atomic<u64>* value, u16 mode, u32 uid, u32 gid) {
-        return register_leaf(path, kind::u64, value, 0, mode, uid, gid);
+        return register_leaf(path, kind::u64, value, mode, uid, gid);
     }
 
     bool register_bool(const char* path, atomic<bool>* value, u16 mode, u32 uid,
                        u32 gid) {
-        return register_leaf(path, kind::boolean, value, 0, mode, uid, gid);
+        return register_leaf(path, kind::boolean, value, mode, uid, gid);
     }
 
-    bool register_string(const char* path, char* buffer, u32 capacity, u16 mode, u32 uid,
+    bool register_string(const char* path, string_cell* cell, u16 mode, u32 uid,
                          u32 gid) {
-        return register_leaf(path, kind::string, buffer, capacity, mode, uid, gid);
+        return register_leaf(path, kind::string, cell, mode, uid, gid);
     }
 
     optional<leaf> find(const char* path) {
@@ -142,9 +172,9 @@ namespace astia::sysvars {
         case kind::boolean:
             return sizeof(bool);
         case kind::string: {
-            core::spinlock_guard guard(string_lock);
+            const auto snapshot = string_storage(entry)->read();
 
-            return static_cast<u32>(stored_length(entry) + 1);
+            return snapshot ? snapshot->length + 1 : 1;
         }
         }
 
@@ -204,37 +234,27 @@ namespace astia::sysvars {
         if (entry.type != kind::string || out.empty())
             return false;
 
-        core::spinlock_guard guard(string_lock);
+        // The snapshot keeps the immutable text alive through the copy, so
+        // the actual bytes are read without the cell lock.
+        const auto snapshot = string_storage(entry)->read();
 
-        const usz size = stored_length(entry);
+        length = snapshot ? snapshot->length : 0;
 
-        if (out.size() < size + 1)
+        if (out.size() < length + 1)
             return false;
 
-        const auto* buffer = static_cast<const char*>(entry.storage);
+        for (usz i = 0; i < length; ++i)
+            out[i] = snapshot->bytes[i];
 
-        for (usz i = 0; i < size; ++i)
-            out[i] = buffer[i];
-
-        out[size] = '\0';
-        length    = size;
+        out[length] = '\0';
 
         return true;
     }
 
     bool store_string(const leaf& entry, span<const char> value) {
-        if (entry.type != kind::string || value.size() + 1 > entry.capacity)
+        if (entry.type != kind::string)
             return false;
 
-        core::spinlock_guard guard(string_lock);
-
-        auto* buffer = static_cast<char*>(entry.storage);
-
-        for (usz i = 0; i < value.size(); ++i)
-            buffer[i] = value[i];
-
-        buffer[value.size()] = '\0';
-
-        return true;
+        return string_storage(entry)->write(value);
     }
 } // namespace astia::sysvars

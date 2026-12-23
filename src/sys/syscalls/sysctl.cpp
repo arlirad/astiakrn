@@ -125,7 +125,7 @@ namespace astia::sys::syscalls {
                 return -EINVAL;
 
             if (entry.value.type == sysvars::kind::string) {
-                if (requested + 1 > entry.value.capacity)
+                if (requested + 1 > sysvars::string_capacity_max)
                     return -ENOSPC;
             }
             else if (requested != sysvars::value_size(entry.value)) {
