@@ -1,6 +1,6 @@
 # Code shared by the x86 ports (x86_64 and i686).
 #
-# Everything here is CPU-architecture-level: interrupt-controller protocols,
+# Arch-side x86 code: interrupt-controller protocols (PIC, PIT, IOAPIC),
 # descriptor/entry encodings, MSR/CPUID helpers.  Bus and device abstractions
 # stay in src/hw.  Each x86 arch library links this one, so an implementation
 # exists exactly once.
