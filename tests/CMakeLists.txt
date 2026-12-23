@@ -502,8 +502,7 @@ astia_add_test_label(astia_riscv64_user_layout_test "riscv64;host;deterministic"
 # Every port's dynamic-image window [mmap_top, tls_base) must stay ascending:
 # src/dl hands it to its address allocator, and an inverted pair fails every
 # PT_INTERP exec with ENOEXEC (astiakrn#1274).  One small target per port
-# compiles the same source against that port's policy.  ppc is pinned to its
-# documented inversion until its layout is redesigned; its issue tracks that.
+# compiles the same source against that port's policy.
 set(_astia_layout_ports
         "x86_64|astia/arch/x86_64/user_layout.hpp|astia::arch::x86_64::user_layout_policy|-"
         "aarch64|astia/arch/aarch64/user_layout.hpp|astia::arch::aarch64::user_layout_policy|-"
@@ -514,7 +513,7 @@ set(_astia_layout_ports
         "sparc64|astia/arch/sparc64/user_layout.hpp|astia::arch::sparc64::user_layout_policy|-"
         "mips|../include/arch/mips/astia/arch/user_layout.hpp|astia::arch::mips::user_layout_policy|-"
         "mips64|../include/arch/mips64/astia/arch/user_layout.hpp|astia::arch::mips64::user_layout_policy|-"
-        "ppc|../include/arch/ppc/astia/arch/user_layout.hpp|astia::arch::ppc::user_layout_policy|inverted"
+        "ppc|../include/arch/ppc/astia/arch/user_layout.hpp|astia::arch::ppc::user_layout_policy|-"
         "riscv32|../include/arch/riscv32/astia/arch/user_layout.hpp|astia::arch::riscv32::user_layout_policy|-"
         "riscv64|../include/arch/riscv64/astia/arch/user_layout.hpp|astia::arch::riscv64::user_layout_policy|-")
 
