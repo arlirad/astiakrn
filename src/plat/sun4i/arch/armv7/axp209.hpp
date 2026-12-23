@@ -17,15 +17,6 @@ namespace astia::plat::sun4i::axp209 {
         bool valid          = false;
     };
 
-    /// Enable bits in the output-control register (0x12).
-    constexpr u8 output_ldo2 = 1u << 2;
-    constexpr u8 output_ldo4 = 1u << 3;
-    constexpr u8 output_ldo3 = 1u << 6;
-
     /// Read the AXP209 state over the bit-banged bus.
     state probe();
-
-    /// Switch the given output-control bits on or off and report whether the
-    /// read-back shows them in the requested state.
-    bool set_output(u8 mask, bool enabled);
 } // namespace astia::plat::sun4i::axp209
