@@ -3,7 +3,8 @@ set(_astia_core_sources
         name.cpp
         resume_queue.cpp
         rcu_runtime.cpp
-        sysvars.cpp
+        sysvars/registry.cpp
+        sysvars/string.cpp
         timer.cpp
         shutdown.cpp
 )

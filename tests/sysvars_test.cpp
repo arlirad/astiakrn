@@ -89,7 +89,7 @@ ASTIA_TEST(sysvars_bool_normalizes) {
 }
 
 ASTIA_TEST(sysvars_string_round_trip) {
-    astia::sysvars::string_cell cell;
+    astia::sysvars::string cell;
 
     ASTIA_CHECK(astia::sysvars::register_string("test.string", &cell, 0644));
 
@@ -113,6 +113,7 @@ ASTIA_TEST(sysvars_string_round_trip) {
     // A published snapshot keeps the old immutable text alive and unchanged
     // even after the cell moves on.
     const auto old = cell.read();
+
     ASTIA_CHECK(old);
     ASTIA_CHECK(cell.write("kernel"));
 
@@ -123,6 +124,7 @@ ASTIA_TEST(sysvars_string_round_trip) {
 
     // Too small an output span is a clean failure, not a truncation.
     char small[4]{};
+
     ASTIA_CHECK(!astia::sysvars::load_string(entry.value, span<char>(small, sizeof small),
                                              length));
 
@@ -130,8 +132,9 @@ ASTIA_TEST(sysvars_string_round_trip) {
     // the stored value survives.
     char long_text[astia::sysvars::string_capacity_max]{};
 
-    for (usz i = 0; i < sizeof long_text; ++i)
+    for (usz i = 0; i < sizeof long_text; ++i) {
         long_text[i] = 'x';
+    }
 
     ASTIA_CHECK(!cell.write(span<const char>(long_text, sizeof long_text)));
     ASTIA_CHECK(
@@ -140,6 +143,7 @@ ASTIA_TEST(sysvars_string_round_trip) {
 
     // Scalar accessors refuse string leaves.
     u64 loaded = 0;
+
     ASTIA_CHECK(!astia::sysvars::load(entry.value, loaded));
     ASTIA_CHECK(!astia::sysvars::store(entry.value, 1));
 }
@@ -166,20 +170,23 @@ ASTIA_TEST(sysvars_rejects_duplicate_and_invalid_registrations) {
 
     char long_path[astia::sysvars::path_capacity + 1]{};
 
-    for (usz i = 0; i < astia::sysvars::path_capacity; ++i)
+    for (usz i = 0; i < astia::sysvars::path_capacity; ++i) {
         long_path[i] = 'a';
+    }
 
     ASTIA_CHECK(!astia::sysvars::register_u32(long_path, &first));
     ASTIA_CHECK(!find(long_path));
 
     // The longest accepted path is one byte shorter.
     long_path[astia::sysvars::path_capacity - 1] = '\0';
+
     ASTIA_CHECK(astia::sysvars::register_u32(long_path, &first));
 
     // A null cell is rejected; the registry never owns string storage.
     ASTIA_CHECK(!astia::sysvars::register_string("test.bad.null", nullptr));
 
-    astia::sysvars::string_cell cell;
+    astia::sysvars::string cell;
+
     ASTIA_CHECK(astia::sysvars::register_string("test.good", &cell));
 }
 

@@ -6,7 +6,7 @@
 
 namespace astia::proc {
     /// Kernel hostname storage, registered as "proc.hostname".
-    sysvars::string_cell& hostname_cell();
+    sysvars::string& hostname_cell();
 
     template <usz Capacity>
     inline void copy_utsname_field(char (&field)[Capacity], const char* value) {
@@ -20,15 +20,15 @@ namespace astia::proc {
 
     inline void copy_hostname(char (&field)[65]) {
         const auto snapshot = hostname_cell().read();
-
         if (!snapshot)
             return;
 
         const usz count =
             snapshot->length < sizeof field - 1 ? snapshot->length : sizeof field - 1;
 
-        for (usz i = 0; i < count; ++i)
+        for (usz i = 0; i < count; ++i) {
             field[i] = snapshot->bytes[i];
+        }
     }
 
     inline bool fill_utsname(astia_utsname& output, const char* release,

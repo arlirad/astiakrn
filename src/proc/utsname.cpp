@@ -2,10 +2,10 @@
 
 namespace astia::proc {
     namespace {
-        constinit sysvars::string_cell hostname_value;
+        constinit sysvars::string hostname_value;
     } // namespace
 
-    sysvars::string_cell& hostname_cell() {
+    sysvars::string& hostname_cell() {
         return hostname_value;
     }
 } // namespace astia::proc

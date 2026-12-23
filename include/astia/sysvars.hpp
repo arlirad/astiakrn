@@ -37,12 +37,12 @@ namespace astia::sysvars {
     /// blocking; a writer publishes a new text and the previous one lives
     /// until the last snapshot releases it - the same lifetime rule as the
     /// rest of the kernel's RCU structures, carried by the refcount.
-    class string_cell {
+    class string {
         public:
-        string_cell() = default;
+        string() = default;
 
-        string_cell(const string_cell&)            = delete;
-        string_cell& operator=(const string_cell&) = delete;
+        string(const string&)            = delete;
+        string& operator=(const string&) = delete;
 
         /// Retained snapshot of the current text; empty before the first
         /// write or after a failed one.
@@ -59,6 +59,13 @@ namespace astia::sysvars {
 
         bool write(const char* value);
 
+        /// Bytes the current text occupies on the ABI, terminator included.
+        u32 value_size() const;
+
+        /// Copy the current text into `out`, terminator included, and report
+        /// its length.  Fails when `out` is too small.
+        bool load(span<char> out, usz& length) const;
+
         private:
         mutable core::spinlock _lock;
         text_ptr               _value;
@@ -70,7 +77,7 @@ namespace astia::sysvars {
     ///
     /// Scalar storage is an astia::atomic<T>: owners read it with a plain
     /// load, and the registry and the sysctl writer use the same atomic API,
-    /// so a value is never torn.  String storage is a string_cell.
+    /// so a value is never torn.  String storage is a string.
     struct leaf {
         char  path[path_capacity]{};
         void* storage = nullptr;
@@ -94,8 +101,8 @@ namespace astia::sysvars {
                       u32 gid = 0);
     bool register_bool(const char* path, atomic<bool>* value, u16 mode = 0644,
                        u32 uid = 0, u32 gid = 0);
-    bool register_string(const char* path, string_cell* cell, u16 mode = 0644,
-                         u32 uid = 0, u32 gid = 0);
+    bool register_string(const char* path, string* cell, u16 mode = 0644, u32 uid = 0,
+                         u32 gid = 0);
 
     /// Look up a tunable by exact path.  Lock-free; the returned descriptor is
     /// a snapshot and its storage pointer stays valid while the registrant

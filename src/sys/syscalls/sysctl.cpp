@@ -29,12 +29,10 @@ namespace astia::sys::syscalls {
                 return -EFAULT;
 
             const auto entry = sysvars::find(path_copy);
-
             if (!entry)
                 return -ENOENT;
 
             const auto length_validated = length.validate();
-
             if (!length_validated)
                 return -EFAULT;
 
@@ -80,18 +78,26 @@ namespace astia::sys::syscalls {
                     switch (entry.value.type) {
                     case sysvars::kind::u32: {
                         const u32 narrowed = static_cast<u32>(scalar);
+
                         __builtin_memcpy(staging, &narrowed, sizeof narrowed);
+
                         needed = sizeof narrowed;
+
                         break;
                     }
                     case sysvars::kind::u64:
                         __builtin_memcpy(staging, &scalar, sizeof scalar);
+
                         needed = sizeof scalar;
+
                         break;
                     case sysvars::kind::boolean: {
                         const bool flag = scalar != 0;
+
                         __builtin_memcpy(staging, &flag, sizeof flag);
+
                         needed = sizeof flag;
+
                         break;
                     }
                     case sysvars::kind::string:
@@ -133,7 +139,6 @@ namespace astia::sys::syscalls {
             }
 
             const auto source = value.validate(static_cast<usz>(requested));
-
             if (!source)
                 return -EFAULT;
 
@@ -156,8 +161,11 @@ namespace astia::sys::syscalls {
             switch (entry.value.type) {
             case sysvars::kind::u32: {
                 u32 narrowed = 0;
+
                 __builtin_memcpy(&narrowed, staging, sizeof narrowed);
+
                 scalar = narrowed;
+
                 break;
             }
             case sysvars::kind::u64:
