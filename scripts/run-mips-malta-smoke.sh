@@ -69,6 +69,15 @@ refill_address="$(symbol_address __mips_tlb_refill_vector)"
 (( 0x${refill_address} == 0x80101000 )) ||
     port_die "TLB refill vector is at 0x${refill_address}, expected 0x80101000"
 
+# The architectural slots after the general vector are owned: a stub at each
+# must keep a cache error or an IV interrupt out of the padding.
+cache_address="$(symbol_address __mips_cache_error_vector)"
+(( 0x${cache_address} == 0x80101200 )) ||
+    port_die "cache error vector is at 0x${cache_address}, expected 0x80101200"
+special_address="$(symbol_address __mips_special_interrupt_vector)"
+(( 0x${special_address} == 0x80101280 )) ||
+    port_die "special interrupt vector is at 0x${special_address}, expected 0x80101280"
+
 # The fixed architectural slot after the general vector is 0x80 bytes; the
 # frame body must live outside it so cache-error/IV slots stay intact.
 vector_size="$("$PORT_READELF" -sW "$PORT_IMAGE" |

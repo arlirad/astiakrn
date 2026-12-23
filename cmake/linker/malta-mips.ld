@@ -31,6 +31,11 @@ __kernel_start = 0x00100000;
 __kernel_end = __image_end - 0x80000000;
 
 /* The fixed MIPS vector slots at EBase+0x200 (cache error) and EBase+0x280
-   (IV) must stay clear of the frame handler in .text.handler. */
+   (IV) are stubbed in exception.S and must stay clear of the frame handler
+   in .text.handler. */
 ASSERT(__mips_exception_handler >= 0x80101300,
        "MIPS exception handler overlaps the fixed vector slots")
+ASSERT(__mips_cache_error_vector == 0x80101200,
+       "MIPS cache error vector is not at EBase + 0x200")
+ASSERT(__mips_special_interrupt_vector == 0x80101280,
+       "MIPS special interrupt vector is not at EBase + 0x280")

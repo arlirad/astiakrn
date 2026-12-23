@@ -47,6 +47,28 @@ __mips_exception_vector:
     nop
 .size __mips_exception_vector, . - __mips_exception_vector
 
+/* Cache error vector at EBase + 0x200.  A cache error is unrecoverable, and
+   the general handler reports the exception code and halts; own the slot so
+   it can never run through the padding into the frame code below. */
+.org 0x200
+.global __mips_cache_error_vector
+.type __mips_cache_error_vector, @function
+__mips_cache_error_vector:
+    j __mips_exception_handler
+    nop
+.size __mips_cache_error_vector, . - __mips_cache_error_vector
+
+/* Special interrupt vector at EBase + 0x280 (Cause.IV).  The port keeps IV
+   clear today, but an interrupt delivered here must reach the same handler
+   as the general vector rather than the padding. */
+.org 0x280
+.global __mips_special_interrupt_vector
+.type __mips_special_interrupt_vector, @function
+__mips_special_interrupt_vector:
+    j __mips_exception_handler
+    nop
+.size __mips_special_interrupt_vector, . - __mips_special_interrupt_vector
+
 /* Frame code after the fixed vector slots, still inside the dedicated page. */
 .org 0x300
 .global __mips_exception_handler
