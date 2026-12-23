@@ -230,4 +230,127 @@ astia_sparc64_set_user_tp:
     nop
     .size astia_sparc64_set_user_tp, . - astia_sparc64_set_user_tp
 
+/*
+ * Signal-context FP extension (include/arch/sparc64/.../signal_context.h):
+ * the versioned tail after the frozen 0xf8-byte base frame.
+ */
+.equ SIGNAL_FP,         0xf8
+.equ SIGNAL_FP_FSR,     0x1f8
+.equ SIGNAL_FP_FPRS,    0x200
+.equ SIGNAL_FP_VERSION, 0x204
+
+/*
+ * Capture the live floating-point file into a signal-context FP extension
+ * (astia_sparc64_signal_fp_t).  %o0 = astia_sparc64_signal_fp_t*.
+ * FPRS.FEF is forced on for the moves and the interrupted value is put
+ * back afterwards.
+ */
+    .balign 4
+    .globl astia_sparc64_capture_signal_fp
+    .type astia_sparc64_capture_signal_fp, @function
+astia_sparc64_capture_signal_fp:
+    rd    %fprs, %o1
+    or    %o1, 0x4, %o2
+    wr    %o2, %fprs
+    nop
+    std   %f0, [%o0 + 0x000]
+    std   %f2, [%o0 + 0x008]
+    std   %f4, [%o0 + 0x010]
+    std   %f6, [%o0 + 0x018]
+    std   %f8, [%o0 + 0x020]
+    std   %f10, [%o0 + 0x028]
+    std   %f12, [%o0 + 0x030]
+    std   %f14, [%o0 + 0x038]
+    std   %f16, [%o0 + 0x040]
+    std   %f18, [%o0 + 0x048]
+    std   %f20, [%o0 + 0x050]
+    std   %f22, [%o0 + 0x058]
+    std   %f24, [%o0 + 0x060]
+    std   %f26, [%o0 + 0x068]
+    std   %f28, [%o0 + 0x070]
+    std   %f30, [%o0 + 0x078]
+    std   %f32, [%o0 + 0x080]
+    std   %f34, [%o0 + 0x088]
+    std   %f36, [%o0 + 0x090]
+    std   %f38, [%o0 + 0x098]
+    std   %f40, [%o0 + 0x0a0]
+    std   %f42, [%o0 + 0x0a8]
+    std   %f44, [%o0 + 0x0b0]
+    std   %f46, [%o0 + 0x0b8]
+    std   %f48, [%o0 + 0x0c0]
+    std   %f50, [%o0 + 0x0c8]
+    std   %f52, [%o0 + 0x0d0]
+    std   %f54, [%o0 + 0x0d8]
+    std   %f56, [%o0 + 0x0e0]
+    std   %f58, [%o0 + 0x0e8]
+    std   %f60, [%o0 + 0x0f0]
+    std   %f62, [%o0 + 0x0f8]
+    stx   %fsr, [%o0 + 0x100]
+    st    %o1, [%o0 + 0x108]
+    mov   1, %o3
+    st    %o3, [%o0 + 0x10c]
+    wr    %o1, %fprs
+    retl
+    nop
+    .size astia_sparc64_capture_signal_fp, . - astia_sparc64_capture_signal_fp
+
+/*
+ * Install a saved signal-context FP extension.  %o0 = const void* context
+ * storage (astia_sparc64_signal_context_v2_t*).  A zero or unknown version
+ * means the frame predates the extension (or the handler rewrote it): the
+ * live file is left alone.  FPRS.FEF is forced on while the file is moved
+ * and the saved FPRS is written back last.
+ */
+    .balign 4
+    .globl astia_sparc64_restore_signal_fp
+    .type astia_sparc64_restore_signal_fp, @function
+astia_sparc64_restore_signal_fp:
+    ld    [%o0 + SIGNAL_FP_VERSION], %o1
+    cmp   %o1, 1
+    bne   9f
+    nop
+    rd    %fprs, %o2
+    or    %o2, 0x4, %o3
+    wr    %o3, %fprs
+    nop
+    ldd   [%o0 + SIGNAL_FP + 0x000], %f0
+    ldd   [%o0 + SIGNAL_FP + 0x008], %f2
+    ldd   [%o0 + SIGNAL_FP + 0x010], %f4
+    ldd   [%o0 + SIGNAL_FP + 0x018], %f6
+    ldd   [%o0 + SIGNAL_FP + 0x020], %f8
+    ldd   [%o0 + SIGNAL_FP + 0x028], %f10
+    ldd   [%o0 + SIGNAL_FP + 0x030], %f12
+    ldd   [%o0 + SIGNAL_FP + 0x038], %f14
+    ldd   [%o0 + SIGNAL_FP + 0x040], %f16
+    ldd   [%o0 + SIGNAL_FP + 0x048], %f18
+    ldd   [%o0 + SIGNAL_FP + 0x050], %f20
+    ldd   [%o0 + SIGNAL_FP + 0x058], %f22
+    ldd   [%o0 + SIGNAL_FP + 0x060], %f24
+    ldd   [%o0 + SIGNAL_FP + 0x068], %f26
+    ldd   [%o0 + SIGNAL_FP + 0x070], %f28
+    ldd   [%o0 + SIGNAL_FP + 0x078], %f30
+    ldd   [%o0 + SIGNAL_FP + 0x080], %f32
+    ldd   [%o0 + SIGNAL_FP + 0x088], %f34
+    ldd   [%o0 + SIGNAL_FP + 0x090], %f36
+    ldd   [%o0 + SIGNAL_FP + 0x098], %f38
+    ldd   [%o0 + SIGNAL_FP + 0x0a0], %f40
+    ldd   [%o0 + SIGNAL_FP + 0x0a8], %f42
+    ldd   [%o0 + SIGNAL_FP + 0x0b0], %f44
+    ldd   [%o0 + SIGNAL_FP + 0x0b8], %f46
+    ldd   [%o0 + SIGNAL_FP + 0x0c0], %f48
+    ldd   [%o0 + SIGNAL_FP + 0x0c8], %f50
+    ldd   [%o0 + SIGNAL_FP + 0x0d0], %f52
+    ldd   [%o0 + SIGNAL_FP + 0x0d8], %f54
+    ldd   [%o0 + SIGNAL_FP + 0x0e0], %f56
+    ldd   [%o0 + SIGNAL_FP + 0x0e8], %f58
+    ldd   [%o0 + SIGNAL_FP + 0x0f0], %f60
+    ldd   [%o0 + SIGNAL_FP + 0x0f8], %f62
+    ldx   [%o0 + SIGNAL_FP_FSR], %fsr
+    ld    [%o0 + SIGNAL_FP_FPRS], %o3
+    wr    %o3, %fprs
+9:
+    retl
+    nop
+    .size astia_sparc64_restore_signal_fp, . - astia_sparc64_restore_signal_fp
+
     .section .note.GNU-stack, "", @progbits
