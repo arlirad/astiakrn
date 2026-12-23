@@ -171,8 +171,11 @@
     ldd   [\base + CONTEXT_F + 0x0f8], %f62
     ldx   [\base + CONTEXT_FSR], %fsr
     ld    [\base + CONTEXT_FPRS], \tmp2
-    /* FEF was forced only so the moves above could run: the interrupted
-       thread's FPRS is restored exactly, like fpu_save does. */
+    /* FEF always comes back set, every other bit exactly as saved: %fprs is
+       privileged, so a user image can never legitimately carry FEF=0, and
+       the dirty bits are hardware-owned with no lazy switching to honour.
+       (saved & ~FEF) | FEF is the same as saved | FEF. */
+    or    \tmp2, 0x4, \tmp2
     wr    \tmp2, %fprs
 .endm
 
