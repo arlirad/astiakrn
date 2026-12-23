@@ -7,6 +7,12 @@ MAGIC = 0x41535453
 VERSION = 1
 HEADER_SIZE = 20
 ENTRY_SIZE = 16
+# The reservation floor and the granularity of a recorded budget.  The
+# generator only ever grows the budget, so several images sharing one build
+# directory (the kernel and its test images have different symbol counts)
+# cannot make it oscillate.
+BUDGET_FLOOR = 1048576
+BUDGET_QUANTUM = 65536
 STB_LOCAL = 0
 STB_GLOBAL = 1
 STB_WEAK = 2
@@ -26,6 +32,39 @@ RUNTIME_HELPERS = {
 
 def fail(message):
     raise SystemExit(message)
+
+
+def budget_size(needed):
+    """Next reservation for a table of `needed` bytes: 25% headroom, rounded
+    up to a quantum, never below the floor."""
+    size = (needed * 5 // 4 + BUDGET_QUANTUM - 1) // BUDGET_QUANTUM * BUDGET_QUANTUM
+
+    return max(BUDGET_FLOOR, size)
+
+
+def record_budget(path, needed):
+    """Grow the linker reservation recorded in `path`, if 25% headroom over
+    `needed` is larger than what is already there.  Never shrinks: one build
+    directory links several images with different symbol counts, and a
+    shrinking budget would make them fight over it."""
+    if path is None:
+        return
+
+    size = budget_size(needed)
+    current = 0
+    try:
+        with open(path) as stream:
+            for line in stream:
+                if line.startswith("__kernel_symbols_bytes"):
+                    current = int(line.split("=", 1)[1].strip().rstrip(";"))
+    except (OSError, ValueError, IndexError):
+        current = 0
+
+    if size <= current:
+        return
+
+    with open(path, "w") as stream:
+        stream.write("__kernel_symbols_bytes = {};\n".format(size))
 
 
 def section_headers(data, header, elf_class, order):
@@ -124,9 +163,11 @@ def symbols(data, sections, elf_class, order):
 
 
 def main():
-    if len(sys.argv) != 2:
-        fail("usage: generate_module_symbols.py kernel.elf")
+    if len(sys.argv) not in (2, 3):
+        fail("usage: generate_module_symbols.py kernel.elf [size-fragment.ld]")
     path = sys.argv[1]
+    # Optional linker-script fragment that records the measured reservation.
+    budget_path = sys.argv[2] if len(sys.argv) == 3 else None
     with open(path, "rb") as stream:
         data = bytearray(stream.read())
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[5] not in (1, 2):
@@ -169,10 +210,21 @@ def main():
     strings_offset = HEADER_SIZE + len(encoded_entries)
     total_size = strings_offset + len(names)
     if total_size > section_size:
+        record_budget(budget_path, total_size)
+        if budget_path is not None:
+            fail(".kernel_symbols section is too small: the image has {} "
+                 "exported symbols needing {} bytes, the linker script "
+                 "reserves {}.  The measured reservation ({}) has been "
+                 "recorded; re-run the build.".format(
+                     len(entries), total_size, section_size,
+                     budget_size(total_size)))
         fail(".kernel_symbols section is too small: the image has {} exported "
              "symbols needing {} bytes, the linker script reserves {}. Grow "
              "the reservation in the port linker script.".format(
                  len(entries), total_size, section_size))
+    record_budget(budget_path, total_size)
+    print(".kernel_symbols: {} symbols, {} of {} bytes ({}%)".format(
+        len(entries), total_size, section_size, (total_size * 100) // section_size))
     if total_size * 100 >= section_size * 85:
         print("warning: .kernel_symbols is {}% full ({} of {} bytes, {} "
               "symbols); grow the reservation in the port linker script "

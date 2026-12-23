@@ -125,6 +125,32 @@ def main():
         assert result.returncode == 0, result.stderr
         assert "warning: .kernel_symbols is" in result.stderr, result.stderr
 
+        # The measured reservation lives in a linker fragment: a successful
+        # run records 25% headroom (floored at 1 MiB), and the budget only
+        # ever grows so several images can share one build directory.
+        budget = root / "kernel_symbols_size.ld"
+        budget.write_text("__kernel_symbols_bytes = 65536;\n")
+        result = subprocess.run([sys.executable, generator, str(exact), str(budget)],
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert budget.read_text() == "__kernel_symbols_bytes = 1048576;\n", budget.read_text()
+
+        budget.write_text("__kernel_symbols_bytes = 2097152;\n")
+        result = subprocess.run([sys.executable, generator, str(exact), str(budget)],
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert budget.read_text() == "__kernel_symbols_bytes = 2097152;\n", budget.read_text()
+
+        # An overflowing image records a bigger reservation and asks for a
+        # re-run instead of a hand edit of the linker script.
+        budget.write_text("__kernel_symbols_bytes = 65536;\n")
+        result = subprocess.run([sys.executable, generator, str(oversized), str(budget)],
+                                capture_output=True, text=True)
+        assert result.returncode != 0
+        assert "re-run the build" in result.stderr, result.stderr
+        recorded = int(budget.read_text().split("=", 1)[1].strip().rstrip(";"))
+        assert recorded >= total_size, (recorded, total_size)
+
 
 if __name__ == "__main__":
     main()
