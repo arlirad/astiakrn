@@ -46,6 +46,10 @@ namespace astia::arch {
     /// helper stores q0-q31/fpsr/fpcr and modifies no register.
     extern "C" void astia_aarch64_context_snapshot_fp(context* value);
 
+    /// Store the live FPSIMD file into the signal-context FPSIMD block
+    /// (layout pinned in generic_support.cpp and signal_context.h).
+    extern "C" void astia_aarch64_capture_signal_fp(void* context);
+
     // Pinned against context.S (CONTEXT_*): the switch stores and loads
     // this layout, so a field move must fail the build, not drift.
     static_assert(sizeof(context) == 656);

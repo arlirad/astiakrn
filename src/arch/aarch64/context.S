@@ -36,6 +36,11 @@
 .equ CONTEXT_FPSR, 0x280
 .equ CONTEXT_FPCR, 0x288
 
+/* FPSIMD block of astia_aarch64_signal_context_t (signal_context.h). */
+.equ SIGNAL_FPSR, 0xd0
+.equ SIGNAL_FPCR, 0xd8
+.equ SIGNAL_Q,    0xe0
+
 .section .text
 .balign 4
 .global context_switch
@@ -147,6 +152,68 @@ astia_aarch64_context_snapshot_fp:
     str x9, [x0, #CONTEXT_FPCR]
     ret
 .size astia_aarch64_context_snapshot_fp, . - astia_aarch64_context_snapshot_fp
+
+/* void astia_aarch64_capture_signal_fp(void* context)
+ *
+ * Signal delivery: the kernel has not touched FP since the trap, so the
+ * live file is the interrupted user's.  Stores only; x9 is scratch. */
+.balign 4
+.global astia_aarch64_capture_signal_fp
+.type astia_aarch64_capture_signal_fp, %function
+astia_aarch64_capture_signal_fp:
+    stp q0, q1, [x0, #SIGNAL_Q + 0]
+    stp q2, q3, [x0, #SIGNAL_Q + 32]
+    stp q4, q5, [x0, #SIGNAL_Q + 64]
+    stp q6, q7, [x0, #SIGNAL_Q + 96]
+    stp q8, q9, [x0, #SIGNAL_Q + 128]
+    stp q10, q11, [x0, #SIGNAL_Q + 160]
+    stp q12, q13, [x0, #SIGNAL_Q + 192]
+    stp q14, q15, [x0, #SIGNAL_Q + 224]
+    stp q16, q17, [x0, #SIGNAL_Q + 256]
+    stp q18, q19, [x0, #SIGNAL_Q + 288]
+    stp q20, q21, [x0, #SIGNAL_Q + 320]
+    stp q22, q23, [x0, #SIGNAL_Q + 352]
+    stp q24, q25, [x0, #SIGNAL_Q + 384]
+    stp q26, q27, [x0, #SIGNAL_Q + 416]
+    stp q28, q29, [x0, #SIGNAL_Q + 448]
+    stp q30, q31, [x0, #SIGNAL_Q + 480]
+    mrs x9, fpsr
+    str x9, [x0, #SIGNAL_FPSR]
+    mrs x9, fpcr
+    str x9, [x0, #SIGNAL_FPCR]
+    ret
+.size astia_aarch64_capture_signal_fp, . - astia_aarch64_capture_signal_fp
+
+/* void astia_aarch64_restore_signal_fp(const void* context)
+ *
+ * Sigreturn: replace the whole FP file from the validated context.  This is
+ * the last FP use before sret, so clobbering q0-q31 is the point, not a leak. */
+.balign 4
+.global astia_aarch64_restore_signal_fp
+.type astia_aarch64_restore_signal_fp, %function
+astia_aarch64_restore_signal_fp:
+    ldp q0, q1, [x0, #SIGNAL_Q + 0]
+    ldp q2, q3, [x0, #SIGNAL_Q + 32]
+    ldp q4, q5, [x0, #SIGNAL_Q + 64]
+    ldp q6, q7, [x0, #SIGNAL_Q + 96]
+    ldp q8, q9, [x0, #SIGNAL_Q + 128]
+    ldp q10, q11, [x0, #SIGNAL_Q + 160]
+    ldp q12, q13, [x0, #SIGNAL_Q + 192]
+    ldp q14, q15, [x0, #SIGNAL_Q + 224]
+    ldp q16, q17, [x0, #SIGNAL_Q + 256]
+    ldp q18, q19, [x0, #SIGNAL_Q + 288]
+    ldp q20, q21, [x0, #SIGNAL_Q + 320]
+    ldp q22, q23, [x0, #SIGNAL_Q + 352]
+    ldp q24, q25, [x0, #SIGNAL_Q + 384]
+    ldp q26, q27, [x0, #SIGNAL_Q + 416]
+    ldp q28, q29, [x0, #SIGNAL_Q + 448]
+    ldp q30, q31, [x0, #SIGNAL_Q + 480]
+    ldr x9, [x0, #SIGNAL_FPSR]
+    msr fpsr, x9
+    ldr x9, [x0, #SIGNAL_FPCR]
+    msr fpcr, x9
+    ret
+.size astia_aarch64_restore_signal_fp, . - astia_aarch64_restore_signal_fp
 
 /*
  * First entry of a fresh kernel context.  context_prepare_kernel_entry stores

@@ -380,6 +380,16 @@ namespace astia::arch {
             u64        blocked;
             u64        flags; // bit 0: alt stack, bit 1: fault
             u64        fault_elr;
+
+            /// FPSIMD image the handler may clobber; sigreturn reinstalls it.
+            /// Offsets are pinned below and consumed by context.S.
+            struct fp_image {
+                u64 fpsr;
+                u64 fpcr;
+                u64 q[32][2];
+            };
+
+            alignas(16) fp_image fp;
         };
 
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
@@ -430,6 +440,17 @@ namespace astia::arch {
                       __builtin_offsetof(astia_aarch64_signal_context_t, flags));
         static_assert(__builtin_offsetof(signal_context, fault_elr) ==
                       __builtin_offsetof(astia_aarch64_signal_context_t, fault_elr));
+        static_assert(__builtin_offsetof(signal_context, fp.fpsr) == 0xd0);
+        static_assert(__builtin_offsetof(signal_context, fp.fpcr) == 0xd8);
+        static_assert(__builtin_offsetof(signal_context, fp.q) == 0xe0);
+        static_assert(__builtin_offsetof(signal_context, fp.q[31]) == 0x2d0);
+        static_assert(sizeof(signal_context) == 0x2e0);
+        static_assert(__builtin_offsetof(signal_context, fp.fpsr) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, fpsr));
+        static_assert(__builtin_offsetof(signal_context, fp.fpcr) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, fpcr));
+        static_assert(__builtin_offsetof(signal_context, fp.q[31]) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, q[31]));
 
         constexpr u64 signal_context_alt_stack = 1u << 0;
         constexpr u64 signal_context_fault     = 1u << 1;
@@ -613,6 +634,8 @@ namespace astia::arch {
         out.blocked   = blocked;
         out.flags     = alt_stack ? signal_context_alt_stack : 0;
         out.fault_elr = 0;
+
+        astia_aarch64_capture_signal_fp(&out);
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
@@ -692,6 +715,8 @@ namespace astia::arch {
         out.blocked   = blocked;
         out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
         out.fault_elr = frame.elr_el1;
+
+        astia_aarch64_capture_signal_fp(&out);
     }
 
     signal_restore_state validate_signal_context(const void* storage) {

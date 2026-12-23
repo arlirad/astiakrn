@@ -65,12 +65,12 @@ mkdir -p "$work/root/sbin" "$work/root/dev" "$work/root/tmp"
 cat >"$work/init.c" <<'EOF'
 // Freestanding AArch64 FP-context fixture for astiakrn.
 //
-// Covers two axes of #897:
+// Covers three axes of #897/#1263:
 //   - a thread switch: a value live in d8 must survive yield() into another
 //     thread and back, and the worker's own d8 must survive its yield.
 //   - fork inheritance: the child must start from the parent's FP image.
-// Signal delivery is not covered: the AArch64 signal frame has no FPSIMD
-// fields yet (astiakrn#1263).
+//   - signal delivery: the handler clobbers d8, sigreturn must reinstall the
+//     interrupted FPSIMD image.
 //
 // Exit status is 42 when every check passes, a distinct small code otherwise:
 //   1 main d8 lost across a thread switch
@@ -78,7 +78,9 @@ cat >"$work/init.c" <<'EOF'
 //   3 child did not inherit d8 across fork
 //   4 child exited with a failure status
 //   5 parent d8 lost across a switch
+//   6 d8 not restored from the signal context (handler rewrote q8 to 7.5)
 //  10/11/12 thread/fork/waitpid failed
+//  13/14 sigaction/kill failed
 
 #include <astia/api/syscalls.h>
 
@@ -96,6 +98,38 @@ static void worker(void* argument) {
 
     worker_status = keep == 2.5 ? 1 : -1;
     astia_thread_exit(0);
+}
+
+// The handler is bare assembly so no compiler prologue can save d8 behind the
+// test's back.  It records the context pointer (x2), clobbers the live d8 with
+// 4.5, and rewrites the q8 image saved in the signal context with 7.5: only a
+// real signal-frame restore can bring 7.5 back (an indirect restore would
+// return the interrupted 5.5, and doing nothing returns the restorer's 6.5).
+static volatile unsigned long long signal_context_address
+    __attribute__((used));
+
+__asm__(
+    ".global fp_signal_handler\n"
+    "fp_signal_handler:\n"
+    "    adrp x9, signal_context_address\n"
+    "    str x2, [x9, #:lo12:signal_context_address]\n"
+    "    movz x9, #0x4012, lsl #48\n"  // 4.5: clobber the live d8
+    "    fmov d8, x9\n"
+    "    movz x9, #0x401e, lsl #48\n"  // 7.5: rewrite saved q8
+    "    str x9, [x2, #0x160]\n"
+    "    str xzr, [x2, #0x168]\n"
+    "    ret\n");
+
+extern void fp_signal_handler(void);
+
+// The kernel puts the restorer in LR when it enters the handler, so this runs
+// on handler return and forwards the saved context pointer to sigreturn.
+static void fp_signal_restorer(void) {
+    register long x0 __asm__("x0") = (long) signal_context_address;
+    register long x8 __asm__("x8") = SYS_SIGRETURN;
+
+    __asm__ volatile("movz x9, #0x401a, lsl #48; fmov d8, x9" ::: "x9"); // 6.5
+    __asm__ volatile("svc #0" : : "r"(x0), "r"(x8) : "memory");
 }
 
 void _start(void) {
@@ -153,6 +187,30 @@ void _start(void) {
         astia_exit(12);
     if (((status >> 8) & 0xff) != 0)
         astia_exit(4);
+
+    // Signal delivery: sigreturn must reinstall the FPSIMD image from the
+    // signal context, including a handler rewrite of it.
+    astia_sigaction_t action = {0};
+
+    action.handler  = (uintptr_t) fp_signal_handler;
+    action.restorer = (uintptr_t) fp_signal_restorer;
+
+    if (astia_sigaction(10 /* SIGUSR1 */, &action, 0) < 0)
+        astia_exit(13);
+
+    register double signal_keep __asm__("d8") = 5.5;
+
+    __asm__ volatile("" : "+w"(signal_keep));
+
+    if (astia_kill((int) astia_getpid(), 10) < 0)
+        astia_exit(14);
+
+    __asm__ volatile("" : "+w"(signal_keep));
+
+    if (signal_context_address == 0)
+        astia_exit(15);
+    if (signal_keep != 7.5)
+        astia_exit(6);
 
     astia_exit(42);
 }
