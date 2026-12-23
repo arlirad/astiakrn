@@ -73,6 +73,12 @@ function(astia_add_module_object)
     # module is kernel code for the same target as the kernel.  Split it back
     # into arguments - CMake keeps it as one space-separated string.
     separate_arguments(_astia_module_target_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+    # Sanitizer instrumentation cannot cross the module boundary: a .km is
+    # linked with ld -r and its imports are checked, so __asan_*/__ubsan_*
+    # references would fail the loadable-module contract (astiakrn#1310).
+    # Keep the target identity flags, drop the sanitizer ones.
+    list(FILTER _astia_module_target_flags EXCLUDE REGEX "^-f(no-)?sanitize")
+    list(APPEND _astia_module_target_flags -fno-sanitize=all)
     _astia_add_compile_command(
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${_astia_module_target_flags} ${M_COMPILE_OPTIONS}
