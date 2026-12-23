@@ -2439,6 +2439,22 @@ namespace astia::proc {
 
         value->signals().set_blocked(blocked_signals);
 
+        // The child inherits the parent's scheduling credit with a bounded
+        // lead.  A fresh thread starts at vruntime 0, which out-ranks every
+        // thread that has run since boot: a CPU-bound child would then be
+        // re-picked on every preemption until it had burned as much CPU as
+        // the whole system (minutes), starving the parent that has to serve
+        // it.  The lead keeps the historical "child runs first after fork"
+        // order while bounding how long it can hold the CPU.
+        if (thread* creator = current_thread(); creator != nullptr) {
+            constexpr u64 admission_lead = scheduler::fork_admission_lead_ticks *
+                                           static_cast<u64>(scheduler::nice_charge_scale);
+            const u64 parent_credit = creator->vruntime();
+
+            value->charge_runtime(
+                parent_credit > admission_lead ? parent_credit - admission_lead : 0);
+        }
+
         if (!add_thread(value))
             return {};
 

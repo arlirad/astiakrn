@@ -11,6 +11,12 @@ namespace astia::proc::scheduler {
     inline constexpr u32 run_queue_rebalance_slack = 1;
     inline constexpr u32 nice_charge_scale         = 1024;
 
+    /// Longest vruntime head start a freshly forked thread may carry into its
+    /// first turn.  The child still runs before its parent, as it always has,
+    /// but a CPU-bound child cannot monopolise the CPU for more than about
+    /// this many ticks before the rest of the system is scheduled again.
+    inline constexpr u32 fork_admission_lead_ticks = 100;
+
     enum class thread_options : u8 {
         pinned     = 0,
         migratable = 1u << 0,
