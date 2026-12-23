@@ -10,6 +10,14 @@
 
 #include <new>
 
+// The host <new> declares the sized deallocation forms only when the
+// compiler advertises __cpp_sized_deallocation.  The kernel implements them
+// unconditionally (src/mm/new.cpp), so declare them here as well: a
+// freestanding libstdc++ build that hides them would otherwise fail to
+// compile the heap-linkage probe below (astiakrn#1312).
+void operator delete(void*, astia::usz) noexcept;
+void operator delete[](void*, astia::usz) noexcept;
+
 namespace astia::arch::riscv32 {
     /// True when a BAR may be mapped: inside the MMIO window and never
     /// aliasing ECAM (port.cpp).
