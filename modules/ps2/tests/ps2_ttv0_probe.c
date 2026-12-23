@@ -163,11 +163,10 @@ __attribute__((used)) static void start(void) {
     if (!put_text("PS2_INPUT_READY\n"))
         exit_with(14);
 
-    uint32_t presses      = 0;
-    uint32_t motion_seen  = 0;
-    uint32_t buttons_seen = 0;
-    uint32_t release_seen = 0;
-    uint32_t last_buttons = 0;
+    uint32_t presses = 0;
+    uint32_t groups  = 0;
+
+    const uint32_t wanted_groups = 6;
 
     int32_t  dx      = 0;
     int32_t  dy      = 0;
@@ -176,9 +175,9 @@ __attribute__((used)) static void start(void) {
 
     // Key press edges and pointer samples share the stream. A pointer sample
     // is the X, Y, WHEEL, BUTTONS record group; print it once BUTTONS closes
-    // the group.
-    for (uint32_t reads = 0; reads < 128 && (presses < 4 || motion_seen == 0 ||
-                                             buttons_seen == 0 || release_seen == 0);
+    // the group. Stay alive until every injected group arrived: exiting after
+    // the first button would hide lost post-button motion.
+    for (uint32_t reads = 0; reads < 256 && (presses < 4 || groups < wanted_groups);
          ++reads) {
         struct astia_input_event event;
 
@@ -212,17 +211,9 @@ __attribute__((used)) static void start(void) {
 
                 break;
             case ASTIA_INPUT_POINTER_BUTTONS:
+                ++groups;
+
                 buttons = event.value;
-
-                if (dx != 0 || dy != 0)
-                    ++motion_seen;
-
-                if (buttons != 0)
-                    ++buttons_seen;
-                else if (last_buttons != 0)
-                    ++release_seen;
-
-                last_buttons = buttons;
 
                 if (!put_text("POINTER:") || !put_signed(dx) || !put_text(":") ||
                     !put_signed(dy) || !put_text(":") || !put_signed(wheel) ||
@@ -236,7 +227,7 @@ __attribute__((used)) static void start(void) {
         }
     }
 
-    if (motion_seen == 0 || buttons_seen == 0 || release_seen == 0) {
+    if (groups < wanted_groups) {
         (void) put_text("PS2_POINTER:missing\n");
         exit_with(17);
     }

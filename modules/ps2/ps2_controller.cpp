@@ -170,11 +170,10 @@ namespace astia::ps2 {
                 continue;
             }
 
-            // ACK/RESEND/BAT replies are command traffic, never scan codes
-            // or packet bytes.
-            if (is_protocol_byte(data, aux))
-                continue;
-
+            // Streaming data is returned verbatim: a mouse delta or scan
+            // code may legitimately equal ACK/RESEND/BAT (0xFA, 0xFE, 0xAA,
+            // 0xFC). Command replies are separated in read_reply(), which is
+            // the only context that expects them.
             value = data;
 
             return true;

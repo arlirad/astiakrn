@@ -124,12 +124,18 @@ try:
         if b'"error"' in response:
             raise RuntimeError("QMP %s failed: %r" % (command, response))
 
-    monitor("mouse_move 20 10")
-    wait_serial(b"POINTER:20:10:0:0", "the injected relative motion")
-    monitor("mouse_button 1")
-    wait_serial(b"POINTER:0:0:0:1", "the injected left button press")
-    monitor("mouse_button 0")
-    wait_serial(b"POINTER:0:0:0:0", "the injected left button release")
+    # The probe waits for six groups: motion, press, motion while held,
+    # motion while held, release, motion after release. A client that exits
+    # on the first button would hide lost post-button delivery.
+    for command, marker in (
+            ("mouse_move 20 10", b"POINTER:20:10:0:0"),
+            ("mouse_button 1", b"POINTER:0:0:0:1"),
+            ("mouse_move 5 5", b"POINTER:5:5:0:1"),
+            ("mouse_move -3 2", b"POINTER:-3:2:0:1"),
+            ("mouse_button 0", b"POINTER:0:0:0:0"),
+            ("mouse_move 7 -4", b"POINTER:7:-4:0:0")):
+        monitor(command)
+        wait_serial(marker, "the injected pointer record %s" % marker.decode())
     wait_serial(b"PS2_POINTER_DONE", "the pointer probe completion marker")
     try:
         qmp(qmp_connection, {"execute": "quit"})

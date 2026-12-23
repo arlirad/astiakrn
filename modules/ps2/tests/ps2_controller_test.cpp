@@ -400,7 +400,7 @@ ASTIA_TEST(ps2_controller_output_wait_is_bounded) {
     ASTIA_CHECK(fake.status_reads <= 40);
 }
 
-ASTIA_TEST(ps2_controller_read_scan_code_is_nonblocking_and_filtered) {
+ASTIA_TEST(ps2_controller_read_scan_code_is_nonblocking_and_consumes_errors) {
     astia::test::fake_8042 fake;
     astia::dev::pio_bus    bus{};
     io_port_window         window = window_for(fake, bus);
@@ -418,9 +418,38 @@ ASTIA_TEST(ps2_controller_read_scan_code_is_nonblocking_and_filtered) {
     ASTIA_CHECK(!controller.read_scan_code(byte));
     ASTIA_CHECK(controller.read_aux_byte(byte));
     ASTIA_CHECK(byte == 0x11);
+
+    // 0xFA is a data byte here, not an ACK: only read_reply() interprets it.
+    ASTIA_CHECK(controller.read_scan_code(byte));
+    ASTIA_CHECK(byte == 0xFA);
     ASTIA_CHECK(controller.read_scan_code(byte));
     ASTIA_CHECK(byte == 0x32);
+    ASTIA_CHECK(controller.last_error() == ps2_error::protocol);
     ASTIA_CHECK(!controller.read_scan_code(byte));
+}
+
+ASTIA_TEST(ps2_controller_aux_data_is_never_mistaken_for_a_reply) {
+    astia::test::fake_8042 fake;
+    astia::dev::pio_bus    bus{};
+    io_port_window         window = window_for(fake, bus);
+    ps2_controller         controller(window, 64);
+
+    // A PS/2 mouse delta may equal any of the command-reply constants.
+    const astia::u8 packet[] = {0x08, 0xFE, 0xFA, 0xAA, 0xFC};
+
+    for (const astia::u8 expected : packet) {
+        fake.queue_aux(expected);
+
+        astia::u8 byte = 0;
+
+        ASTIA_CHECK(controller.read_aux_byte(byte));
+        ASTIA_CHECK(byte == expected);
+    }
+
+    astia::u8 byte = 0;
+
+    ASTIA_CHECK(!controller.read_aux_byte(byte));
+    ASTIA_CHECK(fake.output.empty());
 }
 
 ASTIA_TEST(ps2_controller_inject_output_uses_0xd2_then_data) {

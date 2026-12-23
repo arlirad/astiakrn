@@ -220,3 +220,45 @@ ASTIA_TEST(mouse_sink_failure_propagates) {
     ASTIA_CHECK(self.capture.events[0].dx == 3);
     ASTIA_CHECK(self.capture.events[0].dy == -4);
 }
+
+ASTIA_TEST(mouse_move_press_move_move_release_move) {
+    fixture self;
+
+    ASTIA_CHECK(self.mouse.initialize() == ps2_error::none);
+    ASTIA_CHECK(self.mouse.packet_size() == 4);
+
+    // Status sign bits are part of each packet: a negative X sets bit 4, a
+    // negative Y sets bit 5, and the button bits are the low three.
+    feed(self.mouse, {0x08, 0x14, 0x0A, 0x00});
+    feed(self.mouse, {0x09, 0x00, 0x00, 0x00});
+    feed(self.mouse, {0x09, 0x05, 0x05, 0x00});
+    feed(self.mouse, {0x19, 0xFD, 0x02, 0x00});
+    feed(self.mouse, {0x08, 0x00, 0x00, 0x00});
+    feed(self.mouse, {0x28, 0x07, 0xFC, 0x00});
+
+    ASTIA_CHECK(self.capture.length == 6);
+
+    ASTIA_CHECK(self.capture.events[0].dx == 20);
+    ASTIA_CHECK(self.capture.events[0].dy == -10);
+    ASTIA_CHECK(self.capture.events[0].buttons == 0);
+
+    ASTIA_CHECK(self.capture.events[1].dx == 0);
+    ASTIA_CHECK(self.capture.events[1].dy == 0);
+    ASTIA_CHECK(self.capture.events[1].buttons == astia::input::pointer_button::left);
+
+    ASTIA_CHECK(self.capture.events[2].dx == 5);
+    ASTIA_CHECK(self.capture.events[2].dy == -5);
+    ASTIA_CHECK(self.capture.events[2].buttons == astia::input::pointer_button::left);
+
+    ASTIA_CHECK(self.capture.events[3].dx == -3);
+    ASTIA_CHECK(self.capture.events[3].dy == -2);
+    ASTIA_CHECK(self.capture.events[3].buttons == astia::input::pointer_button::left);
+
+    ASTIA_CHECK(self.capture.events[4].dx == 0);
+    ASTIA_CHECK(self.capture.events[4].dy == 0);
+    ASTIA_CHECK(self.capture.events[4].buttons == 0);
+
+    ASTIA_CHECK(self.capture.events[5].dx == 7);
+    ASTIA_CHECK(self.capture.events[5].dy == 4);
+    ASTIA_CHECK(self.capture.events[5].buttons == 0);
+}
