@@ -531,6 +531,20 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     if (exception_level != 1)
         fail(early, "unsupported exception level, expected EL1");
 
+    // The scheduler exercise below performs this port's first context
+    // switches, and context_switch saves/restores the FPSIMD file.  EL1 may
+    // not touch those registers unless CPACR_EL1.FPEN allows it: the generic
+    // boot flow enables it in early_boot.cpp, but the bring-up stage switches
+    // before reaching that code (astiakrn#1319).
+    astia::u64 cpacr = 0;
+
+    __asm__ volatile("mrs %0, cpacr_el1" : "=r"(cpacr));
+
+    cpacr |= 3ull << 20;
+
+    __asm__ volatile("msr cpacr_el1, %0" : : "r"(cpacr) : "memory");
+    __asm__ volatile("isb" : : : "memory");
+
     virt::boot_info  info{};
     const fdt::error parse_error =
         fdt::parse(reinterpret_cast<const astia::u8*>(dtb_address), dtb_window_size,
