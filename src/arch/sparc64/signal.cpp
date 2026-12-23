@@ -13,11 +13,13 @@ namespace astia::arch {
     namespace {
         struct signal_context {
             u64 mode;
-            u64 o0, o1, o2, o3, o4, o5, o7;
+            u64 o0, o1, o2, o3, o4, o5;
             u64 tpc, tnpc, tstate;
             u64 sp;
+            u64 o7;
             u64 l0, l1, l2, l3, l4, l5, l6, l7;
-            u64 i0, i1, i2, i3, i4, i5, i6, i7;
+            u64 i6, i7;
+            u64 i0, i1, i2, i3, i4, i5;
             u64 blocked;
             u64 flags;
             u64 fault_tpc;
@@ -37,15 +39,27 @@ namespace astia::arch {
         ASTIA_SPARC64_SIGNAL_FIELD(o3);
         ASTIA_SPARC64_SIGNAL_FIELD(o4);
         ASTIA_SPARC64_SIGNAL_FIELD(o5);
-        ASTIA_SPARC64_SIGNAL_FIELD(o7);
         ASTIA_SPARC64_SIGNAL_FIELD(tpc);
         ASTIA_SPARC64_SIGNAL_FIELD(tnpc);
         ASTIA_SPARC64_SIGNAL_FIELD(tstate);
         ASTIA_SPARC64_SIGNAL_FIELD(sp);
+        ASTIA_SPARC64_SIGNAL_FIELD(o7);
         ASTIA_SPARC64_SIGNAL_FIELD(l0);
+        ASTIA_SPARC64_SIGNAL_FIELD(l1);
+        ASTIA_SPARC64_SIGNAL_FIELD(l2);
+        ASTIA_SPARC64_SIGNAL_FIELD(l3);
+        ASTIA_SPARC64_SIGNAL_FIELD(l4);
+        ASTIA_SPARC64_SIGNAL_FIELD(l5);
+        ASTIA_SPARC64_SIGNAL_FIELD(l6);
         ASTIA_SPARC64_SIGNAL_FIELD(l7);
-        ASTIA_SPARC64_SIGNAL_FIELD(i0);
+        ASTIA_SPARC64_SIGNAL_FIELD(i6);
         ASTIA_SPARC64_SIGNAL_FIELD(i7);
+        ASTIA_SPARC64_SIGNAL_FIELD(i0);
+        ASTIA_SPARC64_SIGNAL_FIELD(i1);
+        ASTIA_SPARC64_SIGNAL_FIELD(i2);
+        ASTIA_SPARC64_SIGNAL_FIELD(i3);
+        ASTIA_SPARC64_SIGNAL_FIELD(i4);
+        ASTIA_SPARC64_SIGNAL_FIELD(i5);
         ASTIA_SPARC64_SIGNAL_FIELD(blocked);
         ASTIA_SPARC64_SIGNAL_FIELD(flags);
         ASTIA_SPARC64_SIGNAL_FIELD(fault_tpc);
