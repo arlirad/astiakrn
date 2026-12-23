@@ -496,6 +496,48 @@ astia_add_host_test(astia_ppc_user_layout_test ppc_user_layout_test.cpp)
 astia_add_test_label(astia_ppc_user_layout_test "ppc;host;deterministic")
 astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
 astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
+astia_add_host_test(astia_riscv64_user_layout_test riscv64_user_layout_test.cpp)
+astia_add_test_label(astia_riscv64_user_layout_test "riscv64;host;deterministic")
+
+# Every port's dynamic-image window [mmap_top, tls_base) must stay ascending:
+# src/dl hands it to its address allocator, and an inverted pair fails every
+# PT_INTERP exec with ENOEXEC (astiakrn#1274).  One small target per port
+# compiles the same source against that port's policy.  ppc is pinned to its
+# documented inversion until its layout is redesigned; its issue tracks that.
+set(_astia_layout_ports
+        "x86_64|astia/arch/x86_64/user_layout.hpp|astia::arch::x86_64::user_layout_policy|-"
+        "aarch64|astia/arch/aarch64/user_layout.hpp|astia::arch::aarch64::user_layout_policy|-"
+        "armv7|astia/arch/armv7/user_layout.hpp|astia::arch::armv7::user_layout_policy|-"
+        "i686|astia/arch/i686/user_layout.hpp|astia::arch::i686::user_layout_policy|-"
+        "ppc64|astia/arch/ppc64/user_layout.hpp|astia::arch::ppc64::user_layout_policy|-"
+        "sparc|astia/arch/sparc/user_layout.hpp|astia::arch::sparc::user_layout_policy|-"
+        "sparc64|astia/arch/sparc64/user_layout.hpp|astia::arch::sparc64::user_layout_policy|-"
+        "mips|../include/arch/mips/astia/arch/user_layout.hpp|astia::arch::mips::user_layout_policy|-"
+        "mips64|../include/arch/mips64/astia/arch/user_layout.hpp|astia::arch::mips64::user_layout_policy|-"
+        "ppc|../include/arch/ppc/astia/arch/user_layout.hpp|astia::arch::ppc::user_layout_policy|inverted"
+        "riscv32|../include/arch/riscv32/astia/arch/user_layout.hpp|astia::arch::riscv32::user_layout_policy|-"
+        "riscv64|../include/arch/riscv64/astia/arch/user_layout.hpp|astia::arch::riscv64::user_layout_policy|-")
+
+foreach (_entry IN LISTS _astia_layout_ports)
+    string(REPLACE "|" ";" _fields "${_entry}")
+    list(GET _fields 0 _port)
+    list(GET _fields 1 _header)
+    list(GET _fields 2 _policy)
+    list(GET _fields 3 _inverted)
+
+    astia_add_host_test(astia_${_port}_user_layout_window_test user_layout_window_test.cpp)
+    target_compile_definitions(astia_${_port}_user_layout_window_test PRIVATE
+            "ASTIA_USER_LAYOUT_HEADER=\"${_header}\""
+            "ASTIA_USER_LAYOUT_POLICY=${_policy}")
+
+    if (NOT _inverted STREQUAL "-")
+        target_compile_definitions(astia_${_port}_user_layout_window_test
+                PRIVATE ASTIA_USER_LAYOUT_INVERTED=1)
+    endif ()
+
+    astia_add_test_label(astia_${_port}_user_layout_window_test
+            "${_port};user_layout;host;deterministic")
+endforeach ()
 # Threaded-userland TLS slots: the placement arithmetic shared with
 # process::clone_tls_for_thread stays clear of the virt MMIO block.
 astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
