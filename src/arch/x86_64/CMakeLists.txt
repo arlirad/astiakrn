@@ -6,6 +6,7 @@ add_library(arch_x86_64 STATIC
         cpu/cpu.cpp
         cpu/tsc.cpp
         cpu/context.cpp
+        cpu/exception_fixup.cpp
         cpu/context.S
         cpu/gdt.cpp
         cpu/gdt.S
