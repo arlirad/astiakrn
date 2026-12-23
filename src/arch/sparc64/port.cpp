@@ -493,6 +493,13 @@ namespace astia::arch {
         return true;
     }
 
+    // The decrementer trap counts the tick but cannot run its callbacks there
+    // (run_timers may resume a coroutine), so the scheduler drains the tick at
+    // schedule points instead (astiakrn#1194).  No other port defers it.
+    extern "C" bool astia_timer_tick_deferred() {
+        return true;
+    }
+
     bool init_scheduler() {
         per_cpu& self = local();
 
