@@ -6,7 +6,14 @@
  * r0 and r3 are in-out: the entry consumes r0 as the syscall number and its
  * rfid epilogue leaves SRR1 in r0, so the register does not survive the trap.
  * Marking it written keeps the compiler from caching a live value there
- * across the trap. */
+ * across the trap.
+ *
+ * Register contract across the trap (astiakrn#865):
+ * - Preserved: r2 (TOC), r13 (thread pointer - restored by the return path),
+ *   r14-r31 and r1, and of the input window r4-r12 (restored from the
+ *   frame); r3 carries the result and CR0 is rewritten with the error bit.
+ * - Clobbered: r0 (SRR1 after rfid), r3 (result), cr0 (error), ctr, xer
+ *   (all declared above) and memory. */
 static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
                               long a5) {
     register long r0 __asm__("r0") = nr;

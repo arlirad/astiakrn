@@ -11,7 +11,21 @@
  *
  * The module build compiles kernel modules with the host compiler, so the
  * trap is only emitted when the translation unit really targets MIPS; the
- * host build gets a compiling stub. */
+ * host build gets a compiling stub.
+ *
+ * Register contract across the trap (astiakrn#865):
+ * - Preserved: the ordinary return restores the whole register file from
+ *   the frame (restore_frame, src/arch/mips64/vectors.S), including
+ *   $s0-$s7, $gp, $sp, $fp and $ra; $v0 carries the result.  The syscall
+ *   writeback rewrites $v0, $a0-$a3, $a4/$a5, $s0-$s7 and the image-owned
+ *   sp/fp/ra/t9/userlocal/epc/status.
+ * - Clobbered: $1, $3, $10-$15, $24, $25 (declared, matching the libc
+ *   mirror) - the sigreturn image does not carry all of them ($25 is
+ *   carried, $24 is not), so the set is conservative, not exact.  $26/$27
+ *   (k0/k1) are reserved and never saved.  The clobbers matter even though
+ *   the return path restores the frame: astia_raw6 is static inline, so an
+ *   inlined caller can keep a value live across the trap in one of them
+ *   (the astiakrn#1248 class).  memory is declared as well. */
 #if defined(__mips__)
 static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
                               long a5) {
@@ -26,7 +40,8 @@ static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long 
     __asm__ volatile("syscall"
                      : "+r"(v0)
                      : "r"(r4), "r"(r5), "r"(r6), "r"(r7), "r"(r8), "r"(r9)
-                     : "memory");
+                     : "$1", "$3", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25",
+                       "memory");
 
     return v0;
 }
