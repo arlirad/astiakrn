@@ -78,8 +78,9 @@ namespace astia::plat::sun4i {
         constexpr u32 identify_retries = 1000;
 
         // Busy-wait between ACMD41 retries: the driver has no clock of its
-        // own, and the card needs milliseconds, not the microseconds a
-        // tight retry loop gives it.
+        // own, and a card needs time to finish power-up initialisation - a
+        // tight retry loop alone would be over in microseconds.  One wait is
+        // sub-millisecond; the retry loop repeats it as long as needed.
         constexpr u32 acmd41_delay_spins = 100000;
 
         constexpr u32 default_timeout = 0xffffff40;
