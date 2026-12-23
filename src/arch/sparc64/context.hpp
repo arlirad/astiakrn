@@ -31,15 +31,24 @@ namespace astia::arch {
         u64 l0, l1, l2, l3, l4, l5, l6, l7;
         u64 i0, i1, i2, i3, i4, i5, i6, i7;
         u64 tp; // Userspace thread pointer (%g7, TLS variant I).
+        /// Window selection for the resume path.  `restore_window_state` is 0
+        /// for every ordinary context (the switch keeps today's behaviour);
+        /// a forked child sets it so the switch selects the parent image's
+        /// CWP before loading the window it saved.
         // Floating-point state: UltraSPARC-IIi has 32 double-precision
         // registers.  Nothing else saves them, so a thread switch would leak
         // one thread's FP values into the next.
         u64 f[32];
         // Register-window images spilled while this context runs.
         spill_state spill;
+        /// Window selection for the resume path.  Kept after the spill area so
+        /// the switched-register layout stays byte-identical to main; the
+        /// fork path addresses them with add-based addressing.
+        u64 cwp;
+        u64 restore_window_state;
     };
 
-    static_assert(sizeof(context) == 51 * sizeof(u64) + sizeof(spill_state));
+    static_assert(sizeof(context) == 53 * sizeof(u64) + sizeof(spill_state));
 
     // ABI pins: context.S saves and loads these fields at fixed offsets
     // (CONTEXT_* in context.S).  Keep both sides in step.
@@ -64,6 +73,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, tp) == 0x90);
     static_assert(__builtin_offsetof(context, f) == 0x98);
     static_assert(__builtin_offsetof(context, spill) == 0x198);
+    static_assert(__builtin_offsetof(context, cwp) == 0x41d8);
+    static_assert(__builtin_offsetof(context, restore_window_state) == 0x41e0);
 
     /// Switch from `old_context` to `next_context`.  Defined in context.S.
     extern "C" void context_switch(context* old_context, const context* next_context);
