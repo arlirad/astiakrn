@@ -15,6 +15,16 @@ namespace astia::ip {
         /// Groups answered immediately on a query are few; a full snapshot
         /// beyond this many joined groups is simply truncated.
         constexpr u32 report_batch = 16;
+
+        /// Byte copy for packet buffers, which are not aligned for the header
+        /// types (astiakrn#1322): never cast them to a struct pointer.
+        void copy_bytes(u8* destination, const void* source, usz count) {
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz index = 0; index < count; ++index) {
+                destination[index] = from[index];
+            }
+        }
     } // namespace
 
     net::protocol_id igmp_protocol::id() const {
@@ -36,13 +46,17 @@ namespace astia::ip {
         if (bytes == nullptr)
             return;
 
-        auto* header = reinterpret_cast<igmp_header*>(bytes);
+        igmp_header header{};
 
-        *header                = {};
-        header->type           = type;
-        header->max_response   = max_response;
-        header->group          = group;
-        header->checksum_value = net::internet_checksum_value(bytes, sizeof(igmp_header));
+        header.type         = type;
+        header.max_response = max_response;
+        header.group        = group;
+
+        copy_bytes(bytes, &header, sizeof header);
+
+        header.checksum_value = net::internet_checksum_value(bytes, sizeof(igmp_header));
+
+        copy_bytes(bytes, &header, sizeof header);
 
         const net::address link_destination =
             egress.multicast_address(destination.value());
