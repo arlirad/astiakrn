@@ -34,6 +34,9 @@ namespace astia::proc::scheduler {
             core::spinlock lock;
             queue_type     queue;
             thread*        idle_thread = nullptr;
+            /// Monotonic high-water mark of the dispatched queue minimum.
+            /// A woken thread's credit is bounded against it.
+            u64 epoch = 0;
 
             enum class lifecycle : u8 { offline, online } status = lifecycle::offline;
         } cpus[max_cpu_count];
@@ -122,6 +125,18 @@ namespace astia::proc::scheduler {
                 if (state.status != cpu_state::lifecycle::online)
                     return false;
 
+                // Wake admission is the only place the bound applies: a
+                // thread that slept through a long run may carry unbounded
+                // credit, but a preemption or handoff placement must keep
+                // its earned position verbatim.
+                if (value->sched_class() == scheduling_class::normal) {
+                    const u64 bounded = queue_type::bounded_wake_vruntime(
+                        value->vruntime(), state.epoch, wake_lag_bound);
+
+                    if (bounded > value->vruntime())
+                        value->charge_runtime(bounded - value->vruntime());
+                }
+
                 return state.queue.enqueue(value, queue_policy(value));
             }
 
@@ -136,8 +151,12 @@ namespace astia::proc::scheduler {
 
             arch::interrupt_spinlock_guard guard(state->lock);
 
-            return state->queue.requeue(previous, queue_policy(previous), voluntary,
-                                        runnable, queue_policy);
+            const auto result = state->queue.requeue(previous, queue_policy(previous),
+                                                     voluntary, runnable, queue_policy);
+
+            advance_epoch(*state);
+
+            return result;
         }
 
         bool rebalance_idle_cpu(u32 target_index) {
@@ -202,12 +221,26 @@ namespace astia::proc::scheduler {
             return false;
         }
 
+        /// Raise the CPU's epoch to the dispatched minimum.  Caller holds
+        /// the queue lock.  The epoch only grows, so one long run cannot be
+        /// followed by a sleeper carrying credit from before it.
+        void advance_epoch(cpu_state& state) {
+            const u64 minimum = state.queue.minimum_vruntime();
+
+            if (minimum > state.epoch)
+                state.epoch = minimum;
+        }
+
         thread* select_next(u32 index) {
             auto& state = cpus[index];
 
             arch::interrupt_spinlock_guard guard(state.lock);
 
-            return state.queue.pick(runnable, queue_policy);
+            thread* next = state.queue.pick(runnable, queue_policy);
+
+            advance_epoch(state);
+
+            return next;
         }
 
         u64 nice_charge(i32 nice) {

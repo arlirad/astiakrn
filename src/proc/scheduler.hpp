@@ -11,6 +11,15 @@ namespace astia::proc::scheduler {
     inline constexpr u32 run_queue_rebalance_slack = 1;
     inline constexpr u32 nice_charge_scale         = 1024;
 
+    /// Longest vruntime credit a woken thread may carry into the run queue.
+    /// A thread that slept through a long run is placed at most this far
+    /// behind the queue epoch; without the bound a stale sleeper can
+    /// monopolise the CPU for the whole lag it accumulated.  The value is a
+    /// policy guess - it buys an interactive wake a few ticks of head start
+    /// while keeping the starvation window bounded - and needs VM statistics
+    /// to tune (astiakrn#1154).
+    inline constexpr u64 wake_lag_bound = 4ull * nice_charge_scale;
+
     /// Longest vruntime head start a freshly forked thread may carry into its
     /// first turn.  The child still runs before its parent, as it always has,
     /// but a CPU-bound child cannot monopolise the CPU for more than about

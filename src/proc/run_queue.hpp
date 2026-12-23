@@ -44,6 +44,44 @@ namespace astia::proc {
             return _probes;
         }
 
+        /// Raise a woken thread's vruntime to at most `bound` behind the
+        /// run-queue epoch, never past it.  The epoch is a monotonic
+        /// high-water mark of the dispatched minimum, so a thread that slept
+        /// through a long run cannot carry unbounded credit back into the
+        /// queue and monopolise it.  A thread already at or ahead of the
+        /// epoch is returned verbatim: the bound never touches an earned
+        /// position, and it is only applied on wake admission, never to a
+        /// preemption or handoff placement.
+        static constexpr u64 bounded_wake_vruntime(u64 vruntime, u64 epoch, u64 bound) {
+            if (vruntime >= epoch)
+                return vruntime;
+
+            const u64 lag = epoch - vruntime;
+
+            return lag <= bound ? epoch : epoch - bound;
+        }
+
+        /// Lowest vruntime among active normal-class entries, or 0 when none
+        /// is queued.  Caller holds the queue lock.
+        u64 minimum_vruntime() const {
+            u64  minimum = 0;
+            bool found   = false;
+
+            for (u32 slot = 0; slot < Capacity; ++slot) {
+                const auto& entry = _slots[slot];
+
+                if (entry.value == nullptr || !entry.active || entry.realtime)
+                    continue;
+
+                if (!found || entry.vruntime < minimum) {
+                    minimum = entry.vruntime;
+                    found   = true;
+                }
+            }
+
+            return found ? minimum : 0;
+        }
+
         /// Record `value` on the deferred-wake list.  A wake that found every
         /// run slot taken waits here until a dispatch frees one, so a
         /// saturated queue never drops it.  Returns false when the value is
