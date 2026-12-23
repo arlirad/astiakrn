@@ -219,6 +219,173 @@ __ppc64_vector_data_storage:
 #else
 fatal_stub __ppc64_vector_data_storage, 0x300
 #endif
+
+/*
+ * Instruction storage interrupt: the segment is present but the instruction
+ * page is not (or not executable).  Same frame and repair/delivery path as
+ * the data side; the fault address is SRR0.
+ */
+#ifdef ASTIA_PPC64_GENERIC
+    .globl __ppc64_vector_instruction_storage
+    .type __ppc64_vector_instruction_storage, @function
+__ppc64_vector_instruction_storage:
+    mtsprg 1, 12
+    lis 12, __ppc64_exception_stack_end@h
+    ori 12, 12, __ppc64_exception_stack_end@l
+    stdu 12, -512(12)
+    std 1, 200(12)
+    std 2, 232(12)
+    std 0, 96(12)
+    std 3, 104(12)
+    std 4, 112(12)
+    std 5, 120(12)
+    std 6, 128(12)
+    std 7, 136(12)
+    std 8, 144(12)
+    std 9, 152(12)
+    std 10, 160(12)
+    std 11, 168(12)
+    /* The nonvolatile GPRs enter a signal context; a C call preserves them,
+       but nothing can read them later unless they are saved here. */
+    std 14, 256(12)
+    std 15, 264(12)
+    std 16, 272(12)
+    std 17, 280(12)
+    std 18, 288(12)
+    std 19, 296(12)
+    std 20, 304(12)
+    std 21, 312(12)
+    std 22, 320(12)
+    std 23, 328(12)
+    std 24, 336(12)
+    std 25, 344(12)
+    std 26, 352(12)
+    std 27, 360(12)
+    std 28, 368(12)
+    std 29, 376(12)
+    std 30, 384(12)
+    std 31, 392(12)
+    mfsprg 0, 1
+    std 0, 176(12)
+    mflr 0
+    std 0, 184(12)
+    mfctr 0
+    std 0, 192(12)
+    mfxer 0
+    std 0, 208(12)
+    mfcr 0
+    std 0, 216(12)
+
+    mr 1, 12
+    /* A nested fault during the repair call would overwrite SRR; keep this
+       level's pair in the frame. */
+    mfsrr0 0
+    std 0, 240(1)
+    mfsrr1 0
+    std 0, 248(1)
+    /* Only problem-state faults are repairable; a kernel fault keeps its own
+       fatal diagnostic. */
+    mfsrr1 0
+    andi. 0, 0, 0x4000
+    beq 3f
+    /* The fault handler walks process and heap objects, which only exist in
+       the translated kernel half: turn the MMU back on for the C call. */
+    mfmsr 0
+    ori 0, 0, 0x30 /* MSR[IR] | MSR[DR] */
+    mtmsrd 0
+    isync
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+    mfsrr0 3 /* the faulting instruction address */
+    mr 4, 1  /* frame, for the signal delivery path */
+    bl astia_ppc64_instruction_fault
+    std 3, 224(1)
+
+    /* A fatal default action only marks the thread for kill during the C
+       dispatch.  Run the exit here, at the exception-return boundary and
+       never inside the handler.  The call needs a stack below every live
+       frame: a kernel context may have been interrupted mid-syscall with
+       its frame at [top-1024, top), so resume its own r1; a user context
+       has no kernel frame, so start a syscall frame size below the thread's
+       stack top. */
+    mfsrr1 12
+    andi. 12, 12, 0x4000
+    bne 6f
+    /* 288 bytes below r1 are the interrupted leaf's red zone and the
+       next 64 its caller-provided parameter area; step past both so this
+       callee cannot touch them. */
+    ld 1, 200(1) /* interrupted kernel r1 */
+    addi 1, 1, -384
+    bl astia_ppc64_exception_exit
+    b 7f
+6:
+    mfspr 12, 1023
+    rlwinm 12, 12, 0, 24, 31
+    sldi 12, 12, 3
+    addis 12, 12, __ppc64_syscall_stack_top@h
+    addi 12, 12, __ppc64_syscall_stack_top@l
+    ld 12, 0(12)
+    cmpdi 12, 0
+    beq 4f
+    addi 1, 12, -1024
+    bl astia_ppc64_exception_exit
+7:
+    lis 1, __ppc64_exception_stack_end@h
+    ori 1, 1, __ppc64_exception_stack_end@l
+    addi 1, 1, -512
+4:
+
+    ld 0, 216(1)
+    mtcrf 0xff, 0
+    ld 0, 208(1)
+    mtxer 0
+    ld 0, 192(1)
+    mtctr 0
+    ld 0, 184(1)
+    mtlr 0
+    ld 3, 104(1)
+    ld 4, 112(1)
+    ld 5, 120(1)
+    ld 6, 128(1)
+    ld 7, 136(1)
+    ld 8, 144(1)
+    ld 9, 152(1)
+    ld 10, 160(1)
+    ld 11, 168(1)
+    ld 12, 176(1)
+    ld 0, 224(1)
+    cmpdi 0, 0
+    beq 3f
+    /* The repair-result test above clobbered CR0, and the interrupted
+       instruction's condition register is part of the user state a repaired
+       fault resumes with (the instruction after the faulting one may branch
+       on it).  Restore it again before returning. */
+    ld 0, 216(1)
+    mtcrf 0xff, 0
+    /* Install SRR while r0 is still scratch, then restore the GPRs.  r1 is
+       the frame base, so it is the very last load. */
+    ld 0, 240(1)
+    mtsrr0 0
+    ld 0, 248(1)
+    mtsrr1 0
+    ld 2, 232(1)
+    ld 0, 96(1)
+    ld 1, 200(1)
+    rfid
+3:
+    /* r1 is still the saved frame: the reporter prints it (the C call grows
+       down from it, so the frame itself stays intact). */
+    li 3, 0x400
+    ld 4, 184(1)         /* interrupted LR */
+    ld 5, 200(1)         /* interrupted SP */
+    mr 6, 1              /* saved frame */
+    lis 12, fatal_exception@h
+    ori 12, 12, fatal_exception@l
+    b fatal_exception
+    .size __ppc64_vector_instruction_storage, . - __ppc64_vector_instruction_storage
+#else
+fatal_stub __ppc64_vector_instruction_storage, 0x400
+#endif
 #ifdef ASTIA_PPC64_GENERIC
 /*
  * Data segment interrupt: the SLB has no entry for a user address.  Install
@@ -321,7 +488,6 @@ __ppc64_vector_data_segment:
 #else
 fatal_stub __ppc64_vector_data_segment, 0x380
 #endif
-fatal_stub __ppc64_vector_instruction_storage, 0x400
 #ifdef ASTIA_PPC64_GENERIC
 /*
  * Instruction segment interrupt: the SLB has no entry for a user code

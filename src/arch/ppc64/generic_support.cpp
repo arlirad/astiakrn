@@ -635,6 +635,42 @@ namespace astia::arch {
         return true;
     }
 
+    /// Instruction storage interrupt from the assembly vector: repair a
+    /// ring-3 instruction page (lazy text, copy-on-write of executable
+    /// mappings) or offer it to the signal machinery.  True means the
+    /// instruction can be re-fetched.
+    extern "C" bool astia_ppc64_instruction_fault(u64 address, u64 frame_address) {
+        const u32 interrupted_root = astia::arch::ppc64::active_root_index();
+
+        astia::arch::kernel_page_map()->activate();
+
+        const bool repaired = fault_handler != nullptr && fault_handler(address, false);
+
+        astia::arch::ppc64::reactivate_root(interrupted_root);
+
+        if (repaired)
+            return true;
+
+        if (frame_address == 0 || fault_signal_handler == nullptr)
+            return false;
+
+        auto& slots = *reinterpret_cast<ppc64_fault_frame*>(frame_address);
+
+        interrupt_frame frame = fault_frame_view(slots, address, 0);
+
+        // A kernel fault has no user signal to deliver: keep the fatal
+        // diagnostic.
+        if ((frame.srr1 & ppc64::msr_pr) == 0)
+            return false;
+
+        if (!fault_signal_handler(&frame, address, 0))
+            return false;
+
+        fault_frame_apply(slots, frame);
+
+        return true;
+    }
+
     /// Data segment interrupt from the assembly vector: the SLB lacks the
     /// segment for a user address.  Install it in the active address space
     /// and re-execute the instruction; if the page itself is absent the DSI
