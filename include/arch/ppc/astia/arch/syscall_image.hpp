@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/signal_context.h>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -137,6 +138,16 @@ namespace astia::arch {
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u32>(return_mode::sigreturn);
 
+            // The FPR tail lives past the 39-word image and the signal
+            // bookkeeping: install it from the full context, not from raw_.
+            // The helper re-checks the version word and MSR[FP] before
+            // touching a register, so a forged tail executes no FP
+            // instruction.
+            const auto* fp = reinterpret_cast<const astia_ppc_signal_fp_t*>(
+                static_cast<const u8*>(storage) + sizeof(astia_ppc_signal_context_t));
+
+            astia_ppc_restore_signal_fp(fp, raw_.srr1);
+
             return static_cast<i64>(static_cast<i32>(raw_.gpr[0]));
         }
 
@@ -192,6 +203,10 @@ namespace astia::arch {
         // (word 39) as tp (word 30) after tp was appended.  Size alone does
         // not catch a same-size reorder, so pin every word.
         static_assert(sizeof(layout) == bytes);
+        // The signal context is this image plus blocked/flags/fault_srr0,
+        // and the FP tail starts after that whole prefix.
+        static_assert(sizeof(layout) + 3 * sizeof(u32) ==
+                      sizeof(astia_ppc_signal_context_t));
         static_assert(__builtin_offsetof(layout, mode) == 0); // word 0
         static_assert(__builtin_offsetof(layout, gpr) == 4);  // words 1..6
         static_assert(__builtin_offsetof(layout, gpr[5]) == 24);

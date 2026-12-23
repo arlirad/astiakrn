@@ -728,6 +728,15 @@ set_source_files_properties(ppc_context_entry_test.cpp PROPERTIES INCLUDE_DIRECT
         "${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc;${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc")
 astia_add_test_label(astia_ppc_context_entry_test "ppc;heap;host;deterministic")
 
+# ppc32 FPR context fixture (#896): e500v2 under QEMU has no classic FPR
+# facility, so the context.S moves cannot run in a smoke.  The host test pins
+# the context/signal layouts and simulates the guarded switch and fork over
+# the image structs instead.
+astia_add_host_test(astia_ppc_fpr_context_test ppc_fpr_context_test.cpp)
+set_source_files_properties(ppc_fpr_context_test.cpp PROPERTIES INCLUDE_DIRECTORIES
+        "${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc;${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc")
+astia_add_test_label(astia_ppc_fpr_context_test "ppc;context;host;deterministic")
+
 # ppc64 context pool: concurrent claim/release of the shipping header.  A host
 # build is required (the tests are the system toolchain's), and TSAN is only
 # added when the suite itself carries no other sanitizer: ASAN and TSAN

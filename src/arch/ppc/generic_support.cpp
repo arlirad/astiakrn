@@ -67,16 +67,19 @@ namespace astia::arch {
         // Saved signal context handed to a handler and back through
         // sigreturn.  `image` is the 39-word syscall_return layout the entry
         // restores; the trailing fields describe what restoring it implies.
+        // `fp` is the versioned FPR extension after that frozen prefix.
         struct signal_context {
-            ppc::user_image image;
-            u32             blocked;
-            u32             flags; // bit 0: alt stack, bit 1: fault
-            u32             fault_srr0;
+            ppc::user_image       image;
+            u32                   blocked;
+            u32                   flags; // bit 0: alt stack, bit 1: fault
+            u32                   fault_srr0;
+            astia_ppc_signal_fp_t fp;
         };
 
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
-        static_assert(sizeof(signal_context) == sizeof(astia_ppc_signal_context_t));
-        static_assert(sizeof(signal_context) == syscall_return::bytes + 3 * sizeof(u32));
+        static_assert(sizeof(signal_context) == sizeof(astia_ppc_signal_context_v2_t));
+        static_assert(sizeof(signal_context) == syscall_return::bytes + 3 * sizeof(u32) +
+                                                    sizeof(astia_ppc_signal_fp_t));
         static_assert(__builtin_offsetof(ppc::user_image, tp) ==
                       __builtin_offsetof(astia_ppc_signal_context_t, tp));
         static_assert(__builtin_offsetof(ppc::user_image, resume) ==
@@ -133,6 +136,20 @@ namespace astia::arch {
         static_assert(__builtin_offsetof(astia_ppc_signal_context_t, blocked) == 156);
         static_assert(__builtin_offsetof(astia_ppc_signal_context_t, flags) == 160);
         static_assert(__builtin_offsetof(astia_ppc_signal_context_t, fault_srr0) == 164);
+
+        // The FP tail is a versioned extension after the frozen base: the 39
+        // image words and the three bookkeeping words keep their positions,
+        // and fpr[] starts at 168 (8-byte aligned for stfd/lfd).  context.S
+        // moves fpr[] as doublewords and reads the version word at 260.
+        static_assert(sizeof(astia_ppc_signal_fp_t) == 264);
+        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr) == 0);
+        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr[31]) == 248);
+        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpscr) == 256);
+        static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, version) == 260);
+        static_assert(__builtin_offsetof(astia_ppc_signal_context_v2_t, fp) == 168);
+        static_assert(sizeof(astia_ppc_signal_context_v2_t) == 432);
+        static_assert(__builtin_offsetof(signal_context, fp) ==
+                      __builtin_offsetof(astia_ppc_signal_context_v2_t, fp));
 
         constexpr u32 signal_context_alt_stack = 1u << 0;
         constexpr u32 signal_context_fault     = 1u << 1;
@@ -448,6 +465,12 @@ namespace astia::arch {
         out.blocked      = blocked;
         out.flags        = alt_stack ? signal_context_alt_stack : 0;
         out.fault_srr0   = image.raw_.srr0;
+
+        // The handler runs on the same FPR file, so the interrupted image
+        // must ride with the context or handler FP writes clobber it.  The
+        // helper executes nothing unless srr1 carries MSR[FP]; on e500v2 the
+        // user allowlist keeps that bit clear, so the tail stays zero.
+        astia_ppc_capture_signal_fp(&out.fp, out.image.srr1);
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -482,6 +505,8 @@ namespace astia::arch {
         out.blocked          = blocked;
         out.flags = signal_context_fault | (alt_stack ? signal_context_alt_stack : 0);
         out.fault_srr0 = frame.srr0;
+
+        astia_ppc_capture_signal_fp(&out.fp, out.image.srr1);
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
@@ -518,6 +543,14 @@ namespace astia::arch {
         const ppc::restore_image restored{image.srr0, image.srr1, image.sp};
 
         if (!ppc::restorable_image(restored))
+            return state;
+
+        // The FP tail is handler-writable user memory.  It is accepted only
+        // when it agrees with the image it would resume: an unknown version,
+        // or a version/MSR mismatch, would install an FPR file the resumed
+        // thread cannot use (or discard one it can) - reject the whole image
+        // instead of silently dropping the state.
+        if (!ppc::fp_image_consistent(saved.fp.version, image.srr1))
             return state;
 
         state.valid     = true;

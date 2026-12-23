@@ -90,3 +90,48 @@ ASTIA_TEST(ppc_sigreturn_rejects_misaligned_nip) {
     ASTIA_CHECK(!restorable_image({user_srr0 + 2, user_srr1, user_sp}));
     ASTIA_CHECK(restorable_image({user_srr0 + 4, user_srr1, user_sp}));
 }
+
+ASTIA_TEST(ppc_signal_context_fp_extension_is_pinned) {
+    // The FP tail is appended after the frozen 39-word image and its three
+    // bookkeeping words (#877 style pin table in generic_support.cpp).
+    static_assert(sizeof(astia_ppc_signal_context_t) == 168);
+    static_assert(sizeof(astia_ppc_signal_fp_t) == 264);
+    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr) == 0);
+    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpr[31]) == 248);
+    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, fpscr) == 256);
+    static_assert(__builtin_offsetof(astia_ppc_signal_fp_t, version) == 260);
+    static_assert(__builtin_offsetof(astia_ppc_signal_context_v2_t, fp) == 168);
+    static_assert(sizeof(astia_ppc_signal_context_v2_t) == 432);
+
+    // 39 image words + blocked/flags/fault_srr0: the tail starts exactly
+    // after the ABI prefix, so every old offset keeps its meaning.
+    static_assert(__builtin_offsetof(astia_ppc_signal_context_v2_t, fp) ==
+                  39 * sizeof(uint32_t) + 3 * sizeof(uint32_t));
+
+    ASTIA_CHECK(sizeof(astia_ppc_signal_context_v2_t) == 432);
+}
+
+ASTIA_TEST(ppc_sigreturn_fp_guard_rejects_inconsistent_images) {
+    // Version 0 with MSR[FP] clear: a context captured without a live FPR
+    // file.  It validates the base image but installs no FP state.
+    ASTIA_CHECK(fp_image_consistent(0, user_srr1));
+    ASTIA_CHECK(!fp_image_restorable(0, user_srr1));
+
+    // A tail and an image that disagree are rejected in both directions.
+    ASTIA_CHECK(!fp_image_consistent(0, user_srr1 | msr_floating_point));
+    ASTIA_CHECK(!fp_image_consistent(ASTIA_PPC_SIGNAL_FP_VERSION, user_srr1));
+    ASTIA_CHECK(!fp_image_restorable(ASTIA_PPC_SIGNAL_FP_VERSION, user_srr1));
+
+    // FPR-capable hardware (future allowlist): both agree and the tail is
+    // installed.
+    ASTIA_CHECK(
+        fp_image_consistent(ASTIA_PPC_SIGNAL_FP_VERSION, user_srr1 | msr_floating_point));
+    ASTIA_CHECK(
+        fp_image_restorable(ASTIA_PPC_SIGNAL_FP_VERSION, user_srr1 | msr_floating_point));
+
+    // Unknown versions never install.
+    ASTIA_CHECK(!fp_image_consistent(2, user_srr1 | msr_floating_point));
+    ASTIA_CHECK(!fp_image_restorable(2, user_srr1 | msr_floating_point));
+    ASTIA_CHECK(!fp_image_consistent(0xffffffffu, user_srr1 | msr_floating_point));
+    ASTIA_CHECK(!fp_image_restorable(0xffffffffu, user_srr1 | msr_floating_point));
+}

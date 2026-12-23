@@ -45,3 +45,50 @@ typedef struct astia_ppc_signal_context {
     uint32_t flags;
     uint32_t fault_srr0;
 } astia_ppc_signal_context_t;
+
+/* Versioned floating-point extension.
+ *
+ * The base context above is the frozen 39-word image plus its bookkeeping, so
+ * the FPR file rides in a tail appended after it.  `version` is the validity
+ * word: zero means an image captured without a live FPR file (an old kernel,
+ * or any image on a CPU without the classic FPR facility), and sigreturn then
+ * leaves the live FP file alone.  A non-zero version must be exactly
+ * ASTIA_PPC_SIGNAL_FP_VERSION; anything else makes sigreturn reject the whole
+ * image instead of silently dropping state it does not understand.
+ *
+ * fpr[] is moved as doublewords (stfd/lfd), so it starts 8-byte aligned: the
+ * base is 168 bytes and the extension keeps that alignment.
+ *
+ * QEMU's ppce500 e500v2 CPU model does not implement the classic FPR facility
+ * (PPC_FLOAT omitted): any executed stfd/lfd/mffs/mtfsf faults with HV_EMU,
+ * even in supervisor mode and with MSR[FP] set.  Capture and restore are
+ * therefore guarded by MSR[FP] in the saved image, which this port keeps out
+ * of the user allowlist - the guarded path is inert on e500v2 and written for
+ * FPR-capable e500 cores (e500mc, real hardware).
+ */
+#define ASTIA_PPC_SIGNAL_FP_VERSION 1u
+
+typedef struct astia_ppc_signal_fp {
+    uint64_t fpr[32]; /* f0..f31, one doubleword each. */
+    uint32_t fpscr;   /* Floating-point status and control register. */
+    uint32_t version; /* ASTIA_PPC_SIGNAL_FP_VERSION when the file is live. */
+} astia_ppc_signal_fp_t;
+
+/* The complete context a current kernel hands to a handler and reads back on
+ * sigreturn. */
+typedef struct astia_ppc_signal_context_v2 {
+    astia_ppc_signal_context_t base;
+    astia_ppc_signal_fp_t      fp;
+} astia_ppc_signal_context_v2_t;
+
+/* Capture/install the FP tail.  `srr1` is the saved image MSR: neither helper
+ * executes an FP instruction unless MSR[FP] is set in it, and restore also
+ * requires the current version word. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+void astia_ppc_capture_signal_fp(astia_ppc_signal_fp_t* fp, uint32_t srr1);
+void astia_ppc_restore_signal_fp(const astia_ppc_signal_fp_t* fp, uint32_t srr1);
+#ifdef __cplusplus
+}
+#endif
