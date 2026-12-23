@@ -63,6 +63,12 @@ namespace astia::fs {
         type_entry  types[max_types];
         mount_entry mounts[max_mounts];
 
+        // Single-threaded first use (astiakrn#479): the kernel builds with
+        // -fno-threadsafe-statics, so this function-local static has no
+        // initialization guard.  Its first use must happen during boot-time
+        // fs init, before another thread can race here - readers such as
+        // find_mount_snapshot_index() call it without mount_registry_lock on
+        // that assumption.
         rcu::vector<mount_snapshot_entry>& mount_snapshot_vector() {
             static rcu::vector<mount_snapshot_entry> value;
 
