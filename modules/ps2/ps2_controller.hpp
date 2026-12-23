@@ -12,6 +12,8 @@ namespace astia::ps2 {
         port_test,
     };
 
+    /// The 8042 keyboard-controller window: one status/command path shared by
+    /// the keyboard (port 1) and the auxiliary/mouse port (port 2).
     class ps2_controller {
         public:
         static constexpr u16 data_port    = 0x60;
@@ -29,6 +31,7 @@ namespace astia::ps2 {
         static constexpr u8 config_translate        = 0x40;
         static constexpr u8 config_aux_disable      = 0x20;
         static constexpr u8 config_keyboard_disable = 0x10;
+        static constexpr u8 config_aux_irq          = 0x02;
         static constexpr u8 config_keyboard_irq     = 0x01;
         static constexpr u8 config_reserved_mask    = 0x88;
 
@@ -37,9 +40,13 @@ namespace astia::ps2 {
         static constexpr u8 command_self_test        = 0xAA;
         static constexpr u8 command_port_test        = 0xAB;
         static constexpr u8 command_disable_aux      = 0xA7;
+        static constexpr u8 command_enable_aux       = 0xA8;
+        static constexpr u8 command_test_aux         = 0xA9;
         static constexpr u8 command_disable_keyboard = 0xAD;
         static constexpr u8 command_enable_keyboard  = 0xAE;
         static constexpr u8 command_write_output     = 0xD2;
+        static constexpr u8 command_write_aux_output = 0xD3;
+        static constexpr u8 command_write_aux        = 0xD4;
         static constexpr u8 command_enable_scanning  = 0xF4;
 
         static constexpr u8 reply_ack         = 0xFA;
@@ -66,26 +73,30 @@ namespace astia::ps2 {
             _io = &io;
         }
 
-        /// Controller bring-up: drain, disable the keyboard interface, read
-        /// and preserve the command byte with translation and IRQ disabled,
-        /// self-test, port-test, restore the preserved configuration with the
-        /// auxiliary interface disabled, then re-enable the keyboard.
+        /// Controller bring-up: drain, disable both interfaces, read and
+        /// preserve the command byte with translation and IRQs disabled,
+        /// self-test, test both ports, then restore the configuration with
+        /// translation off and the ports the tests reported usable enabled.
+        /// IRQ bits stay clear until enable_interrupt().
         ps2_error initialize();
 
         /// Drain any pending output-buffer bytes before IRQ delivery is
         /// enabled. Bounded like every other controller wait.
         ps2_error drain();
 
-        /// Enable IRQ1 in the command byte, keeping translation disabled, and
-        /// flush any byte left in the output buffer before the caller unmasks
-        /// the line.
+        /// Enable IRQ1 and, when the auxiliary port is live, IRQ12 in the
+        /// command byte, keeping translation disabled, and flush any byte
+        /// left in the output buffer before the caller unmasks the lines.
         ps2_error enable_interrupt();
 
-        /// Clear IRQ1 in the command byte and disable translation.
+        /// Clear IRQ1 and IRQ12 in the command byte and disable translation.
         ps2_error disable_interrupt();
 
         /// Disable the first keyboard interface (0xAD).
         ps2_error disable_keyboard();
+
+        /// Disable the auxiliary interface (0xA7) and stop routing IRQ12.
+        ps2_error disable_aux();
 
         /// Keyboard protocol commands. ACK/RESEND are retried a bounded
         /// number of times; non-protocol scan codes are drained, never
@@ -96,15 +107,35 @@ namespace astia::ps2 {
         ps2_error set_scancode_set(u8 set);
         ps2_error enable_scanning();
 
-        /// ISR-facing read: never waits, accepts only keyboard data and
-        /// discards auxiliary bytes, bytes carrying parity/timeout errors,
-        /// and protocol responses that are not scan codes.
+        /// Mouse protocol commands on the auxiliary port, routed through the
+        /// controller's 0xD4 prefix. Same bounded ACK/RESEND policy.
+        ps2_error mouse_command(u8 command);
+        ps2_error mouse_command_with_data(u8 command, u8 data);
+        ps2_error reset_mouse();
+        ps2_error set_mouse_sample_rate(u8 rate);
+        ps2_error get_mouse_id(u8& id);
+        ps2_error enable_mouse_streaming();
+
+        /// ISR-facing read: never waits, accepts only first-port data and
+        /// leaves auxiliary bytes for read_aux_byte. Parity/timeout bytes are
+        /// consumed and reported through last_error().
         bool read_scan_code(u8& byte);
 
+        /// ISR-facing counterpart for auxiliary-port data.
+        bool read_aux_byte(u8& byte);
+
+        /// True when the auxiliary port passed its controller port test.
+        bool aux_present() const {
+            return _aux_present;
+        }
+
         /// Test/diagnostic only: put a byte in the controller output buffer
-        /// as keyboard data, which raises IRQ1 when the command byte enables
+        /// as first-port data, which raises IRQ1 when the command byte enables
         /// it.
         ps2_error inject_output(u8 byte);
+
+        /// Test/diagnostic only: the auxiliary-port counterpart (0xD3).
+        ps2_error inject_aux_output(u8 byte);
 
         ps2_error last_error() const {
             return _last_error;
@@ -121,6 +152,7 @@ namespace astia::ps2 {
             config,
             self_test,
             port_test,
+            aux_test,
         };
 
         bool      read_status(u8& status);
@@ -128,13 +160,18 @@ namespace astia::ps2 {
         bool      flush_output();
         bool      write_command(u8 command);
         bool      write_data(u8 data);
-        bool      read_raw(u8& value);
-        ps2_error read_reply(u8& value);
+        bool      write_device_data(u8 data, bool aux);
+        bool      read_raw(u8& value, bool aux);
+        bool      read_port(u8& value, bool aux);
+        ps2_error read_reply(u8& value, bool aux);
         ps2_error read_controller_reply(controller_reply kind, u8& value,
                                         bool require_aux_disabled = true);
         ps2_error read_config(u8& value, bool require_aux_disabled);
         ps2_error verify_config(u8 expected, bool require_aux_disabled = true);
         ps2_error write_config(u8 value);
+        ps2_error device_command(u8 command, bool aux);
+        ps2_error device_command_with_data(u8 command, u8 data, bool aux);
+        ps2_error reset_device(bool aux);
 
         ps2_error fail(ps2_error error) {
             _last_error = error;
@@ -142,7 +179,7 @@ namespace astia::ps2 {
             return error;
         }
 
-        static bool is_protocol_byte(u8 byte);
+        static bool is_protocol_byte(u8 byte, bool aux);
         static bool is_config_byte(u8 byte, bool require_aux_disabled);
 
         const dev::io_port_window* _io           = nullptr;
@@ -150,6 +187,7 @@ namespace astia::ps2 {
         u32                        _retries      = default_retry_limit;
         u8                         _config       = 0;
         bool                       _config_valid = false;
+        bool                       _aux_present  = false;
         ps2_error                  _last_error   = ps2_error::none;
     };
 } // namespace astia::ps2

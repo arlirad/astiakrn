@@ -117,6 +117,18 @@ static int read_line(int fd, char* buffer, uint32_t capacity) {
     return (int) used;
 }
 
+static int put_signed(int32_t value) {
+    // Negate in unsigned space so INT32_MIN does not overflow.
+    if (value < 0) {
+        if (!put_text("-"))
+            return 0;
+
+        return put_number((uint32_t) 0 - (uint32_t) value);
+    }
+
+    return put_number((uint32_t) value);
+}
+
 __attribute__((used)) static void start(void) {
     if (astia_io_setup(8, 0, &ring) != 0 || ring == 0)
         exit_with(11);
@@ -151,9 +163,23 @@ __attribute__((used)) static void start(void) {
     if (!put_text("PS2_INPUT_READY\n"))
         exit_with(14);
 
-    uint32_t presses = 0;
+    uint32_t presses      = 0;
+    uint32_t motion_seen  = 0;
+    uint32_t buttons_seen = 0;
+    uint32_t release_seen = 0;
+    uint32_t last_buttons = 0;
 
-    for (uint32_t reads = 0; reads < 32 && presses < 4; ++reads) {
+    int32_t  dx      = 0;
+    int32_t  dy      = 0;
+    int32_t  wheel   = 0;
+    uint32_t buttons = 0;
+
+    // Key press edges and pointer samples share the stream. A pointer sample
+    // is the X, Y, WHEEL, BUTTONS record group; print it once BUTTONS closes
+    // the group.
+    for (uint32_t reads = 0; reads < 128 && (presses < 4 || motion_seen == 0 ||
+                                             buttons_seen == 0 || release_seen == 0);
+         ++reads) {
         struct astia_input_event event;
 
         const long got = transact(OP_READ, (int) events, 0, 0, &event, sizeof event);
@@ -163,13 +189,59 @@ __attribute__((used)) static void start(void) {
             exit_with(16);
         }
 
-        if (event.type == ASTIA_INPUT_KEY && event.value == 1)
-            ++presses;
+        if (event.type == ASTIA_INPUT_KEY) {
+            if (event.value == 1)
+                ++presses;
 
-        if (!put_text("INPUT:") || !put_number(event.code) || !put_text(":") ||
-            !put_number(event.value) || !put_text("\n"))
-            exit_with(14);
+            if (!put_text("INPUT:") || !put_number(event.code) || !put_text(":") ||
+                !put_number(event.value) || !put_text("\n"))
+                exit_with(14);
+        }
+        else if (event.type == ASTIA_INPUT_POINTER) {
+            switch (event.code) {
+            case ASTIA_INPUT_POINTER_X:
+                dx = (int32_t) event.value;
+
+                break;
+            case ASTIA_INPUT_POINTER_Y:
+                dy = (int32_t) event.value;
+
+                break;
+            case ASTIA_INPUT_POINTER_WHEEL:
+                wheel = (int32_t) event.value;
+
+                break;
+            case ASTIA_INPUT_POINTER_BUTTONS:
+                buttons = event.value;
+
+                if (dx != 0 || dy != 0)
+                    ++motion_seen;
+
+                if (buttons != 0)
+                    ++buttons_seen;
+                else if (last_buttons != 0)
+                    ++release_seen;
+
+                last_buttons = buttons;
+
+                if (!put_text("POINTER:") || !put_signed(dx) || !put_text(":") ||
+                    !put_signed(dy) || !put_text(":") || !put_signed(wheel) ||
+                    !put_text(":") || !put_number(buttons) || !put_text("\n"))
+                    exit_with(14);
+
+                break;
+            default:
+                break;
+            }
+        }
     }
+
+    if (motion_seen == 0 || buttons_seen == 0 || release_seen == 0) {
+        (void) put_text("PS2_POINTER:missing\n");
+        exit_with(17);
+    }
+
+    (void) put_text("PS2_POINTER_DONE\n");
 
     exit_with(0);
 }

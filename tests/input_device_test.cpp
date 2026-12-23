@@ -57,6 +57,16 @@ namespace {
 
         ++published_count;
     }
+
+    astia::input::pointer_event published_pointer[8]{};
+    astia::u32                  published_pointer_count = 0;
+
+    void capture_pointer(astia::input::pointer_event event) {
+        if (published_pointer_count < 8)
+            published_pointer[published_pointer_count] = event;
+
+        ++published_pointer_count;
+    }
 } // namespace
 
 namespace astia::dev {
@@ -401,4 +411,29 @@ ASTIA_TEST(input_device_publishes_key_edges) {
     ASTIA_CHECK(published[2].code == key::left_shift);
     ASTIA_CHECK(published[2].modifiers.shift());
     ASTIA_CHECK(!published[3].modifiers.shift());
+}
+
+ASTIA_TEST(input_device_publishes_pointer_samples) {
+    device_handle device = open_device();
+
+    published_pointer_count = 0;
+
+    astia::input::set_pointer_publisher(capture_pointer);
+
+    ASTIA_CHECK(submit(device, astia::input::pointer_event{7, -3, 1, 0x02}));
+    ASTIA_CHECK(submit(device, astia::input::pointer_event{0, 0, 0, 0}));
+
+    astia::input::set_pointer_publisher(nullptr);
+    close_device(device);
+
+    ASTIA_CHECK(published_pointer_count == 2);
+    ASTIA_CHECK(published_pointer[0].dx == 7);
+    ASTIA_CHECK(published_pointer[0].dy == -3);
+    ASTIA_CHECK(published_pointer[0].wheel == 1);
+    ASTIA_CHECK(published_pointer[0].buttons == 0x02);
+    ASTIA_CHECK(published_pointer[1].buttons == 0);
+
+    // A stale handle is rejected before the publisher runs.
+    ASTIA_CHECK(!submit(device, astia::input::pointer_event{1, 1, 0, 0}));
+    ASTIA_CHECK(published_pointer_count == 2);
 }

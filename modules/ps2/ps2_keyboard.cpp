@@ -15,8 +15,10 @@ namespace astia::ps2 {
         return _controller.enable_scanning();
     }
 
-    void ps2_keyboard::irq() {
-        for (u32 drained = 0; drained < max_drain_bytes; ++drained) {
+    u32 ps2_keyboard::irq() {
+        u32 drained = 0;
+
+        for (; drained < max_drain_bytes; ++drained) {
             u8 byte = 0;
 
             if (!_controller.read_scan_code(byte))
@@ -24,6 +26,8 @@ namespace astia::ps2 {
 
             (void) feed(byte);
         }
+
+        return drained;
     }
 
     bool ps2_keyboard::feed(u8 byte) {

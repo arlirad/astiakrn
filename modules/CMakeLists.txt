@@ -51,7 +51,7 @@ add_subdirectory(usb)
 add_subdirectory(rtl8139)
 add_subdirectory(rtl8168)
 add_subdirectory(ppp)
-add_subdirectory(ps2-keyboard)
+add_subdirectory(ps2)
 add_subdirectory(ip)
 add_subdirectory(udp)
 add_subdirectory(tcp)
@@ -114,7 +114,8 @@ if(ASTIA_BUILD_TESTS)
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
-            ps2_keyboard_module
+            ps2_mouse_unit_target
+            ps2_module
             pci_bar_ownership_conformance_target
             ip_unit_target
             udp_unit_target

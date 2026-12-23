@@ -13,6 +13,7 @@
 
 namespace astia::input {
     void publish_key(key code, bool pressed, const modifiers& state);
+    void publish_pointer(pointer_event event);
 
     namespace {
         constexpr u32 poll_in = 0x001;
@@ -175,6 +176,7 @@ namespace astia::input {
                 co_return error_t::eio;
 
             set_event_publisher(&publish_key);
+            set_pointer_publisher(&publish_pointer);
 
             co_return error_t::enone;
         }
@@ -187,6 +189,33 @@ namespace astia::input {
         record.code      = static_cast<u32>(code);
         record.value     = pressed ? 1 : 0;
         record.modifiers = modifier_mask(state);
+
+        event().push(record);
+    }
+
+    void publish_pointer(pointer_event sample) {
+        // One sample is four records naming one field each: consumers group
+        // them by the documented X, Y, WHEEL, BUTTONS order.
+        astia_input_event record{};
+
+        record.type  = ASTIA_INPUT_POINTER;
+        record.code  = ASTIA_INPUT_POINTER_X;
+        record.value = static_cast<u32>(static_cast<i32>(sample.dx));
+
+        event().push(record);
+
+        record.code  = ASTIA_INPUT_POINTER_Y;
+        record.value = static_cast<u32>(static_cast<i32>(sample.dy));
+
+        event().push(record);
+
+        record.code  = ASTIA_INPUT_POINTER_WHEEL;
+        record.value = static_cast<u32>(static_cast<i32>(sample.wheel));
+
+        event().push(record);
+
+        record.code  = ASTIA_INPUT_POINTER_BUTTONS;
+        record.value = sample.buttons;
 
         event().push(record);
     }

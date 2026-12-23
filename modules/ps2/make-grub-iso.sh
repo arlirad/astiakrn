@@ -33,7 +33,7 @@ $cc $compile_flags -c "$source_dir/tests/ps2_noop.c" -o "$work/noop.o"
 # shellcheck disable=SC2086
 $cc $link_flags -o "$work/bin/init_libc" "$work/noop.o"
 
-cp "$module" "$work/mod/ps2-keyboard.km"
+cp "$module" "$work/mod/ps2.km"
 (cd "$work" && find mod sbin bin tmp dev -print |
     "$cpio" -o --format=newc --quiet) >"$stage/boot/initrd.cpio"
 
@@ -47,7 +47,7 @@ insmod all_video
 insmod gfxterm
 terminal_output gfxterm
 
-menuentry 'Astia PS/2 keyboard' {
+menuentry 'Astia PS/2 input' {
     multiboot2 /boot/astiakrn
     module2 /boot/initrd.cpio
     boot
