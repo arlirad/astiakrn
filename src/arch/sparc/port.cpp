@@ -407,11 +407,18 @@ namespace astia::arch {
         constexpr u32 frame_npc_s = frame_npc / sizeof(u32);
     } // namespace
 
+    // Snapshot the live FPU file into a context (context.S).  Fork uses it to
+    // give the child the parent's image: clear_context() zeroes the field.
+    extern "C" void astia_sparc_fpu_capture(context* value);
+
     bool context_prepare_fork(context* value, u64 kernel_stack_top,
                               const user_context* image) {
         if (value == nullptr || image == nullptr || kernel_stack_top == 0 ||
             (kernel_stack_top & 7u) != 0)
             return false;
+
+        // The child resumes on the same FPU file the parent was using, so it
+        // must inherit that image: clear_context() below zeroes it.
 
         const u32 trap_stack_owned = value->trap_stack_owned;
         const u32 trap_stack_base  = value->trap_stack_base;
@@ -507,6 +514,11 @@ namespace astia::arch {
         // The child's fork() returns 0; the other argument registers are the
         // parent's.
         frame[frame_so0] = 0;
+
+        // The live FPU file is the parent's (fork runs in its trap and the
+        // kernel is soft-float): snapshot it into the child context so the
+        // first switch-in restores it instead of a zeroed image.
+        astia_sparc_fpu_capture(value);
 
         return true;
     }
