@@ -170,9 +170,10 @@ namespace astia::ps2 {
                 continue;
             }
 
-            // ACK/RESEND/BAT replies are command traffic, never scan codes
-            // or packet bytes.
-            if (is_protocol_byte(data, aux))
+            // The auxiliary stream carries arbitrary packet bytes: 0xFA,
+            // 0xFE and 0xAA are valid motion, wheel and button data there.
+            // Only the keyboard port filters command replies.
+            if (!aux && is_protocol_byte(data, aux))
                 continue;
 
             value = data;
