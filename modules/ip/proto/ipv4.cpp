@@ -20,6 +20,16 @@ namespace astia::ip {
             return astia::atomic_ref<u16>(identification_counter)
                 .fetch_add(1u, astia::memory_order::relaxed);
         }
+
+        /// Byte copy for packet buffers, which are not aligned for the header
+        /// types (astiakrn#1322): never cast them to a struct pointer.
+        void copy_bytes(u8* destination, const void* source, usz count) {
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz index = 0; index < count; ++index) {
+                destination[index] = from[index];
+            }
+        }
     } // namespace
 
     net::protocol_id ipv4_protocol::id() const {
@@ -200,37 +210,41 @@ namespace astia::ip {
         if (header_bytes == nullptr)
             co_return error_t::e2big;
 
-        auto* header = reinterpret_cast<ipv4_header*>(header_bytes);
+        ipv4_header header{};
 
-        *header              = {};
-        header->version_ihl  = 0x45;
-        header->total_length = static_cast<u16>(request.builder->length());
-        header->ttl          = request.ttl;
-        header->protocol     = protocol.value;
+        header.version_ihl  = 0x45;
+        header.total_length = static_cast<u16>(request.builder->length());
+        header.ttl          = request.ttl;
+        header.protocol     = protocol.value;
 
         // PMTU discovery needs DF so routers report fragmentation-needed
         // instead of silently fragmenting.  Only TCP consumes the feedback
         // today; everything else is fragmented here.
         if (request.upper == net::protocol_id::tcp)
-            header->flags_fragment = 0x4000;
+            header.flags_fragment = 0x4000;
 
-        header->source      = ipv4_address::from_bytes(request.source.bytes);
-        header->destination = ipv4_address::from_bytes(request.destination.bytes);
+        header.source      = ipv4_address::from_bytes(request.source.bytes);
+        header.destination = ipv4_address::from_bytes(request.destination.bytes);
 
         const u16 mtu = egress->maximum_transfer_unit().value;
 
         const span<const u8> built = request.builder->data();
 
         if (built.size() <= mtu) {
-            header->checksum_value = 0;
-            header->checksum_value =
-                net::internet_checksum_value(header_bytes, sizeof *header);
+            header.checksum_value = 0;
+
+            copy_bytes(header_bytes, &header, sizeof header);
+
+            header.checksum_value =
+                net::internet_checksum_value(header_bytes, sizeof header);
+
+            copy_bytes(header_bytes, &header, sizeof header);
 
             co_return co_await egress->send(request.link_destination,
                                             net::protocol_id::ipv4, built, request.token);
         }
 
-        if ((header->flags_fragment.get() & 0x4000) != 0)
+        if ((header.flags_fragment.get() & 0x4000) != 0)
             co_return error_t::e2big;
 
         const usz header_bytes_count = sizeof(ipv4_header);
@@ -265,21 +279,25 @@ namespace astia::ip {
                     frame[header_bytes_count + consumed + index];
             }
 
-            auto* fragment = reinterpret_cast<ipv4_header*>(frame);
+            ipv4_header fragment = header;
 
-            *fragment                = *header;
-            fragment->identification = identification;
-            fragment->total_length   = static_cast<u16>(header_bytes_count + chunk);
+            fragment.identification = identification;
+            fragment.total_length   = static_cast<u16>(header_bytes_count + chunk);
 
             u16 flags = static_cast<u16>((consumed / 8) & 0x1fff);
 
             if (!last)
                 flags |= 0x2000; // more fragments
 
-            fragment->flags_fragment = flags;
-            fragment->checksum_value = 0;
-            fragment->checksum_value =
+            fragment.flags_fragment = flags;
+            fragment.checksum_value = 0;
+
+            copy_bytes(frame, &fragment, sizeof fragment);
+
+            fragment.checksum_value =
                 net::internet_checksum_value(frame, header_bytes_count);
+
+            copy_bytes(frame, &fragment, sizeof fragment);
 
             const auto status = co_await egress->send(
                 request.link_destination, net::protocol_id::ipv4,

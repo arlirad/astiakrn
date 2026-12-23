@@ -15,6 +15,16 @@ namespace astia::udp {
         bool is_ipv4(const net::address& value) {
             return value.family == net::address_family::inet && value.length == 4;
         }
+
+        /// Byte copy for packet buffers, which are not aligned for the header
+        /// types (astiakrn#1322): never cast them to a struct pointer.
+        void copy_bytes(u8* destination, const void* source, usz count) {
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz index = 0; index < count; ++index) {
+                destination[index] = from[index];
+            }
+        }
     } // namespace
 
     socket::~socket() {
@@ -158,13 +168,14 @@ namespace astia::udp {
         if (header_bytes == nullptr)
             co_return -E2BIG;
 
-        auto* header = reinterpret_cast<udp_header*>(header_bytes);
+        udp_header header{};
 
-        *header                  = {};
-        header->source_port      = _local.port.value();
-        header->destination_port = destination.port.value();
-        header->length_value     = static_cast<u16>(sizeof(udp_header) + payload.size());
-        header->checksum_value   = 0;
+        header.source_port      = _local.port.value();
+        header.destination_port = destination.port.value();
+        header.length_value     = static_cast<u16>(sizeof(udp_header) + payload.size());
+        header.checksum_value   = 0;
+
+        copy_bytes(header_bytes, &header, sizeof header);
 
         udp_pseudo_header pseudo{};
 
@@ -173,7 +184,7 @@ namespace astia::udp {
             pseudo.destination[index] = path.destination.bytes[index];
         }
 
-        pseudo.length = header->length_value.value();
+        pseudo.length = header.length_value.value();
 
         u16 checksum = udp::checksum(pseudo, builder.data());
 
@@ -182,7 +193,9 @@ namespace astia::udp {
         if (checksum == 0)
             checksum = 0xffff;
 
-        header->checksum_value = checksum;
+        header.checksum_value = checksum;
+
+        copy_bytes(header_bytes, &header, sizeof header);
 
         net::protocol_tx request{};
 
