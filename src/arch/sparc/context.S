@@ -31,22 +31,26 @@
 .equ CTX_WIM,        0x50
 .equ CTX_RING_SAVED, 0x54
 .equ CTX_RING,       0x58
-.equ CTX_SPILL,      600
+/* FPU image (context.hpp fpu_state): %f0-%f31, %fsr, %fprs, valid.
+ *
+ * It sits at a small offset on purpose: the V8 load/store displacement is a
+ * signed 13-bit immediate and offsets past 0xfff are silently truncated by
+ * the integrated assembler.  The C++ header pins the reachable range. */
+.equ CTX_FPU,        600
+.equ FPU_FSR,        128
+.equ FPU_FPRS,       132
+.equ FPU_VALID,      136
 /* One window spill_slot is 8192 bytes; eight of them per context. */
 .equ SPILL_STATE_WORDS, 16384
+.equ CTX_SPILL,      (600 + 140)
 /*
  * The per-thread trap stack, depth and trap-stack ownership follow.  The top
  * is diagnostic only: the live top is derived from the base and depth.
  */
-.equ CTX_TRAP_STACK_TOP, (600 + 8 * 8192)
-.equ CTX_TRAP_DEPTH,     (600 + 8 * 8192 + 4)
-.equ CTX_TRAP_STACK_BASE, (600 + 8 * 8192 + 12)
-.equ CTX_TRAP_ABANDON,   (600 + 8 * 8192 + 16)
-/* FPU image (context.hpp fpu_state): %f0-%f31, %fsr, %fprs, valid. */
-.equ CTX_FPU,           (600 + 8 * 8192 + 32)
-.equ FPU_FSR,           128
-.equ FPU_FPRS,          132
-.equ FPU_VALID,         136
+.equ CTX_TRAP_STACK_TOP, (CTX_SPILL + 8 * 8192)
+.equ CTX_TRAP_DEPTH,     (CTX_SPILL + 8 * 8192 + 4)
+.equ CTX_TRAP_STACK_BASE, (CTX_SPILL + 8 * 8192 + 12)
+.equ CTX_TRAP_ABANDON,   (CTX_SPILL + 8 * 8192 + 16)
 
 /* Same geometry as context.hpp and trap.S. */
 .equ TRAP_SLICE_SHIFT,  15
