@@ -1057,6 +1057,9 @@ __ppc64_syscall_entry:
     mtsrr0 0
     ld 0, 656(1)
     mtsrr1 0
+    /* r13 is the ELFv2 thread pointer and callee-saved for user code: the
+       interrupted value saved at entry is restored on every return path
+       (here and in .Lsigreturn), never left with a kernel value. */
     ld 13, 664(1)
     ld 1, 520(1)
     rfid
