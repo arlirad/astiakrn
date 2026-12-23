@@ -391,7 +391,7 @@ namespace astia::elf::loader {
 
                 const u32 type = is_rela ? rela_type(v, entry) : rel_type(v, entry);
 
-#if defined(__powerpc64__)
+#if defined(ASTIA_ELF_PPC64)
                 if (type != r_ppc64_rel24)
                     continue;
 #else
