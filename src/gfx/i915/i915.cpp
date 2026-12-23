@@ -1186,8 +1186,20 @@ namespace astia::gfx {
             bool                 _qemu_vga = false;
         };
 
-        i915_display     i915_device;
-        boot_framebuffer boot_device;
+        // Function-local: namespace-scope device objects would register
+        // their destructors (and vtables) in .init_array, and the x86_64
+        // entry runs no static constructors (astiakrn#419/#1255).
+        i915_display& i915_device() {
+            static i915_display value;
+
+            return value;
+        }
+
+        boot_framebuffer& boot_device() {
+            static boot_framebuffer value;
+
+            return value;
+        }
 
         /// PCI identity of the display function.  The early console path
         /// brings the display up before the scheduler exists, so this driver
@@ -1226,13 +1238,17 @@ namespace astia::gfx {
             }
         };
 
-        i915_pci_driver pci_driver;
+        i915_pci_driver& pci_driver() {
+            static i915_pci_driver value;
+
+            return value;
+        }
     } // namespace
 
     core::task<void> gfx_register_i915_driver(init::context&) {
         hw::driver_handle handle{};
 
-        co_return (hw::drivers().register_driver(pci_driver, handle, hw::kernel_owner,
+        co_return (hw::drivers().register_driver(pci_driver(), handle, hw::kernel_owner,
                                                  hw::driver_resource_mmio) == 0)
             ? astia::error_t::enone
             : astia::error_t::eio;
@@ -1240,11 +1256,11 @@ namespace astia::gfx {
 
     namespace detail {
         device* probe_i915(const boot::framebuffer_info& info) {
-            return i915_device.initialize(info) ? &i915_device : nullptr;
+            return i915_device().initialize(info) ? &i915_device() : nullptr;
         }
 
         device* probe_boot(const boot::framebuffer_info& info) {
-            return boot_device.initialize(info) ? &boot_device : nullptr;
+            return boot_device().initialize(info) ? &boot_device() : nullptr;
         }
     } // namespace detail
 } // namespace astia::gfx

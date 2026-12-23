@@ -152,6 +152,13 @@ SECTIONS
         *(.data.*)
     }
 
+    /* Kept explicitly so the zero-size ASSERT below can name it, and so a
+       reappearing dynamic initializer lands here instead of in an orphan
+       section.  The x86_64 entry runs no C++ static constructors. */
+    .init_array : AT(ADDR(.init_array) - kernel_image_base) {
+        KEEP(*(.init_array .init_array.*))
+    }
+
     . = ALIGN(4096);
 
     .bss : AT(ADDR(.bss) - kernel_image_base) {
@@ -185,4 +192,10 @@ SECTIONS
     PROVIDE_HIDDEN(__image_tables_start = ADDR(.aio_handlers) - kernel_image_base);
     PROVIDE_HIDDEN(__image_tables_end = ADDR(.data) - kernel_image_base);
     PROVIDE_HIDDEN(__image_data_start = ADDR(.data) - kernel_image_base);
+
+    /* The x86_64 entry runs no C++ static constructors: a new dynamic
+       initializer must fail the link instead of leaving zero-initialized
+       state at runtime (astiakrn#419/#1255). */
+    ASSERT(SIZEOF(.init_array) == 0,
+           "the kernel does not run C++ static constructors (astiakrn#419)")
 }

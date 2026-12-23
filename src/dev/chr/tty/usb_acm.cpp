@@ -7,16 +7,22 @@
 
 namespace astia::dev {
     namespace {
-        // Static storage only: this kernel runs no global constructors and the
-        // terminal lives as long as the machine does.
-        constinit usb_acm acm_terminal{"acm"};
+        // Function-local: a namespace-scope usb_acm would register its
+        // destructor in .init_array, and the x86_64 entry runs no static
+        // constructors (astiakrn#419/#1255).  The terminal lives as long as
+        // the machine does.
+        usb_acm& acm_terminal() {
+            static usb_acm value{"acm"};
+
+            return value;
+        }
 
         /// The file object is function-local: a namespace-scope device_file
         /// would register its destructor from a boot-time initializer, and
         /// the kernel keeps its constructor allowlist for objects that
         /// genuinely need one.
         device_file& acm_file() {
-            static device_file file{&acm_terminal};
+            static device_file file{&acm_terminal()};
 
             return file;
         }
@@ -41,7 +47,7 @@ namespace astia::dev {
     } // namespace
 
     usb_acm& usb_acm_terminal() {
-        return acm_terminal;
+        return acm_terminal();
     }
 
     u32 usb_acm::input_space() {
@@ -104,7 +110,7 @@ namespace astia::dev {
     }
 
     void usb_acm_set_wake(usb_acm_wake wake, void* context) {
-        acm_terminal.bind_wake(wake, context);
+        acm_terminal().bind_wake(wake, context);
     }
 
     void usb_acm::tty_ready() {
@@ -153,28 +159,28 @@ namespace astia::dev {
         if (name == nullptr || !register_acm_node(name))
             return false;
 
-        acm_terminal.bind_ready_file(&acm_file());
+        acm_terminal().bind_ready_file(&acm_file());
 
         return true;
     }
 
     u32 usb_acm_input_space() {
-        return acm_terminal.input_space();
+        return acm_terminal().input_space();
     }
 
     u32 usb_acm_input(const u8* data, u32 length) {
-        return acm_terminal.input(data, length);
+        return acm_terminal().input(data, length);
     }
 
     u32 usb_acm_output(u8* data, u32 capacity) {
-        return acm_terminal.output(data, capacity);
+        return acm_terminal().output(data, capacity);
     }
 
     bool usb_acm_output_pending() {
-        return acm_terminal.output_pending();
+        return acm_terminal().output_pending();
     }
 
     void usb_acm_output_done() {
-        acm_terminal.output_done();
+        acm_terminal().output_done();
     }
 } // namespace astia::dev

@@ -74,8 +74,9 @@ def main() -> int:
     ]
     size = section_size(args.image)
     if size is None:
-        print("no exact .init_array section")
-        return 1
+        # No .init_array output section at all: the linker dropped the empty
+        # section, so the image has no dynamic initializers.
+        size = 0
     addresses = init_addresses(args.image, size)
     names = symbols(args.image)
     actual = [names.get(address, f"<unnamed 0x{address:x}>") for address in addresses]

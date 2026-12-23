@@ -103,29 +103,34 @@ namespace astia::dev {
         // is the historical hold and comfortably covers any line rate.
         constexpr u64 break_hold_ns = 100'000'000ull;
 
-        // Constant-initialized, mutable, and placed in writable data:
-        // the polled console works before (and without) any
-        // constructor having run, which is what a kernel without
-        // .init_array needs.  constinit enforces static initialization
-        // while retaining writable RX state and cursors.
+        // Function-local: a namespace-scope uart16550_tty would register its
+        // destructor in .init_array, and the x86_64 entry runs no static
+        // constructors (astiakrn#419/#1255).  The initializer is a constant
+        // expression, so the polled console still works before (and without)
+        // any constructor having run, while RX state and cursors stay
+        // writable.
 #ifndef ASTIA_UART16550_HOST_TEST
-        constinit uart16550_tty com1{"tts0", uart16550_platform_pio,
-                                     uart16550_platform_irq, uart16550_base};
+        uart16550_tty& com1() {
+            static uart16550_tty value{"tts0", uart16550_platform_pio,
+                                       uart16550_platform_irq, uart16550_base};
+
+            return value;
+        }
 
         // Function-local so the kernel keeps no .init_array entry for the
         // destructor registration: the object lives for the whole kernel.
         device_file& com1_file() {
-            static device_file value{&com1};
+            static device_file value{&com1()};
 
             return value;
         }
 
         void uart16550_irq_handler() {
-            com1.irq();
+            com1().irq();
         }
 
         void console_putc(char c) {
-            com1.polled_putc(c);
+            com1().polled_putc(c);
         }
 
         void console_puts(const char* s) {
@@ -356,7 +361,7 @@ namespace astia::dev {
 
             termios canonical_termios{};
 
-            if (com1.ioctl(TCGETS, &canonical_termios, sizeof(canonical_termios)) < 0)
+            if (com1().ioctl(TCGETS, &canonical_termios, sizeof(canonical_termios)) < 0)
                 return "canonical termios get failed";
 
             canonical_termios.c_iflag     = ICRNL;
@@ -365,7 +370,7 @@ namespace astia::dev {
             canonical_termios.c_cc[VMIN]  = 1;
             canonical_termios.c_cc[VTIME] = 0;
 
-            if (com1.ioctl(TCSETSF, &canonical_termios, sizeof(canonical_termios)) < 0)
+            if (com1().ioctl(TCSETSF, &canonical_termios, sizeof(canonical_termios)) < 0)
                 return "canonical termios set failed";
 
             char canonical_bytes[repeated_payload_len]{};
@@ -428,8 +433,8 @@ namespace astia::dev {
 
             termios raw_repeated_termios{};
 
-            if (com1.ioctl(TCGETS, &raw_repeated_termios, sizeof(raw_repeated_termios)) <
-                0)
+            if (com1().ioctl(TCGETS, &raw_repeated_termios,
+                             sizeof(raw_repeated_termios)) < 0)
                 return "termios setup failed";
 
             raw_repeated_termios.c_iflag     = 0;
@@ -438,11 +443,11 @@ namespace astia::dev {
             raw_repeated_termios.c_cc[VMIN]  = 1;
             raw_repeated_termios.c_cc[VTIME] = 0;
 
-            if (com1.ioctl(TCSETS, &raw_repeated_termios, sizeof(raw_repeated_termios)) <
-                0)
+            if (com1().ioctl(TCSETS, &raw_repeated_termios,
+                             sizeof(raw_repeated_termios)) < 0)
                 return "termios setup failed";
 
-            com1.drain_rx();
+            com1().drain_rx();
 
             char repeated_bytes[repeated_payload_len]{};
 
@@ -463,7 +468,7 @@ namespace astia::dev {
                 if (sys::io_submit(ring, 1) != 1)
                     return "read kick failed";
 
-                com1.polled_putc(repeated_payload[round]);
+                com1().polled_putc(repeated_payload[round]);
 
                 astia_cqe* c = nullptr;
 
@@ -784,7 +789,7 @@ namespace astia::dev {
 
         _ready_file = &com1_file();
 
-        if (!register_console(console_path, &com1))
+        if (!register_console(console_path, &com1()))
             return false;
 
         if (!interrupt_line)
@@ -797,11 +802,11 @@ namespace astia::dev {
     }
 
     bool uart16550_init() {
-        return com1.init_uart();
+        return com1().init_uart();
     }
 
     bool uart16550_init_irq() {
-        return com1.init_irq();
+        return com1().init_irq();
     }
 
     bool uart16550_ring_selftest() {
@@ -809,7 +814,7 @@ namespace astia::dev {
 
         struct termios saved_termios {};
 
-        if (com1.ioctl(TCGETS, &saved_termios, sizeof(saved_termios)) < 0)
+        if (com1().ioctl(TCGETS, &saved_termios, sizeof(saved_termios)) < 0)
             return false;
 
         struct termios raw_termios = saved_termios;
@@ -820,23 +825,23 @@ namespace astia::dev {
         raw_termios.c_cc[VMIN]  = tty_defaults::min_bytes;
         raw_termios.c_cc[VTIME] = 0;
 
-        if (com1.ioctl(TCSETS, &raw_termios, sizeof(raw_termios)) < 0)
+        if (com1().ioctl(TCSETS, &raw_termios, sizeof(raw_termios)) < 0)
             return false;
 
         astia_rings* ring = nullptr;
 
         if (sys::io_setup(8, 0, &ring) < 0 || ring == nullptr) {
-            (void) com1.ioctl(TCSETS, &saved_termios, sizeof(saved_termios));
+            (void) com1().ioctl(TCSETS, &saved_termios, sizeof(saved_termios));
             console_puts("astia: uart16550 ring: no ring\n");
 
             return false;
         }
 
         // Start from an empty line, then let the port talk to itself.
-        com1.drain_rx();
+        com1().drain_rx();
 
-        if (!com1.loopback(true)) {
-            (void) com1.ioctl(TCSETS, &saved_termios, sizeof(saved_termios));
+        if (!com1().loopback(true)) {
+            (void) com1().ioctl(TCSETS, &saved_termios, sizeof(saved_termios));
 
             return false;
         }
@@ -847,12 +852,12 @@ namespace astia::dev {
 
         // Close the loop before reporting: while it is open, console
         // output feeds the receive FIFO instead of leaving the port.
-        (void) com1.loopback(false);
+        (void) com1().loopback(false);
         // The ring selftest consumes its own ring_payload through a separate
         // descriptor, but the tty line discipline is shared with stdin.
         // Discard any residual loopback bytes before userspace inherits the
         // console, otherwise zsh starts with a phantom `ping` command.
-        com1.drain_rx();
+        com1().drain_rx();
 
         if (why != nullptr) {
             console_puts("astia: uart16550 ring: ");
@@ -861,7 +866,7 @@ namespace astia::dev {
         }
 
         const bool restored =
-            com1.ioctl(TCSETS, &saved_termios, sizeof(saved_termios)) == 0;
+            com1().ioctl(TCSETS, &saved_termios, sizeof(saved_termios)) == 0;
 
         (void) sys::io_destroy(ring);
 
@@ -873,7 +878,7 @@ namespace astia::dev {
             return;
 
         while (*text != '\0') {
-            com1.polled_putc(*text++);
+            com1().polled_putc(*text++);
         }
     }
 #endif
