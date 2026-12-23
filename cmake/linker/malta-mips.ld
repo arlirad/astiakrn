@@ -16,6 +16,11 @@ VECTOR_ALIGN = 0x1000;
 
 __global_pointer = 0;
 
+/* The entry runs no C++ static constructors and the image has no dynamic
+   initializers (init_array census, astiakrn#419/#1255): fail the link if one
+   reappears. */
+ASTIA_ASSERT_NO_INIT_ARRAY = 1;
+
 INCLUDE port-common.ld
 
 /* The frame allocator works in physical addresses and reserves
