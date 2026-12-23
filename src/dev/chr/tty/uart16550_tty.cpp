@@ -115,8 +115,9 @@ namespace astia::dev {
         // -fno-threadsafe-statics, so the .bss guard is read without a lock.
         // The guard is valid from the first instruction: both boot paths
         // zero .bss before entry (the EFI stub zeroes p_memsz - p_filesz in
-        // zero_segment_area(); QEMU's PVH ELF loader does the same), so the
-        // first call always sees a zero guard and runs the initializer.
+        // zero_segment_area() in src/boot/efi/uki/loader.cpp; QEMU's PVH ELF
+        // loader does the same), so the first call always sees a zero guard
+        // and runs the initializer.
 #ifndef ASTIA_UART16550_HOST_TEST
         uart16550_tty& com1() {
             static uart16550_tty value{"tts0", uart16550_platform_pio,
@@ -127,6 +128,7 @@ namespace astia::dev {
 
         // Function-local so the kernel keeps no .init_array entry for the
         // destructor registration: the object lives for the whole kernel.
+        // First use is single-threaded (boot), like com1().
         device_file& com1_file() {
             static device_file value{&com1()};
 

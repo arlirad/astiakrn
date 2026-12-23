@@ -1197,6 +1197,7 @@ namespace astia::gfx {
             return value;
         }
 
+        // First use is single-threaded (boot), like i915_device().
         boot_framebuffer& boot_device() {
             static boot_framebuffer value;
 
