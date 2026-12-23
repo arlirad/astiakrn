@@ -7,7 +7,14 @@ namespace astia::sysvars {
     namespace {
         using registry = rcu::tree<u64, leaf>;
 
-        constinit registry entries;
+        // Function-local: a namespace-scope registry would register its
+        // destructor in .init_array, and the x86_64 entry runs no static
+        // constructors (astiakrn#419).
+        registry& entries() {
+            static registry value;
+
+            return value;
+        }
 
         constexpr u16 permission_mask = 07777;
 
@@ -68,7 +75,7 @@ namespace astia::sysvars {
 
             // A duplicate path - or, defensively, a hash collision - keeps
             // the first registration and reports failure.
-            return entries.insert(entry.hash, 0, entry);
+            return entries().insert(entry.hash, 0, entry);
         }
 
         string* string_storage(const leaf& entry) {
@@ -102,7 +109,7 @@ namespace astia::sysvars {
         if (length == 0 || length >= path_capacity)
             return {};
 
-        auto entry = entries.retain(hash_path(path));
+        auto entry = entries().retain(hash_path(path));
 
         if (!entry || !same_path(entry.value.path, path))
             return {};
@@ -111,7 +118,7 @@ namespace astia::sysvars {
     }
 
     u32 count() {
-        return entries.size();
+        return entries().size();
     }
 
     u32 value_size(const leaf& entry) {

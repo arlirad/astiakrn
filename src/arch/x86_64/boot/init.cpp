@@ -40,14 +40,22 @@ extern "C" char __image_data_start[];
 namespace astia::arch {
     namespace {
         /// The kernel's own address space, built once by the paging step.
-        page_map kernel_map;
-        bool     kernel_map_live = false;
+        /// Function-local: a namespace-scope page_map would register its
+        /// destructor in .init_array, and the x86_64 entry runs no static
+        /// constructors (astiakrn#419/#1255).
+        page_map& kernel_map_storage() {
+            static page_map value;
+
+            return value;
+        }
+
+        bool kernel_map_live = false;
 
         /// Page-mapper handed to mm::heap, so heap growth can create
         /// virtual->physical mappings without mm ever seeing a page_map.
         bool map_heap_page(u64 virt, u64 phys) {
-            return kernel_map.map_4k(virt, phys,
-                                     page_flags::present | page_flags::writable);
+            return kernel_map_storage().map_4k(
+                virt, phys, page_flags::present | page_flags::writable);
         }
 
         void* direct_access(u64 physical) {
@@ -60,7 +68,7 @@ namespace astia::arch {
     } // namespace
 
     page_map* kernel_page_map() {
-        return kernel_map_live ? &kernel_map : nullptr;
+        return kernel_map_live ? &kernel_map_storage() : nullptr;
     }
 } // namespace astia::arch
 
@@ -245,10 +253,10 @@ namespace astia::arch::x86_64 {
         mm::heap::configure(reinterpret_cast<void*>(heap_base), mm::heap::region_bytes,
                             map_heap_page, mm::heap::unmap_kernel_page);
 
-        kernel_map      = static_cast<page_map&&>(map);
-        kernel_map_live = true;
+        kernel_map_storage() = static_cast<page_map&&>(map);
+        kernel_map_live      = true;
 
-        kernel_map.activate();
+        kernel_map_storage().activate();
         enable_write_protect();
         mm::kernel_frames().configure_access(direct_access, direct_physical);
         // The boot identity window is always write-back; everything else is

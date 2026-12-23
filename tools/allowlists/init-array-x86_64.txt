@@ -1,4 +1,3 @@
-_GLOBAL__sub_I_i915.cpp
-_GLOBAL__sub_I_init.cpp
-_GLOBAL__sub_I_registry.cpp
-_GLOBAL__sub_I_utsname.cpp
+# Empty on purpose: the x86_64 image has no dynamic initializers left.
+# virt-x86_64.ld asserts SIZEOF(.init_array) == 0, so a new one fails the link
+# before this list would have to grow (astiakrn#419/#1255).

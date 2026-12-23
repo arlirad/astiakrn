@@ -1896,12 +1896,24 @@ namespace astia::fs {
             }
         };
 
-        constinit unix_socketer<SOCK_STREAM> unix_stream_socketer;
-        constinit unix_socketer<SOCK_DGRAM>  unix_dgram_socketer;
+        // Function-local: namespace-scope socketers would register their
+        // destructors in .init_array, and the x86_64 entry runs no static
+        // constructors (astiakrn#419/#1255).
+        unix_socketer<SOCK_STREAM>& unix_stream_socketer() {
+            static unix_socketer<SOCK_STREAM> value;
+
+            return value;
+        }
+
+        unix_socketer<SOCK_DGRAM>& unix_dgram_socketer() {
+            static unix_socketer<SOCK_DGRAM> value;
+
+            return value;
+        }
 
         core::task<void> step_unix_socketers(astia::init::context&) {
-            co_return (register_socketer(unix_stream_socketer) &&
-                       register_socketer(unix_dgram_socketer))
+            co_return (register_socketer(unix_stream_socketer()) &&
+                       register_socketer(unix_dgram_socketer()))
                 ? astia::error_t::enone
                 : astia::error_t::eio;
         }

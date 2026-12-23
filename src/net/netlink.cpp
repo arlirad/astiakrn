@@ -893,8 +893,6 @@ namespace astia::net {
             }
         };
 
-        constinit netlink_socketer factory;
-
         core::task<void> step_netlink_domain(astia::init::context&) {
             co_return astia::core::register_handler_domain(netlink_domain_entry)
                 ? astia::error_t::enone
@@ -902,6 +900,12 @@ namespace astia::net {
         }
 
         core::task<void> step_netlink(astia::init::context&) {
+            // Function-local: a namespace-scope netlink_socketer (the
+            // register_socketer target must outlive the call) would register
+            // its destructor in .init_array, and the x86_64 entry runs no
+            // static constructors (astiakrn#419/#1255).
+            static netlink_socketer factory;
+
             co_return astia::fs::register_socketer(factory) ? astia::error_t::enone
                                                             : astia::error_t::eio;
         }
