@@ -1221,6 +1221,10 @@ astia_add_test_label(astia_fchdir_access_test "deterministic;proc;fs")
 astia_add_host_test(astia_rcu_tree_test rcu_tree_test.cpp)
 target_link_libraries(astia_rcu_tree_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_rcu_tree_test "deterministic;core")
+astia_add_host_test(astia_sysvars_test
+        sysvars_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/sysvars.cpp)
+astia_add_test_label(astia_sysvars_test "deterministic;core")
 # cwd_context reaches the arena through path_service's heap-backed scratch, so
 # it uses the same fixed-window registration as the other arena tests.
 astia_add_arena_test(astia_cwd_context_test

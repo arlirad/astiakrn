@@ -3,6 +3,7 @@ add_library(sys STATIC
         ${ASTIA_SYS_SYSCALL_SOURCES}
         aio.cpp
         syscall.cpp
+        sysvars.cpp
         dispatch.cpp
         time.cpp
         init.cpp
