@@ -12,6 +12,7 @@ namespace astia::arch {
     namespace {
         bool interrupts_open  = true;
         u64  timer_tick_count = 0;
+        u64  timer_ns_count   = 0;
     }
 
     void cpu::interrupts() {
@@ -36,10 +37,12 @@ namespace astia::arch {
 
     u64 timer_ticks();
 
+    // Independent free-running nanosecond clock, like the kernel's TSC/HPET
+    // source: it must not advance through timer_ticks().
     u64 timer_ns() {
-        const u32 hz = timer_hz();
+        timer_ns_count += 1'000'000; // 1 ms per read: the break hold exits fast
 
-        return hz == 0 ? 0 : (timer_ticks() * 1'000'000'000ull) / hz;
+        return timer_ns_count;
     }
 
     u32 timer_resolution_ns() {
@@ -553,6 +556,27 @@ ASTIA_TEST(uart16550_tcsendbreak_asserts_and_releases_the_line) {
 
     ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == 0);
     ASTIA_CHECK(!fake.break_asserted);
+}
+
+ASTIA_TEST(uart16550_tcsendbreak_does_not_poll_the_timer) {
+    fake_uart                 fake;
+    astia::dev::pio_bus       bus = fake_bus(fake);
+    astia::dev::irq_line      irq;
+    astia::dev::uart16550_tty uart("uart-test", bus, irq, fake_base);
+
+    ASTIA_CHECK(uart.init_uart());
+    raw_mode(uart);
+
+    int request = 1;
+
+    const astia::u64 polls = astia::arch::timer_tick_count;
+    const astia::u64 holds = astia::arch::timer_ns_count;
+
+    // The tty ioctl holds its lock with interrupts disabled, so the break
+    // hold must come from the free-running ns clock, never the timer tick.
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(astia::arch::timer_tick_count == polls);
+    ASTIA_CHECK(astia::arch::timer_ns_count > holds);
 }
 
 ASTIA_TEST(uart16550_tcflow_stops_and_resumes_output) {
