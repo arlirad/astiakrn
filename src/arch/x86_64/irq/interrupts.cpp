@@ -510,6 +510,11 @@ namespace astia::arch {
         constinit u32                      ioapic_entries     = 0;
         constinit u64                      ioapic_mapped_base = 0;
 
+        // route_gsi() is reached from every PCI driver's legacy-INTx claim,
+        // not from one known boot thread, so the lazily created mapping
+        // (ioapic_ready) and the redirection update are serialized here.
+        constinit core::spinlock ioapic_lock;
+
         astia::hw::mmio_mapping& ioapic_mapping_value() {
             if (ioapic_mapping == nullptr)
                 ioapic_mapping = ::new (static_cast<void*>(ioapic_mapping_storage))
@@ -547,6 +552,8 @@ namespace astia::arch {
             return false;
 
         const u64 physical = ioapic_base != 0 ? ioapic_base : x86::ioapic_fallback_base;
+
+        interrupt_spinlock_guard guard(ioapic_lock);
 
         if (!ioapic_ready(physical) || gsi >= ioapic_entries)
             return false;
