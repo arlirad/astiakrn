@@ -21,6 +21,16 @@ ASTIA_TEST(sparc64_context_fpu_image_layout_is_pinned) {
     ASTIA_CHECK(__builtin_offsetof(arch::context, fpu) == 0x98);
     ASTIA_CHECK(__builtin_offsetof(arch::context, spill) == 0x1a8);
     ASTIA_CHECK(sizeof(arch::context) == 0x1a8 + sizeof(arch::spill_state));
+
+    // The V9 load/store displacement is a signed 13-bit immediate and
+    // clang's integrated assembler truncates an out-of-range one silently.
+    // Every byte the switch assembly touches must stay inside it.
+    constexpr astia::usz reachable = __builtin_offsetof(arch::context, fpu) +
+                                     __builtin_offsetof(arch::fpu_state, valid);
+
+    ASTIA_CHECK(reachable <= 0xfff);
+    ASTIA_CHECK(__builtin_offsetof(arch::context, fpu) + sizeof(arch::fpu_state) - 1 <=
+                0xfff);
 }
 
 ASTIA_TEST(sparc64_context_starts_with_an_invalid_fpu_image) {
