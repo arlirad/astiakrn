@@ -2,6 +2,7 @@
 
 #include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
+#include <astia/resource_limits.hpp>
 
 // ppc32 user address-space policy (M1, provisional).
 //
@@ -18,17 +19,19 @@ namespace astia::arch::ppc {
 
         inline static constexpr u64 image_base    = 0x20000000ull;
         inline static constexpr u64 address_limit = 0x80000000ull;
-        // The placement ceiling must not sit below the initial stack top:
-        // build_user_stack places the stack at a hint just under stack_top
-        // through the mmap arena, and place() rejects a hint whose end is
-        // above the ceiling.  Live TLS/stack windows are VMA-registered, so
-        // placement still avoids them.
-        inline static constexpr u64 mmap_top           = 0x7ff00000ull;
-        inline static constexpr u64 stack_top          = 0x7ff00000ull;
-        inline static constexpr u64 tls_base           = 0x70000000ull;
+        // The windows ascend: process TLS slots < mmap arena ceiling = dl
+        // window start < dynamic images < TLS payload < stack < AIO ring <
+        // address limit.  The stack is mapped MAP_FIXED at
+        // [stack_top - user_stack_bytes, stack_top), so what matters is that
+        // it stays clear of the dl window - asserted in
+        // astia::proc::user_layout - not that mmap_top covers stack_top
+        // (astiakrn#1297).
+        inline static constexpr u64 mmap_top           = 0x70000000ull;
+        inline static constexpr u64 stack_top          = 0x7e000000ull;
+        inline static constexpr u64 tls_base           = 0x78000000ull;
         inline static constexpr u64 process_tls_first  = 0x68000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0x60000000ull;
+        inline static constexpr u64 ring_base          = 0x7e800000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
         // ppc32 exception frames run on the kernel stack (SPRG3), never on
@@ -36,6 +39,30 @@ namespace astia::arch::ppc {
         // a recoverable synchronous TLB miss - so the stack stays
         // demand-paged.
         inline static constexpr bool stack_must_be_resident = false;
+
+        /// AIO ring slots the window is spaced for: one directly mapped slot
+        /// per ring.
+        inline static constexpr u32 max_ring_slots =
+            resource_limits::queue::aio_ring_slots;
+
+        static_assert(mmap_top < tls_base && tls_base < stack_top &&
+                          stack_top <= ring_base,
+                      "the ppc user windows must ascend: dl window, TLS payload, "
+                      "stack, AIO ring");
+        // The rings are mapped directly at ring_base + index * ring_slot_span,
+        // so the whole window - not one slot - must stay inside the space.
+        static_assert(ring_base + static_cast<u64>(max_ring_slots) * ring_slot_span <=
+                          address_limit,
+                      "the AIO ring window must stay inside the user address space");
+        // Per-thread TLS slots are placed upward from process_tls_first; the
+        // arena must end below mmap_top so no slot can land in the
+        // dynamic-image window [mmap_top, tls_base).
+        static_assert(
+            process_tls_first +
+                    static_cast<u64>(resource_limits::policy::threads_per_process) *
+                        process_tls_stride <=
+                mmap_top,
+            "the process TLS slots must stay below the dynamic-image window");
 
         static constexpr bool is_canonical(u64 address) {
             return address < address_limit;
