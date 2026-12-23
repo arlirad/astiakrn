@@ -10,7 +10,9 @@ namespace astia::dev {
         // Function-local: a namespace-scope usb_acm would register its
         // destructor in .init_array, and the x86_64 entry runs no static
         // constructors (astiakrn#419/#1255).  The terminal lives as long as
-        // the machine does.
+        // the machine does.  First use is single-threaded (boot), and the
+        // kernel builds with -fno-threadsafe-statics, so the .bss guard needs
+        // no lock.
         usb_acm& acm_terminal() {
             static usb_acm value{"acm"};
 

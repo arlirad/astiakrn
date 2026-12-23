@@ -1188,13 +1188,16 @@ namespace astia::gfx {
 
         // Function-local: namespace-scope device objects would register
         // their destructors (and vtables) in .init_array, and the x86_64
-        // entry runs no static constructors (astiakrn#419/#1255).
+        // entry runs no static constructors (astiakrn#419/#1255).  First use
+        // is single-threaded (the boot init steps), and the kernel builds
+        // with -fno-threadsafe-statics, so the .bss guards need no lock.
         i915_display& i915_device() {
             static i915_display value;
 
             return value;
         }
 
+        // First use is single-threaded (boot), like i915_device().
         boot_framebuffer& boot_device() {
             static boot_framebuffer value;
 
@@ -1238,6 +1241,8 @@ namespace astia::gfx {
             }
         };
 
+        // Function-local for the same .init_array reason as i915_device();
+        // first use is single-threaded (boot).
         i915_pci_driver& pci_driver() {
             static i915_pci_driver value;
 
