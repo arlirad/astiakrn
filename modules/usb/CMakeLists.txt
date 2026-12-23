@@ -288,6 +288,22 @@ astia_add_host_unit(
 
 add_custom_target(usb_ehci_unit_target ALL DEPENDS ${ASTIA_USB_EHCI_UNIT})
 
+set(ASTIA_USB_MUSB_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_musb_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_USB_MUSB_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -DASTIA_MUSB_HOST_TEST=1
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/musb_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/musb.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/musb.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/musb_test.cpp)
+
+add_custom_target(usb_musb_unit_target ALL DEPENDS ${ASTIA_USB_MUSB_UNIT})
+
 set(ASTIA_USB_OHCI_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_ohci_unit)
 
 astia_add_host_unit(
@@ -377,6 +393,9 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME usb_ehci_unit COMMAND ${ASTIA_USB_EHCI_UNIT})
     astia_add_test_label(usb_ehci_unit "module;usb;ehci;host;deterministic")
     astia_add_test_label(usb_ehci_unit "sanitizer-host")
+    add_test(NAME usb_musb_unit COMMAND ${ASTIA_USB_MUSB_UNIT})
+    astia_add_test_label(usb_musb_unit "module;usb;musb;host;deterministic")
+    astia_add_test_label(usb_musb_unit "sanitizer-host")
     add_test(NAME usb_ohci_unit COMMAND ${ASTIA_USB_OHCI_UNIT})
     astia_add_test_label(usb_ohci_unit "module;usb;ohci;host;deterministic")
     astia_add_test_label(usb_ohci_unit "sanitizer-host")

@@ -8,6 +8,18 @@
 #include <astia/dev/usb_acm.hpp>
 #include <astia/log.hpp>
 
+#if defined(ASTIA_MUSB_HOST_TEST)
+// The host unit test supplies the register file instead of real MMIO.
+namespace astia::usb::musb::test_hw {
+    u8   read8(u32 offset);
+    void write8(u32 offset, u8 value);
+    u16  read16(u32 offset);
+    void write16(u32 offset, u16 value);
+    u8   fifo_read(u32 ep);
+    void fifo_write(u32 ep, u8 value);
+} // namespace astia::usb::musb::test_hw
+#endif
+
 // Allwinner A10 OTG (MUSB) peripheral-mode driver with a CDC-ACM function.
 //
 // Sources: A10 User Manual "USB", U-Boot's drivers/usb/musb-new/ (sunxi.c,
@@ -27,7 +39,16 @@
 // and a timeout is logged rather than wedging the IRQ.
 namespace astia::usb::musb {
     namespace {
+#if defined(ASTIA_MUSB_HOST_TEST)
+        struct quiet_logs {
+            template <typename... args_type>
+            static void info(const char*, args_type&&...) {}
+        };
+
+        using musb_logs = quiet_logs;
+#else
         using musb_logs = astia::log::context<"usb">::child<"musb">;
+#endif
 
         constexpr u32 musb_base  = 0x01c13000;
         constexpr u32 phy_base   = 0x01c13400;
@@ -68,7 +89,7 @@ namespace astia::usb::musb {
         constexpr u32 ep_out     = 3; // bulk OUT, ACM data from the host
 
         constexpr u32 ep0_packet      = 64;
-        constexpr u32 data_packet     = 64; // wMaxPacketSize of the data endpoints
+        constexpr u32 data_packet     = 512; // wMaxPacketSize of the data endpoints
         constexpr u32 notify_packet   = 16;
         constexpr u32 notify_interval = 10;
 
@@ -122,27 +143,51 @@ namespace astia::usb::musb {
         }
 
         u8 read8(u32 offset) {
+#if defined(ASTIA_MUSB_HOST_TEST)
+            return test_hw::read8(offset);
+#else
             return *at<u8>(musb_base + offset);
+#endif
         }
 
         void write8(u32 offset, u8 value) {
+#if defined(ASTIA_MUSB_HOST_TEST)
+            test_hw::write8(offset, value);
+#else
             *at<u8>(musb_base + offset) = value;
+#endif
         }
 
         u16 read16(u32 offset) {
+#if defined(ASTIA_MUSB_HOST_TEST)
+            return test_hw::read16(offset);
+#else
             return *at<u16>(musb_base + offset);
+#endif
         }
 
         void write16(u32 offset, u16 value) {
+#if defined(ASTIA_MUSB_HOST_TEST)
+            test_hw::write16(offset, value);
+#else
             *at<u16>(musb_base + offset) = value;
+#endif
         }
 
         u8 fifo_read(u32 ep) {
+#if defined(ASTIA_MUSB_HOST_TEST)
+            return test_hw::fifo_read(ep);
+#else
             return *at<u8>(musb_base + ep * 4);
+#endif
         }
 
         void fifo_write(u32 ep, u8 value) {
+#if defined(ASTIA_MUSB_HOST_TEST)
+            test_hw::fifo_write(ep, value);
+#else
             *at<u8>(musb_base + ep * 4) = value;
+#endif
         }
 
         void select_ep(u32 ep) {
@@ -311,6 +356,24 @@ namespace astia::usb::musb {
             bool _configured     = false;
             bool _notify_pending = false;
             bool _tx_in_flight   = false;
+
+#if defined(ASTIA_MUSB_HOST_TEST)
+            public:
+            void test_reset() {
+                _control_length = 0;
+                _out_expected   = 0;
+                _address        = 0;
+                _host_attached  = false;
+                _configured     = false;
+                _notify_pending = false;
+                _tx_in_flight   = false;
+                _timeout_logs   = 0;
+            }
+
+            bool test_configured() const {
+                return _configured;
+            }
+#endif
         };
 
         bool gadget::start() {
@@ -942,6 +1005,15 @@ namespace astia::usb::musb {
         // from a read that frees input space.  Both callers use the
         // interrupt-safe guard: in the IRQ path it observes that interrupts
         // are already masked and leaves them masked.
+#if defined(ASTIA_MUSB_HOST_TEST)
+        void acm_wake(void*) {
+            g_gadget.pump();
+        }
+
+        void musb_irq_entry() {
+            g_gadget.service();
+        }
+#else
         astia::core::spinlock g_lock;
 
         void acm_wake(void*) {
@@ -955,6 +1027,7 @@ namespace astia::usb::musb {
 
             g_gadget.service();
         }
+#endif
     } // namespace
 
     bool start() {
@@ -987,4 +1060,24 @@ namespace astia::usb::musb {
     void stop() {
         g_gadget.stop();
     }
+
+#if defined(ASTIA_MUSB_HOST_TEST)
+    namespace test {
+        void reset() {
+            g_gadget.test_reset();
+        }
+
+        void service() {
+            g_gadget.service();
+        }
+
+        void pump() {
+            g_gadget.pump();
+        }
+
+        bool configured() {
+            return g_gadget.test_configured();
+        }
+    } // namespace test
+#endif
 } // namespace astia::usb::musb
