@@ -81,6 +81,8 @@ ASTIA_TEST(utsname_fill_zeroes_padding_and_sets_identity) {
 
     __builtin_memset(&name, 0xA5, sizeof name);
 
+    ASTIA_CHECK(astia::proc::hostname_cell().write("astia"));
+
     astia::proc::fill_utsname(name, "1.2.3", "Astia 1.2.3", "x86_64");
 
     ASTIA_CHECK(field_equals(name.sysname, sizeof name.sysname, "Astia"));
@@ -88,6 +90,13 @@ ASTIA_TEST(utsname_fill_zeroes_padding_and_sets_identity) {
     ASTIA_CHECK(field_equals(name.release, sizeof name.release, "1.2.3"));
     ASTIA_CHECK(field_equals(name.version, sizeof name.version, "Astia 1.2.3"));
     ASTIA_CHECK(field_equals(name.machine, sizeof name.machine, "x86_64"));
+
+    // The nodename tracks the hostname cell.
+    ASTIA_CHECK(astia::proc::hostname_cell().write("test-host"));
+    astia::proc::fill_utsname(name, "1.2.3", "Astia 1.2.3", "x86_64");
+    ASTIA_CHECK(field_equals(name.nodename, sizeof name.nodename, "test-host"));
+    ASTIA_CHECK(astia::proc::hostname_cell().write("astia"));
+
     ASTIA_CHECK(field_is_terminated_and_zero_padded(name.sysname, sizeof name.sysname));
     ASTIA_CHECK(field_is_terminated_and_zero_padded(name.nodename, sizeof name.nodename));
     ASTIA_CHECK(field_is_terminated_and_zero_padded(name.release, sizeof name.release));

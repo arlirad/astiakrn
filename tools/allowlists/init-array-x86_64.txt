@@ -1,2 +1,4 @@
 _GLOBAL__sub_I_i915.cpp
 _GLOBAL__sub_I_init.cpp
+_GLOBAL__sub_I_registry.cpp
+_GLOBAL__sub_I_utsname.cpp

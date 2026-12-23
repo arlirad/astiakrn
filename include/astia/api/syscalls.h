@@ -19,8 +19,8 @@
  *
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
- * The table is contiguous 0..97; uname lives at 70 and new public calls append
- * from 98.  The API_VERSION constant below versions the AIO ring layout, not
+ * The table is contiguous 0..98; uname lives at 70 and new public calls append
+ * from 99.  The API_VERSION constant below versions the AIO ring layout, not
  * the syscall table.
  *
  * Naming: constants are unprefixed — the astia/api/ include path is the
@@ -79,7 +79,7 @@ extern "C" {
 enum { API_VERSION = 1 };
 
 /* ------------------------------------------------------------------ */
-/* syscall numbers — architecture-independent, contiguous 0..96.      */
+/* syscall numbers — architecture-independent, contiguous 0..98.      */
 /* ------------------------------------------------------------------ */
 
 enum {
@@ -186,6 +186,7 @@ enum {
     SYS_MADVISE    = 96,
     /* queue a signal with a pointer-sized payload; pid selector as kill */
     SYS_SIGQUEUE = 97,
+    SYS_SYSCTL   = 98,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -200,6 +201,15 @@ enum {
 /* getrandom() accepts at most this many bytes in one call; larger requests
  * are rejected with EINVAL instead of being silently truncated. */
 enum { ASTIA_GETRANDOM_MAX = 1024 * 1024 };
+
+/* sysctl() access flags: exactly one of the two selects the operation.  The
+ * length argument is in/out - the buffer capacity going in, the value size
+ * coming out (also when a read reports -ENOSPC because the buffer was too
+ * small). */
+enum {
+    SYSCTL_READ  = 1,
+    SYSCTL_WRITE = 2,
+};
 
 /* ------------------------------------------------------------------ */
 /* shared value types                                                  */
@@ -581,6 +591,16 @@ static inline long astia_munlockall(void) {
 
 static inline long astia_madvise(void* addr, uint64_t len, uint32_t advice) {
     return astia_raw6(SYS_MADVISE, (long) addr, (long) len, (long) advice, 0, 0, 0);
+}
+
+/* Read or write the kernel tunable named by `path`.  `len` is in/out: on
+ * write it carries the input length, on read the buffer capacity; the kernel
+ * always stores the value size back.  Exactly one of SYSCTL_READ/SYSCTL_WRITE
+ * must be set. */
+static inline long astia_sysctl(const char* path, void* value, uint64_t* len,
+                                uint32_t flags) {
+    return astia_raw6(SYS_SYSCTL, (long) path, (long) value, (long) len, (long) flags, 0,
+                      0);
 }
 
 static inline long astia_umask(uint32_t mode) {

@@ -1,6 +1,7 @@
 #include <astia/arch/platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+#include <astia/sysvars.hpp>
 
 using logs = astia::log::context<"proc">;
 #include <astia/shutdown.hpp>
@@ -8,6 +9,7 @@ using logs = astia::log::context<"proc">;
 #include "proc.hpp"
 #include "scheduler.hpp"
 #include "shutdown_executor.hpp"
+#include "utsname.hpp"
 
 extern "C" astia::u32 astia_proc_init_stage;
 
@@ -41,6 +43,17 @@ namespace astia::proc {
 
         if (!register_proc_hooks()) {
             logs::error("hook registration failed");
+
+            astia::log::flush();
+
+            co_return astia::error_t::eio;
+        }
+
+        // The hostname tunable backs uname()'s nodename; userspace reaches it
+        // through sysctl("proc.hostname", ...).
+        if (!hostname_cell().write("astia") ||
+            !sysvars::register_string("proc.hostname", &hostname_cell(), 0644)) {
+            logs::error("hostname registration failed");
 
             astia::log::flush();
 
