@@ -4,6 +4,8 @@
 #include <astia/fs/socketer.hpp>
 #include <astia/rcu/vector.hpp>
 
+#include "socketer_internal.hpp"
+
 namespace astia::fs {
     namespace {
         struct socketer_slot {
@@ -17,8 +19,8 @@ namespace astia::fs {
         /// Single-threaded first use (astiakrn#479): -fno-threadsafe-statics
         /// leaves this function-local static without an initialization
         /// guard.  find_socketer() reads it without the publisher lock, which
-        /// is only safe because the first touch happens during boot-time fs
-        /// init, before another thread can run.
+        /// is only safe because prime_socketer_registry() touches it during
+        /// boot-time fs init, before another thread can run.
         socketer_vector& socketer_registry() {
             static socketer_vector value;
 
@@ -26,7 +28,9 @@ namespace astia::fs {
         }
 
         /// Writers only: serializes the check-then-push/erase sequence; the
-        /// vector itself is copy-on-write for readers.
+        /// vector itself is copy-on-write for readers.  Single-threaded first
+        /// use (astiakrn#479): primed by prime_socketer_registry() from
+        /// fs::init() before another thread can race the unguarded static.
         core::spinlock& socketer_publisher_lock() {
             static core::spinlock value;
 
@@ -47,6 +51,11 @@ namespace astia::fs {
             });
         }
     } // namespace
+
+    void prime_socketer_registry() {
+        (void) socketer_registry();
+        (void) socketer_publisher_lock();
+    }
 
     bool register_socketer(socketer& value) {
         const u16 family = value.family();

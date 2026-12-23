@@ -17,6 +17,7 @@
 #include "filesystems/overlay/overlay.hpp"
 #include "filesystems/tmpfs/tmpfs.hpp"
 #include "path_service.hpp"
+#include "socketer_internal.hpp"
 #include "unix_pathname.hpp"
 
 void* operator new(astia::usz size, void* where) noexcept;
@@ -65,8 +66,8 @@ namespace astia::fs {
 
         // Single-threaded first use (astiakrn#479): the kernel builds with
         // -fno-threadsafe-statics, so this function-local static has no
-        // initialization guard.  Its first use must happen during boot-time
-        // fs init, before another thread can race here - readers such as
+        // initialization guard.  fs::init() touches it during boot-time fs
+        // init, before another thread can race here - readers such as
         // find_mount_snapshot_index() call it without mount_registry_lock on
         // that assumption.
         rcu::vector<mount_snapshot_entry>& mount_snapshot_vector() {
@@ -610,6 +611,14 @@ namespace astia::fs {
     }
 
     bool init(bool mount_tmp) {
+        // Single-threaded first use (astiakrn#479): every accessor below is
+        // backed by a function-local static without an initialization guard
+        // (-fno-threadsafe-statics), and some are read lock-free.  Boot-time
+        // fs init runs on the boot thread, so touch them all here before
+        // anything can race.
+        (void) mount_snapshot_vector();
+        prime_socketer_registry();
+
         for (u32 i = 0; i < max_types; ++i) {
             types[i] = type_entry{};
         }
