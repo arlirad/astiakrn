@@ -1,10 +1,10 @@
 #include <astia/api/errno.h>
 #include <astia/api/signal.h>
-#include <astia/api/syscalls.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 
 #include "../../proc.hpp"
+#include "../../signal_info.hpp"
 #include "signal_park.hpp"
 #include "syscall.hpp"
 #include "user_mem.hpp"
@@ -26,17 +26,18 @@ namespace astia::proc::syscalls {
         }
 
         bool interrupted_by_unrelated_signal(process* owner, thread* self) {
-            return self->signals().has_unblocked_interrupting_for(
-                       self->signals().blocked()) ||
-                   owner->signals().has_unblocked_interrupting_for(
-                       self->signals().blocked());
+            const signal_mask    blocked    = self->signals().blocked();
+            const rt_signal_mask rt_blocked = self->signals().rt_blocked();
+
+            return self->signals().has_unblocked_interrupting_for(blocked, rt_blocked) ||
+                   owner->signals().has_unblocked_interrupting_for(blocked, rt_blocked);
         }
     } // namespace
 
     struct sigtimedwait
         : sys::syscall_handler<sigtimedwait, sys::syscall_id::sigtimedwait,
                                sys::syscall_mode::async> {
-        static core::task<i64> invoke(sys::user_ptr<u32>             set_ptr,
+        static core::task<i64> invoke(sys::user_ptr<astia_sigset_t>  set_ptr,
                                       sys::user_ptr<astia_siginfo_t> info_ptr,
                                       sys::user_ptr<astia_timespec>  timeout_ptr) {
             auto* owner = current_process();
@@ -49,9 +50,9 @@ namespace astia::proc::syscalls {
             if (!set_range)
                 co_return -EFAULT;
 
-            signal_mask mask = 0;
+            astia_sigset_t set{};
 
-            if (!sys::copy_in(&mask, set_range.value.bytes()))
+            if (!sys::copy_in(&set, set_range.value.bytes()))
                 co_return -EFAULT;
 
             optional<sys::validated_user_ptr<astia_siginfo_t>> info_range;
@@ -118,17 +119,24 @@ namespace astia::proc::syscalls {
                 }
 
                 signal_info   info{};
-                signal_number signal = self->signals().take_matching(mask, &info);
+                signal_number signal =
+                    self->signals().take_matching(set.mask, set.rt_mask, &info);
 
                 if (!valid_signal(signal))
-                    signal = owner->signals().take_matching(mask, &info);
+                    signal = owner->signals().take_matching(set.mask, set.rt_mask, &info);
 
                 if (valid_signal(signal)) {
                     owner->remove_signal_waiter(self);
                     gate.unlock();
 
-                    if (info_range && !sys::copy_out(info_range.value.bytes(), &info))
-                        co_return -EFAULT;
+                    if (info_range) {
+                        const astia_siginfo_t record = make_siginfo(
+                            info.signo, info.errno_value, info.code, info.pid, info.uid,
+                            info.status, info.addr, info.value);
+
+                        if (!sys::copy_out(info_range.value.bytes(), &record))
+                            co_return -EFAULT;
+                    }
 
                     co_return static_cast<i64>(signal);
                 }

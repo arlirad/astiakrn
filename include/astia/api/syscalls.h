@@ -19,8 +19,8 @@
  *
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
- * The table is contiguous 0..96; uname lives at 70 and new public calls append
- * from 97.  The API_VERSION constant below versions the AIO ring layout, not
+ * The table is contiguous 0..97; uname lives at 70 and new public calls append
+ * from 98.  The API_VERSION constant below versions the AIO ring layout, not
  * the syscall table.
  *
  * Naming: constants are unprefixed — the astia/api/ include path is the
@@ -184,6 +184,8 @@ enum {
     SYS_MLOCKALL   = 94,
     SYS_MUNLOCKALL = 95,
     SYS_MADVISE    = 96,
+    /* queue a signal with a pointer-sized payload; pid selector as kill */
+    SYS_SIGQUEUE = 97,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -814,17 +816,25 @@ static inline long astia_sigaction(int32_t signal, const astia_sigaction_t* next
     return astia_raw6(SYS_SIGACTION, (long) signal, (long) next, (long) old, 0, 0, 0);
 }
 
-static inline long astia_sigprocmask(int32_t how, uint32_t set, uint32_t* old) {
+static inline long astia_sigprocmask(int32_t how, const astia_sigset_t* set,
+                                     astia_sigset_t* old) {
     return astia_raw6(SYS_SIGPROCMASK, (long) how, (long) set, (long) old, 0, 0, 0);
 }
 
-static inline long astia_sigwait(const uint32_t* set, int32_t* signal) {
+static inline long astia_sigwait(const astia_sigset_t* set, int32_t* signal) {
     return astia_raw6(SYS_SIGWAIT, (long) set, (long) signal, 0, 0, 0, 0);
 }
 
-static inline long astia_sigtimedwait(const uint32_t* set, astia_siginfo_t* info,
+static inline long astia_sigtimedwait(const astia_sigset_t* set, astia_siginfo_t* info,
                                       const astia_timespec* timeout) {
     return astia_raw6(SYS_SIGTIMEDWAIT, (long) set, (long) info, (long) timeout, 0, 0, 0);
+}
+
+/* Queue `value` with the signal instead of coalescing it.  A full target
+ * queue reports -EAGAIN; the pid selector follows kill(). */
+static inline long astia_sigqueue(int32_t pid, int32_t signal, astia_sigval_t value) {
+    return astia_raw6(SYS_SIGQUEUE, (long) pid, (long) signal, (long) value.sival_ptr, 0,
+                      0, 0);
 }
 
 /* pid > 0: wait for that child; pid == -1: any child.  On success the
@@ -944,7 +954,7 @@ static inline long astia_thread_kill(uint32_t tid, int32_t signal) {
     return astia_raw6(SYS_THREAD_KILL, (long) tid, (long) signal, 0, 0, 0, 0);
 }
 
-static inline long astia_sigpending(uint32_t* set) {
+static inline long astia_sigpending(astia_sigset_t* set) {
     return astia_raw6(SYS_SIGPENDING, (long) set, 0, 0, 0, 0, 0);
 }
 

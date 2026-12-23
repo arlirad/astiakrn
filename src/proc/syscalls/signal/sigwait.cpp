@@ -13,8 +13,8 @@
 namespace astia::proc::syscalls {
     struct sigwait : sys::syscall_handler<sigwait, sys::syscall_id::sigwait,
                                           sys::syscall_mode::async> {
-        static core::task<i64> invoke(sys::user_ptr<u32> set_ptr,
-                                      sys::user_ptr<i32> signal_ptr) {
+        static core::task<i64> invoke(sys::user_ptr<astia_sigset_t> set_ptr,
+                                      sys::user_ptr<i32>            signal_ptr) {
             auto* owner = current_process();
             auto* self  = current_thread();
 
@@ -27,18 +27,20 @@ namespace astia::proc::syscalls {
             if (!set_range || !signal_range)
                 co_return -EFAULT;
 
-            signal_mask mask = 0;
+            astia_sigset_t set{};
 
-            if (!sys::copy_in(&mask, set_range.value.bytes()))
+            if (!sys::copy_in(&set, set_range.value.bytes()))
                 co_return -EFAULT;
 
-            const signal_mask previous_mask = self->signals().blocked();
-            signal_mask_guard restore{*self, previous_mask};
+            const signal_mask    previous_mask = self->signals().blocked();
+            const rt_signal_mask previous_rt   = self->signals().rt_blocked();
+            signal_mask_guard    restore{*self, previous_mask, previous_rt};
 
             {
                 arch::interrupt_guard gate;
 
-                self->signals().block(mask);
+                self->signals().block(set.mask);
+                self->signals().block_rt(set.rt_mask);
 
                 if (!owner->add_signal_waiter(self))
                     co_return -EAGAIN;
@@ -53,10 +55,11 @@ namespace astia::proc::syscalls {
                     co_return -EINTR;
                 }
 
-                signal_number signal = self->signals().take_matching(mask);
+                signal_number signal =
+                    self->signals().take_matching(set.mask, set.rt_mask);
 
                 if (!valid_signal(signal))
-                    signal = owner->signals().take_matching(mask);
+                    signal = owner->signals().take_matching(set.mask, set.rt_mask);
 
                 if (valid_signal(signal)) {
                     owner->remove_signal_waiter(self);

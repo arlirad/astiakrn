@@ -1,10 +1,9 @@
 #include <astia/api/errno.h>
 #include <astia/api/signal.h>
 
-#include "../../sys/aio.hpp"
 #include "../mapping.hpp"
 #include "../proc.hpp"
-#include "../signal_permission.hpp"
+#include "signal_send.hpp"
 
 #include <syscall.hpp>
 
@@ -18,84 +17,19 @@ namespace astia::proc::syscalls {
             if (!mapped_signal)
                 return -EINVAL;
 
-            if (pid_raw <= 0) {
+            signal_info info{};
+
+            if (mapped_signal.value != signal_number{}) {
                 auto* caller = current_process();
                 if (caller == nullptr)
                     return -ESRCH;
 
-                signal_info info{};
-
-                if (mapped_signal.value != signal_number{}) {
-                    info.code = ASTIA_SI_USER;
-                    info.pid  = static_cast<i32>(raw_id(caller->pid()));
-                    info.uid  = caller->uid();
-                }
-
-                const signal_sender sender{caller->uid(), caller->euid()};
-
-                if (pid_raw == -1)
-                    return signal_all_processes(mapped_signal.value, info, sender,
-                                                caller->pid());
-
-                pgrp_t group = getpgrp();
-
-                if (pid_raw < 0) {
-                    auto mapped_group = mapper<pgrp_t>::from(-static_cast<i64>(pid_raw));
-                    if (!mapped_group)
-                        return -EINVAL;
-
-                    group = mapped_group.value;
-                }
-
-                return signal_process_group(group, mapped_signal.value, info, &sender);
+                info.code = ASTIA_SI_USER;
+                info.pid  = static_cast<i32>(raw_id(caller->pid()));
+                info.uid  = caller->uid();
             }
 
-            auto mapped_pid = mapper<pid_t>::from(pid_raw);
-            if (!mapped_pid)
-                return -EINVAL;
-
-            auto target = retain_process(mapped_pid.value);
-            if (!target)
-                return -ESRCH;
-
-            auto* sender = current_process();
-            if (sender == nullptr)
-                return -ESRCH;
-
-            if (!signal_permission(sender->uid(), sender->euid(), target->uid(),
-                                   target->euid()))
-                return -EPERM;
-
-            if (signal_raw == 0)
-                return 0;
-
-            signal_info info{};
-
-            info.code = ASTIA_SI_USER;
-            info.pid  = static_cast<i32>(raw_id(sender->pid()));
-            info.uid  = sender->uid();
-
-            if (!target->signals().send(mapped_signal.value, info))
-                return -EINVAL;
-
-            target->interrupt_signal_io(mapped_signal.value);
-
-            if (mapped_signal.value == signal_number::kill) {
-                target->signal_termination(signal_number::kill);
-                target->request_kill();
-            }
-            else {
-                apply_signal_state_transition(
-                    *target, mapped_signal.value,
-                    target->signals().disposition(mapped_signal.value).action);
-            }
-
-            if (target->signals().has_unblocked_interrupting())
-                sys::io_interrupt_process(target.get(), -EINTR);
-
-            target->wake_signal_waiters();
-
-            return 0;
+            return send_signal_selector(pid_raw, mapped_signal.value, info);
         }
     };
 } // namespace astia::proc::syscalls

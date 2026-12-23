@@ -2,6 +2,7 @@
 #include <astia/api/signal.h>
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
+#include <astia/memory.hpp>
 
 #include "../../mapping.hpp"
 #include "../../proc.hpp"
@@ -14,7 +15,8 @@
 namespace astia::proc::syscalls {
     struct sigprocmask : sys::syscall_handler<sigprocmask, sys::syscall_id::sigprocmask,
                                               sys::syscall_mode::sync> {
-        static i64 invoke(i32 how, signal_mask set, sys::user_ptr<u32> old_ptr) {
+        static i64 invoke(i32 how, sys::user_ptr<astia_sigset_t> set_ptr,
+                          sys::user_ptr<astia_sigset_t> old_ptr) {
             auto* self = current_thread();
             if (self == nullptr)
                 return -ESRCH;
@@ -23,10 +25,24 @@ namespace astia::proc::syscalls {
             if (!operation)
                 return -EINVAL;
 
+            astia_sigset_t set{};
+
+            if (!set_ptr.null()) {
+                const auto set_range = set_ptr.validate();
+
+                if (!set_range || !sys::copy_in(&set, set_range.value.bytes()))
+                    return -EFAULT;
+            }
+
             if (!old_ptr.null()) {
                 const auto old_range = old_ptr.validate();
 
-                const u32 old = self->signals().blocked();
+                astia_sigset_t old;
+
+                fill_zero(&old, sizeof old);
+
+                old.mask    = self->signals().blocked();
+                old.rt_mask = self->signals().rt_blocked();
 
                 if (!old_range || !sys::copy_out(old_range.value.bytes(), &old))
                     return -EFAULT;
@@ -34,13 +50,16 @@ namespace astia::proc::syscalls {
 
             switch (operation.value) {
             case signal_mask_operation::block:
-                self->signals().block(set);
+                self->signals().block(set.mask);
+                self->signals().block_rt(set.rt_mask);
                 break;
             case signal_mask_operation::unblock:
-                self->signals().unblock(set);
+                self->signals().unblock(set.mask);
+                self->signals().unblock_rt(set.rt_mask);
                 break;
             case signal_mask_operation::setmask:
-                self->signals().set_blocked(set);
+                self->signals().set_blocked(set.mask);
+                self->signals().set_rt_blocked(set.rt_mask);
                 break;
             }
 
