@@ -115,9 +115,14 @@ else ()
         else ()
             set(ASTIA_TTV0_FONT_FORMAT elf32-tradbigmips)
         endif ()
-    else ()
+    elseif (ARCH STREQUAL "x86_64")
         set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)
+    else ()
+        # No silent host-format fallback: that produced an x86-64 font object
+        # for ppc64 and only failed much later in the link (astiakrn#504).
+        message(FATAL_ERROR
+                "dev: no tty font blob path for ARCH=${ARCH} (astiakrn#504)")
     endif ()
 
     set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
@@ -131,6 +136,11 @@ else ()
             VERBATIM
     )
     target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
+endif ()
+
+if (NOT ASTIA_TTV0_FONT_OBJECT AND NOT ASTIA_TTV0_FONT_SOURCE)
+    message(FATAL_ERROR
+            "dev: tty font blob was not selected for ARCH=${ARCH} (astiakrn#504)")
 endif ()
 
 target_include_directories(dev PUBLIC

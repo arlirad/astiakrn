@@ -254,6 +254,9 @@ set(ASTIA_ARCH_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/arch/${ARCH}
 # Compiler-specific settings
 include(cmake/Compilers.cmake)
 
+# Fail at configure time when a port hook is missing (astiakrn#504).
+include(cmake/AstiaArchHooks.cmake)
+
 # Include module CMake files
 add_subdirectory(src)
 
