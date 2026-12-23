@@ -44,3 +44,57 @@ ASTIA_SPARC64_SIGNAL_ABI(fault_tpc, 0xf0);
 typedef char
     astia_sparc64_signal_abi_size[(sizeof(astia_sparc64_signal_context_t) == 0xf8) ? 1
                                                                                    : -1];
+
+/* Versioned floating-point extension.
+ *
+ * The base context above is a frozen ABI consumed by offset, so the FP file
+ * rides in a tail appended after it.  `version` is the validity word: a
+ * context written before the extension existed has zero there, and sigreturn
+ * then leaves the live FP file alone.  The registers are 64-bit doubles on
+ * SPARC V9 (%f0-%f62, even numbers), stored one doubleword each. */
+#define ASTIA_SPARC64_SIGNAL_FP_VERSION 1u
+
+typedef struct astia_sparc64_signal_fp {
+    uint64_t regs[32]; /* %f0-%f62, one doubleword each. */
+    uint64_t fsr;      /* Floating-point state register (V9, 64-bit). */
+    uint32_t fprs;     /* Floating-point register state. */
+    uint32_t version;  /* ASTIA_SPARC64_SIGNAL_FP_VERSION when the file is live. */
+    uint32_t reserved; /* Keeps the extension 8-byte sized. */
+} astia_sparc64_signal_fp_t;
+
+/* The complete context a current kernel hands to a handler and reads back on
+ * sigreturn. */
+typedef struct astia_sparc64_signal_context_v2 {
+    astia_sparc64_signal_context_t base;
+    astia_sparc64_signal_fp_t      fp;
+} astia_sparc64_signal_context_v2_t;
+
+#define ASTIA_SPARC64_SIGNAL_FP_ABI(field, offset)   \
+    typedef char astia_sparc64_signal_fp_abi_##field \
+        [(offsetof(astia_sparc64_signal_fp_t, field) == (offset)) ? 1 : -1]
+
+ASTIA_SPARC64_SIGNAL_FP_ABI(regs, 0x00);
+ASTIA_SPARC64_SIGNAL_FP_ABI(fsr, 0x100);
+ASTIA_SPARC64_SIGNAL_FP_ABI(fprs, 0x108);
+ASTIA_SPARC64_SIGNAL_FP_ABI(version, 0x10c);
+ASTIA_SPARC64_SIGNAL_FP_ABI(reserved, 0x110);
+
+#undef ASTIA_SPARC64_SIGNAL_FP_ABI
+
+typedef char astia_sparc64_signal_fp_abi_size[(sizeof(astia_sparc64_signal_fp_t) == 0x118)
+                                                  ? 1
+                                                  : -1];
+typedef char astia_sparc64_signal_v2_abi_size
+    [(sizeof(astia_sparc64_signal_context_v2_t) == 0x210) ? 1 : -1];
+typedef char astia_sparc64_signal_v2_fp_offset
+    [(offsetof(astia_sparc64_signal_context_v2_t, fp) == 0xf8) ? 1 : -1];
+
+/* Install the saved FP file from a signal context.  Called from
+ * restore_signal() with the full context storage. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+void astia_sparc64_restore_signal_fp(const void* context);
+#ifdef __cplusplus
+}
+#endif
