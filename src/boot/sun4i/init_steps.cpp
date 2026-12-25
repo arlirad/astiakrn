@@ -263,8 +263,9 @@ namespace astia::boot::armv7::sun4i::early {
 
         static astia::dev::device_file file{&block};
         static const bool partition_handler =
-            ctx.mediator.subscribe(ctx.blkdev_published, "sun4i-mmb0-partitions",
-                                   0, &publish_mmb0_partitions);
+            ctx.mediator.subscribe<astia::dev::blk::blkdev_published>(
+                ctx.blkdev_published, "sun4i-mmb0-partitions", 0,
+                &publish_mmb0_partitions);
 
         ccu::enable_mmc0(400000);
 
@@ -314,8 +315,8 @@ namespace astia::boot::armv7::sun4i::early {
             co_return astia::error_t::eio;
         }
 
-        ctx.mediator.notify(ctx.blkdev_published, block, "mmb0",
-                            astia::hw::kernel_owner);
+        ctx.mediator.notify<astia::dev::blk::blkdev_published>(
+            ctx.blkdev_published, block, "mmb0", astia::hw::kernel_owner);
 
         u32 sector[128]{};
 
