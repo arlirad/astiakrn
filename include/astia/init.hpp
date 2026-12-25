@@ -21,7 +21,7 @@ namespace astia::init {
         bool               optional;
     };
 
-    struct context : core::context<dev::blk::blkdev_published> {
+    struct context : core::context {
         /// Raw loader handoff: physical address of the protocol's start info.
         /// Read by the boot step only; everyone else uses `info`.
         const void* start_info = nullptr;
@@ -29,6 +29,11 @@ namespace astia::init {
         /// Typed, bootloader-agnostic handoff, set by the boot step. Stays valid
         /// for the life of the kernel (see boot::boot_info).
         const boot::boot_info* info = nullptr;
+
+        /// Block-device notification channel.  It is injected here so tests
+        /// can replace the channel without changing the mediator.
+        core::notification_channel<dev::blk::blkdev_published>
+            blkdev_published;
     };
 
     core::task<void> run_steps(const step* first, const step* last, context& ctx);

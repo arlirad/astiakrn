@@ -3,10 +3,9 @@
 #include <astia/core/mediator.hpp>
 
 namespace astia::core {
-    /// Compile-time dependency bundle for a kernel entry point.
-    template <class... Notifications>
+    /// Kernel-wide dependency bundle for a kernel entry point.
     struct context {
-        using mediator_type = core::mediator<Notifications...>;
+        using mediator_type = core::mediator;
         mediator_type mediator{};
     };
 } // namespace astia::core

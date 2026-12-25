@@ -92,35 +92,29 @@ namespace astia::core {
         };
     } // namespace detail
 
-    /// Compile-time typed mediator with per-instance notification channels.
-    template <class... Notifications>
-    class mediator : private detail::notification_storage<Notifications>... {
-        private:
-        template <class Event>
-        detail::notification_channel<Event>& channel() {
-            return detail::notification_storage<Event>::channel;
-        }
+    template <class Event>
+    using notification_channel = detail::notification_channel<Event>;
 
-        template <class Event>
-        const detail::notification_channel<Event>& channel() const {
-            return detail::notification_storage<Event>::channel;
-        }
-
+    /// Generic mediator for explicitly injected typed channels.
+    class mediator {
         public:
         template <class Event>
-        bool subscribe(const char* id, i16 priority,
+        bool subscribe(detail::notification_channel<Event>& channel,
+                       const char* id, i16 priority,
                        typename Event::handler call) {
-            return channel<Event>().subscribe(id, priority, call);
+            return channel.subscribe(id, priority, call);
         }
 
         template <class Event>
-        bool unsubscribe(const char* id) {
-            return channel<Event>().unsubscribe(id);
+        bool unsubscribe(detail::notification_channel<Event>& channel,
+                         const char* id) {
+            return channel.unsubscribe(id);
         }
 
         template <class Event, typename... Args>
-        void notify(Args&&... args) const {
-            channel<Event>().notify(static_cast<Args&&>(args)...);
+        void notify(const detail::notification_channel<Event>& channel,
+                    Args&&... args) const {
+            channel.notify(static_cast<Args&&>(args)...);
         }
     };
 } // namespace astia::core
