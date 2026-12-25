@@ -1,7 +1,9 @@
 #pragma once
 #include <astia/boot/types.hpp>
 #include <astia/common.hpp>
+#include <astia/core/context.hpp>
 #include <astia/core/task.hpp>
+#include <astia/dev/blk/partitions.hpp>
 
 namespace astia::init {
     enum class phase : u8 { early, memory, devices, subsystems, late };
@@ -19,7 +21,7 @@ namespace astia::init {
         bool               optional;
     };
 
-    struct context {
+    struct context : core::context<dev::blk::blkdev_published> {
         /// Raw loader handoff: physical address of the protocol's start info.
         /// Read by the boot step only; everyone else uses `info`.
         const void* start_info = nullptr;

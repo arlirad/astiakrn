@@ -6,6 +6,16 @@
 #include <astia/mm/share.hpp>
 
 namespace astia::dev::blk {
+    /// Emitted after a whole block device node is registered.
+    struct blkdev_published {
+        using handler = void (*)(blkdev&, const char*, hw::owner_id);
+
+        static void invoke(handler call, blkdev& block, const char* name,
+                           hw::owner_id owner) {
+            call(block, name, owner);
+        }
+    };
+
     /// One primary or GPT partition, in bytes.
     struct partition_entry {
         u64 offset = 0;

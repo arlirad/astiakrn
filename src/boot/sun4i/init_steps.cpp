@@ -201,6 +201,17 @@ namespace astia::boot::armv7::sun4i::early {
     }
 
     namespace {
+        astia::dev::blk::partition_set mmb0_partitions;
+
+        void publish_mmb0_partitions(
+            astia::dev::blk::blkdev& block, const char* name, astia::hw::owner_id owner) {
+            if (name == nullptr || name[0] != 'm' || name[1] != 'm' ||
+                name[2] != 'b' || name[3] != '0' || name[4] != '\0')
+                return;
+
+            (void) mmb0_partitions.publish(block, name, owner);
+        }
+
         /// The SD card as a block device: byte requests come in through the
         /// shared blkdev cache, whole blocks go to the SD host driver.
         class sd_block final : public astia::dev::blk::blkdev {
@@ -242,7 +253,7 @@ namespace astia::boot::armv7::sun4i::early {
     /// /dev/mmb0 and read its first sector through the block layer.
     /// QEMU's cubieboard models the SD host, so a -drive if=sd image is
     /// enough to exercise the whole stack.
-    astia::core::task<void> step_mmc(astia::init::context&) {
+    astia::core::task<void> step_mmc(astia::init::context& ctx) {
         using logs = astia::log::context<"sun4i">::child<"mmc">;
 
         // The block device (and its devfs node) live for the whole boot, so
@@ -251,6 +262,9 @@ namespace astia::boot::armv7::sun4i::early {
         static sd_block  block{host};
 
         static astia::dev::device_file file{&block};
+        static const bool partition_handler =
+            ctx.mediator.subscribe<astia::dev::blk::blkdev_published>(
+                "sun4i-mmb0-partitions", 0, &publish_mmb0_partitions);
 
         ccu::enable_mmc0(400000);
 
@@ -294,6 +308,14 @@ namespace astia::boot::armv7::sun4i::early {
 
             co_return astia::error_t::eio;
         }
+
+        if (!partition_handler) {
+            logs::error("partition notification registration failed");
+            co_return astia::error_t::eio;
+        }
+
+        ctx.mediator.notify<astia::dev::blk::blkdev_published>(
+            block, "mmb0", astia::hw::kernel_owner);
 
         u32 sector[128]{};
 
