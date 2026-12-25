@@ -139,6 +139,23 @@ namespace astia::gfx {
         return flush();
     }
 
+    namespace {
+        boot_flush_hook g_boot_flush          = nullptr;
+        void*           g_boot_flush_context = nullptr;
+    } // namespace
+
+    void set_boot_flush_hook(boot_flush_hook hook, void* context) {
+        g_boot_flush         = hook;
+        g_boot_flush_context = context;
+    }
+
+    namespace detail {
+        void boot_flush(u64 address, u64 length) {
+            if (g_boot_flush != nullptr)
+                g_boot_flush(g_boot_flush_context, address, length);
+        }
+    } // namespace detail
+
     device* primary() {
         return g_primary;
     }

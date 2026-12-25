@@ -1,5 +1,6 @@
 #include "dl.hpp"
 
+#include <astia/log.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/share.hpp>
@@ -169,6 +170,12 @@ namespace astia::dl {
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
             auto& context = *static_cast<load_context*>(opaque);
 
+            astia::log::context<"dl">::info(
+                "map_span hint=%llx size=%llx align=%llx fixed=%u",
+                static_cast<unsigned long long>(hint),
+                static_cast<unsigned long long>(size),
+                static_cast<unsigned long long>(align), fixed ? 1u : 0u);
+
             // A PT_LOAD p_align above the port's image alignment cannot be
             // honoured: on a small-gap port that alignment is 64 KiB, so the
             // loader's images must keep p_align <= 64 KiB.
@@ -185,8 +192,19 @@ namespace astia::dl {
                 reservation = g_address_space.reserve(static_cast<u64>(size) + hint);
             }
 
-            if (!reservation.valid())
+            if (!reservation.valid()) {
+                astia::log::context<"dl">::error(
+                    "map_span reserve failed hint=%llx size=%llx",
+                    static_cast<unsigned long long>(hint),
+                    static_cast<unsigned long long>(size));
+
                 return nullptr;
+            }
+
+            astia::log::context<"dl">::info(
+                "map_span reserved base=%llx span=%llx",
+                static_cast<unsigned long long>(reservation.base),
+                static_cast<unsigned long long>(reservation.span));
 
             const u64 pages = (static_cast<u64>(size) + mm::phys_region::frame_size - 1) /
                               mm::phys_region::frame_size;

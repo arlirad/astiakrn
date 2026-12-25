@@ -4,14 +4,17 @@
 #include <astia/arch/user_layout.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
+#include <astia/gfx/device.hpp>
 #include <astia/memory.hpp>
 
+#include "../../arch/armv7/cache.hpp"
 #include "../../arch/armv7/mmu.hpp"
 #include "../../arch/armv7/module_layout.hpp"
 #include "../../dev/console.hpp"
 #include "arch/armv7/sun4i_ccu.hpp"
 #include "arch/armv7/sun4i_display.hpp"
 #include "arch/armv7/sun4i_intc.hpp"
+#include "arch/armv7/sun4i_usb.hpp"
 #include "arch/armv7/sun4i_timer.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
@@ -303,6 +306,15 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
             st.generic.framebuffer.pitch  = astia::plat::sun4i::display::pitch_bytes;
             st.generic.framebuffer.pixel_format =
                 astia::boot::framebuffer_pixel_format::bgrx8888;
+            // DRAM is direct-mapped write-back, so the scanout can be cached
+            // and flushed; the device window is not involved.
+            st.generic.framebuffer.cpu_cached = true;
+
+            astia::gfx::set_boot_flush_hook(
+                [](void*, astia::u64 address, astia::u64 length) {
+                    astia::arch::armv7::cache::clean_data(address, length);
+                },
+                nullptr);
 
             console.write("lcd: fb=0x");
             console.write_hex(static_cast<astia::u32>(st.framebuffer), 8);
@@ -320,6 +332,12 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
     console.write_line("");
 
     astia::plat::sun4i::intc::initialize();
+
+    // The module loader runs before the usb_host init step, so a usb.km in
+    // mod/boot would probe EHCI with the PHY and clocks still closed and
+    // never see the controller halt.  Open them here; the init step repeats
+    // this later and the writes are idempotent.
+    astia::plat::sun4i::usb::initialize();
 
     console.write("intc: base=0x");
     console.write_hex(astia::plat::sun4i::intc_base, 8);

@@ -520,6 +520,7 @@ namespace astia::proc {
                 {arch::at_astia_tls_base, static_cast<usz>(info.tls_base)},
                 {arch::at_astia_tls_tp, static_cast<usz>(info.tls_tp)},
                 {arch::at_astia_tls_limit, static_cast<usz>(info.tls_limit)},
+                {arch::at_astia_exec_relocated, info.relative_applied ? 1u : 0u},
                 {arch::at_astia_payload_base, static_cast<usz>(info.base)},
             };
 
@@ -2112,7 +2113,7 @@ namespace astia::proc {
             auto          plan = co_await exec::prepare(request);
 
             if (!plan || !plan.value.file)
-                co_return error_t::enoexec;
+                co_return error_t::efault; // probe: exec::prepare
 
             if (plan.value.terminal) {
                 image      = plan.value.file;
@@ -2145,7 +2146,7 @@ namespace astia::proc {
         // here would make the caller see a successful exec with a zero
         // entry point and resume the process at address zero.
         if (!loaded.value)
-            co_return error_t::enoexec;
+            co_return error_t::enomem; // probe: load_user_file
 
         if (!staging.build_user_stack(exec_argv, envp, &stack))
             co_return error_t::e2big;

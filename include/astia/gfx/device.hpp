@@ -245,6 +245,15 @@ namespace astia::gfx {
     /// The display device the console should use.  Set by bringup().
     device* primary();
 
+    /// Cache maintenance for the boot framebuffer.  A platform that maps the
+    /// scanout as cached memory installs this so CPU writes reach DRAM
+    /// before the display engine reads them; boot_linear calls it from
+    /// flush().  `address` is the virtual address the CPU wrote through (the
+    /// scanout mapping, not the physical address).
+    using boot_flush_hook = void (*)(void* context, u64 address, u64 length);
+
+    void set_boot_flush_hook(boot_flush_hook hook, void* context);
+
     /// Fallback device used when the primary cannot create a scanout.
     device* fallback();
 

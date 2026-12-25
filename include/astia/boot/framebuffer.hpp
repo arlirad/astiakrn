@@ -16,6 +16,10 @@ namespace astia::boot {
         u32                      height           = 0;
         u32                      pitch            = 0;
         framebuffer_pixel_format pixel_format     = framebuffer_pixel_format::rgbx8888;
+        /// The platform direct-maps DRAM as normal cached memory, so the
+        /// framebuffer can be mapped write-back and flushed before the
+        /// display engine reads it.  Device memory otherwise.
+        bool cpu_cached = false;
 
         bool valid() const {
             return physical_address != 0 && width != 0 && height != 0 && pitch != 0;

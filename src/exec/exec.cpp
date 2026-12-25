@@ -757,6 +757,7 @@ namespace astia::proc {
         _exec_image.interp = 0;
         _exec_image.phnum  = image.phnum;
         _exec_image.phent  = image.phent;
+        _exec_image.relative_applied = image.relative_applied;
         *entry_out         = reinterpret_cast<u64>(image.entry);
 
         return true;
@@ -965,7 +966,7 @@ namespace astia::proc {
 
             // The image itself was rejected (format, segments, bounds):
             // report it as such rather than as a plain false.
-            co_return error_t::enoexec;
+            co_return error_t::eio; // probe: load_executable_stream
         }
 
         elf::loader::image image = loaded.value;
@@ -984,7 +985,7 @@ namespace astia::proc {
         if (!validate_image_segments(image)) {
             cleanup_pending(stream.map, _address_space);
 
-            co_return error_t::enoexec;
+            co_return error_t::enodev; // probe: validate_image_segments
         }
 
         for (u32 i = 0; i < stream.map.count; ++i) {
@@ -1002,7 +1003,7 @@ namespace astia::proc {
                 cleanup_pending(stream.map, _address_space);
                 discard_image();
 
-                co_return error_t::enoexec;
+                co_return error_t::ebusy; // probe: finalize_image_mapping
             }
 
             seg.mapped = false;
@@ -1052,6 +1053,7 @@ namespace astia::proc {
         _exec_image.interp = 0;
         _exec_image.phnum  = image.phnum;
         _exec_image.phent  = image.phent;
+        _exec_image.relative_applied = image.relative_applied;
 
         u64 entry = reinterpret_cast<u64>(image.entry);
 
@@ -1090,7 +1092,7 @@ namespace astia::proc {
 
             auto interp = co_await exec::load_interpreter(*this, resolved);
             if (!interp)
-                co_return error_t::enoexec;
+                co_return error_t::erange; // probe: load_interpreter
 
             _exec_image.interp = interp.value.base;
             entry              = interp.value.entry;

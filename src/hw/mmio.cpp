@@ -88,6 +88,14 @@ namespace astia::hw {
         return map_with_flags(physical, length, flags);
     }
 
+    optional<mmio_mapping> mmio_mapping::map_framebuffer_cached(u64 physical, usz length) {
+        const arch::page_flags flags =
+            arch::page_flags::present | arch::page_flags::writable |
+            arch::page_flags::no_execute;
+
+        return map_with_flags(physical, length, flags);
+    }
+
     optional<mmio_mapping> mmio_mapping::map_write_combining(u64 physical, usz length) {
         const arch::page_flags flags = arch::write_combining_supported()
                                            ? arch::framebuffer_page_flags()

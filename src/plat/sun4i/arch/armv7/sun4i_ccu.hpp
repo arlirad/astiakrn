@@ -34,6 +34,26 @@ namespace astia::plat::sun4i::ccu {
     constexpr u32 dram_gate        = 0x100;
     constexpr u32 dram_gate_de_be0 = 1u << 26;
 
+    /// AHB gate 0: the USB controllers (OTG and the two EHCI/OHCI pairs).
+    constexpr u32 ahb_gate0       = 0x060;
+    constexpr u32 ahb_gate0_otg   = 1u << 0;
+    constexpr u32 ahb_gate0_ehci0 = 1u << 1;
+    constexpr u32 ahb_gate0_ohci0 = 1u << 2;
+    constexpr u32 ahb_gate0_ehci1 = 1u << 3;
+    constexpr u32 ahb_gate0_ohci1 = 1u << 4;
+
+    /// USB clock/reset register: PHY resets are bits 0:2 (1 = held in
+    /// reset), the OHCI 48 MHz module clocks bits 6:7 and the shared PHY
+    /// clock bit 8.
+    constexpr u32 usb_clock_reset = 0x0cc;
+    constexpr u32 usb_reset_phy0  = 1u << 0;
+    constexpr u32 usb_reset_phy1  = 1u << 1;
+    constexpr u32 usb_reset_phy2  = 1u << 2;
+    constexpr u32 usb_clock_ohci0 = 1u << 6;
+    constexpr u32 usb_clock_ohci1 = 1u << 7;
+    constexpr u32 usb_clock_phy   = 1u << 8;
+    constexpr u32 usb_clock_phy1  = 1u << 9;
+
     /// DE-BE0 module clock: gate, reset deassert, PLL3 parent, divide by 1.
     constexpr u32 de_be0_clock = 0x104;
     /// TCON0 channel 0 clock: gate, reset deassert, PLL3 parent.
@@ -60,4 +80,27 @@ namespace astia::plat::sun4i::ccu {
 
     /// Gate the PIO block so the LCD pin mux can be programmed.
     void enable_pio();
+
+    /// Open the host-side USB clocks: the EHCI AHB gates, the shared PHY
+    /// clock and the three PHY resets.  The OHCI 48 MHz module clocks stay
+    /// closed until an OHCI driver exists.
+    void enable_usb_host();
+
+    /// AHB gate 0: the four SD/MMC controllers; MMC0 is the tablet's slot.
+    constexpr u32 ahb_gate0_mmc0 = 1u << 8;
+
+    /// AHB reset register 0 (a set bit holds the module in reset).
+    constexpr u32 ahb_reset0      = 0x02c;
+    constexpr u32 ahb_reset0_mmc0 = 1u << 8;
+
+    /// SDC0 module clock: gate bit31, source bit24 (0 = OSC24M, 1 = PLL6),
+    /// N exponent bits 18:16 and M divider bits 3:0 (minus one), so the rate
+    /// is source / 2^N / M.
+    constexpr u32 sdc0_clock       = 0x088;
+    constexpr u32 mmc_clock_enable = 1u << 31;
+    constexpr u32 mmc_clock_osc24m = 0u << 24;
+
+    /// Open MMC0's bus gate and module clock at `hz` (clamped to a sane
+    /// default when zero).
+    void enable_mmc0(u32 hz);
 } // namespace astia::plat::sun4i::ccu
