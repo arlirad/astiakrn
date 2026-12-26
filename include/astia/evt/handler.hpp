@@ -14,11 +14,8 @@ namespace astia::evt {
 
         static void install(mediator&);
 
-        static constexpr astia::evt::descriptor registration_descriptor{&install};
-
         [[gnu::used, gnu::section("astia_evt_handlers")]]
-        inline static const astia::evt::descriptor* const registration{
-            &registration_descriptor};
+        inline static const astia::evt::descriptor registration{&install};
 
         [[gnu::used]] static void keep_registration() {
             (void) registration;

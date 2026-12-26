@@ -6,8 +6,8 @@
 
 namespace astia::evt {
     extern "C" {
-    extern const descriptor* const __start_astia_evt_handlers[];
-    extern const descriptor* const __stop_astia_evt_handlers[];
+    extern const descriptor __start_astia_evt_handlers[] __attribute__((weak));
+    extern const descriptor __stop_astia_evt_handlers[] __attribute__((weak));
     }
 
     class mediator {
@@ -60,10 +60,15 @@ namespace astia::evt {
 
         private:
         void register_handlers() {
-            for (const descriptor* const* entry = __start_astia_evt_handlers;
-                 entry != __stop_astia_evt_handlers; ++entry) {
-                if (entry != nullptr && *entry != nullptr && (*entry)->install != nullptr)
-                    (*entry)->install(*this);
+            const descriptor* start = __start_astia_evt_handlers;
+            const descriptor* stop  = __stop_astia_evt_handlers;
+
+            if (start == nullptr || stop == nullptr || start > stop)
+                return;
+
+            for (const descriptor* entry = start; entry != stop; ++entry) {
+                if (entry->install != nullptr)
+                    entry->install(*this);
             }
         }
 
