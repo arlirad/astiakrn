@@ -21,18 +21,19 @@ namespace astia::io::aio::registry {
             if (discovered_ready)
                 return;
 
-            if (__start_astia_aio_handlers == nullptr ||
-                __stop_astia_aio_handlers == nullptr ||
-                __start_astia_aio_handlers > __stop_astia_aio_handlers) {
+            const operation_descriptor* const* start = __start_astia_aio_handlers;
+            const operation_descriptor* const* stop  = __stop_astia_aio_handlers;
+
+            if (start == nullptr || stop == nullptr || start > stop) {
                 discovered_ready = true;
+
                 return;
             }
 
-            const usz count =
-                static_cast<usz>(__stop_astia_aio_handlers - __start_astia_aio_handlers);
+            const usz count = static_cast<usz>(stop - start);
 
             for (usz index = 0; index < count; ++index) {
-                const operation_descriptor* entry = __start_astia_aio_handlers[index];
+                const operation_descriptor* entry = start[index];
 
                 if (entry != nullptr && valid_opcode(entry->id))
                     discovered[static_cast<usz>(entry->id)] = *entry;
