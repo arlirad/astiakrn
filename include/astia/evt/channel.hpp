@@ -9,7 +9,7 @@ namespace astia::evt {
         using handler = typename Event::handler;
 
         bool subscribe(handler call, usz& index, u32& generation) {
-            if (call == nullptr || count_ == capacity)
+            if (call == nullptr || active_count_ == capacity)
                 return false;
 
             for (usz i = 0; i < capacity; ++i) {
@@ -19,7 +19,7 @@ namespace astia::evt {
                 entries_[i].call       = call;
                 entries_[i].used       = true;
                 entries_[i].generation = ++generation_source_;
-                ++count_;
+                active_[active_count_++] = i;
                 index      = i;
                 generation = entries_[i].generation;
                 return true;
@@ -32,15 +32,21 @@ namespace astia::evt {
                 entries_[index].generation != generation)
                 return;
 
-            entries_[index] = {};
-            --count_;
+            for (usz position = 0; position < active_count_; ++position) {
+                if (active_[position] != index)
+                    continue;
+
+                active_[position] = active_[--active_count_];
+                entries_[index]   = {};
+                return;
+            }
         }
 
         template <typename... Args>
         void notify(Args&&... args) const {
-            for (const entry& current : entries_) {
-                if (current.used)
-                    Event::invoke(current.call, static_cast<Args&&>(args)...);
+            for (usz position = 0; position < active_count_; ++position) {
+                const entry& current = entries_[active_[position]];
+                Event::invoke(current.call, static_cast<Args&&>(args)...);
             }
         }
 
@@ -53,7 +59,8 @@ namespace astia::evt {
 
         static constexpr usz capacity = 16;
         entry entries_[capacity]{};
-        usz   count_ = 0;
+        usz   active_[capacity]{};
+        usz   active_count_ = 0;
         u32   generation_source_ = 0;
     };
 } // namespace astia::evt
