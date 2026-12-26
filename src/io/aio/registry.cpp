@@ -7,8 +7,10 @@
 
 namespace astia::io::aio::registry {
     extern "C" {
-    extern const operation_descriptor* const __start_astia_aio_handlers[];
-    extern const operation_descriptor* const __stop_astia_aio_handlers[];
+    extern const operation_descriptor* const __start_astia_aio_handlers[]
+        __attribute__((weak));
+    extern const operation_descriptor* const __stop_astia_aio_handlers[]
+        __attribute__((weak));
     }
 
     namespace {
@@ -18,6 +20,13 @@ namespace astia::io::aio::registry {
         void discover() {
             if (discovered_ready)
                 return;
+
+            if (__start_astia_aio_handlers == nullptr ||
+                __stop_astia_aio_handlers == nullptr ||
+                __start_astia_aio_handlers > __stop_astia_aio_handlers) {
+                discovered_ready = true;
+                return;
+            }
 
             const usz count =
                 static_cast<usz>(__stop_astia_aio_handlers - __start_astia_aio_handlers);
