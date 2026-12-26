@@ -74,7 +74,7 @@ namespace astia::io::aio::operations {
             // through.
             const bool exclusive = (view.open_flags() & ASTIA_AIO_O_CREAT) != 0 &&
                                    (view.open_flags() & ASTIA_AIO_O_EXCL) != 0;
-            const bool nofollow  = (view.open_flags() & ASTIA_AIO_O_NOFOLLOW) != 0;
+            const bool nofollow = (view.open_flags() & ASTIA_AIO_O_NOFOLLOW) != 0;
 
             const auto resolved_rc = co_await resolve_user_path_at(
                 current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), view.path(),

@@ -81,7 +81,7 @@ namespace astia::io::aio::operations {
                 expected = sizeof(i32);
                 input    = view.request() == TIOCSPGRP || view.request() == TIOCSPTLCK;
                 output   = view.request() == TIOCGPGRP || view.request() == TIOCGPTN ||
-                           view.request() == TIOCGPTLCK;
+                         view.request() == TIOCGPTLCK;
             }
             else if (view.request() == TIOCSCTTY) {
                 expected = 0;
