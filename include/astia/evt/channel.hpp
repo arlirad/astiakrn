@@ -22,8 +22,10 @@ namespace astia::evt {
                 active_[active_count_++] = i;
                 index                    = i;
                 generation               = entries_[i].generation;
+
                 return true;
             }
+
             return false;
         }
 
@@ -38,6 +40,7 @@ namespace astia::evt {
 
                 active_[position] = active_[--active_count_];
                 entries_[index]   = {};
+
                 return;
             }
         }
@@ -46,6 +49,7 @@ namespace astia::evt {
         void notify(Args&&... args) const {
             for (usz position = 0; position < active_count_; ++position) {
                 const entry& current = entries_[active_[position]];
+
                 Event::invoke(current.call, static_cast<Args&&>(args)...);
             }
         }

@@ -115,5 +115,4 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(accepted.fd);
         }
     };
-
 } // namespace astia::io::aio::operations

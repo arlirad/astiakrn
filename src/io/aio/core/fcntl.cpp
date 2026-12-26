@@ -153,5 +153,4 @@ namespace astia::io::aio::operations {
             }
         }
     };
-
 } // namespace astia::io::aio::operations

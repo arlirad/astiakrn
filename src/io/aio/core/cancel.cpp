@@ -97,5 +97,4 @@ namespace astia::io::aio::operations {
             co_return -ENOENT;
         }
     };
-
 } // namespace astia::io::aio::operations

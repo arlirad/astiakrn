@@ -246,5 +246,4 @@ namespace astia::io::aio::operations {
             co_return publish(result);
         }
     };
-
 } // namespace astia::io::aio::operations

@@ -21,8 +21,10 @@ namespace astia::io::aio::registry {
 
             const usz count =
                 static_cast<usz>(__stop_astia_aio_handlers - __start_astia_aio_handlers);
+
             for (usz index = 0; index < count; ++index) {
                 const operation_descriptor* entry = __start_astia_aio_handlers[index];
+
                 if (entry != nullptr && valid_opcode(entry->id))
                     discovered[static_cast<usz>(entry->id)] = *entry;
             }

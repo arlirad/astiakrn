@@ -20,5 +20,4 @@ namespace astia::io::aio::operations {
                 socket == nullptr ? -EOPNOTSUPP : socket->shutdown(view.op_flags()));
         }
     };
-
 } // namespace astia::io::aio::operations

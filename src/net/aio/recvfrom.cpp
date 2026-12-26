@@ -101,5 +101,4 @@ namespace astia::io::aio::operations {
             co_return resolved.reported;
         }
     };
-
 } // namespace astia::io::aio::operations

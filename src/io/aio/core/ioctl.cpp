@@ -194,5 +194,4 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(rc);
         }
     };
-
 } // namespace astia::io::aio::operations

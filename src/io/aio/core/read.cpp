@@ -25,5 +25,4 @@ namespace astia::io::aio::operations {
             co_return static_cast<i64>(result.value);
         }
     };
-
 } // namespace astia::io::aio::operations

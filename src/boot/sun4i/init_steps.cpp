@@ -266,6 +266,7 @@ namespace astia::boot::armv7::sun4i::early {
         static sd_block  block{host};
 
         static astia::dev::device_file file{&block};
+
         ccu::enable_mmc0(400000);
 
         if (!host.initialize()) {

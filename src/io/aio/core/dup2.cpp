@@ -37,5 +37,4 @@ namespace astia::io::aio::operations {
             co_return target;
         }
     };
-
 } // namespace astia::io::aio::operations

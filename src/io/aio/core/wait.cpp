@@ -13,5 +13,4 @@ namespace astia::io::aio::operations {
             co_return -ENOSYS;
         }
     };
-
 } // namespace astia::io::aio::operations

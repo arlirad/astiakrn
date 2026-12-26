@@ -41,5 +41,4 @@ namespace astia::io::aio::operations {
                              : static_cast<i32>(error_errno(result.error));
         }
     };
-
 } // namespace astia::io::aio::operations

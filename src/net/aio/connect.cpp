@@ -59,5 +59,4 @@ namespace astia::io::aio::operations {
             co_return -EOPNOTSUPP;
         }
     };
-
 } // namespace astia::io::aio::operations

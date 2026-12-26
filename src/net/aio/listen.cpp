@@ -20,5 +20,4 @@ namespace astia::io::aio::operations {
                                                          : socket->listen(view.aux()));
         }
     };
-
 } // namespace astia::io::aio::operations

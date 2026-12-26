@@ -91,5 +91,4 @@ namespace astia::io::aio::operations {
             co_return aio_result::pending;
         }
     };
-
 } // namespace astia::io::aio::operations

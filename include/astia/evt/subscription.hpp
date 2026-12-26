@@ -8,6 +8,7 @@ namespace astia::evt {
     class subscription {
         public:
         subscription() = default;
+
         ~subscription() {
             reset();
         }
@@ -24,6 +25,7 @@ namespace astia::evt {
         subscription& operator=(subscription&& other) noexcept {
             if (this != &other) {
                 reset();
+
                 owner_       = other.owner_;
                 slot_        = other.slot_;
                 index_       = other.index_;
@@ -31,6 +33,7 @@ namespace astia::evt {
                 remove_      = other.remove_;
                 other.owner_ = nullptr;
             }
+
             return *this;
         }
 

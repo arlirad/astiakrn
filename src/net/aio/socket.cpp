@@ -88,5 +88,4 @@ namespace astia::io::aio::operations {
             co_return installed ? installed.value.value : -EMFILE;
         }
     };
-
 } // namespace astia::io::aio::operations

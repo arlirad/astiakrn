@@ -249,5 +249,4 @@ namespace astia::io::aio::operations {
             co_return -EMFILE;
         }
     };
-
 } // namespace astia::io::aio::operations

@@ -71,5 +71,4 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
-
 } // namespace astia::io::aio::operations
