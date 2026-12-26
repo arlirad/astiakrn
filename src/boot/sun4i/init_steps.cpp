@@ -203,14 +203,18 @@ namespace astia::boot::armv7::sun4i::early {
     namespace {
         astia::dev::blk::partition_set mmb0_partitions;
 
-        void publish_mmb0_partitions(
+        struct publish_mmb0_partitions
+            : astia::evt::handler<publish_mmb0_partitions,
+                                  astia::dev::blk::blkdev_published> {
+            static void handle(
             astia::dev::blk::blkdev& block, const char* name, astia::hw::owner_id owner) {
-            if (name == nullptr || name[0] != 'm' || name[1] != 'm' ||
-                name[2] != 'b' || name[3] != '0' || name[4] != '\0')
-                return;
+                if (name == nullptr || name[0] != 'm' || name[1] != 'm' ||
+                    name[2] != 'b' || name[3] != '0' || name[4] != '\0')
+                    return;
 
-            (void) mmb0_partitions.publish(block, name, owner);
-        }
+                (void) mmb0_partitions.publish(block, name, owner);
+            }
+        };
 
         /// The SD card as a block device: byte requests come in through the
         /// shared blkdev cache, whole blocks go to the SD host driver.
@@ -262,10 +266,8 @@ namespace astia::boot::armv7::sun4i::early {
         static sd_block  block{host};
 
         static astia::dev::device_file file{&block};
-        static const bool partition_handler =
-            ctx.mediator.subscribe<astia::dev::blk::blkdev_published>(
-                ctx.blkdev_published, "sun4i-mmb0-partitions", 0,
-                &publish_mmb0_partitions);
+        static astia::evt::subscription partition_handler =
+            ctx.mediator.subscribe<publish_mmb0_partitions>();
 
         ccu::enable_mmc0(400000);
 
@@ -316,7 +318,7 @@ namespace astia::boot::armv7::sun4i::early {
         }
 
         ctx.mediator.notify<astia::dev::blk::blkdev_published>(
-            ctx.blkdev_published, block, "mmb0", astia::hw::kernel_owner);
+            block, "mmb0", astia::hw::kernel_owner);
 
         u32 sector[128]{};
 

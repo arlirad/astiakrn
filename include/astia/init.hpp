@@ -3,7 +3,6 @@
 #include <astia/common.hpp>
 #include <astia/core/context.hpp>
 #include <astia/core/task.hpp>
-#include <astia/dev/blk/partitions.hpp>
 
 namespace astia::init {
     enum class phase : u8 { early, memory, devices, subsystems, late };
@@ -30,10 +29,6 @@ namespace astia::init {
         /// for the life of the kernel (see boot::boot_info).
         const boot::boot_info* info = nullptr;
 
-        /// Block-device notification channel.  It is injected here so tests
-        /// can replace the channel without changing the mediator.
-        core::notification_channel<dev::blk::blkdev_published>
-            blkdev_published;
     };
 
     core::task<void> run_steps(const step* first, const step* last, context& ctx);
