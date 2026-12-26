@@ -38,4 +38,6 @@ namespace astia::io::aio::operations {
             co_return 0;
         }
     };
+
+    extern const operation_descriptor getpeername_descriptor = getpeername::descriptor;
 } // namespace astia::io::aio::operations

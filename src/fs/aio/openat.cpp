@@ -221,4 +221,6 @@ namespace astia::io::aio::operations {
             co_return installed ? installed.value.value : -EMFILE;
         }
     };
+
+    extern const operation_descriptor openat_descriptor = openat::descriptor;
 } // namespace astia::io::aio::operations

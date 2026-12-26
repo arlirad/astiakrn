@@ -67,4 +67,6 @@ namespace astia::io::aio::operations {
             co_return 0;
         }
     };
+
+    extern const operation_descriptor getsockopt_descriptor = getsockopt::descriptor;
 } // namespace astia::io::aio::operations

@@ -153,4 +153,6 @@ namespace astia::io::aio::operations {
             }
         }
     };
+
+    extern const operation_descriptor fcntl_descriptor = fcntl::descriptor;
 } // namespace astia::io::aio::operations

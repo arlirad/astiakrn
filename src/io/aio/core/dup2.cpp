@@ -37,4 +37,6 @@ namespace astia::io::aio::operations {
             co_return target;
         }
     };
+
+    extern const operation_descriptor dup2_descriptor = dup2::descriptor;
 } // namespace astia::io::aio::operations

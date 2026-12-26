@@ -25,4 +25,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i64>(result.value);
         }
     };
+
+    extern const operation_descriptor readv_descriptor = readv::descriptor;
 } // namespace astia::io::aio::operations

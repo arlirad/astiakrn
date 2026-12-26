@@ -55,4 +55,6 @@ namespace astia::io::aio::operations {
             co_return copied ? static_cast<i32>(copied.value) : -EIO;
         }
     };
+
+    extern const operation_descriptor readlinkat_descriptor = readlinkat::descriptor;
 } // namespace astia::io::aio::operations

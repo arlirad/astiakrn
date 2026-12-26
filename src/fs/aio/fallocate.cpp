@@ -41,4 +41,6 @@ namespace astia::io::aio::operations {
                              : static_cast<i32>(error_errno(result.error));
         }
     };
+
+    extern const operation_descriptor fallocate_descriptor = fallocate::descriptor;
 } // namespace astia::io::aio::operations

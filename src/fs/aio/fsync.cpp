@@ -22,4 +22,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(handle->sync());
         }
     };
+
+    extern const operation_descriptor fsync_descriptor = fsync::descriptor;
 } // namespace astia::io::aio::operations

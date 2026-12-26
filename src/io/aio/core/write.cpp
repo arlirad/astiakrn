@@ -29,4 +29,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i64>(result.value);
         }
     };
+
+    extern const operation_descriptor write_descriptor = write::descriptor;
 } // namespace astia::io::aio::operations

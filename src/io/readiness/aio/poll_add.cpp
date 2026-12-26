@@ -63,4 +63,6 @@ namespace astia::io::aio::operations {
             co_return aio_result::pending;
         }
     };
+
+    extern const operation_descriptor poll_add_descriptor = poll_add::descriptor;
 } // namespace astia::io::aio::operations

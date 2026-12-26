@@ -88,4 +88,6 @@ namespace astia::io::aio::operations {
             co_return installed ? installed.value.value : -EMFILE;
         }
     };
+
+    extern const operation_descriptor socket_descriptor = socket::descriptor;
 } // namespace astia::io::aio::operations

@@ -97,4 +97,6 @@ namespace astia::io::aio::operations {
             co_return -ENOENT;
         }
     };
+
+    extern const operation_descriptor cancel_descriptor = cancel::descriptor;
 } // namespace astia::io::aio::operations

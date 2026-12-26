@@ -85,4 +85,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
+
+    extern const operation_descriptor mkfifo_descriptor = mkfifo::descriptor;
 } // namespace astia::io::aio::operations

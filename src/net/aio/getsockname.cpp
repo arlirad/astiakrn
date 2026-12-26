@@ -38,4 +38,6 @@ namespace astia::io::aio::operations {
             co_return 0;
         }
     };
+
+    extern const operation_descriptor getsockname_descriptor = getsockname::descriptor;
 } // namespace astia::io::aio::operations

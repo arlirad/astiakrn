@@ -246,4 +246,6 @@ namespace astia::io::aio::operations {
             co_return publish(result);
         }
     };
+
+    extern const operation_descriptor statx_descriptor = statx::descriptor;
 } // namespace astia::io::aio::operations

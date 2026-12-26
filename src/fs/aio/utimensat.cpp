@@ -210,4 +210,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
+
+    extern const operation_descriptor utimensat_descriptor = utimensat::descriptor;
 } // namespace astia::io::aio::operations

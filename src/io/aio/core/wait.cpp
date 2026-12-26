@@ -13,4 +13,6 @@ namespace astia::io::aio::operations {
             co_return -ENOSYS;
         }
     };
+
+    extern const operation_descriptor wait_descriptor = wait::descriptor;
 } // namespace astia::io::aio::operations

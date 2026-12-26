@@ -20,4 +20,6 @@ namespace astia::io::aio::operations {
                 socket == nullptr ? -EOPNOTSUPP : socket->shutdown(view.op_flags()));
         }
     };
+
+    extern const operation_descriptor shutdown_descriptor = shutdown::descriptor;
 } // namespace astia::io::aio::operations

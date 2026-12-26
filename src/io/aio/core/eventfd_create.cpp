@@ -249,4 +249,7 @@ namespace astia::io::aio::operations {
             co_return -EMFILE;
         }
     };
+
+    extern const operation_descriptor eventfd_create_descriptor =
+        eventfd_create::descriptor;
 } // namespace astia::io::aio::operations

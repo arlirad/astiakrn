@@ -91,4 +91,6 @@ namespace astia::io::aio::operations {
             co_return aio_result::pending;
         }
     };
+
+    extern const operation_descriptor sleep_descriptor = sleep::descriptor;
 } // namespace astia::io::aio::operations

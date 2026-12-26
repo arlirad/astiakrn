@@ -170,4 +170,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(rc);
         }
     };
+
+    extern const operation_descriptor readdir_descriptor = readdir::descriptor;
 } // namespace astia::io::aio::operations

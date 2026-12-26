@@ -13,4 +13,6 @@ namespace astia::io::aio::operations {
             co_return 0;
         }
     };
+
+    extern const operation_descriptor nop_descriptor = nop::descriptor;
 } // namespace astia::io::aio::operations

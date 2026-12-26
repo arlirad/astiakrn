@@ -25,4 +25,6 @@ namespace astia::io::aio::operations {
             co_return fd ? static_cast<i64>(fd.value.value) : -EMFILE;
         }
     };
+
+    extern const operation_descriptor dup_descriptor = dup::descriptor;
 } // namespace astia::io::aio::operations

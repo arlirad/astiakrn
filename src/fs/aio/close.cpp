@@ -36,4 +36,6 @@ namespace astia::io::aio::operations {
             co_return 0;
         }
     };
+
+    extern const operation_descriptor close_descriptor = close::descriptor;
 } // namespace astia::io::aio::operations

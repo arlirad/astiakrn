@@ -115,4 +115,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(accepted.fd);
         }
     };
+
+    extern const operation_descriptor accept_descriptor = accept::descriptor;
 } // namespace astia::io::aio::operations

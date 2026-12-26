@@ -20,4 +20,6 @@ namespace astia::io::aio::operations {
                                                          : socket->listen(view.aux()));
         }
     };
+
+    extern const operation_descriptor listen_descriptor = listen::descriptor;
 } // namespace astia::io::aio::operations

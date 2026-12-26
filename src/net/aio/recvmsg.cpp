@@ -209,4 +209,6 @@ namespace astia::io::aio::operations {
             co_return resolved.reported;
         }
     };
+
+    extern const operation_descriptor recvmsg_descriptor = recvmsg::descriptor;
 } // namespace astia::io::aio::operations

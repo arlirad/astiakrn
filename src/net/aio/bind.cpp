@@ -49,4 +49,6 @@ namespace astia::io::aio::operations {
             co_return -EOPNOTSUPP;
         }
     };
+
+    extern const operation_descriptor bind_descriptor = bind::descriptor;
 } // namespace astia::io::aio::operations

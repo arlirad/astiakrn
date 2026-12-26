@@ -37,4 +37,6 @@ namespace astia::io::aio::operations {
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
+
+    extern const operation_descriptor ftruncate_descriptor = ftruncate::descriptor;
 } // namespace astia::io::aio::operations
