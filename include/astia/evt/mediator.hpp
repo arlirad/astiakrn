@@ -1,121 +1,10 @@
 #pragma once
 
-#include <astia/common.hpp>
+#include <astia/evt/channel.hpp>
+#include <astia/evt/handler.hpp>
+#include <astia/evt/subscription.hpp>
 
 namespace astia::evt {
-    class mediator;
-
-    class subscription {
-        public:
-        subscription() = default;
-        ~subscription() {
-            reset();
-        }
-
-        subscription(const subscription&) = delete;
-        subscription& operator=(const subscription&) = delete;
-
-        subscription(subscription&& other) noexcept
-            : owner_(other.owner_), slot_(other.slot_), index_(other.index_),
-              generation_(other.generation_), remove_(other.remove_) {
-            other.owner_ = nullptr;
-        }
-
-        subscription& operator=(subscription&& other) noexcept {
-            if (this != &other) {
-                reset();
-                owner_      = other.owner_;
-                slot_       = other.slot_;
-                index_      = other.index_;
-                generation_ = other.generation_;
-                remove_     = other.remove_;
-                other.owner_ = nullptr;
-            }
-            return *this;
-        }
-
-        void reset();
-
-        explicit operator bool() const {
-            return owner_ != nullptr;
-        }
-
-        private:
-        friend class mediator;
-        using remove_fn = void (*)(mediator&, usz, usz, u32);
-
-        subscription(mediator& owner, usz slot, usz index, u32 generation,
-                     remove_fn remove)
-            : owner_(&owner), slot_(slot), index_(index),
-              generation_(generation), remove_(remove) {}
-
-        mediator* owner_ = nullptr;
-        usz        slot_ = 0;
-        usz        index_ = 0;
-        u32        generation_ = 0;
-        remove_fn  remove_ = nullptr;
-    };
-
-    template <class Event>
-    class channel {
-        public:
-        using handler = typename Event::handler;
-
-        bool subscribe(handler call, usz& index, u32& generation) {
-            if (call == nullptr || count_ == capacity)
-                return false;
-
-            for (usz i = 0; i < capacity; ++i) {
-                if (entries_[i].used)
-                    continue;
-
-                entries_[i].call       = call;
-                entries_[i].used       = true;
-                entries_[i].generation = ++generation_source_;
-                ++count_;
-                index      = i;
-                generation = entries_[i].generation;
-                return true;
-            }
-            return false;
-        }
-
-        void unsubscribe(usz index, u32 generation) {
-            if (index >= capacity || !entries_[index].used ||
-                entries_[index].generation != generation)
-                return;
-
-            entries_[index] = {};
-            --count_;
-        }
-
-        template <typename... Args>
-        void notify(Args&&... args) const {
-            for (const entry& current : entries_) {
-                if (current.used)
-                    Event::invoke(current.call, static_cast<Args&&>(args)...);
-            }
-        }
-
-        private:
-        struct entry {
-            handler call       = nullptr;
-            u32     generation = 0;
-            bool    used       = false;
-        };
-
-        static constexpr usz capacity = 16;
-        entry entries_[capacity]{};
-        usz   count_ = 0;
-        u32   generation_source_ = 0;
-    };
-
-    template <class Derived, class Event>
-    struct handler {
-        using event_type = Event;
-        static constexpr typename Event::handler entry = &Derived::handle;
-    };
-
     class mediator {
         public:
         template <class Handler>
@@ -181,12 +70,6 @@ namespace astia::evt {
                 return value;
             }
             return nullptr;
-        }
-
-        template <class Event>
-        channel<Event>* find() {
-            return const_cast<channel<Event>*>(
-                static_cast<const mediator*>(this)->find<Event>());
         }
 
         template <class Event>
