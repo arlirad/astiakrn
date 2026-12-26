@@ -120,6 +120,13 @@ SECTIONS
         __stop_astia_syscall_handlers = .;
     }
 
+    . = ALIGN(8);
+    .evt_handlers : AT(ADDR(.evt_handlers) - kernel_image_base) {
+        __start_astia_evt_handlers = .;
+        KEEP(*(astia_evt_handlers))
+        __stop_astia_evt_handlers = .;
+    }
+
     /* Filled after the final link from this image's own ELF symtab. The
      * reserved bytes keep the linked addresses stable while the build tool
      * writes the exact names and addresses into the loadable image.

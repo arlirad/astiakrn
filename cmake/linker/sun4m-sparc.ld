@@ -121,6 +121,15 @@ SECTIONS
         __stop_astia_syscall_handlers = .;
     } :rodata
 
+    . = ALIGN(8);
+    __evt_handlers_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .evt_handlers : AT(__evt_handlers_lma)
+    {
+        __start_astia_evt_handlers = .;
+        KEEP(*(astia_evt_handlers))
+        __stop_astia_evt_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     . = ALIGN(4096);

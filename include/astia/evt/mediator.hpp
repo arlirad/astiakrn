@@ -5,22 +5,39 @@
 #include <astia/evt/subscription.hpp>
 
 namespace astia::evt {
+    extern "C" {
+    extern const descriptor* const __start_astia_evt_handlers[];
+    extern const descriptor* const __stop_astia_evt_handlers[];
+    }
+
     class mediator {
         public:
+        mediator() {
+            for (const descriptor* const* entry = __start_astia_evt_handlers;
+                 entry != __stop_astia_evt_handlers; ++entry) {
+                if (entry != nullptr && *entry != nullptr && (*entry)->install != nullptr)
+                    (*entry)->install(*this);
+            }
+        }
+
+        ~mediator() {
+            for (slot& current : slots_) {
+                if (current.destroy != nullptr) {
+                    current.destroy(current.storage);
+                    current = {};
+                }
+            }
+        }
+
+        mediator(const mediator&) = delete;
+        mediator& operator=(const mediator&) = delete;
+        mediator(mediator&&) = delete;
+        mediator& operator=(mediator&&) = delete;
+
         template <class Handler>
         subscription subscribe() {
             using event = typename Handler::event_type;
-            channel<event>* target = find_or_create<event>();
-            if (target == nullptr)
-                return {};
-
-            usz index = 0;
-            u32 generation = 0;
-            if (!target->subscribe(Handler::entry, index, generation))
-                return {};
-
-            return subscription(*this, slot_for<event>(), index, generation,
-                                &remove<event>);
+            return subscribe_entry<event>(Handler::entry);
         }
 
         template <class Event, typename... Args>
@@ -31,6 +48,35 @@ namespace astia::evt {
         }
 
         private:
+        template <class Derived, class Event>
+        friend struct handler;
+
+        template <class Event>
+        bool install(typename Event::handler call) {
+            channel<Event>* target = find_or_create<Event>();
+            if (target == nullptr)
+                return false;
+
+            usz index = 0;
+            u32 generation = 0;
+            return target->subscribe(call, index, generation);
+        }
+
+        template <class Event>
+        subscription subscribe_entry(typename Event::handler call) {
+            channel<Event>* target = find_or_create<Event>();
+            if (target == nullptr)
+                return {};
+
+            usz index = 0;
+            u32 generation = 0;
+            if (!target->subscribe(call, index, generation))
+                return {};
+
+            return subscription(*this, slot_for<Event>(), index, generation,
+                                &remove<Event>);
+        }
+
         static constexpr usz capacity = 8;
         static constexpr usz storage_size = 512;
 
@@ -142,5 +188,10 @@ namespace astia::evt {
         if (owner_ != nullptr && remove_ != nullptr)
             remove_(*owner_, slot_, index_, generation_);
         owner_ = nullptr;
+    }
+
+    template <class Derived, class Event>
+    void handler<Derived, Event>::install(mediator& target) {
+        (void) target.install<Event>(Derived::entry);
     }
 } // namespace astia::evt

@@ -111,6 +111,14 @@ SECTIONS
         __stop_astia_syscall_handlers = .;
     } :rodata
 
+    . = ALIGN(8);
+    .evt_handlers : AT(ADDR(.evt_handlers) - LOAD_DELTA)
+    {
+        __start_astia_evt_handlers = .;
+        KEEP(*(astia_evt_handlers))
+        __stop_astia_evt_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     .data : AT(ADDR(.data) - LOAD_DELTA) ALIGN(4096)

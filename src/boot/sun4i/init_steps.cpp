@@ -266,9 +266,6 @@ namespace astia::boot::armv7::sun4i::early {
         static sd_block  block{host};
 
         static astia::dev::device_file file{&block};
-        static astia::evt::subscription partition_handler =
-            ctx.mediator.subscribe<publish_mmb0_partitions>();
-
         ccu::enable_mmc0(400000);
 
         if (!host.initialize()) {
@@ -309,11 +306,6 @@ namespace astia::boot::armv7::sun4i::early {
         if (astia::fs::register_device_node(node, handle) < 0) {
             logs::error("node registration failed");
 
-            co_return astia::error_t::eio;
-        }
-
-        if (!partition_handler) {
-            logs::error("partition notification registration failed");
             co_return astia::error_t::eio;
         }
 
