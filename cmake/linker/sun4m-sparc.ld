@@ -130,6 +130,15 @@ SECTIONS
         __stop_astia_evt_handlers = .;
     } :rodata
 
+    . = ALIGN(8);
+    __netlink_handlers_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .netlink_handlers : AT(__netlink_handlers_lma)
+    {
+        __start_astia_netlink_handlers = .;
+        KEEP(*(astia_netlink_handlers))
+        __stop_astia_netlink_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     . = ALIGN(4096);

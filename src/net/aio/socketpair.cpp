@@ -61,6 +61,4 @@ namespace astia::io::aio::operations {
         }
     };
 
-    [[gnu::used, gnu::section("astia_aio_handlers")]]
-    extern const operation_descriptor socketpair_descriptor = socketpair::descriptor;
 } // namespace astia::io::aio::operations

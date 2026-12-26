@@ -26,6 +26,4 @@ namespace astia::io::aio::operations {
         }
     };
 
-    [[gnu::used, gnu::section("astia_aio_handlers")]]
-    extern const operation_descriptor read_descriptor = read::descriptor;
 } // namespace astia::io::aio::operations

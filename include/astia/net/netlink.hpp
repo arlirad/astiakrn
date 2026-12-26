@@ -114,6 +114,13 @@ namespace astia::net {
             Kind == message_kind::event ? &event_thunk : nullptr, Group};
 
         static constexpr netlink_descriptor descriptor{Type, entry};
+
+        [[gnu::used, gnu::section("astia_netlink_handlers")]]
+        inline static const netlink_descriptor* const registration{&descriptor};
+
+        [[gnu::used]] static void keep_registration() {
+            (void) registration;
+        }
     };
 
     /// Register one message type.  False when the type is zero, already

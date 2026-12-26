@@ -119,6 +119,14 @@ SECTIONS
         __stop_astia_evt_handlers = .;
     } :rodata
 
+    . = ALIGN(8);
+    .netlink_handlers : AT(ADDR(.netlink_handlers) - LOAD_DELTA)
+    {
+        __start_astia_netlink_handlers = .;
+        KEEP(*(astia_netlink_handlers))
+        __stop_astia_netlink_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     .data : AT(ADDR(.data) - LOAD_DELTA) ALIGN(4096)

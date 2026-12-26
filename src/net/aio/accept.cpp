@@ -116,6 +116,4 @@ namespace astia::io::aio::operations {
         }
     };
 
-    [[gnu::used, gnu::section("astia_aio_handlers")]]
-    extern const operation_descriptor accept_descriptor = accept::descriptor;
 } // namespace astia::io::aio::operations
