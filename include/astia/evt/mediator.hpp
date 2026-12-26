@@ -154,10 +154,10 @@ namespace astia::evt {
 
         template <class Event>
         channel<Event>* find_or_create() {
-            const void* identity         = key<Event>();
+            const void* identity = key<Event>();
 
-            const u64   type_fingerprint = fingerprint<Event>();
-            const usz   start            = bucket<Event>();
+            const u64 type_fingerprint = fingerprint<Event>();
+            const usz start            = bucket<Event>();
 
             for (usz probe = 0; probe < capacity; ++probe) {
                 const usz index = (start + probe) % capacity;
@@ -174,7 +174,7 @@ namespace astia::evt {
                     continue;
 
                 static_assert(sizeof(channel<Event>) <= storage_size);
-                auto* value               = new (slots_[index].storage) channel<Event>{};
+                auto* value = new (slots_[index].storage) channel<Event>{};
 
                 slots_[index].key         = identity;
                 slots_[index].fingerprint = type_fingerprint;
@@ -188,10 +188,10 @@ namespace astia::evt {
 
         template <class Event>
         const channel<Event>* find() const {
-            const void* identity         = key<Event>();
+            const void* identity = key<Event>();
 
-            const u64   type_fingerprint = fingerprint<Event>();
-            const usz   start            = bucket<Event>();
+            const u64 type_fingerprint = fingerprint<Event>();
+            const usz start            = bucket<Event>();
 
             for (usz probe = 0; probe < capacity; ++probe) {
                 const slot& current = slots_[(start + probe) % capacity];
@@ -205,10 +205,10 @@ namespace astia::evt {
 
         template <class Event>
         usz slot_for() const {
-            const void* identity         = key<Event>();
+            const void* identity = key<Event>();
 
-            const u64   type_fingerprint = fingerprint<Event>();
-            const usz   start            = bucket<Event>();
+            const u64 type_fingerprint = fingerprint<Event>();
+            const usz start            = bucket<Event>();
 
             for (usz probe = 0; probe < capacity; ++probe) {
                 const usz index = (start + probe) % capacity;
