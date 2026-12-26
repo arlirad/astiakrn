@@ -28,7 +28,6 @@ namespace astia::init {
         /// Typed, bootloader-agnostic handoff, set by the boot step. Stays valid
         /// for the life of the kernel (see boot::boot_info).
         const boot::boot_info* info = nullptr;
-
     };
 
     core::task<void> run_steps(const step* first, const step* last, context& ctx);
@@ -39,16 +38,16 @@ namespace astia::init {
     core::task<void> run_late(context& ctx);
 } // namespace astia::init
 
-#define ASTIA_INIT_STEP_BASE(phase_, name, fn, needs_arr, after_arr, opt_)                        \
-    static const char* const* const  astia_init_needs_ptr_##name = needs_arr;                     \
-    static const char* const* const  astia_init_after_ptr_##name = after_arr;                     \
-    static const ::astia::init::step astia_init_step_##name __attribute__((                       \
-        used, section(".initcall"), aligned(8)))                 = {#name,                        \
-                                                                    ::astia::init::phase::phase_, \
-                                                                    fn,                           \
-                                                                    astia_init_needs_ptr_##name,  \
-                                                                    astia_init_after_ptr_##name,  \
-                                                                    opt_};
+#define ASTIA_INIT_STEP_BASE(phase_, name, fn, needs_arr, after_arr, opt_)        \
+    static const char* const* const  astia_init_needs_ptr_##name = needs_arr;     \
+    static const char* const* const  astia_init_after_ptr_##name = after_arr;     \
+    static const ::astia::init::step astia_init_step_##name __attribute__((       \
+        used, section(".initcall"), aligned(8))) = {#name,                        \
+                                                    ::astia::init::phase::phase_, \
+                                                    fn,                           \
+                                                    astia_init_needs_ptr_##name,  \
+                                                    astia_init_after_ptr_##name,  \
+                                                    opt_};
 
 #define ASTIA_INIT_STEP_0(phase_, name, fn, d1, d2, d3)                    \
     static const char* const        astia_init_needs_##name[] = {nullptr}; \

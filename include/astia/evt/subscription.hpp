@@ -12,7 +12,7 @@ namespace astia::evt {
             reset();
         }
 
-        subscription(const subscription&) = delete;
+        subscription(const subscription&)            = delete;
         subscription& operator=(const subscription&) = delete;
 
         subscription(subscription&& other) noexcept
@@ -24,11 +24,11 @@ namespace astia::evt {
         subscription& operator=(subscription&& other) noexcept {
             if (this != &other) {
                 reset();
-                owner_      = other.owner_;
-                slot_       = other.slot_;
-                index_      = other.index_;
-                generation_ = other.generation_;
-                remove_     = other.remove_;
+                owner_       = other.owner_;
+                slot_        = other.slot_;
+                index_       = other.index_;
+                generation_  = other.generation_;
+                remove_      = other.remove_;
                 other.owner_ = nullptr;
             }
             return *this;
@@ -46,13 +46,13 @@ namespace astia::evt {
 
         subscription(mediator& owner, usz slot, usz index, u32 generation,
                      remove_fn remove)
-            : owner_(&owner), slot_(slot), index_(index),
-              generation_(generation), remove_(remove) {}
+            : owner_(&owner), slot_(slot), index_(index), generation_(generation),
+              remove_(remove) {}
 
-        mediator* owner_ = nullptr;
-        usz        slot_ = 0;
-        usz        index_ = 0;
-        u32        generation_ = 0;
-        remove_fn  remove_ = nullptr;
+        mediator* owner_      = nullptr;
+        usz       slot_       = 0;
+        usz       index_      = 0;
+        u32       generation_ = 0;
+        remove_fn remove_     = nullptr;
     };
 } // namespace astia::evt

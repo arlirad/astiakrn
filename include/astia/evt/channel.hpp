@@ -16,12 +16,12 @@ namespace astia::evt {
                 if (entries_[i].used)
                     continue;
 
-                entries_[i].call       = call;
-                entries_[i].used       = true;
-                entries_[i].generation = ++generation_source_;
+                entries_[i].call         = call;
+                entries_[i].used         = true;
+                entries_[i].generation   = ++generation_source_;
                 active_[active_count_++] = i;
-                index      = i;
-                generation = entries_[i].generation;
+                index                    = i;
+                generation               = entries_[i].generation;
                 return true;
             }
             return false;
@@ -58,9 +58,9 @@ namespace astia::evt {
         };
 
         static constexpr usz capacity = 16;
-        entry entries_[capacity]{};
-        usz   active_[capacity]{};
-        usz   active_count_ = 0;
-        u32   generation_source_ = 0;
+        entry                entries_[capacity]{};
+        usz                  active_[capacity]{};
+        usz                  active_count_      = 0;
+        u32                  generation_source_ = 0;
     };
 } // namespace astia::evt

@@ -904,8 +904,7 @@ namespace astia::net {
 
             for (const netlink_descriptor* const* entry = __start_astia_netlink_handlers;
                  entry != __stop_astia_netlink_handlers; ++entry) {
-                if (*entry == nullptr ||
-                    !handlers.install(**entry, core::kernel_owner))
+                if (*entry == nullptr || !handlers.install(**entry, core::kernel_owner))
                     co_return astia::error_t::eio;
             }
 

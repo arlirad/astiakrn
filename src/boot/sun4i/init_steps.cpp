@@ -206,8 +206,8 @@ namespace astia::boot::armv7::sun4i::early {
         struct publish_mmb0_partitions
             : astia::evt::handler<publish_mmb0_partitions,
                                   astia::dev::blk::blkdev_published> {
-            static void handle(
-            astia::dev::blk::blkdev& block, const char* name, astia::hw::owner_id owner) {
+            static void handle(astia::dev::blk::blkdev& block, const char* name,
+                               astia::hw::owner_id owner) {
                 if (name == nullptr || name[0] != 'm' || name[1] != 'm' ||
                     name[2] != 'b' || name[3] != '0' || name[4] != '\0')
                     return;
@@ -309,8 +309,8 @@ namespace astia::boot::armv7::sun4i::early {
             co_return astia::error_t::eio;
         }
 
-        ctx.mediator.notify<astia::dev::blk::blkdev_published>(
-            block, "mmb0", astia::hw::kernel_owner);
+        ctx.mediator.notify<astia::dev::blk::blkdev_published>(block, "mmb0",
+                                                               astia::hw::kernel_owner);
 
         u32 sector[128]{};
 

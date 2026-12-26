@@ -13,26 +13,34 @@ namespace astia::evt {
     class mediator {
         public:
         mediator() {
-            for (const descriptor* const* entry = __start_astia_evt_handlers;
-                 entry != __stop_astia_evt_handlers; ++entry) {
-                if (entry != nullptr && *entry != nullptr && (*entry)->install != nullptr)
-                    (*entry)->install(*this);
+            register_handlers();
+        }
+
+        mediator(const mediator&) {
+            register_handlers();
+        }
+
+        mediator& operator=(const mediator&) {
+            clear();
+            register_handlers();
+            return *this;
+        }
+
+        mediator(mediator&&) {
+            register_handlers();
+        }
+
+        mediator& operator=(mediator&& other) {
+            if (this != &other) {
+                clear();
+                register_handlers();
             }
+            return *this;
         }
 
         ~mediator() {
-            for (slot& current : slots_) {
-                if (current.destroy != nullptr) {
-                    current.destroy(current.storage);
-                    current = {};
-                }
-            }
+            clear();
         }
-
-        mediator(const mediator&) = delete;
-        mediator& operator=(const mediator&) = delete;
-        mediator(mediator&&) = delete;
-        mediator& operator=(mediator&&) = delete;
 
         template <class Handler>
         subscription subscribe() {
@@ -48,6 +56,23 @@ namespace astia::evt {
         }
 
         private:
+        void register_handlers() {
+            for (const descriptor* const* entry = __start_astia_evt_handlers;
+                 entry != __stop_astia_evt_handlers; ++entry) {
+                if (entry != nullptr && *entry != nullptr && (*entry)->install != nullptr)
+                    (*entry)->install(*this);
+            }
+        }
+
+        void clear() {
+            for (slot& current : slots_) {
+                if (current.destroy != nullptr) {
+                    current.destroy(current.storage);
+                    current = {};
+                }
+            }
+        }
+
         template <class Derived, class Event>
         friend struct handler;
 
@@ -57,7 +82,7 @@ namespace astia::evt {
             if (target == nullptr)
                 return false;
 
-            usz index = 0;
+            usz index      = 0;
             u32 generation = 0;
             return target->subscribe(call, index, generation);
         }
@@ -68,7 +93,7 @@ namespace astia::evt {
             if (target == nullptr)
                 return {};
 
-            usz index = 0;
+            usz index      = 0;
             u32 generation = 0;
             if (!target->subscribe(call, index, generation))
                 return {};
@@ -77,13 +102,13 @@ namespace astia::evt {
                                 &remove<Event>);
         }
 
-        static constexpr usz capacity = 8;
+        static constexpr usz capacity     = 8;
         static constexpr usz storage_size = 512;
 
         struct slot {
-            const void* key = nullptr;
+            const void* key         = nullptr;
             u64         fingerprint = 0;
-            void (*destroy)(void*) = nullptr;
+            void (*destroy)(void*)  = nullptr;
             alignas(16) unsigned char storage[storage_size]{};
         };
 
@@ -120,9 +145,9 @@ namespace astia::evt {
 
         template <class Event>
         channel<Event>* find_or_create() {
-            const void* identity = key<Event>();
-            const u64 type_fingerprint = fingerprint<Event>();
-            const usz start = bucket<Event>();
+            const void* identity         = key<Event>();
+            const u64   type_fingerprint = fingerprint<Event>();
+            const usz   start            = bucket<Event>();
             for (usz probe = 0; probe < capacity; ++probe) {
                 const usz index = (start + probe) % capacity;
                 if (slots_[index].key == identity &&
@@ -136,7 +161,7 @@ namespace astia::evt {
                     continue;
 
                 static_assert(sizeof(channel<Event>) <= storage_size);
-                auto* value = new (slots_[index].storage) channel<Event>{};
+                auto* value               = new (slots_[index].storage) channel<Event>{};
                 slots_[index].key         = identity;
                 slots_[index].fingerprint = type_fingerprint;
                 slots_[index].destroy     = &destroy<Event>;
@@ -147,13 +172,12 @@ namespace astia::evt {
 
         template <class Event>
         const channel<Event>* find() const {
-            const void* identity = key<Event>();
-            const u64 type_fingerprint = fingerprint<Event>();
-            const usz start = bucket<Event>();
+            const void* identity         = key<Event>();
+            const u64   type_fingerprint = fingerprint<Event>();
+            const usz   start            = bucket<Event>();
             for (usz probe = 0; probe < capacity; ++probe) {
                 const slot& current = slots_[(start + probe) % capacity];
-                if (current.key == identity &&
-                    current.fingerprint == type_fingerprint)
+                if (current.key == identity && current.fingerprint == type_fingerprint)
                     return reinterpret_cast<const channel<Event>*>(current.storage);
             }
             return nullptr;
@@ -161,9 +185,9 @@ namespace astia::evt {
 
         template <class Event>
         usz slot_for() const {
-            const void* identity = key<Event>();
-            const u64 type_fingerprint = fingerprint<Event>();
-            const usz start = bucket<Event>();
+            const void* identity         = key<Event>();
+            const u64   type_fingerprint = fingerprint<Event>();
+            const usz   start            = bucket<Event>();
             for (usz probe = 0; probe < capacity; ++probe) {
                 const usz index = (start + probe) % capacity;
                 if (slots_[index].key == identity &&
