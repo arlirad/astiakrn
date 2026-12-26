@@ -98,6 +98,5 @@ namespace astia::io::aio::operations {
         }
     };
 
-    [[gnu::used, gnu::section("astia_aio_handlers")]]
     extern const operation_descriptor cancel_descriptor = cancel::descriptor;
 } // namespace astia::io::aio::operations

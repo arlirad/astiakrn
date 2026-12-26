@@ -102,6 +102,24 @@ SECTIONS
         __stop_astia_syscall_handlers = .;
     } :rodata
 
+    . = ALIGN(8);
+    .evt_handlers :
+        AT(ADDR(.evt_handlers) - KERNEL_VMA + KERNEL_LMA)
+    {
+        __start_astia_evt_handlers = .;
+        KEEP(*(astia_evt_handlers))
+        __stop_astia_evt_handlers = .;
+    } :rodata
+
+    . = ALIGN(8);
+    .netlink_handlers :
+        AT(ADDR(.netlink_handlers) - KERNEL_VMA + KERNEL_LMA)
+    {
+        __start_astia_netlink_handlers = .;
+        KEEP(*(astia_netlink_handlers))
+        __stop_astia_netlink_handlers = .;
+    } :rodata
+
     __rodata_end = .;
 
     .data : ALIGN(4096)

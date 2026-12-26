@@ -228,9 +228,7 @@ namespace astia::net {
     } // namespace
 
     bool init_devd() {
-        return register_netlink_handler(device_event_handler::descriptor) &&
-               register_netlink_handler(device_list_handler::descriptor) &&
-               hw::register_device_event_listener(&device_available);
+        return hw::register_device_event_listener(&device_available);
     }
 
     core::task<void> step_devd(astia::init::context&) {

@@ -7,16 +7,52 @@
 
 namespace astia::io::aio::registry {
     extern "C" {
-    extern const operation_descriptor __start_astia_aio_handlers[];
-    extern const operation_descriptor __stop_astia_aio_handlers[];
+    extern const operation_descriptor* const __start_astia_aio_handlers[]
+        __attribute__((weak));
+    extern const operation_descriptor* const __stop_astia_aio_handlers[]
+        __attribute__((weak));
     }
 
+    namespace {
+        operation_descriptor discovered[opcode_count]{};
+        bool                 discovered_ready = false;
+
+        void discover() {
+            if (discovered_ready)
+                return;
+
+            const operation_descriptor* const* start = __start_astia_aio_handlers;
+            const operation_descriptor* const* stop  = __stop_astia_aio_handlers;
+
+            if (start == nullptr || stop == nullptr || start > stop) {
+                discovered_ready = true;
+
+                return;
+            }
+
+            const usz count = static_cast<usz>(stop - start);
+
+            for (usz index = 0; index < count; ++index) {
+                const operation_descriptor* entry = start[index];
+
+                if (entry != nullptr && valid_opcode(entry->id))
+                    discovered[static_cast<usz>(entry->id)] = *entry;
+            }
+
+            discovered_ready = true;
+        }
+    } // namespace
+
     const operation_descriptor* entries() {
-        return __start_astia_aio_handlers;
+        discover();
+
+        return discovered;
     }
 
     usz size() {
-        return static_cast<usz>(__stop_astia_aio_handlers - __start_astia_aio_handlers);
+        discover();
+
+        return opcode_count;
     }
 
     namespace {

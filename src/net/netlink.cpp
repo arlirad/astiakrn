@@ -42,6 +42,11 @@ namespace astia::net {
 
         constexpr u32 netlink_domain_tag = 0x4E4C; // 'N' 'L'
 
+        extern "C" {
+        extern const netlink_descriptor* const __start_astia_netlink_handlers[];
+        extern const netlink_descriptor* const __stop_astia_netlink_handlers[];
+        }
+
         bool install_netlink_handler(const void* descriptor, core::owner_id owner) {
             return handlers.install(*static_cast<const netlink_descriptor*>(descriptor),
                                     owner);
@@ -894,9 +899,16 @@ namespace astia::net {
         };
 
         core::task<void> step_netlink_domain(astia::init::context&) {
-            co_return astia::core::register_handler_domain(netlink_domain_entry)
-                ? astia::error_t::enone
-                : astia::error_t::eio;
+            if (!astia::core::register_handler_domain(netlink_domain_entry))
+                co_return astia::error_t::eio;
+
+            for (const netlink_descriptor* const* entry = __start_astia_netlink_handlers;
+                 entry != __stop_astia_netlink_handlers; ++entry) {
+                if (*entry == nullptr || !handlers.install(**entry, core::kernel_owner))
+                    co_return astia::error_t::eio;
+            }
+
+            co_return astia::error_t::enone;
         }
 
         core::task<void> step_netlink(astia::init::context&) {
