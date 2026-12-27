@@ -88,7 +88,7 @@ namespace astia::di {
         }
 
         template <typename Service>
-        void bind(Service& service) noexcept {
+        void provide(Service& service) noexcept {
             binding<Service, Bindings...>().bind(service);
         }
 

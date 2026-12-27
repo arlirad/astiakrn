@@ -6,12 +6,20 @@
 using logs = astia::log::context<"dev">::child<"framebuffer">;
 
 #include "../dev/console.hpp"
+#include "blk/partitioner.hpp"
 #include "chr/pseudo.hpp"
 #include "chr/tty/framebuffer_console.hpp"
 #include "chr/tty/uart16550_tty.hpp"
 #include "chr/tty/virtual_tty.hpp"
 
 namespace astia::dev {
+    static core::task<void> step_partitioner(init::context& ctx) {
+        static blk::partitioner partitions{};
+
+        ctx.provide(partitions);
+        co_return astia::error_t::enone;
+    }
+
     // UART bring-up first: the console must be solid before paging,
     // heap or interrupts exist.  The ring/IRQ half is a separate step
     // because it needs the PIC remap and IDT that `interrupts` arms.
@@ -70,6 +78,7 @@ namespace astia::dev {
     }
 } // namespace astia::dev
 
+ASTIA_INIT_STEP(devices, partitioner, astia::dev::step_partitioner, "di")
 ASTIA_INIT_STEP(early, uart16550, astia::dev::step_uart16550)
 ASTIA_INIT_STEP(devices, uart16550_irq, astia::dev::step_uart16550_irq, "uart16550",
                 "interrupts", "fs")
