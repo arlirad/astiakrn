@@ -3,7 +3,6 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
-#include <astia/di/context.hpp>
 #include <astia/di/inject.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/device.hpp>
@@ -193,9 +192,6 @@ namespace astia::hw {
         public:
         driver() = default;
 
-        /// Context-aware construction for drivers that use `di::inject`.
-        explicit driver(di::context& context) : _context(&context) {}
-
         virtual ~driver() = default;
 
         virtual const char* name() const                           = 0;
@@ -258,19 +254,10 @@ namespace astia::hw {
             return _owner;
         }
 
-        void bind_context(di::context& context) {
-            _context = &context;
-        }
-
-        di::context* context() const {
-            return _context;
-        }
-
         private:
         friend class driver_registry;
 
-        owner_id     _owner{};
-        di::context* _context = nullptr;
+        owner_id _owner{};
     };
 
     class driver_registry {
@@ -384,10 +371,6 @@ namespace astia::hw {
         /// waiting for that module binds without a second request.  Returns
         /// the number bound, or the first unexpected driver error.
         core::task<i64> rebind_pending();
-
-        void bind_context(di::context& context) {
-            _context = &context;
-        }
 
         private:
         /// Binding lifecycle.  `claiming` is a device id reserved by one
@@ -552,7 +535,6 @@ namespace astia::hw {
         mutable core::spinlock  _lock{};
         u32                     _driver_count = 0;
         u32                     _device_count = 0; // bound + claiming
-        di::context*            _context      = nullptr;
     };
 
     driver_registry& drivers();

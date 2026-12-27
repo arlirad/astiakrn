@@ -1614,9 +1614,7 @@ namespace astia::hw {
     /// Late-phase step: enumerate the bus and bind drivers.  It runs after the
     /// scheduler and interrupts are up because a driver probe may wait on a
     /// completion.
-    core::task<void> step_pci(init::context& context) {
-        drivers().bind_context(context);
-
+    core::task<void> step_pci(init::context&) {
         auto enumerated = co_await pci_enumerate();
         if (!enumerated) {
             logs::error("PCI enumeration failed");
