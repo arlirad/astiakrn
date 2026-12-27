@@ -1,6 +1,6 @@
 #pragma once
 
-#include <astia/core/context.hpp>
+#include <astia/di/context.hpp>
 
 #include <tuple>
 
@@ -11,14 +11,14 @@ namespace astia::di {
     /// context once in its constructor:
     ///
     ///     class driver : public di::inject<evt::mediator> {
-    ///         explicit driver(core::context& context) : inject(context) {}
+    ///         explicit driver(di::context& context) : inject(context) {}
     ///     };
     ///
     /// Dependencies are accessed with `dependency<T>()`.
     template <typename... Dependencies>
     class inject {
         public:
-        explicit inject(core::context& context)
+        explicit inject(di::context& context)
             : _dependencies(context.get<Dependencies>()...) {}
 
         inject(const inject&)            = delete;

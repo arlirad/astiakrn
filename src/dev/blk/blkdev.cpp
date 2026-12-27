@@ -1,11 +1,11 @@
 #include <astia/api/errno.h>
-#include <astia/core/context.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/blk/cache.hpp>
 #include <astia/dev/blk/partitions.hpp>
+#include <astia/di/context.hpp>
 
 namespace astia::dev::blk {
-    void blkdev::bind_context(core::context& context) {
+    void blkdev::bind_context(di::context& context) {
         context_ = &context;
     }
 

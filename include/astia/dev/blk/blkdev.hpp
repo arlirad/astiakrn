@@ -2,7 +2,7 @@
 
 #include <astia/dev/device.hpp>
 
-namespace astia::core {
+namespace astia::di {
     struct context;
 }
 
@@ -57,9 +57,9 @@ namespace astia::dev::blk {
         /// cached block is never reinterpreted under a new geometry.
         void configure_geometry(u64 size_bytes, u32 block_size);
 
-        void bind_context(core::context& context);
+        void bind_context(di::context& context);
 
-        core::context* context() const {
+        di::context* context() const {
             return context_;
         }
 
@@ -113,9 +113,9 @@ namespace astia::dev::blk {
 
         bool cache_enabled_ = true;
 
-        u64            size_bytes_;
-        u32            block_size_;
-        core::context* context_        = nullptr;
-        bool           has_partitions_ = false;
+        u64          size_bytes_;
+        u32          block_size_;
+        di::context* context_        = nullptr;
+        bool         has_partitions_ = false;
     };
 } // namespace astia::dev::blk

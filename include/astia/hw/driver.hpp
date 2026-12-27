@@ -1,9 +1,9 @@
 #pragma once
 
 #include <astia/common.hpp>
-#include <astia/core/context.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/di/context.hpp>
 #include <astia/di/inject.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/device.hpp>
@@ -194,7 +194,7 @@ namespace astia::hw {
         driver() = default;
 
         /// Context-aware construction for drivers that use `di::inject`.
-        explicit driver(core::context& context) : _context(&context) {}
+        explicit driver(di::context& context) : _context(&context) {}
 
         virtual ~driver() = default;
 
@@ -258,19 +258,19 @@ namespace astia::hw {
             return _owner;
         }
 
-        void bind_context(core::context& context) {
+        void bind_context(di::context& context) {
             _context = &context;
         }
 
-        core::context* context() const {
+        di::context* context() const {
             return _context;
         }
 
         private:
         friend class driver_registry;
 
-        owner_id       _owner{};
-        core::context* _context = nullptr;
+        owner_id     _owner{};
+        di::context* _context = nullptr;
     };
 
     class driver_registry {
@@ -385,7 +385,7 @@ namespace astia::hw {
         /// the number bound, or the first unexpected driver error.
         core::task<i64> rebind_pending();
 
-        void bind_context(core::context& context) {
+        void bind_context(di::context& context) {
             _context = &context;
         }
 
@@ -552,7 +552,7 @@ namespace astia::hw {
         mutable core::spinlock  _lock{};
         u32                     _driver_count = 0;
         u32                     _device_count = 0; // bound + claiming
-        core::context*          _context      = nullptr;
+        di::context*            _context      = nullptr;
     };
 
     driver_registry& drivers();

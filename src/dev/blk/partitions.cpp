@@ -1,7 +1,7 @@
 #include <astia/api/errno.h>
 #include <astia/atomic.hpp>
-#include <astia/core/context.hpp>
 #include <astia/dev/blk/partitions.hpp>
+#include <astia/di/context.hpp>
 #include <astia/sysvars.hpp>
 
 #include "partitioner.hpp"

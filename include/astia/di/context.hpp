@@ -6,7 +6,7 @@ namespace astia::dev::blk {
     class partitioner;
 }
 
-namespace astia::core {
+namespace astia::di {
     /// Kernel-wide dependency bundle for a kernel entry point.
     struct context {
         using mediator_type = evt::mediator;
@@ -32,4 +32,4 @@ namespace astia::core {
     inline context* context::get<context>() noexcept {
         return this;
     }
-} // namespace astia::core
+} // namespace astia::di

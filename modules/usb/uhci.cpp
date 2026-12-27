@@ -208,11 +208,11 @@ namespace astia::usb::uhci {
                 owner_ = value;
             }
 
-            void set_context(astia::core::context& value) {
+            void set_context(astia::di::context& value) {
                 context_ = &value;
             }
 
-            astia::core::context* context() const {
+            astia::di::context* context() const {
                 return context_;
             }
 
@@ -2173,7 +2173,7 @@ namespace astia::usb::uhci {
             bool                     storage_in_toggle_    = false;
             bool                     storage_out_toggle_   = false;
             astia::hw::owner_id      owner_{};
-            astia::core::context*    context_ = nullptr;
+            astia::di::context*      context_ = nullptr;
             astia::core::spinlock    transfer_lock_{};
 
             struct port_record {
