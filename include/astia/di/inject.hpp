@@ -29,6 +29,11 @@ namespace astia::di {
         inject(const inject&)            = delete;
         inject& operator=(const inject&) = delete;
 
+        template <typename Dependency>
+        decltype(auto) resolve() {
+            return dependency<Dependency>();
+        }
+
         protected:
         template <typename Dependency>
         decltype(auto) dependency() {
