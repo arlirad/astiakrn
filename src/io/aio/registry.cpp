@@ -12,7 +12,7 @@ namespace astia::io::aio::registry {
     }
 
     namespace {
-        [[gnu::used, gnu::section("astia_aio_handlers")]]
+        [[gnu::used, gnu::retain, gnu::section("astia_aio_handlers")]]
         const operation_descriptor* const handler_section_anchor = nullptr;
 
         operation_descriptor discovered[opcode_count]{};

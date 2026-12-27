@@ -214,7 +214,7 @@ namespace astia::io::aio {
         static constexpr operation_descriptor descriptor =
             aio_domain::make<Derived, Opcode, View>();
 
-        [[gnu::used, gnu::section("astia_aio_handlers")]]
+        [[gnu::used, gnu::retain, gnu::section("astia_aio_handlers")]]
         inline static const operation_descriptor* const registration{&descriptor};
 
         [[gnu::used]] static void keep_registration() {
