@@ -1,6 +1,6 @@
 #pragma once
 
-#include <astia/di/context.hpp>
+#include <astia/di/inject.hpp>
 
 namespace astia::di {
     /// A typed, non-owning reference to a DI service.
@@ -11,8 +11,7 @@ namespace astia::di {
 
         explicit ref(context& value) : _value(value.resolve<Service>()) {}
 
-        template <typename Source>
-        explicit ref(Source& source) : _value(&source.template resolve<Service>()) {}
+        explicit ref(inject& source) : _value(source.resolve<Service>()) {}
 
         Service& get() const noexcept {
             return *_value;
