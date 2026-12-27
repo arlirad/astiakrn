@@ -289,4 +289,70 @@ namespace astia::dev::blk {
         _base[0] = '\0';
         _bound   = false;
     }
+    bool partitioner::publish(blkdev& parent, const char* base_name, hw::owner_id owner) {
+        for (u32 index = 0; index < max_devices; ++index) {
+            slot& current = _slots[index];
+
+            if (current.parent != &parent)
+                continue;
+
+            return current.partitions.publish(parent, base_name, owner);
+        }
+
+        if (_count == max_devices)
+            return false;
+
+        for (u32 index = 0; index < max_devices; ++index) {
+            slot& current = _slots[index];
+
+            if (current.parent != nullptr)
+                continue;
+
+            if (!current.partitions.publish(parent, base_name, owner))
+                return false;
+
+            current.parent = &parent;
+            ++_count;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool partitioner::rescan(blkdev& parent) {
+        for (slot& current : _slots) {
+            if (current.parent == &parent)
+                return current.partitions.rescan();
+        }
+
+        return false;
+    }
+
+    bool partitioner::withdraw(blkdev& parent) {
+        for (slot& current : _slots) {
+            if (current.parent != &parent)
+                continue;
+
+            current.partitions.withdraw();
+            current.parent = nullptr;
+            --_count;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    void partitioner::withdraw_all() {
+        for (slot& current : _slots) {
+            if (current.parent == nullptr)
+                continue;
+
+            current.partitions.withdraw();
+            current.parent = nullptr;
+        }
+
+        _count = 0;
+    }
 } // namespace astia::dev::blk
