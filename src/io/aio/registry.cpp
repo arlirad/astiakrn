@@ -7,13 +7,14 @@
 
 namespace astia::io::aio::registry {
     extern "C" {
-    extern const operation_descriptor* const __start_astia_aio_handlers[]
-        __attribute__((weak));
-    extern const operation_descriptor* const __stop_astia_aio_handlers[]
-        __attribute__((weak));
+    extern const operation_descriptor* const __start_astia_aio_handlers[];
+    extern const operation_descriptor* const __stop_astia_aio_handlers[];
     }
 
     namespace {
+        [[gnu::used, gnu::section("astia_aio_handlers")]]
+        const operation_descriptor* const handler_section_anchor = nullptr;
+
         operation_descriptor discovered[opcode_count]{};
         bool                 discovered_ready = false;
 
