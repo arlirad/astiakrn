@@ -14,13 +14,13 @@ namespace astia::di {
     struct context;
     inline context* active_context = nullptr;
 
-    /// Kernel-wide dependency bundle for a kernel entry point.
-    struct context : context_base<deferred<singleton<evt::mediator>>,
-                                  deferred<singleton<astia::dev::blk::partitioner>>> {
-        using base = context_base<deferred<singleton<evt::mediator>>,
-                                  deferred<singleton<astia::dev::blk::partitioner>>>;
+    using kernel_context_base =
+        context_base<deferred<singleton<evt::mediator>>,
+                     deferred<singleton<astia::dev::blk::partitioner>>>;
 
-        using base::provide;
+    /// Kernel-wide dependency bundle for a kernel entry point.
+    struct context : kernel_context_base {
+        using base = kernel_context_base;
 
         template <typename Service>
         decltype(auto) resolve() {
