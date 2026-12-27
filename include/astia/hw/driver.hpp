@@ -4,6 +4,7 @@
 #include <astia/core/context.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/di/inject.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/device.hpp>
 #include <astia/mm/shptr.hpp>
@@ -190,6 +191,11 @@ namespace astia::hw {
     /// real suspension with -EWOULDBLOCK.
     class driver {
         public:
+        driver() = default;
+
+        /// Context-aware construction for drivers that use `di::inject`.
+        explicit driver(core::context& context) : _context(&context) {}
+
         virtual ~driver() = default;
 
         virtual const char* name() const                           = 0;
