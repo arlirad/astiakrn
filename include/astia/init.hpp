@@ -1,6 +1,7 @@
 #pragma once
 #include <astia/boot/types.hpp>
 #include <astia/common.hpp>
+#include <astia/core/context.hpp>
 #include <astia/core/task.hpp>
 
 namespace astia::init {
@@ -19,7 +20,7 @@ namespace astia::init {
         bool               optional;
     };
 
-    struct context {
+    struct context : core::context {
         /// Raw loader handoff: physical address of the protocol's start info.
         /// Read by the boot step only; everyone else uses `info`.
         const void* start_info = nullptr;

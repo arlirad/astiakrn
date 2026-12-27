@@ -195,6 +195,5 @@ namespace astia::io::aio::operations {
         }
     };
 
-    [[gnu::used, gnu::section("astia_aio_handlers")]]
     extern const operation_descriptor ioctl_descriptor = ioctl::descriptor;
 } // namespace astia::io::aio::operations

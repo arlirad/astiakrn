@@ -64,6 +64,5 @@ namespace astia::io::aio::operations {
         }
     };
 
-    [[gnu::used, gnu::section("astia_aio_handlers")]]
     extern const operation_descriptor poll_add_descriptor = poll_add::descriptor;
 } // namespace astia::io::aio::operations

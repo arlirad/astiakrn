@@ -790,6 +790,9 @@ namespace astia::hw {
 
             driver& value = *lease.value();
 
+            if (_context != nullptr)
+                value.bind_context(*_context);
+
             if (!value.match(*device))
                 continue;
 

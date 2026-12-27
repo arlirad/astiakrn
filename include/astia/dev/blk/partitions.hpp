@@ -6,17 +6,61 @@
 #include <astia/mm/share.hpp>
 
 namespace astia::dev::blk {
+    /// Emitted after a whole block device node is registered.
+    struct blkdev_published {
+        using handler = void (*)(blkdev&, const char*, hw::owner_id, bool&);
+
+        inline static constexpr bool fanout = true;
+        inline static constexpr bool async  = false;
+
+        static void invoke(handler call, blkdev& block, const char* name,
+                           hw::owner_id owner, bool& result) {
+            call(block, name, owner, result);
+        }
+    };
+
+    /// Emitted after a block device's geometry has changed.
+    struct blkdev_reconfigured {
+        using handler = void (*)(blkdev&, u64, u32, u64, u32);
+
+        inline static constexpr bool fanout = true;
+        inline static constexpr bool async  = false;
+
+        static void invoke(handler call, blkdev& block, u64 old_size, u32 old_block,
+                           u64 new_size, u32 new_block) {
+            call(block, old_size, old_block, new_size, new_block);
+        }
+    };
+
+    /// Requests a fresh partition table scan for one whole block device.
+    struct blkdev_partscan {
+        using handler = void (*)(blkdev&, bool&);
+
+        inline static constexpr bool fanout = true;
+        inline static constexpr bool async  = false;
+
+        static void invoke(handler call, blkdev& block, bool& result) {
+            call(block, result);
+        }
+    };
+
+    /// Emitted before a whole block device is removed.
+    struct blkdev_withdrawn {
+        using handler = void (*)(blkdev&, const char*);
+
+        inline static constexpr bool fanout = true;
+        inline static constexpr bool async  = false;
+
+        static void invoke(handler call, blkdev& block, const char* name) {
+            call(block, name);
+        }
+    };
+
     /// One primary or GPT partition, in bytes.
     struct partition_entry {
         u64 offset = 0;
         u64 size   = 0;
     };
-
-    inline constexpr u32 max_partitions = 16;
-
-    /// BLKSCAN: re-read the partition table and replace the published pN
-    /// nodes.  Partitions must not be mounted while this runs.
-    inline constexpr u64 ioctl_blk_scan = 0x125F;
 
     /// Parse the partition table of `parent` (MBR, or GPT when the MBR
     /// carries a protective entry).  Returns the number of entries stored.
@@ -121,13 +165,15 @@ namespace astia::dev::blk {
             mm::shptr<device_file> file;
             fs::device_node_handle node{};
             char                   name[40]{};
+            slot*                  next = nullptr;
         };
 
-        slot         _slots[max_partitions]{};
+        slot*        _head   = nullptr;
         u32          _count  = 0;
         blkdev*      _parent = nullptr;
         hw::owner_id _owner{};
         char         _base[40]{};
         bool         _bound = false;
     };
+
 } // namespace astia::dev::blk

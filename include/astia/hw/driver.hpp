@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/core/context.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
@@ -251,10 +252,19 @@ namespace astia::hw {
             return _owner;
         }
 
+        void bind_context(core::context& context) {
+            _context = &context;
+        }
+
+        core::context* context() const {
+            return _context;
+        }
+
         private:
         friend class driver_registry;
 
-        owner_id _owner{};
+        owner_id       _owner{};
+        core::context* _context = nullptr;
     };
 
     class driver_registry {
@@ -368,6 +378,10 @@ namespace astia::hw {
         /// waiting for that module binds without a second request.  Returns
         /// the number bound, or the first unexpected driver error.
         core::task<i64> rebind_pending();
+
+        void bind_context(core::context& context) {
+            _context = &context;
+        }
 
         private:
         /// Binding lifecycle.  `claiming` is a device id reserved by one
@@ -532,6 +546,7 @@ namespace astia::hw {
         mutable core::spinlock  _lock{};
         u32                     _driver_count = 0;
         u32                     _device_count = 0; // bound + claiming
+        core::context*          _context      = nullptr;
     };
 
     driver_registry& drivers();

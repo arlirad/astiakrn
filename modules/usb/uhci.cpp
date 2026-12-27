@@ -9,7 +9,6 @@
 #include <astia/core/name.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/polled_irq.hpp>
 #include <astia/fs/device_node.hpp>
@@ -207,6 +206,14 @@ namespace astia::usb::uhci {
 
             void set_owner(astia::hw::owner_id value) {
                 owner_ = value;
+            }
+
+            void set_context(astia::core::context& value) {
+                context_ = &value;
+            }
+
+            astia::core::context* context() const {
+                return context_;
             }
 
             astia::hw::pci_bdf address() const {
@@ -2166,6 +2173,7 @@ namespace astia::usb::uhci {
             bool                     storage_in_toggle_    = false;
             bool                     storage_out_toggle_   = false;
             astia::hw::owner_id      owner_{};
+            astia::core::context*    context_ = nullptr;
             astia::core::spinlock    transfer_lock_{};
 
             struct port_record {
@@ -2187,16 +2195,12 @@ namespace astia::usb::uhci {
                          owner.storage_block_size()),
                   owner_(owner) {}
 
-            void bind_partitions(astia::dev::blk::partition_set* value) {
-                partitions_ = value;
-            }
-
             long ioctl(astia::u64 request, void* argp, astia::usz size) override {
                 (void) argp;
                 (void) size;
 
                 if (request == astia::dev::blk::ioctl_blk_scan)
-                    return partitions_ != nullptr && partitions_->rescan() ? 0 : -EIO;
+                    return notify_partscan() ? 0 : -EIO;
 
                 return -ENOTTY;
             }
@@ -2214,8 +2218,7 @@ namespace astia::usb::uhci {
             }
 
             private:
-            controller&                     owner_;
-            astia::dev::blk::partition_set* partitions_ = nullptr;
+            controller& owner_;
         };
 
         /// One registered mass-storage disk per controller slot.
@@ -2223,7 +2226,6 @@ namespace astia::usb::uhci {
             astia::mm::shptr<storage_block>           block{};
             astia::mm::shptr<astia::dev::device_file> file{};
             astia::fs::device_node_handle             node{};
-            astia::dev::blk::partition_set            partitions{};
             char                                      path[16]{};
         };
 
@@ -2277,16 +2279,21 @@ namespace astia::usb::uhci {
                 return false;
             }
 
-            if (!storage_registrations[index].partitions.publish(*block, path + 5,
-                                                                 owner)) {
+            if (instance.context() == nullptr) {
+                (void) astia::fs::unregister_device_node(handle);
+
+                return false;
+            }
+
+            block->bind_context(*instance.context());
+
+            if (!block->notify_published(path + 5, owner)) {
                 uhci_logs::error("block partition publish failed %s", path);
 
                 (void) astia::fs::unregister_device_node(handle);
 
                 return false;
             }
-
-            block->bind_partitions(&storage_registrations[index].partitions);
 
             storage_registration& entry = storage_registrations[index];
 
@@ -2296,9 +2303,7 @@ namespace astia::usb::uhci {
 
             copy_bytes(entry.path, path, sizeof path);
 
-            uhci_logs::info("block device registered %s partitions=%u",
-                            static_cast<const char*>(path),
-                            static_cast<unsigned>(entry.partitions.count()));
+            uhci_logs::info("block device registered %s", static_cast<const char*>(path));
 
             return true;
         }
@@ -2316,7 +2321,7 @@ namespace astia::usb::uhci {
             // away.
             instance.storage_shutdown();
 
-            entry.partitions.withdraw();
+            entry.block->notify_withdrawn(entry.path + 5);
             (void) astia::fs::unregister_device_node(entry.node);
 
             entry.node = {};
@@ -2410,6 +2415,7 @@ namespace astia::usb::uhci {
                 // The hotplug worker registers storage later, in this owner's
                 // name.
                 instance->set_owner(owner());
+                instance->set_context(*context());
 
                 if (!instance->start(*stable)) {
                     uhci_logs::info("start failed");

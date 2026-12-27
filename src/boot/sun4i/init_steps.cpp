@@ -242,7 +242,7 @@ namespace astia::boot::armv7::sun4i::early {
     /// /dev/mmb0 and read its first sector through the block layer.
     /// QEMU's cubieboard models the SD host, so a -drive if=sd image is
     /// enough to exercise the whole stack.
-    astia::core::task<void> step_mmc(astia::init::context&) {
+    astia::core::task<void> step_mmc(astia::init::context& ctx) {
         using logs = astia::log::context<"sun4i">::child<"mmc">;
 
         // The block device (and its devfs node) live for the whole boot, so
@@ -291,6 +291,15 @@ namespace astia::boot::armv7::sun4i::early {
 
         if (astia::fs::register_device_node(node, handle) < 0) {
             logs::error("node registration failed");
+
+            co_return astia::error_t::eio;
+        }
+
+        block.bind_context(ctx);
+
+        if (!block.notify_published("mmb0", astia::hw::kernel_owner)) {
+            (void) astia::fs::unregister_device_node(handle);
+            logs::error("partition publication failed");
 
             co_return astia::error_t::eio;
         }
