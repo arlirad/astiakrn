@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/dev/blk/cache.hpp>
 #include <astia/di/failure.hpp>
 #include <astia/di/scope.hpp>
 #include <astia/evt/mediator.hpp>
@@ -15,7 +16,8 @@ namespace astia::di {
     inline context* active_context = nullptr;
 
     using kernel_context_base =
-        context_base<deferred<singleton<evt::mediator>>,
+        context_base<singleton<astia::dev::blk::cache>,
+                     deferred<singleton<evt::mediator>>,
                      deferred<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.

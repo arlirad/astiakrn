@@ -32,12 +32,7 @@ namespace astia::dev::blk {
             }
         }
 
-        constinit cache shared_cache;
     } // namespace
-
-    cache& cache::shared() {
-        return shared_cache;
-    }
 
     namespace {
         core::task<i64> submit_block_read(fs::file& target, u64 base, void* buffer,

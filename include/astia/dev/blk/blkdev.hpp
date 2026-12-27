@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/dev/blk/cache.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/di/inject.hpp>
 
@@ -62,6 +63,10 @@ namespace astia::dev::blk {
 
         bool has_partitions() const {
             return _has_partitions;
+        }
+
+        cache& cache_service() {
+            return *resolve<cache>();
         }
 
         void set_partition_presence(bool present) {

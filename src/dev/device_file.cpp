@@ -292,7 +292,7 @@ namespace astia::dev {
                     break;
                 }
 
-                auto adapter = blk::cache::shared().for_device(*this, position);
+                auto adapter = block_device.cache_service().for_device(*this, position);
 
                 auto result = co_await adapter.read(
                     entry.data, static_cast<u32>(entry.length), token);
@@ -356,7 +356,7 @@ namespace astia::dev {
                     break;
                 }
 
-                auto adapter = blk::cache::shared().for_device(*this, position);
+                auto adapter = block_device.cache_service().for_device(*this, position);
 
                 auto result = co_await adapter.write(
                     entry.data, static_cast<u32>(entry.length), token);

@@ -56,8 +56,6 @@ namespace astia::dev::blk {
         cache(const cache&)            = delete;
         cache& operator=(const cache&) = delete;
 
-        static cache& shared();
-
         /// Cached blocks across all devices.
         static constexpr usz capacity = 64;
 

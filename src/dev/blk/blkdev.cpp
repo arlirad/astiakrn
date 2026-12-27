@@ -31,7 +31,7 @@ namespace astia::dev::blk {
     }
 
     blkdev::~blkdev() {
-        cache::shared().release(*this);
+        cache_service().release(*this);
     }
 
     long blkdev::write_blocks(const void*, u32, u64) {
@@ -67,7 +67,7 @@ namespace astia::dev::blk {
         if (length == 0)
             return 0;
 
-        return cache::shared().read(*this, buffer, length, offset);
+        return cache_service().read(*this, buffer, length, offset);
     }
 
     long blkdev::write(const void* buffer, u32 length, u64 offset) {
@@ -78,7 +78,7 @@ namespace astia::dev::blk {
         if (length == 0)
             return 0;
 
-        return cache::shared().write(*this, buffer, length, offset);
+        return cache_service().write(*this, buffer, length, offset);
     }
 
     long blkdev::submit(io::request& request) {
@@ -107,11 +107,11 @@ namespace astia::dev::blk {
     }
 
     long blkdev::serve_cached(io::request& request) {
-        return cache::shared().serve(*this, request);
+        return cache_service().serve(*this, request);
     }
 
     long blkdev::flush() {
-        return cache::shared().flush(*this);
+        return cache_service().flush(*this);
     }
 
     void blkdev::configure_geometry(u64 size_bytes, u32 block_size) {
@@ -119,7 +119,7 @@ namespace astia::dev::blk {
         const u32 old_block = _block_size;
 
         if (block_size != _block_size)
-            cache::shared().configure(*this);
+            cache_service().configure(*this);
 
         _size_bytes = size_bytes;
         _block_size = block_size;
