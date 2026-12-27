@@ -9,8 +9,7 @@ namespace astia::dev::blk {
 namespace astia::di {
     /// Kernel-wide dependency bundle for a kernel entry point.
     struct context {
-        using mediator_type = evt::mediator;
-        mediator_type                 mediator{};
+        evt::mediator                 mediator{};
         astia::dev::blk::partitioner* blk_partitioner = nullptr;
 
         template <typename Service>
