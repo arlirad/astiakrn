@@ -295,8 +295,6 @@ namespace astia::boot::armv7::sun4i::early {
             co_return astia::error_t::eio;
         }
 
-        block.bind_context(ctx);
-
         if (!block.notify_published("mmb0", astia::hw::kernel_owner)) {
             (void) astia::fs::unregister_device_node(handle);
             logs::error("partition publication failed");

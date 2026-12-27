@@ -2279,14 +2279,6 @@ namespace astia::usb::uhci {
                 return false;
             }
 
-            if (instance.context() == nullptr) {
-                (void) astia::fs::unregister_device_node(handle);
-
-                return false;
-            }
-
-            block->bind_context(*instance.context());
-
             if (!block->notify_published(path + 5, owner)) {
                 uhci_logs::error("block partition publish failed %s", path);
 

@@ -2,18 +2,12 @@
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/blk/cache.hpp>
 #include <astia/dev/blk/partitions.hpp>
-#include <astia/di/context.hpp>
 
 namespace astia::dev::blk {
-    void blkdev::bind_context(di::context& context) {
-        _context = &context;
-    }
-
     bool blkdev::notify_partscan() {
         bool result = false;
 
-        if (_context != nullptr)
-            _context->get<evt::mediator>()->notify<blkdev_partscan>(*this, result);
+        resolve<evt::mediator>()->notify<blkdev_partscan>(*this, result);
 
         return result;
     }
@@ -21,23 +15,19 @@ namespace astia::dev::blk {
     bool blkdev::notify_published(const char* name, hw::owner_id owner) {
         bool result = false;
 
-        if (_context != nullptr)
-            _context->get<evt::mediator>()->notify<blkdev_published>(*this, name, owner,
-                                                                     result);
+        resolve<evt::mediator>()->notify<blkdev_published>(*this, name, owner, result);
 
         return result;
     }
 
     void blkdev::notify_reconfigured(u64 old_size, u32 old_block, u64 new_size,
                                      u32 new_block) {
-        if (_context != nullptr)
-            _context->get<evt::mediator>()->notify<blkdev_reconfigured>(
-                *this, old_size, old_block, new_size, new_block);
+        resolve<evt::mediator>()->notify<blkdev_reconfigured>(*this, old_size, old_block,
+                                                              new_size, new_block);
     }
 
     void blkdev::notify_withdrawn(const char* name) {
-        if (_context != nullptr)
-            _context->get<evt::mediator>()->notify<blkdev_withdrawn>(*this, name);
+        resolve<evt::mediator>()->notify<blkdev_withdrawn>(*this, name);
     }
 
     blkdev::~blkdev() {

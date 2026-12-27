@@ -14,7 +14,7 @@ namespace astia::di {
     ///     };
     class inject {
         public:
-        inject() : inject(di::current()) {}
+        inject() noexcept : _context(active_context) {}
 
         explicit inject(di::context& context) : _context(&context) {}
 
@@ -23,7 +23,9 @@ namespace astia::di {
 
         template <typename Dependency>
         decltype(auto) resolve() {
-            return _context->resolve<Dependency>();
+            context& source = _context != nullptr ? *_context : current();
+
+            return source.resolve<Dependency>();
         }
 
         private:

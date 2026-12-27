@@ -1,10 +1,7 @@
 #pragma once
 
 #include <astia/dev/device.hpp>
-
-namespace astia::di {
-    struct context;
-}
+#include <astia/di/inject.hpp>
 
 namespace astia::dev::blk {
     inline constexpr u64 ioctl_blk_scan = 0x125F;
@@ -23,9 +20,9 @@ namespace astia::dev::blk {
     /// underneath moves whole blocks.  The byte-range merging lives in the
     /// shared cache (cache.hpp): every device, and every open of
     /// it, sees one coherent cache with one capacity limit.
-    class blkdev : public device {
+    class blkdev : public device, public di::inject {
         public:
-        constexpr blkdev(const char* name, u64 size_bytes, u32 block_size)
+        blkdev(const char* name, u64 size_bytes, u32 block_size)
             : device(name, dv_sync | dv_block), _size_bytes(size_bytes),
               _block_size(block_size) {}
 
@@ -56,12 +53,6 @@ namespace astia::dev::blk {
         /// Flushes and drops cached blocks when the block size changes, so a
         /// cached block is never reinterpreted under a new geometry.
         void configure_geometry(u64 size_bytes, u32 block_size);
-
-        void bind_context(di::context& context);
-
-        di::context* context() const {
-            return _context;
-        }
 
         bool notify_partscan();
         bool notify_published(const char* name, hw::owner_id owner);
@@ -113,9 +104,8 @@ namespace astia::dev::blk {
 
         bool _cache_enabled = true;
 
-        u64          _size_bytes;
-        u32          _block_size;
-        di::context* _context        = nullptr;
-        bool         _has_partitions = false;
+        u64  _size_bytes;
+        u32  _block_size;
+        bool _has_partitions = false;
     };
 } // namespace astia::dev::blk

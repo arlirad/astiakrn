@@ -1899,8 +1899,6 @@ namespace {
                     co_return -ENODEV;
                 }
 
-                block->bind_context(*context());
-
                 _blocks[i] = block;
 
                 astia::mm::shptr<astia::dev::device> block_owner = block;

@@ -402,10 +402,7 @@ namespace astia::dev::blk {
             : evt::handler<partitioner_published, blkdev_published> {
             static void handle(blkdev& block, const char* name, hw::owner_id owner,
                                bool& result) {
-                auto* context = block.context();
-
-                auto* service =
-                    context == nullptr ? nullptr : context->get<partitioner>();
+                auto* service = di::current().get<partitioner>();
 
                 result = service != nullptr && service->publish(block, name, owner);
                 if (result)
@@ -416,10 +413,7 @@ namespace astia::dev::blk {
         struct partitioner_reconfigured
             : evt::handler<partitioner_reconfigured, blkdev_reconfigured> {
             static void handle(blkdev& block, u64, u32, u64, u32) {
-                auto* context = block.context();
-
-                auto* service =
-                    context == nullptr ? nullptr : context->get<partitioner>();
+                auto* service = di::current().get<partitioner>();
                 if (service != nullptr)
                     if (service->rescan(block))
                         block.set_partition_presence(service->count(block) != 0);
@@ -429,10 +423,7 @@ namespace astia::dev::blk {
         struct partitioner_partscan
             : evt::handler<partitioner_partscan, blkdev_partscan> {
             static void handle(blkdev& block, bool& result) {
-                auto* context = block.context();
-
-                auto* service =
-                    context == nullptr ? nullptr : context->get<partitioner>();
+                auto* service = di::current().get<partitioner>();
 
                 result = service != nullptr && service->rescan(block);
                 if (result)
@@ -443,10 +434,7 @@ namespace astia::dev::blk {
         struct partitioner_withdrawn
             : evt::handler<partitioner_withdrawn, blkdev_withdrawn> {
             static void handle(blkdev& block, const char*) {
-                auto* context = block.context();
-
-                auto* service =
-                    context == nullptr ? nullptr : context->get<partitioner>();
+                auto* service = di::current().get<partitioner>();
                 if (service != nullptr)
                     (void) service->withdraw(block);
 
