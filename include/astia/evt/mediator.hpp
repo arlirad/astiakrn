@@ -12,29 +12,27 @@ namespace astia::evt {
 
     class mediator {
         public:
-        mediator() {
-            register_handlers();
-        }
+        mediator() = default;
 
         mediator(const mediator&) {
-            register_handlers();
+            ensure_handlers();
         }
 
         mediator& operator=(const mediator&) {
             clear();
-            register_handlers();
+            ensure_handlers();
 
             return *this;
         }
 
         mediator(mediator&&) {
-            register_handlers();
+            ensure_handlers();
         }
 
         mediator& operator=(mediator&& other) {
             if (this != &other) {
                 clear();
-                register_handlers();
+                ensure_handlers();
             }
 
             return *this;
@@ -46,6 +44,8 @@ namespace astia::evt {
 
         template <class Handler>
         subscription subscribe() {
+            ensure_handlers();
+
             using event = typename Handler::event_type;
 
             return subscribe_entry<event>(Handler::entry);
@@ -53,13 +53,20 @@ namespace astia::evt {
 
         template <class Event, typename... Args>
         void notify(Args&&... args) const {
+            const_cast<mediator*>(this)->ensure_handlers();
+
             const channel<Event>* target = find<Event>();
             if (target != nullptr)
                 target->notify(static_cast<Args&&>(args)...);
         }
 
         private:
-        void register_handlers() {
+        void ensure_handlers() {
+            if (handlers_registered_)
+                return;
+
+            handlers_registered_ = true;
+
             const descriptor* start = __start_astia_evt_handlers;
             const descriptor* stop  = __stop_astia_evt_handlers;
 
@@ -113,14 +120,13 @@ namespace astia::evt {
                                 &remove<Event>);
         }
 
-        static constexpr usz capacity     = 8;
-        static constexpr usz storage_size = 512;
+        static constexpr usz capacity = 8;
 
         struct slot {
             const void* key         = nullptr;
             u64         fingerprint = 0;
             void (*destroy)(void*)  = nullptr;
-            alignas(16) unsigned char storage[storage_size]{};
+            void* storage           = nullptr;
         };
 
         template <class Event>
@@ -154,7 +160,7 @@ namespace astia::evt {
 
         template <class Event>
         static void destroy(void* value) {
-            static_cast<channel<Event>*>(value)->~channel<Event>();
+            delete static_cast<channel<Event>*>(value);
         }
 
         template <class Event>
@@ -169,7 +175,7 @@ namespace astia::evt {
 
                 if (slots_[index].key == identity &&
                     slots_[index].fingerprint == type_fingerprint)
-                    return reinterpret_cast<channel<Event>*>(slots_[index].storage);
+                    return static_cast<channel<Event>*>(slots_[index].storage);
             }
 
             for (usz probe = 0; probe < capacity; ++probe) {
@@ -178,8 +184,7 @@ namespace astia::evt {
                 if (slots_[index].key != nullptr)
                     continue;
 
-                static_assert(sizeof(channel<Event>) <= storage_size);
-                auto* value = new (slots_[index].storage) channel<Event>{};
+                auto* value = new channel<Event>{};
 
                 slots_[index].key         = identity;
                 slots_[index].fingerprint = type_fingerprint;
@@ -202,7 +207,7 @@ namespace astia::evt {
                 const slot& current = slots_[(start + probe) % capacity];
 
                 if (current.key == identity && current.fingerprint == type_fingerprint)
-                    return reinterpret_cast<const channel<Event>*>(current.storage);
+                    return static_cast<const channel<Event>*>(current.storage);
             }
 
             return nullptr;
@@ -230,11 +235,12 @@ namespace astia::evt {
         static void remove(mediator& owner, usz slot, usz index, u32 generation) {
             if (slot < capacity && owner.slots_[slot].key == key<Event>() &&
                 owner.slots_[slot].fingerprint == fingerprint<Event>())
-                reinterpret_cast<channel<Event>*>(owner.slots_[slot].storage)
+                static_cast<channel<Event>*>(owner.slots_[slot].storage)
                     ->unsubscribe(index, generation);
         }
 
         slot slots_[capacity]{};
+        bool handlers_registered_ = false;
     };
 
     inline void subscription::reset() {
