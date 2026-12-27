@@ -6,14 +6,14 @@
 
 namespace astia::dev::blk {
     void blkdev::bind_context(di::context& context) {
-        context_ = &context;
+        _context = &context;
     }
 
     bool blkdev::notify_partscan() {
         bool result = false;
 
-        if (context_ != nullptr)
-            context_->get<evt::mediator>()->notify<blkdev_partscan>(*this, result);
+        if (_context != nullptr)
+            _context->get<evt::mediator>()->notify<blkdev_partscan>(*this, result);
 
         return result;
     }
@@ -21,8 +21,8 @@ namespace astia::dev::blk {
     bool blkdev::notify_published(const char* name, hw::owner_id owner) {
         bool result = false;
 
-        if (context_ != nullptr)
-            context_->get<evt::mediator>()->notify<blkdev_published>(*this, name, owner,
+        if (_context != nullptr)
+            _context->get<evt::mediator>()->notify<blkdev_published>(*this, name, owner,
                                                                      result);
 
         return result;
@@ -30,14 +30,14 @@ namespace astia::dev::blk {
 
     void blkdev::notify_reconfigured(u64 old_size, u32 old_block, u64 new_size,
                                      u32 new_block) {
-        if (context_ != nullptr)
-            context_->get<evt::mediator>()->notify<blkdev_reconfigured>(
+        if (_context != nullptr)
+            _context->get<evt::mediator>()->notify<blkdev_reconfigured>(
                 *this, old_size, old_block, new_size, new_block);
     }
 
     void blkdev::notify_withdrawn(const char* name) {
-        if (context_ != nullptr)
-            context_->get<evt::mediator>()->notify<blkdev_withdrawn>(*this, name);
+        if (_context != nullptr)
+            _context->get<evt::mediator>()->notify<blkdev_withdrawn>(*this, name);
     }
 
     blkdev::~blkdev() {
@@ -49,10 +49,10 @@ namespace astia::dev::blk {
     }
 
     long blkdev::validate_bounds(const void* buffer, u32 length, u64 offset) const {
-        if (block_size_ == 0 || (buffer == nullptr && length != 0))
+        if (_block_size == 0 || (buffer == nullptr && length != 0))
             return -EINVAL;
 
-        if (offset > size_bytes_ || length > size_bytes_ - offset)
+        if (offset > _size_bytes || length > _size_bytes - offset)
             return -EINVAL;
 
         return 0;
@@ -63,7 +63,7 @@ namespace astia::dev::blk {
         if (bounds != 0)
             return bounds;
 
-        if ((offset % block_size_) != 0 || (length % block_size_) != 0)
+        if ((offset % _block_size) != 0 || (length % _block_size) != 0)
             return -EINVAL;
 
         return 0;
@@ -125,14 +125,14 @@ namespace astia::dev::blk {
     }
 
     void blkdev::configure_geometry(u64 size_bytes, u32 block_size) {
-        const u64 old_size  = size_bytes_;
-        const u32 old_block = block_size_;
+        const u64 old_size  = _size_bytes;
+        const u32 old_block = _block_size;
 
-        if (block_size != block_size_)
+        if (block_size != _block_size)
             cache::shared().configure(*this);
 
-        size_bytes_ = size_bytes;
-        block_size_ = block_size;
+        _size_bytes = size_bytes;
+        _block_size = block_size;
 
         notify_reconfigured(old_size, old_block, size_bytes, block_size);
     }

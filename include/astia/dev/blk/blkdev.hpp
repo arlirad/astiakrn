@@ -26,8 +26,8 @@ namespace astia::dev::blk {
     class blkdev : public device {
         public:
         constexpr blkdev(const char* name, u64 size_bytes, u32 block_size)
-            : device(name, dv_sync | dv_block), size_bytes_(size_bytes),
-              block_size_(block_size) {}
+            : device(name, dv_sync | dv_block), _size_bytes(size_bytes),
+              _block_size(block_size) {}
 
         ~blkdev() override;
 
@@ -39,11 +39,11 @@ namespace astia::dev::blk {
         long flush() override;
 
         u64 size_bytes() const {
-            return size_bytes_;
+            return _size_bytes;
         }
 
         u32 block_size() const {
-            return block_size_;
+            return _block_size;
         }
 
         /// Where an offset really lives: the device that performs the I/O
@@ -60,7 +60,7 @@ namespace astia::dev::blk {
         void bind_context(di::context& context);
 
         di::context* context() const {
-            return context_;
+            return _context;
         }
 
         bool notify_partscan();
@@ -70,11 +70,11 @@ namespace astia::dev::blk {
         void notify_withdrawn(const char* name);
 
         bool has_partitions() const {
-            return has_partitions_;
+            return _has_partitions;
         }
 
         void set_partition_presence(bool present) {
-            has_partitions_ = present;
+            _has_partitions = present;
         }
 
         protected:
@@ -102,7 +102,7 @@ namespace astia::dev::blk {
         /// A window device forwards to a parent that already caches; it must
         /// not cache twice.
         void enable_cache(bool value) {
-            cache_enabled_ = value;
+            _cache_enabled = value;
         }
 
         private:
@@ -111,11 +111,11 @@ namespace astia::dev::blk {
         long validate_bounds(const void* buffer, u32 length, u64 offset) const;
         long validate(const void* buffer, u32 length, u64 offset) const;
 
-        bool cache_enabled_ = true;
+        bool _cache_enabled = true;
 
-        u64          size_bytes_;
-        u32          block_size_;
-        di::context* context_        = nullptr;
-        bool         has_partitions_ = false;
+        u64          _size_bytes;
+        u32          _block_size;
+        di::context* _context        = nullptr;
+        bool         _has_partitions = false;
     };
 } // namespace astia::dev::blk
