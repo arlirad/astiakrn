@@ -2,7 +2,10 @@
 
 #include <astia/di/context.hpp>
 
+#include <type_traits>
+
 #include <tuple>
+#include <utility>
 
 namespace astia::di {
     /// Selects typed services from the kernel context for direct construction.
@@ -21,23 +24,35 @@ namespace astia::di {
         inject() : inject(di::current()) {}
 
         explicit inject(di::context& context)
-            : _dependencies(context.get<Dependencies>()...) {}
+            : _dependencies(context.resolve<Dependencies>()...) {}
 
         inject(const inject&)            = delete;
         inject& operator=(const inject&) = delete;
 
         protected:
         template <typename Dependency>
-        Dependency& dependency() {
-            return *std::get<Dependency*>(_dependencies);
+        decltype(auto) dependency() {
+            using resolved = resolved_type<Dependency>;
+            if constexpr (std::is_pointer_v<resolved>)
+                return *std::get<resolved>(_dependencies);
+            else
+                return std::get<resolved>(_dependencies);
         }
 
         template <typename Dependency>
-        const Dependency& dependency() const {
-            return *std::get<Dependency*>(_dependencies);
+        decltype(auto) dependency() const {
+            using resolved = resolved_type<Dependency>;
+            if constexpr (std::is_pointer_v<resolved>)
+                return *std::get<resolved>(_dependencies);
+            else
+                return std::get<resolved>(_dependencies);
         }
 
         private:
-        std::tuple<Dependencies*...> _dependencies;
+        template <typename Dependency>
+        using resolved_type =
+            decltype(std::declval<di::context&>().template resolve<Dependency>());
+
+        std::tuple<resolved_type<Dependencies>...> _dependencies;
     };
 } // namespace astia::di

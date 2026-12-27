@@ -25,6 +25,10 @@ namespace {
         astia::core::kpanic("init launch failed");
     }
 
+    [[noreturn]] void di_failed(const char* message) {
+        astia::core::kpanic("DI failure: %s", message);
+    }
+
     /// The whole kernel boot flow, from early init through init's reap.
     /// Early init runs synchronously before the first co_await; the first
     /// suspension only happens once the scheduler is up.
@@ -34,11 +38,13 @@ namespace {
 
         astia::dev::set_framebuffer_console(true);
 
+        astia::di::install_failure_handler(di_failed);
+
         astia::init::context         ctx{};
         astia::dev::blk::partitioner partitions{};
 
         astia::di::install(ctx);
-        ctx.blk_partitioner = &partitions;
+        ctx.bind(partitions);
 
         ctx.start_info = start_info;
 

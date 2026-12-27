@@ -404,11 +404,11 @@ namespace astia::dev::blk {
                                bool& result) {
                 auto* context = block.context();
 
-                result = context != nullptr && context->blk_partitioner != nullptr &&
-                         context->blk_partitioner->publish(block, name, owner);
+                auto* service =
+                    context == nullptr ? nullptr : context->get<partitioner>();
+                result = service != nullptr && service->publish(block, name, owner);
                 if (result)
-                    block.set_partition_presence(context->blk_partitioner->count(block) !=
-                                                 0);
+                    block.set_partition_presence(service->count(block) != 0);
             }
         };
 
@@ -417,10 +417,11 @@ namespace astia::dev::blk {
             static void handle(blkdev& block, u64, u32, u64, u32) {
                 auto* context = block.context();
 
-                if (context != nullptr && context->blk_partitioner != nullptr)
-                    if (context->blk_partitioner->rescan(block))
-                        block.set_partition_presence(
-                            context->blk_partitioner->count(block) != 0);
+                auto* service =
+                    context == nullptr ? nullptr : context->get<partitioner>();
+                if (service != nullptr)
+                    if (service->rescan(block))
+                        block.set_partition_presence(service->count(block) != 0);
             }
         };
 
@@ -429,11 +430,11 @@ namespace astia::dev::blk {
             static void handle(blkdev& block, bool& result) {
                 auto* context = block.context();
 
-                result = context != nullptr && context->blk_partitioner != nullptr &&
-                         context->blk_partitioner->rescan(block);
+                auto* service =
+                    context == nullptr ? nullptr : context->get<partitioner>();
+                result = service != nullptr && service->rescan(block);
                 if (result)
-                    block.set_partition_presence(context->blk_partitioner->count(block) !=
-                                                 0);
+                    block.set_partition_presence(service->count(block) != 0);
             }
         };
 
@@ -442,8 +443,10 @@ namespace astia::dev::blk {
             static void handle(blkdev& block, const char*) {
                 auto* context = block.context();
 
-                if (context != nullptr && context->blk_partitioner != nullptr)
-                    (void) context->blk_partitioner->withdraw(block);
+                auto* service =
+                    context == nullptr ? nullptr : context->get<partitioner>();
+                if (service != nullptr)
+                    (void) service->withdraw(block);
 
                 block.set_partition_presence(false);
             }

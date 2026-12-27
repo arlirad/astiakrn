@@ -13,7 +13,7 @@ namespace astia::dev::blk {
         bool result = false;
 
         if (context_ != nullptr)
-            context_->mediator.notify<blkdev_partscan>(*this, result);
+            context_->get<evt::mediator>()->notify<blkdev_partscan>(*this, result);
 
         return result;
     }
@@ -22,7 +22,8 @@ namespace astia::dev::blk {
         bool result = false;
 
         if (context_ != nullptr)
-            context_->mediator.notify<blkdev_published>(*this, name, owner, result);
+            context_->get<evt::mediator>()->notify<blkdev_published>(*this, name, owner,
+                                                                     result);
 
         return result;
     }
@@ -30,13 +31,13 @@ namespace astia::dev::blk {
     void blkdev::notify_reconfigured(u64 old_size, u32 old_block, u64 new_size,
                                      u32 new_block) {
         if (context_ != nullptr)
-            context_->mediator.notify<blkdev_reconfigured>(*this, old_size, old_block,
-                                                           new_size, new_block);
+            context_->get<evt::mediator>()->notify<blkdev_reconfigured>(
+                *this, old_size, old_block, new_size, new_block);
     }
 
     void blkdev::notify_withdrawn(const char* name) {
         if (context_ != nullptr)
-            context_->mediator.notify<blkdev_withdrawn>(*this, name);
+            context_->get<evt::mediator>()->notify<blkdev_withdrawn>(*this, name);
     }
 
     blkdev::~blkdev() {

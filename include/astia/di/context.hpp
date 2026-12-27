@@ -1,5 +1,7 @@
 #pragma once
 
+#include <astia/di/failure.hpp>
+#include <astia/di/scope.hpp>
 #include <astia/evt/mediator.hpp>
 
 #include <type_traits>
@@ -9,30 +11,23 @@ namespace astia::dev::blk {
 }
 
 namespace astia::di {
-    template <typename>
-    inline constexpr bool unsupported_service = false;
-
     struct context;
     inline context* active_context = nullptr;
 
     /// Kernel-wide dependency bundle for a kernel entry point.
-    struct context {
-        evt::mediator                 mediator{};
-        astia::dev::blk::partitioner* blk_partitioner = nullptr;
+    struct context : context_base<singleton<evt::mediator>,
+                                  deferred<singleton<astia::dev::blk::partitioner>>> {
+        using base = context_base<singleton<evt::mediator>,
+                                  deferred<singleton<astia::dev::blk::partitioner>>>;
+
+        using base::bind;
 
         template <typename Service>
-        Service* get() noexcept {
-            if constexpr (std::is_same_v<Service, evt::mediator>)
-                return &mediator;
-            else if constexpr (std::is_same_v<Service, astia::dev::blk::partitioner>)
-                return blk_partitioner;
-            else if constexpr (std::is_same_v<Service, context>)
+        decltype(auto) resolve() {
+            if constexpr (std::is_same_v<Service, context>)
                 return this;
-            else {
-                static_assert(unsupported_service<Service>,
-                              "service is not registered in di::context");
-                return nullptr;
-            }
+            else
+                return base::template resolve<Service>();
         }
     };
 
@@ -42,7 +37,7 @@ namespace astia::di {
 
     inline context& current() noexcept {
         if (active_context == nullptr)
-            __builtin_trap();
+            fail("context is not installed");
 
         return *active_context;
     }
