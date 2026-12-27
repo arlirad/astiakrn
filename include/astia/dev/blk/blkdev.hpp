@@ -2,7 +2,13 @@
 
 #include <astia/dev/device.hpp>
 
+namespace astia::core {
+    struct context;
+}
+
 namespace astia::dev::blk {
+    inline constexpr u64 ioctl_blk_scan = 0x125F;
+
     class blkdev;
 
     /// A device and an offset within it, after window translation.
@@ -51,6 +57,26 @@ namespace astia::dev::blk {
         /// cached block is never reinterpreted under a new geometry.
         void configure_geometry(u64 size_bytes, u32 block_size);
 
+        void bind_context(core::context& context);
+
+        core::context* context() const {
+            return context_;
+        }
+
+        bool notify_partscan();
+        bool notify_published(const char* name, hw::owner_id owner);
+        void notify_reconfigured(u64 old_size, u32 old_block, u64 new_size,
+                                 u32 new_block);
+        void notify_withdrawn(const char* name);
+
+        bool has_partitions() const {
+            return has_partitions_;
+        }
+
+        void set_partition_presence(bool present) {
+            has_partitions_ = present;
+        }
+
         protected:
         virtual long read_blocks(void* buffer, u32 length, u64 offset) = 0;
         virtual long write_blocks(const void* buffer, u32 length, u64 offset);
@@ -87,7 +113,9 @@ namespace astia::dev::blk {
 
         bool cache_enabled_ = true;
 
-        u64 size_bytes_;
-        u32 block_size_;
+        u64            size_bytes_;
+        u32            block_size_;
+        core::context* context_        = nullptr;
+        bool           has_partitions_ = false;
     };
 } // namespace astia::dev::blk

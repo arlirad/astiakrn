@@ -4,7 +4,6 @@
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
 #include <astia/dev/pci_irq.hpp>
@@ -1435,16 +1434,12 @@ namespace {
         explicit virtio_block(controller& owner)
             : blkdev("vblk", owner.capacity * 512, owner.block_size), _owner(owner) {}
 
-        void bind_partitions(astia::dev::blk::partition_set* value) {
-            _partitions = value;
-        }
-
         long ioctl(astia::u64 request, void* argp, astia::usz size) override {
             (void) argp;
             (void) size;
 
             if (request == astia::dev::blk::ioctl_blk_scan)
-                return _partitions != nullptr && _partitions->rescan() ? 0 : -EIO;
+                return notify_partscan() ? 0 : -EIO;
 
             return -ENOTTY;
         }
@@ -1479,8 +1474,7 @@ namespace {
         }
 
         private:
-        controller&                     _owner;
-        astia::dev::blk::partition_set* _partitions = nullptr;
+        controller& _owner;
     };
 
     class virtio_driver final : public astia::hw::driver, public astia::dev::irqable {
@@ -1560,6 +1554,7 @@ namespace {
 
                 co_return -ENODEV;
             }
+            block->bind_context(*context());
             astia::mm::shptr<astia::dev::device> block_owner = block;
             auto file = astia::dev::make_device_file(block_owner, owner());
             if (!file) {
@@ -1586,7 +1581,7 @@ namespace {
 
                 co_return -ENODEV;
             }
-            if (!_partitions.publish(*block, _path + 5, owner())) {
+            if (!block->notify_published(_path + 5, owner())) {
                 (void) astia::fs::unregister_device_node(_handle);
 
                 _handle = {};
@@ -1596,8 +1591,6 @@ namespace {
 
                 co_return -ENODEV;
             }
-            block->bind_partitions(&_partitions);
-
             _file    = file;
             _product = block;
 
@@ -1605,7 +1598,7 @@ namespace {
                                                {&virtio_driver::release_file, this});
 
             if (!tracked) {
-                _partitions.withdraw();
+                block->notify_withdrawn(_path + 5);
                 (void) astia::fs::unregister_device_node(_handle);
 
                 _handle = {};
@@ -1621,10 +1614,6 @@ namespace {
             }
 
             _file_resource = tracked.value;
-
-            if (_partitions.count() != 0)
-                vblk_logs::info("%s=%llu", "partitions",
-                                static_cast<unsigned long long>(_partitions.count()));
 
             _irq_claimed = claim();
 
@@ -1662,7 +1651,8 @@ namespace {
                          expected, teardown_word(generation, teardown_claiming),
                          astia::memory_order::acq_rel, astia::memory_order::acquire))
                 co_return astia::error_t::enone;
-            _partitions.withdraw();
+            if (_product)
+                static_cast<virtio_block*>(_product.get())->notify_withdrawn(_path + 5);
 
             if (_file) {
                 if (_file_resource.valid() && scope.release(_file_resource))
@@ -1732,7 +1722,8 @@ namespace {
                 co_return false;
             vblk_selftest::info("write flush persistence ok");
 
-            if (_partitions.count() != 0) {
+            auto* block = static_cast<virtio_block*>(_product.get());
+            if (block != nullptr && block->has_partitions()) {
                 const auto mounted =
                     co_await astia::fs::mount_type_async("ext4", "/mnt", "/dev/vblk0p1");
 
@@ -1778,7 +1769,7 @@ namespace {
                 astia::log::flush();
                 (void) astia::fs::unmount_type("/mnt");
 
-                if (!_partitions.rescan())
+                if (!block->notify_partscan())
                     co_return false;
 
                 vblk_selftest::info("partition rescan ok");
@@ -1924,7 +1915,6 @@ namespace {
         astia::hw::resource_handle                _file_resource{};
         char                                      _path[32]{};
         astia::fs::device_node_handle             _handle{};
-        astia::dev::blk::partition_set            _partitions{};
         astia::u64                                _teardown_token = 0;
         bool                                      _irq_claimed    = false;
     };

@@ -9,6 +9,7 @@
 using logs = astia::log::context<"core">;
 #include <astia/version.hpp>
 
+#include "dev/blk/partitioner.hpp"
 #include "dev/chr/tty/uart16550_tty.hpp"
 #include "dev/console.hpp"
 #include "panic.hpp"
@@ -33,7 +34,10 @@ namespace {
 
         astia::dev::set_framebuffer_console(true);
 
-        astia::init::context ctx{};
+        astia::init::context         ctx{};
+        astia::dev::blk::partitioner partitions{};
+
+        ctx.blk_partitioner = &partitions;
 
         ctx.start_info = start_info;
 

@@ -8,14 +8,14 @@
 namespace astia::dev::blk {
     /// Emitted after a whole block device node is registered.
     struct blkdev_published {
-        using handler = void (*)(blkdev&, const char*, hw::owner_id);
+        using handler = void (*)(blkdev&, const char*, hw::owner_id, bool&);
 
         inline static constexpr bool fanout = true;
         inline static constexpr bool async  = false;
 
         static void invoke(handler call, blkdev& block, const char* name,
-                           hw::owner_id owner) {
-            call(block, name, owner);
+                           hw::owner_id owner, bool& result) {
+            call(block, name, owner, result);
         }
     };
 
@@ -34,13 +34,13 @@ namespace astia::dev::blk {
 
     /// Requests a fresh partition table scan for one whole block device.
     struct blkdev_partscan {
-        using handler = void (*)(blkdev&);
+        using handler = void (*)(blkdev&, bool&);
 
         inline static constexpr bool fanout = true;
         inline static constexpr bool async  = false;
 
-        static void invoke(handler call, blkdev& block) {
-            call(block);
+        static void invoke(handler call, blkdev& block, bool& result) {
+            call(block, result);
         }
     };
 
@@ -61,12 +61,6 @@ namespace astia::dev::blk {
         u64 offset = 0;
         u64 size   = 0;
     };
-
-    inline constexpr u32 max_partitions = 16;
-
-    /// BLKSCAN: re-read the partition table and replace the published pN
-    /// nodes.  Partitions must not be mounted while this runs.
-    inline constexpr u64 ioctl_blk_scan = 0x125F;
 
     /// Parse the partition table of `parent` (MBR, or GPT when the MBR
     /// carries a protective entry).  Returns the number of entries stored.
@@ -171,9 +165,10 @@ namespace astia::dev::blk {
             mm::shptr<device_file> file;
             fs::device_node_handle node{};
             char                   name[40]{};
+            slot*                  next = nullptr;
         };
 
-        slot         _slots[max_partitions]{};
+        slot*        _head   = nullptr;
         u32          _count  = 0;
         blkdev*      _parent = nullptr;
         hw::owner_id _owner{};
@@ -181,36 +176,4 @@ namespace astia::dev::blk {
         bool         _bound = false;
     };
 
-    /// Manages partition sets for all published whole block devices.
-    class partitioner {
-        public:
-        partitioner() = default;
-
-        ~partitioner() {
-            withdraw_all();
-        }
-
-        partitioner(const partitioner&)            = delete;
-        partitioner& operator=(const partitioner&) = delete;
-
-        bool publish(blkdev& parent, const char* base_name, hw::owner_id owner);
-        bool rescan(blkdev& parent);
-        bool withdraw(blkdev& parent);
-        void withdraw_all();
-
-        u32 count() const {
-            return _count;
-        }
-
-        private:
-        static constexpr u32 max_devices = 16;
-
-        struct slot {
-            blkdev*       parent = nullptr;
-            partition_set partitions{};
-        };
-
-        slot _slots[max_devices]{};
-        u32  _count = 0;
-    };
 } // namespace astia::dev::blk

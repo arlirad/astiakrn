@@ -1,8 +1,24 @@
 #include <astia/api/errno.h>
+#include <astia/atomic.hpp>
+#include <astia/core/context.hpp>
 #include <astia/dev/blk/partitions.hpp>
+#include <astia/sysvars.hpp>
+
+#include "partitioner.hpp"
 
 namespace astia::dev::blk {
     namespace {
+        astia::atomic<u32>& max_per_device() {
+            static astia::atomic<u32> value{16};
+
+            static const bool registered =
+                astia::sysvars::register_u32("dev.blk.partitions.max_per_device", &value);
+
+            (void) registered;
+
+            return value;
+        }
+
         constexpr u32 mbr_signature_offset = 510;
         constexpr u32 mbr_entry_offset     = 446;
         constexpr u32 mbr_entry_size       = 16;
@@ -191,9 +207,15 @@ namespace astia::dev::blk {
     bool partition_set::populate() {
         withdraw_nodes();
 
-        partition_entry entries[max_partitions]{};
+        const u32 limit = max_per_device().load(astia::memory_order::acquire);
+        if (limit == 0)
+            return true;
 
-        const u32 found = scan_partitions(*_parent, entries, max_partitions);
+        auto* entries = new partition_entry[limit];
+        if (entries == nullptr)
+            return false;
+
+        const u32 found = scan_partitions(*_parent, entries, limit);
 
         for (u32 i = 0; i < found; ++i) {
             auto block =
@@ -206,22 +228,24 @@ namespace astia::dev::blk {
             if (!file)
                 break;
 
-            slot& current = _slots[_count];
+            auto* current = new slot{};
+            if (current == nullptr)
+                break;
 
-            current.block = static_cast<mm::shptr<partition>&&>(block);
-            current.file  = file;
+            current->block = static_cast<mm::shptr<partition>&&>(block);
+            current->file  = file;
 
             u32 length = 0;
 
-            while (_base[length] != '\0' && length + 3 < sizeof current.name) {
-                current.name[length] = _base[length];
+            while (_base[length] != '\0' && length + 3 < sizeof current->name) {
+                current->name[length] = _base[length];
 
                 ++length;
             }
 
-            current.name[length++] = 'p';
+            current->name[length++] = 'p';
 
-            char digits[4]{};
+            char digits[24]{};
             u32  digit_count = 0;
             u32  value       = i + 1;
 
@@ -231,30 +255,33 @@ namespace astia::dev::blk {
             } while (value != 0);
 
             for (u32 d = 0; d < digit_count; ++d) {
-                current.name[length + d] = digits[digit_count - 1 - d];
+                current->name[length + d] = digits[digit_count - 1 - d];
             }
 
             length += digit_count;
-            current.name[length] = '\0';
+            current->name[length] = '\0';
 
             fs::device_node_descriptor node{};
 
-            node.name        = current.name;
-            node.node        = current.file;
+            node.name        = current->name;
+            node.node        = current->file;
             node.type        = fs::file_type::block;
             node.permissions = fs::default_block_device_permissions;
 
-            if (fs::register_device_node(node, current.node) < 0) {
-                current.file->detach();
-
-                current.file  = {};
-                current.block = {};
+            if (fs::register_device_node(node, current->node) < 0) {
+                current->file->detach();
+                delete current;
 
                 break;
             }
 
+            current->next = _head;
+            _head         = current;
+
             ++_count;
         }
+
+        delete[] entries;
 
         if (_count != found) {
             withdraw_nodes();
@@ -266,16 +293,18 @@ namespace astia::dev::blk {
     }
 
     void partition_set::withdraw_nodes() {
-        for (u32 i = _count; i != 0; --i) {
-            slot& current = _slots[i - 1];
+        while (_head != nullptr) {
+            slot* current = _head;
 
-            if (current.node.valid())
-                (void) fs::unregister_device_node(current.node);
+            _head = current->next;
 
-            if (current.file)
-                current.file->detach();
+            if (current->node.valid())
+                (void) fs::unregister_device_node(current->node);
 
-            current = {};
+            if (current->file)
+                current->file->detach();
+
+            delete current;
         }
 
         _count = 0;
@@ -289,70 +318,135 @@ namespace astia::dev::blk {
         _base[0] = '\0';
         _bound   = false;
     }
+
     bool partitioner::publish(blkdev& parent, const char* base_name, hw::owner_id owner) {
-        for (u32 index = 0; index < max_devices; ++index) {
-            slot& current = _slots[index];
-
-            if (current.parent != &parent)
-                continue;
-
-            return current.partitions.publish(parent, base_name, owner);
+        for (slot* current = _head; current != nullptr; current = current->next) {
+            if (current->parent == &parent)
+                return current->partitions.publish(parent, base_name, owner);
         }
 
-        if (_count == max_devices)
+        auto* current = new slot{};
+
+        if (current == nullptr ||
+            !current->partitions.publish(parent, base_name, owner)) {
+            delete current;
+
             return false;
-
-        for (u32 index = 0; index < max_devices; ++index) {
-            slot& current = _slots[index];
-
-            if (current.parent != nullptr)
-                continue;
-
-            if (!current.partitions.publish(parent, base_name, owner))
-                return false;
-
-            current.parent = &parent;
-            ++_count;
-
-            return true;
         }
 
-        return false;
+        current->parent = &parent;
+        current->next   = _head;
+        _head           = current;
+
+        ++_count;
+
+        return true;
     }
 
     bool partitioner::rescan(blkdev& parent) {
-        for (slot& current : _slots) {
-            if (current.parent == &parent)
-                return current.partitions.rescan();
+        for (slot* current = _head; current != nullptr; current = current->next) {
+            if (current->parent == &parent)
+                return current->partitions.rescan();
         }
 
         return false;
     }
 
+    u32 partitioner::count(const blkdev& parent) const {
+        for (const slot* current = _head; current != nullptr; current = current->next) {
+            if (current->parent == &parent)
+                return current->partitions.count();
+        }
+
+        return 0;
+    }
+
     bool partitioner::withdraw(blkdev& parent) {
-        for (slot& current : _slots) {
-            if (current.parent != &parent)
-                continue;
+        slot** link = &_head;
 
-            current.partitions.withdraw();
-            current.parent = nullptr;
-            --_count;
+        while (*link != nullptr) {
+            slot* current = *link;
 
-            return true;
+            if (current->parent == &parent) {
+                current->partitions.withdraw();
+
+                *link = current->next;
+
+                delete current;
+                --_count;
+
+                return true;
+            }
+
+            link = &current->next;
         }
 
         return false;
     }
 
     void partitioner::withdraw_all() {
-        for (slot& current : _slots) {
-            if (current.parent == nullptr)
-                continue;
+        while (_head != nullptr) {
+            slot* current = _head;
 
-            current.partitions.withdraw();
-            current.parent = nullptr;
+            _head = current->next;
+
+            current->partitions.withdraw();
+            delete current;
         }
 
         _count = 0;
     }
+
+    namespace {
+        struct partitioner_published
+            : evt::handler<partitioner_published, blkdev_published> {
+            static void handle(blkdev& block, const char* name, hw::owner_id owner,
+                               bool& result) {
+                auto* context = block.context();
+
+                result = context != nullptr && context->blk_partitioner != nullptr &&
+                         context->blk_partitioner->publish(block, name, owner);
+                if (result)
+                    block.set_partition_presence(context->blk_partitioner->count(block) !=
+                                                 0);
+            }
+        };
+
+        struct partitioner_reconfigured
+            : evt::handler<partitioner_reconfigured, blkdev_reconfigured> {
+            static void handle(blkdev& block, u64, u32, u64, u32) {
+                auto* context = block.context();
+
+                if (context != nullptr && context->blk_partitioner != nullptr)
+                    if (context->blk_partitioner->rescan(block))
+                        block.set_partition_presence(
+                            context->blk_partitioner->count(block) != 0);
+            }
+        };
+
+        struct partitioner_partscan
+            : evt::handler<partitioner_partscan, blkdev_partscan> {
+            static void handle(blkdev& block, bool& result) {
+                auto* context = block.context();
+
+                result = context != nullptr && context->blk_partitioner != nullptr &&
+                         context->blk_partitioner->rescan(block);
+                if (result)
+                    block.set_partition_presence(context->blk_partitioner->count(block) !=
+                                                 0);
+            }
+        };
+
+        struct partitioner_withdrawn
+            : evt::handler<partitioner_withdrawn, blkdev_withdrawn> {
+            static void handle(blkdev& block, const char*) {
+                auto* context = block.context();
+
+                if (context != nullptr && context->blk_partitioner != nullptr)
+                    (void) context->blk_partitioner->withdraw(block);
+
+                block.set_partition_presence(false);
+            }
+        };
+    } // namespace
 } // namespace astia::dev::blk

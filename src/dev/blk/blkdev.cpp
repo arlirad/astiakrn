@@ -1,8 +1,44 @@
 #include <astia/api/errno.h>
+#include <astia/core/context.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/blk/cache.hpp>
+#include <astia/dev/blk/partitions.hpp>
 
 namespace astia::dev::blk {
+    void blkdev::bind_context(core::context& context) {
+        context_ = &context;
+    }
+
+    bool blkdev::notify_partscan() {
+        bool result = false;
+
+        if (context_ != nullptr)
+            context_->mediator.notify<blkdev_partscan>(*this, result);
+
+        return result;
+    }
+
+    bool blkdev::notify_published(const char* name, hw::owner_id owner) {
+        bool result = false;
+
+        if (context_ != nullptr)
+            context_->mediator.notify<blkdev_published>(*this, name, owner, result);
+
+        return result;
+    }
+
+    void blkdev::notify_reconfigured(u64 old_size, u32 old_block, u64 new_size,
+                                     u32 new_block) {
+        if (context_ != nullptr)
+            context_->mediator.notify<blkdev_reconfigured>(*this, old_size, old_block,
+                                                           new_size, new_block);
+    }
+
+    void blkdev::notify_withdrawn(const char* name) {
+        if (context_ != nullptr)
+            context_->mediator.notify<blkdev_withdrawn>(*this, name);
+    }
+
     blkdev::~blkdev() {
         cache::shared().release(*this);
     }
@@ -88,10 +124,15 @@ namespace astia::dev::blk {
     }
 
     void blkdev::configure_geometry(u64 size_bytes, u32 block_size) {
+        const u64 old_size  = size_bytes_;
+        const u32 old_block = block_size_;
+
         if (block_size != block_size_)
             cache::shared().configure(*this);
 
         size_bytes_ = size_bytes;
         block_size_ = block_size;
+
+        notify_reconfigured(old_size, old_block, size_bytes, block_size);
     }
 } // namespace astia::dev::blk
