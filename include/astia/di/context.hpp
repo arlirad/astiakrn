@@ -12,6 +12,9 @@ namespace astia::di {
     template <typename>
     inline constexpr bool unsupported_service = false;
 
+    struct context;
+    inline context* active_context = nullptr;
+
     /// Kernel-wide dependency bundle for a kernel entry point.
     struct context {
         evt::mediator                 mediator{};
@@ -32,4 +35,15 @@ namespace astia::di {
             }
         }
     };
+
+    inline void install(context& value) noexcept {
+        active_context = &value;
+    }
+
+    inline context& current() noexcept {
+        if (active_context == nullptr)
+            __builtin_trap();
+
+        return *active_context;
+    }
 } // namespace astia::di

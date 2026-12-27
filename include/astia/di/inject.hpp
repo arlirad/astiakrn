@@ -7,17 +7,19 @@
 namespace astia::di {
     /// Selects typed services from the kernel context for direct construction.
     ///
-    /// A class declares the services it needs in its base list and receives the
-    /// context once in its constructor:
+    /// A class declares the services it needs in its base list.  The default
+    /// constructor uses the context installed by `di::install()`:
     ///
     ///     class driver : public di::inject<evt::mediator> {
-    ///         explicit driver(di::context& context) : inject(context) {}
+    ///         driver() : inject() {}
     ///     };
     ///
     /// Dependencies are accessed with `dependency<T>()`.
     template <typename... Dependencies>
     class inject {
         public:
+        inject() : inject(di::current()) {}
+
         explicit inject(di::context& context)
             : _dependencies(context.get<Dependencies>()...) {}
 

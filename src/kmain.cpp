@@ -37,6 +37,7 @@ namespace {
         astia::init::context         ctx{};
         astia::dev::blk::partitioner partitions{};
 
+        astia::di::install(ctx);
         ctx.blk_partitioner = &partitions;
 
         ctx.start_info = start_info;
