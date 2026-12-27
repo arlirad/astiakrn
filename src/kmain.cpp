@@ -9,7 +9,6 @@
 using logs = astia::log::context<"core">;
 #include <astia/version.hpp>
 
-#include "dev/blk/partitioner.hpp"
 #include "dev/chr/tty/uart16550_tty.hpp"
 #include "dev/console.hpp"
 #include "panic.hpp"
@@ -40,10 +39,7 @@ namespace {
 
         astia::di::install_failure_handler(di_failed);
 
-        astia::init::context         ctx{};
-        astia::dev::blk::partitioner partitions{};
-
-        ctx.bind(partitions);
+        astia::init::context ctx{};
 
         ctx.start_info = start_info;
 
