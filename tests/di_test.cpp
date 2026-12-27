@@ -62,10 +62,12 @@ ASTIA_TEST(di_deferred_provision_and_reference_access) {
 
     astia::di::context runtime{};
     astia::evt::mediator mediator{};
+
     runtime.provide(mediator);
     astia::di::install(runtime);
 
     injected_consumer consumer{};
+
     ASTIA_CHECK(&consumer.mediator_value() == &mediator);
 }
 

@@ -77,6 +77,7 @@ namespace astia::di {
         decltype(auto) resolve() {
             static_assert(binding_match<Service, Bindings...>::value,
                           "service is not registered in di::context");
+
             return binding<Service, Bindings...>().resolve();
         }
 
@@ -84,6 +85,7 @@ namespace astia::di {
         auto* get() noexcept {
             static_assert(binding_match<Service, Bindings...>::value,
                           "service is not registered in di::context");
+
             return binding<Service, Bindings...>().get();
         }
 
@@ -105,6 +107,7 @@ namespace astia::di {
         auto& binding() noexcept {
             static_assert(binding_match<Service, Bindings...>::value,
                           "service is not registered in di::context");
+
             return static_cast<singleton<Service>&>(*this);
         }
     };

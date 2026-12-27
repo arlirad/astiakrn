@@ -38,6 +38,7 @@ namespace astia::di {
         template <typename Dependency>
         decltype(auto) dependency() {
             using resolved = resolved_type<Dependency>;
+
             if constexpr (std::is_pointer_v<resolved>)
                 return *std::get<resolved>(_dependencies);
             else
@@ -47,6 +48,7 @@ namespace astia::di {
         template <typename Dependency>
         decltype(auto) dependency() const {
             using resolved = resolved_type<Dependency>;
+
             if constexpr (std::is_pointer_v<resolved>)
                 return *std::get<resolved>(_dependencies);
             else

@@ -17,6 +17,7 @@ namespace astia::dev {
         static blk::partitioner partitions{};
 
         ctx.provide(partitions);
+
         co_return astia::error_t::enone;
     }
 

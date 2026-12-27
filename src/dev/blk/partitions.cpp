@@ -406,6 +406,7 @@ namespace astia::dev::blk {
 
                 auto* service =
                     context == nullptr ? nullptr : context->get<partitioner>();
+
                 result = service != nullptr && service->publish(block, name, owner);
                 if (result)
                     block.set_partition_presence(service->count(block) != 0);
@@ -432,6 +433,7 @@ namespace astia::dev::blk {
 
                 auto* service =
                     context == nullptr ? nullptr : context->get<partitioner>();
+
                 result = service != nullptr && service->rescan(block);
                 if (result)
                     block.set_partition_presence(service->count(block) != 0);

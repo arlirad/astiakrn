@@ -263,6 +263,7 @@ namespace astia::di {
 
         context.provide(mediator);
         install(context);
+
         co_return error_t::enone;
     }
 } // namespace astia::di
