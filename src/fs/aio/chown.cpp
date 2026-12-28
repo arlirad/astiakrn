@@ -184,4 +184,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor chown_descriptor = chown::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(chown);
 } // namespace astia::io::aio::operations

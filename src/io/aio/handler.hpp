@@ -9,6 +9,13 @@
 
 #include <type_traits>
 
+// GCC 13 ignores section attributes on variables inside templates (PR94342),
+// so each handler translation unit publishes its descriptor explicitly.
+#define ASTIA_AIO_PUBLISH_HANDLER(stem)                                    \
+    [[gnu::used, gnu::retain, gnu::section("astia_aio_handlers")]]         \
+    static const operation_descriptor* const stem##_handler_registration = \
+        &stem##_descriptor
+
 namespace astia::io::aio {
     namespace ring {
         struct ring_slot;
@@ -213,13 +220,6 @@ namespace astia::io::aio {
 
         static constexpr operation_descriptor descriptor =
             aio_domain::make<Derived, Opcode, View>();
-
-        [[gnu::used, gnu::retain, gnu::section("astia_aio_handlers")]]
-        inline static const operation_descriptor* const registration{&descriptor};
-
-        [[gnu::used]] static void keep_registration() {
-            (void) registration;
-        }
     };
 
     constexpr bool validate_manifest(const operation_descriptor* entries, usz count) {

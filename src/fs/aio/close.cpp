@@ -38,4 +38,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor close_descriptor = close::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(close);
 } // namespace astia::io::aio::operations

@@ -98,10 +98,14 @@ function(astia_add_host_unit)
     # Host units compile kernel sources, so they see the same port-selected
     # header overlay as the kernel build (astia/api headers include it).
     set(_compile_options
+            -I${ASTIA_KERNEL_SOURCE_DIR}/include
             -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
+            -I${ASTIA_ARCH_INCLUDE_DIR}
             ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS} ${U_COMPILE_OPTIONS})
     set(_link_options
             ${ASTIA_HOST_SANITIZER_LINK_OPTIONS} ${U_LINK_OPTIONS})
+    list(APPEND U_SOURCES
+            ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/host_unit_runtime.cpp)
     set(_objects)
     set(_index 0)
     foreach(_source IN LISTS U_SOURCES)

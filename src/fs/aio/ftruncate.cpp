@@ -39,4 +39,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor ftruncate_descriptor = ftruncate::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(ftruncate);
 } // namespace astia::io::aio::operations

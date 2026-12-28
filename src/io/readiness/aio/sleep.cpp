@@ -93,4 +93,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor sleep_descriptor = sleep::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(sleep);
 } // namespace astia::io::aio::operations

@@ -248,4 +248,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor statx_descriptor = statx::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(statx);
 } // namespace astia::io::aio::operations

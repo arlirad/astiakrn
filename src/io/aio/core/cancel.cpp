@@ -99,4 +99,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor cancel_descriptor = cancel::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(cancel);
 } // namespace astia::io::aio::operations

@@ -31,4 +31,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor send_descriptor = send::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(send);
 } // namespace astia::io::aio::operations

@@ -63,4 +63,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor pipe_descriptor = pipe::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(pipe);
 } // namespace astia::io::aio::operations

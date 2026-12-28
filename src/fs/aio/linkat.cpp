@@ -91,4 +91,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor linkat_descriptor = linkat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(linkat);
 } // namespace astia::io::aio::operations

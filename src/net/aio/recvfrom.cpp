@@ -103,4 +103,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor recvfrom_descriptor = recvfrom::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(recvfrom);
 } // namespace astia::io::aio::operations

@@ -61,4 +61,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor connect_descriptor = connect::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(connect);
 } // namespace astia::io::aio::operations

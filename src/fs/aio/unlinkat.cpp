@@ -74,4 +74,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor unlinkat_descriptor = unlinkat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(unlinkat);
 } // namespace astia::io::aio::operations

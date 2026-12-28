@@ -101,4 +101,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor chmod_descriptor = chmod::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(chmod);
 } // namespace astia::io::aio::operations

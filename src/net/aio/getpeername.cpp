@@ -40,4 +40,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor getpeername_descriptor = getpeername::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(getpeername);
 } // namespace astia::io::aio::operations

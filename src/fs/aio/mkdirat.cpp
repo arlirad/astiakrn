@@ -89,4 +89,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor mkdirat_descriptor = mkdirat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(mkdirat);
 } // namespace astia::io::aio::operations

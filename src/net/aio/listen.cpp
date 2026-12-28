@@ -22,4 +22,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor listen_descriptor = listen::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(listen);
 } // namespace astia::io::aio::operations

@@ -117,4 +117,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor accept_descriptor = accept::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(accept);
 } // namespace astia::io::aio::operations

@@ -39,4 +39,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor dup2_descriptor = dup2::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(dup2);
 } // namespace astia::io::aio::operations

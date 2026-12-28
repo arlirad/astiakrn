@@ -62,4 +62,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor socketpair_descriptor = socketpair::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(socketpair);
 } // namespace astia::io::aio::operations
