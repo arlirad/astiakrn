@@ -991,7 +991,7 @@ namespace astia::io::aio::dispatch {
                                             const astia_sqe&              s,
                                             ::astia::io::direction        direction,
                                             bool                          vectored) {
-            pinned_io                out;
+            pinned_io out;
 
             proc::process* const owner = owner_of(slot);
 

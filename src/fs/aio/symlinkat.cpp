@@ -41,7 +41,6 @@ namespace astia::io::aio::operations {
 
             char resolved[fs::path_max];
 
-
             auto resolved_result = co_await resolve_at(current, view.dirfd(), path,
                                                        resolved, sizeof resolved, false);
 

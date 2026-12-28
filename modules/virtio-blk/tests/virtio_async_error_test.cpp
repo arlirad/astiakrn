@@ -129,7 +129,7 @@ namespace astia::log::detail {
 
 namespace {
     struct fake_device {
-        astia::hw::pci_device                 pci{};
+        astia::hw::pci_device pci{};
         alignas(uint32_t) volatile unsigned char common[0x40]{};
         alignas(uint32_t) volatile unsigned char notify[0x40]{};
         alignas(uint32_t) volatile unsigned char device_config[0x40]{};
@@ -151,8 +151,8 @@ namespace {
             value.pci             = &fake.pci;
             value.device_config   = mmio{fake.device_config};
             value.device_cap      = {true, 0, 0, 8};
-            fake.common[0x04]    = 0x01;
-            fake.common[0x05]    = 0x02;
+            fake.common[0x04]     = 0x01;
+            fake.common[0x05]     = 0x02;
             fake.device_config[1] = 0x08;
         }
 

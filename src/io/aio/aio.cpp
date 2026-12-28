@@ -34,7 +34,6 @@ namespace astia::io::aio {
             // once the request is re-queued.  Service on an empty queue is a
             // no-op.
             const auto device = dev->self_reference();
-
             if (!device)
                 return;
 
