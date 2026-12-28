@@ -21,6 +21,9 @@ set(ASTIA_PORT_ENDIAN big)
 set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
+set(CMAKE_CXX_FLAGS_INIT
+        "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+astia_port_expose_host_c_includes()
 
 # toolchain-port-common requires ld.lld for the architectures it serves and
 # initializes the link flags for the Clang driver.  SPARC overrides both: the
@@ -56,8 +59,16 @@ if (NOT ASTIA_CXX_STD_INCLUDE)
     list(SORT _astia_cxx_include_candidates)
     list(REVERSE _astia_cxx_include_candidates)
     list(GET _astia_cxx_include_candidates 0 ASTIA_CXX_STD_INCLUDE)
+    get_filename_component(_astia_cxx_version
+            "${ASTIA_CXX_STD_INCLUDE}" NAME)
     file(GLOB _astia_cxx_target_candidates LIST_DIRECTORIES true
-            "${ASTIA_CXX_STD_INCLUDE}/*-linux-gnu")
+            "${ASTIA_CXX_STD_INCLUDE}/*-linux-gnu"
+            "/usr/include/*/c++/${_astia_cxx_version}")
+    if (NOT _astia_cxx_target_candidates)
+        message(FATAL_ERROR
+                "toolchain-sparc-sun4m: no host C++ target headers found for "
+                "${ASTIA_CXX_STD_INCLUDE}")
+    endif ()
     list(GET _astia_cxx_target_candidates 0 _astia_cxx_target_include)
     set(ASTIA_CXX_STD_INCLUDE
             "${ASTIA_CXX_STD_INCLUDE};${_astia_cxx_target_include}"

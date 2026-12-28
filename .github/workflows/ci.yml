@@ -129,10 +129,6 @@ jobs:
         run: ccache --show-stats
 
   # Build-only coverage for the other ports.  Boot tests are a later matrix.
-  #
-  # TODO(sparc): sparc and sparc64 are missing here - their ports need GNU
-  # binutils (as/ld) instead of clang's integrated assembler and lld.  Add a
-  # cached binutils build step (or a container) before wiring them in.
   cross-build:
     name: astia_build_matrix (${{ matrix.arch }}, ${{ matrix.platform }})
     runs-on: ubuntu-24.04
@@ -187,6 +183,11 @@ jobs:
             platform: virt
             boot: virt
             apt_extra: ""
+          - arch: sparc
+            toolchain: sparc-sun4m
+            platform: sun4m
+            boot: sun4m
+            apt_extra: ""
     steps:
       - name: Check out this kernel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -198,7 +199,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils clang-18 cmake g++ lld-18 llvm-18 ninja-build python3 xxd
+            binutils bison build-essential clang-18 cmake curl flex g++ \
+            lld-18 llvm-18 ninja-build python3 texinfo xz-utils xxd
           # Per-port extras, installed only by the job that needs them: the
           # aarch64-linux-gnu runtime, armv7's libgcc/headers and the i686
           # host 32-bit libgcc (-lgcc) conflict with each other.
@@ -226,6 +228,28 @@ jobs:
 
       - name: Expose the pinned LLVM tools
         run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Restore SPARC binutils
+        if: matrix.arch == 'sparc'
+        id: sparc-binutils-cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ runner.temp }}/binutils-sparc-elf
+          key: ${{ runner.os }}-binutils-sparc-elf-2.47-v1
+
+      - name: Build SPARC binutils
+        if: matrix.arch == 'sparc' && steps.sparc-binutils-cache.outputs.cache-hit != 'true'
+        env:
+          BINUTILS_VERSION: "2.47"
+        run: .github/scripts/build-sparc-binutils.sh "$RUNNER_TEMP/binutils-sparc-elf"
+
+      - name: Expose SPARC binutils
+        if: matrix.arch == 'sparc'
+        run: |
+          test -x "$RUNNER_TEMP/binutils-sparc-elf/bin/sparc-elf-as"
+          test -x "$RUNNER_TEMP/binutils-sparc-elf/bin/sparc-elf-ld"
+          echo "$RUNNER_TEMP/binutils-sparc-elf/bin" >> "$GITHUB_PATH"
+          echo "ASTIA_SPARC_BINUTILS=$RUNNER_TEMP/binutils-sparc-elf" >> "$GITHUB_ENV"
 
       - name: Configure
         run: |

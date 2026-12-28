@@ -15,7 +15,7 @@ target_include_directories(sparc_sun4m_stage PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc
 )
 
-target_link_libraries(sparc_sun4m_stage PUBLIC arch_sparc plat_sparc_sun4m libcore)
+target_link_libraries(sparc_sun4m_stage PUBLIC plat_sparc_sun4m arch_sparc libcore)
 
 # SPARC V8 bring-up stage.  The image is deliberately self-contained: it
 # links the arch and platform libraries only, not the generic kernel graph.
@@ -36,8 +36,16 @@ target_compile_options(astia_sparc_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-fdata-sections>
 )
 
+if (ARCH STREQUAL "sparc")
+    # The SPARC toolchain invokes GNU ld directly; -Wl is only for compiler
+    # driver link commands.
+    set(_astia_sparc_symbol_search_path "-L${ASTIA_KERNEL_SYMBOLS_DIR}")
+else ()
+    set(_astia_sparc_symbol_search_path "-Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}")
+endif ()
+
 target_link_options(astia_sparc_bringup PRIVATE
-        "-Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}"
+        ${_astia_sparc_symbol_search_path}
         "-T${ASTIA_LINKER_SCRIPT}"
         "--gc-sections"
 )
