@@ -1146,8 +1146,8 @@ namespace astia::usb::uhci {
                         chunk = max_packet;
 
                     transfer_step         step{data_in ? pid_in : pid_out, toggle,
-                                               static_cast<uint16_t>(chunk),
-                                               physical_address(bytes + offset), true};
+                                       static_cast<uint16_t>(chunk),
+                                       physical_address(bytes + offset), true};
                     const transfer_result packet =
                         execute(*queue(queue_bulk), address, endpoint, low_speed, &step,
                                 1, timeout_milliseconds);
