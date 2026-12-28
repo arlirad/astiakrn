@@ -3,6 +3,7 @@ add_library(arch_sparc STATIC
         trap.S
         window.S
         mmu.cpp
+        runtime.cpp
 )
 
 target_include_directories(arch_sparc PUBLIC
@@ -29,7 +30,6 @@ if (ASTIA_SPARC_GENERIC)
             entropy.cpp
             io.cpp
             pci_config.cpp
-            runtime.cpp
             v9_compat.cpp
     )
 endif ()
