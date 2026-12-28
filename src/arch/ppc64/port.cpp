@@ -9,6 +9,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/pci.hpp>
 #include <astia/arch/ppc64/timer.hpp>
 #include <astia/arch/timer.hpp>
@@ -152,10 +153,13 @@ namespace astia::arch {
         return true;
     }
 
-    const u64 kernel_base      = 0;
-    const u64 image_base       = 0x400000;
-    const u64 recursive_base   = 0;
-    const u64 direct_map_limit = 0;
+    const u64 kernel_base     = 0;
+    const u64 direct_map_base = ppc64::direct_map_base;
+    const u64 image_base      = 0x400000;
+    const u64 recursive_base  = 0;
+    // This is the maximum segment budget.  The runtime query reports the
+    // smaller span actually registered by prepare_direct_map().
+    const u64 direct_map_limit = ppc64::direct_map_span;
 
     mmio_window_bounds mmio_window() {
         return {0, 1ULL << 32};

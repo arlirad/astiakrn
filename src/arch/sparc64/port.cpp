@@ -32,9 +32,14 @@ namespace astia::arch {
     // and so modules loaded through the direct map stay within the 30-bit
     // PC-relative range of SPARC `call` instructions targeting kernel text.
     const u64 kernel_base      = 0x50000000ull;
+    const u64 direct_map_base  = kernel_base;
     const u64 image_base       = astia::plat::sparc64_sun4u::kernel_virtual_base;
     const u64 recursive_base   = 0;
     const u64 direct_map_limit = astia::plat::sparc64_sun4u::ram_window;
+
+    bool direct_map_contains(u64 physical, u64 size) {
+        return direct_map_range_fits(physical, size, direct_map_limit);
+    }
 
     const char* machine_name() {
         return "sparc64-sun4u";
@@ -309,7 +314,7 @@ namespace astia::arch {
                 return mmio_conflict_status::generic_owned;
         }
 
-        if (base + mapped_bytes <= direct_map_limit)
+        if (direct_map_contains(base, mapped_bytes))
             return mmio_conflict_status::direct_mapped;
 
         return mmio_conflict_status::absent;

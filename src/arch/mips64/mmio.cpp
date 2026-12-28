@@ -52,7 +52,7 @@ namespace astia::arch {
                 return mmio_conflict_status::generic_owned;
         }
 
-        if (base + mapped_bytes <= direct_map_limit)
+        if (direct_map_contains(base, mapped_bytes))
             return mmio_conflict_status::direct_mapped;
 
         return mmio_conflict_status::absent;

@@ -1267,5 +1267,28 @@ namespace astia::arch {
             // not a frame address and must not be mistaken for one.
             return value < early_identity_bytes ? value : ~u64{0};
         }
+
+        bool direct_map_contains_range(u64 physical, u64 size) {
+            u64 end = 0;
+
+            if (size == 0)
+                return true;
+
+            if (!mm::range_end(physical, size, end) || physical >= direct_covered ||
+                end > direct_covered)
+                return false;
+
+            for (u64 page = physical & ~static_cast<u64>(astia::mm::page_mask);
+                 page < end; page += astia::mm::page_size) {
+                if (!direct_page_mapped(page))
+                    return false;
+            }
+
+            return true;
+        }
     } // namespace ppc64
+
+    bool direct_map_contains(u64 physical, u64 size) {
+        return ppc64::direct_map_contains_range(physical, size);
+    }
 } // namespace astia::arch
