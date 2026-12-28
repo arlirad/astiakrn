@@ -4,6 +4,7 @@
 #include <astia/arch/entropy.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/crypto/random.hpp>
+#include <astia/di/context.hpp>
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/neighbour.hpp>
@@ -555,7 +556,8 @@ namespace astia::tcp {
 
                     net::link_lease lease = net::resolve_link(_connection->egress);
                     if (lease)
-                        result.pktinfo.ifindex = net::devices().index_of(*lease);
+                        result.pktinfo.ifindex =
+                            di::current().resolve<net::registry>()->index_of(*lease);
                 }
 
                 co_return result;

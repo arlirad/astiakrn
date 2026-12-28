@@ -27,12 +27,6 @@ namespace astia::core::name {
 } // namespace astia::core::name
 
 namespace astia::net {
-    registry& devices() {
-        static registry value;
-
-        return value;
-    }
-
     void netdev::dispatch_rx(packet_view) {}
 
     core::task<bool> bus::bind(netdev&) {

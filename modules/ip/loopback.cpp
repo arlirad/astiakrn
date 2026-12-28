@@ -4,6 +4,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/di/context.hpp>
 #include <astia/net/netdev.hpp>
 #include <astia/net/protocol.hpp>
 #include <astia/net/registry.hpp>
@@ -251,7 +252,7 @@ namespace astia::ip {
         (void) loopback_impl.assign_address(net::protocol_id::ipv4,
                                             span<const u8>(local, sizeof local), 8);
 
-        if (!net::devices().register_device(loopback_device)) {
+        if (!di::current().resolve<net::registry>()->register_device(loopback_device)) {
             loopback_device.detach();
 
             loopback_ready = false;
@@ -266,7 +267,7 @@ namespace astia::ip {
         if (!loopback_ready)
             return;
 
-        (void) net::devices().unregister_device(loopback_device);
+        (void) di::current().resolve<net::registry>()->unregister_device(loopback_device);
 
         loopback_impl.stop();
 

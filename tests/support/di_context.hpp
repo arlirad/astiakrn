@@ -10,7 +10,7 @@ namespace astia_test {
     /// Some tests keep block devices in static storage whose destructors run
     /// after main() returns and still resolve DI services. A stack context
     /// would end before those destructors, so keep one alive for the process.
-    inline void install_di_context() {
+    inline astia::di::context& process_di_context() {
         alignas(
             astia::di::context) static unsigned char storage[sizeof(astia::di::context)];
         static astia::di::context*                   context = nullptr;
@@ -18,6 +18,10 @@ namespace astia_test {
         if (context == nullptr)
             context = new (storage) astia::di::context{};
 
-        astia::di::install(*context);
+        return *context;
+    }
+
+    inline void install_di_context() {
+        astia::di::install(process_di_context());
     }
 } // namespace astia_test

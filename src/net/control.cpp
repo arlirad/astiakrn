@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+#include <astia/di/context.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
@@ -39,11 +40,11 @@ namespace astia::net {
     } // namespace
 
     u32 interface_count() {
-        return devices().count();
+        return di::current().resolve<registry>()->count();
     }
 
     u32 address_count() {
-        const registry::reader view{devices()};
+        const registry::reader view{*di::current().resolve<registry>()};
 
         u32 count = 0;
 
@@ -59,7 +60,7 @@ namespace astia::net {
     }
 
     u32 snapshot_interfaces(span<interface_snapshot> out) {
-        const registry::reader view{devices()};
+        const registry::reader view{*di::current().resolve<registry>()};
 
         u32 written = 0;
 
@@ -84,7 +85,7 @@ namespace astia::net {
     }
 
     u32 snapshot_addresses(span<address_snapshot> out) {
-        const registry::reader view{devices()};
+        const registry::reader view{*di::current().resolve<registry>()};
 
         u32 written = 0;
 
@@ -124,7 +125,7 @@ namespace astia::net {
     }
 
     netdev* find_device(const char* name) {
-        const registry::reader view{devices()};
+        const registry::reader view{*di::current().resolve<registry>()};
 
         for (u32 index = 0; index < view.count(); ++index) {
             netdev* device = view.at(index);
@@ -140,7 +141,7 @@ namespace astia::net {
         if (index == 0)
             return nullptr;
 
-        return devices().at(index - 1);
+        return di::current().resolve<registry>()->at(index - 1);
     }
 
     long set_admin_up(netdev& device, bool up) {

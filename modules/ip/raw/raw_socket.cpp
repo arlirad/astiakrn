@@ -1,6 +1,7 @@
 #include "raw_socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/di/context.hpp>
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/builder.hpp>
@@ -277,7 +278,8 @@ namespace astia::ip {
         net::link_ref handle = decision.value.egress;
 
         if (ip != nullptr && ip->ifindex != 0) {
-            net::netdev* device = net::devices().at(ip->ifindex - 1);
+            net::netdev* device =
+                di::current().resolve<net::registry>()->at(ip->ifindex - 1);
 
             if (device == nullptr || device->attached() == nullptr)
                 co_return -ENODEV;

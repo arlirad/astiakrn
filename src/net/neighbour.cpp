@@ -6,15 +6,16 @@
 #include <astia/net/neighbour.hpp>
 
 #include "net_lock.hpp"
+#include "state.hpp"
 
 #include <new>
 
 namespace astia::net {
-    namespace {
-        constexpr u32 max_entries     = 32;
-        constexpr u32 max_pending     = 16;
-        constexpr u32 max_discoverers = 8;
+    constexpr u32 max_entries     = 32;
+    constexpr u32 max_pending     = 16;
+    constexpr u32 max_discoverers = 8;
 
+    struct neighbour_state {
         struct neighbour_entry {
             link_ref     egress{};
             protocol_id  protocol = protocol_id::none;
@@ -48,15 +49,18 @@ namespace astia::net {
             mm::shptr<discoverer> value{};
         };
 
-        using discoverer_table = discoverer_entry[max_discoverers];
+        discoverer_entry discoverers[max_discoverers]{};
+        core::spinlock   registrations_lock;
+    };
 
-        discoverer_table& discoverer_registrations() {
-            static discoverer_table value;
+    namespace {
+        using neighbour_entry  = neighbour_state::neighbour_entry;
+        using pending_entry    = neighbour_state::pending_entry;
+        using discoverer_entry = neighbour_state::discoverer_entry;
 
-            return value;
+        neighbour_state& neighbour_service() {
+            return detail::owned_state<neighbour_state>();
         }
-
-        core::spinlock registrations_lock;
 
         bool same_address(protocol_id protocol, span<const u8> address,
                           protocol_id other_protocol, u8 other_length,
@@ -100,7 +104,7 @@ namespace astia::net {
         }
 
         void release_pending_ref(pending_entry& entry) {
-            detail::lock_guard guard(pending_lock);
+            detail::lock_guard guard(neighbour_service().pending_lock);
 
             if (entry.refs > 0)
                 --entry.refs;
@@ -111,9 +115,9 @@ namespace astia::net {
 
         pending_entry* acquire_pending(const link_ref& egress, protocol_id protocol,
                                        span<const u8> address) {
-            detail::lock_guard guard(pending_lock);
+            detail::lock_guard guard(neighbour_service().pending_lock);
 
-            for (pending_entry& entry : pending) {
+            for (pending_entry& entry : neighbour_service().pending) {
                 if (entry.refs != 0)
                     continue;
 
@@ -138,7 +142,7 @@ namespace astia::net {
             auto& entry = *static_cast<pending_entry*>(context);
 
             {
-                detail::lock_guard guard(pending_lock);
+                detail::lock_guard guard(neighbour_service().pending_lock);
 
                 entry.registered = false;
             }
@@ -150,7 +154,7 @@ namespace astia::net {
 
         bool arm_pending_timeout(pending_entry& entry, u64 nanoseconds) {
             {
-                detail::lock_guard guard(pending_lock);
+                detail::lock_guard guard(neighbour_service().pending_lock);
 
                 ++entry.refs; // timeout
             }
@@ -187,9 +191,9 @@ namespace astia::net {
                 mm::shptr<discoverer> candidate{};
 
                 {
-                    detail::lock_guard guard(registrations_lock);
+                    detail::lock_guard guard(neighbour_service().registrations_lock);
 
-                    candidate = discoverer_registrations()[index].value;
+                    candidate = neighbour_service().discoverers[index].value;
                 }
 
                 if (!candidate)
@@ -204,11 +208,11 @@ namespace astia::net {
 
         u32 take_pending(const link_ref& egress, protocol_id protocol,
                          span<const u8> address, pending_entry** out, u32 capacity) {
-            detail::lock_guard guard(pending_lock);
+            detail::lock_guard guard(neighbour_service().pending_lock);
 
             u32 count = 0;
 
-            for (pending_entry& entry : pending) {
+            for (pending_entry& entry : neighbour_service().pending) {
                 if (!entry.registered || entry.egress != egress)
                     continue;
 
@@ -229,14 +233,14 @@ namespace astia::net {
     } // namespace
 
     bool register_discoverer(discoverer& value) {
-        detail::lock_guard guard(registrations_lock);
+        detail::lock_guard guard(neighbour_service().registrations_lock);
 
-        for (discoverer_entry& entry : discoverer_registrations()) {
+        for (discoverer_entry& entry : neighbour_service().discoverers) {
             if (entry.value && entry.value.get() == &value)
                 return true;
         }
 
-        for (discoverer_entry& entry : discoverer_registrations()) {
+        for (discoverer_entry& entry : neighbour_service().discoverers) {
             if (entry.value)
                 continue;
 
@@ -252,9 +256,9 @@ namespace astia::net {
         mm::shptr<discoverer> retiring{};
 
         {
-            detail::lock_guard guard(registrations_lock);
+            detail::lock_guard guard(neighbour_service().registrations_lock);
 
-            for (discoverer_entry& entry : discoverer_registrations()) {
+            for (discoverer_entry& entry : neighbour_service().discoverers) {
                 if (!entry.value || entry.value.get() != &value)
                     continue;
 
@@ -307,9 +311,9 @@ namespace astia::net {
         }
 
         {
-            detail::lock_guard guard(entries_lock);
+            detail::lock_guard guard(neighbour_service().entries_lock);
 
-            for (neighbour_entry& entry : entries) {
+            for (neighbour_entry& entry : neighbour_service().entries) {
                 if (!entry.used || entry.egress != egress)
                     continue;
 
@@ -388,11 +392,11 @@ namespace astia::net {
             return;
 
         {
-            detail::lock_guard guard(entries_lock);
+            detail::lock_guard guard(neighbour_service().entries_lock);
 
             neighbour_entry* free_entry = nullptr;
 
-            for (neighbour_entry& entry : entries) {
+            for (neighbour_entry& entry : neighbour_service().entries) {
                 if (entry.used && entry.egress == egress &&
                     same_address(protocol, address, entry.protocol, entry.length,
                                  entry.address)) {
@@ -439,9 +443,9 @@ namespace astia::net {
             return;
 
         {
-            detail::lock_guard guard(entries_lock);
+            detail::lock_guard guard(neighbour_service().entries_lock);
 
-            for (neighbour_entry& entry : entries) {
+            for (neighbour_entry& entry : neighbour_service().entries) {
                 if (entry.used && entry.egress == egress)
                     entry = {};
             }
@@ -452,9 +456,9 @@ namespace astia::net {
         u32 count = 0;
 
         {
-            detail::lock_guard guard(pending_lock);
+            detail::lock_guard guard(neighbour_service().pending_lock);
 
-            for (pending_entry& entry : pending) {
+            for (pending_entry& entry : neighbour_service().pending) {
                 if (!entry.registered || entry.egress != egress)
                     continue;
 

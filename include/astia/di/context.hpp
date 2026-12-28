@@ -9,11 +9,20 @@
 #include <astia/hw/mmio_window.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/platform.hpp>
+#include <astia/net/registry.hpp>
 
 #include <type_traits>
 
 namespace astia::dev::blk {
     class partitioner;
+}
+
+namespace astia::net {
+    struct address_helper_state;
+    struct driver_state;
+    struct link_state;
+    struct neighbour_state;
+    struct protocol_state;
 }
 
 namespace astia::di {
@@ -25,6 +34,12 @@ namespace astia::di {
                      singleton<hw::bus_topology>, singleton<hw::driver_registry>,
                      singleton<hw::pci_registry>, singleton<hw::platform_registry>,
                      singleton<hw::mmio_window_allocator>,
+                     singleton<astia::net::registry>,
+                     owned<singleton<astia::net::link_state>>,
+                     owned<singleton<astia::net::protocol_state>>,
+                     owned<singleton<astia::net::neighbour_state>>,
+                     owned<singleton<astia::net::address_helper_state>>,
+                     owned<singleton<astia::net::driver_state>>,
                      owned<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.

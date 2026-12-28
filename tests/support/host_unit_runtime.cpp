@@ -1,19 +1,27 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/core/resume_queue.hpp>
+#include <astia/di/context.hpp>
 #include <astia/di/failure.hpp>
 
+#include "di_context.hpp"
+
 #include <coroutine>
+#include <new>
 
 // Standalone host-unit tests link no astia_test_support archive, but headers
 // they include pull inline spinlock/interrupt/completion code.  Provide weak
 // fallbacks so those units link; tests with their own strong host stubs keep
 // overriding them.
 namespace astia::di {
-    struct context;
-
     __attribute__((weak)) context*        active_context = nullptr;
     __attribute__((weak)) failure_handler on_failure     = nullptr;
 } // namespace astia::di
+
+namespace {
+    __attribute__((constructor(101))) void install_host_unit_di_context() {
+        astia_test::install_di_context();
+    }
+} // namespace
 
 namespace astia::arch {
     namespace {

@@ -1,3 +1,4 @@
+#include <astia/di/context.hpp>
 #include <astia/log.hpp>
 #include <astia/net.hpp>
 #include <astia/net/bus.hpp>
@@ -10,6 +11,7 @@
 #include <astia/net/socket_address.hpp>
 
 #include "support/address_helper_host.hpp"
+#include "support/di_context.hpp"
 #include "support/timer_host.hpp"
 #include <condition_variable>
 
@@ -384,6 +386,8 @@ namespace {
 } // namespace
 
 int main() {
+    astia_test::install_di_context();
+
     astia::core::bounded_spsc_queue<unsigned, 4> spsc;
 
     unsigned value = 0;
@@ -1480,7 +1484,8 @@ int main() {
 
         astia::net::netdev device("teardown0");
 
-        assert(astia::net::devices().register_device(device));
+        assert(astia::di::current().resolve<astia::net::registry>()->register_device(
+            device));
 
         fake_net_driver driver;
 
@@ -1508,7 +1513,8 @@ int main() {
 
         astia::net::route table{};
 
-        table.index       = astia::net::devices().index_of(device);
+        table.index =
+            astia::di::current().resolve<astia::net::registry>()->index_of(device);
         table.destination = astia::net::address::from_address(
             astia::net::address_family::inet, local_bytes, sizeof local_bytes);
         table.destination_length = 24;
@@ -1579,7 +1585,8 @@ int main() {
         assert(final_unbind.error() == astia::error_t::enone);
 
         astia::net::unregister_discoverer(discoverer);
-        assert(astia::net::devices().unregister_device(device));
+        assert(astia::di::current().resolve<astia::net::registry>()->unregister_device(
+            device));
 
         astia::net::unregister_driver_now(driver);
     }

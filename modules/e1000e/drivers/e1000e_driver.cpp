@@ -83,7 +83,8 @@ class e1000e_driver final : public astia::hw::driver {
 
         device->set_name(generated.c_str());
 
-        if (!astia::net::devices().register_device(*device)) {
+        if (!astia::di::current().resolve<astia::net::registry>()->register_device(
+                *device)) {
             if (controller->detach_process() == 0) {
                 pci->set_driver_data(nullptr);
 
@@ -130,7 +131,7 @@ class e1000e_driver final : public astia::hw::driver {
         }
 
         (void) co_await astia::net::bus::unbind(*device);
-        astia::net::devices().unregister_device(*device);
+        astia::di::current().resolve<astia::net::registry>()->unregister_device(*device);
         pci->set_driver_data(nullptr);
 
         delete controller;

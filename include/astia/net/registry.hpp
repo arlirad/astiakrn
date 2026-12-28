@@ -185,5 +185,4 @@ namespace astia::net {
         mutable core::spinlock _publisher_lock;
     };
 
-    registry& devices();
 } // namespace astia::net

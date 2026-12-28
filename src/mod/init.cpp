@@ -1,4 +1,5 @@
 #if defined(__powerpc64__)
+#include <astia/di/context.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
@@ -194,7 +195,7 @@ namespace astia::mod {
         /// The MVP has no dhcpcd/netctl lane yet: give the first NIC the
         /// QEMU user-net address so sshd can listen.
         void configure_static_ipv4() {
-            net::registry::reader view{net::devices()};
+            net::registry::reader view{*di::current().resolve<net::registry>()};
 
             logs::info("net: devices=%u", view.count());
 

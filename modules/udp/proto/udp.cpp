@@ -1,5 +1,6 @@
 #include "udp.hpp"
 
+#include <astia/di/context.hpp>
 #include <astia/net/address_helper.hpp>
 #include <astia/net/registry.hpp>
 
@@ -62,7 +63,9 @@ namespace astia::udp {
         // The arrival interface is a link; its wire index comes from the
         // device registry.  Resolve it before taking the socket lock.
         const u32 ifindex =
-            packet.egress != nullptr ? net::devices().index_of(*packet.egress) : 0;
+            packet.egress != nullptr
+                ? di::current().resolve<net::registry>()->index_of(*packet.egress)
+                : 0;
 
         // IP_PKTINFO reports the local address the packet was addressed to.
         // For a multicast destination Linux substitutes the receiving

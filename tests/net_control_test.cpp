@@ -1,3 +1,4 @@
+#include <astia/di/context.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
@@ -51,7 +52,8 @@ ASTIA_TEST(net_control_names_and_snapshots) {
     first.set_name("eth0");
     first.set_kind(astia::net::link_kind::ethernet);
 
-    ASTIA_CHECK(astia::net::devices().register_device(first));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->register_device(first));
     ASTIA_CHECK(std::strcmp(first.name(), "eth0") == 0);
     ASTIA_CHECK(first.attach(astia::mm::shptr<astia::net::link>::borrowed(&link)));
 
@@ -95,7 +97,8 @@ ASTIA_TEST(net_control_names_and_snapshots) {
                     astia::span<const astia::u8>(address, sizeof address)) == 0);
     ASTIA_CHECK(!astia::net::has_address(first, astia::net::protocol_id::ipv4));
 
-    ASTIA_CHECK(astia::net::devices().unregister_device(first));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->unregister_device(first));
     ASTIA_CHECK(astia::net::interface_count() == 0);
     ASTIA_CHECK(astia::net::address_count() == 0);
 }
@@ -114,7 +117,8 @@ ASTIA_TEST(route_select_uses_the_gateway_for_off_link_traffic) {
     device.set_name("eth-r");
     device.set_kind(astia::net::link_kind::ethernet);
 
-    ASTIA_CHECK(astia::net::devices().register_device(device));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->register_device(device));
     ASTIA_CHECK(device.attach(astia::mm::shptr<astia::net::link>::borrowed(&link)));
 
     const astia::u8 local_bytes[4] = {192, 168, 0, 77};
@@ -123,7 +127,8 @@ ASTIA_TEST(route_select_uses_the_gateway_for_off_link_traffic) {
         astia::net::protocol_id::ipv4,
         astia::span<const astia::u8>(local_bytes, sizeof local_bytes), 24));
 
-    const astia::u32 index = astia::net::devices().index_of(device);
+    const astia::u32 index =
+        astia::di::current().resolve<astia::net::registry>()->index_of(device);
 
     ASTIA_CHECK(index != 0);
 
@@ -156,7 +161,8 @@ ASTIA_TEST(route_select_uses_the_gateway_for_off_link_traffic) {
                                                   local_bytes, sizeof local_bytes));
 
     astia::net::clear_routes();
-    ASTIA_CHECK(astia::net::devices().unregister_device(device));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->unregister_device(device));
 }
 
 ASTIA_TEST(route_select_falls_back_to_the_first_link_without_routes) {
@@ -169,7 +175,8 @@ ASTIA_TEST(route_select_falls_back_to_the_first_link_without_routes) {
     device.set_name("eth-f");
     device.set_kind(astia::net::link_kind::ethernet);
 
-    ASTIA_CHECK(astia::net::devices().register_device(device));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->register_device(device));
     ASTIA_CHECK(device.attach(astia::mm::shptr<astia::net::link>::borrowed(&link)));
 
     const astia::u8 local_bytes[4] = {10, 0, 2, 15};
@@ -191,7 +198,8 @@ ASTIA_TEST(route_select_falls_back_to_the_first_link_without_routes) {
                 astia::net::address::from_address(astia::net::address_family::inet,
                                                   local_bytes, sizeof local_bytes));
 
-    ASTIA_CHECK(astia::net::devices().unregister_device(device));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->unregister_device(device));
 }
 
 ASTIA_TEST(route_select_reports_reject_routes) {
@@ -204,14 +212,16 @@ ASTIA_TEST(route_select_reports_reject_routes) {
     device.set_name("eth-x");
     device.set_kind(astia::net::link_kind::ethernet);
 
-    ASTIA_CHECK(astia::net::devices().register_device(device));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->register_device(device));
     ASTIA_CHECK(device.attach(astia::mm::shptr<astia::net::link>::borrowed(&link)));
 
     const astia::u8 any_bytes[4] = {0, 0, 0, 0};
 
     astia::net::route blocked{};
 
-    blocked.index              = astia::net::devices().index_of(device);
+    blocked.index =
+        astia::di::current().resolve<astia::net::registry>()->index_of(device);
     blocked.destination_length = 0;
     blocked.destination        = astia::net::address::from_address(
         astia::net::address_family::inet, any_bytes, sizeof any_bytes);
@@ -228,5 +238,6 @@ ASTIA_TEST(route_select_reports_reject_routes) {
     ASTIA_CHECK(!decision.value.egress);
 
     astia::net::clear_routes();
-    ASTIA_CHECK(astia::net::devices().unregister_device(device));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::net::registry>()->unregister_device(device));
 }
