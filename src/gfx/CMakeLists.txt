@@ -16,7 +16,7 @@ elseif (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "ppc" OR ARCH STREQUAL "sparc64
     list(APPEND _gfx_sources
             aarch64_stub.cpp)
     set(_astia_gfx_backend aarch64_stub.cpp)
-elseif (ARCH STREQUAL "sparc")
+elseif (ARCH STREQUAL "sparc" OR ARCH STREQUAL "riscv32" OR ARCH STREQUAL "riscv64")
     list(APPEND _gfx_sources
             stub.cpp)
     set(_astia_gfx_backend stub.cpp)
