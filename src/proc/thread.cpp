@@ -23,7 +23,7 @@ namespace astia::arch {
 
 namespace astia::proc {
     namespace {
-        // The exec path (process::load_user_file_async -> lookup_unix_path ->
+        // The exec path (process::load_user_file_async -> lookup_vfs_socket ->
         // fs::path_service::resolve_from) nests deeply enough to use ~15.2 KiB
         // of kernel stack on a clean boot, and timer interrupts can nest on
         // top of it; a 16 KiB stack overran its heap block. 64 KiB leaves

@@ -16,9 +16,9 @@
 #include "filesystems/initrd/initrd.hpp"
 #include "filesystems/overlay/overlay.hpp"
 #include "filesystems/tmpfs/tmpfs.hpp"
+#include "node.hpp"
 #include "path_service.hpp"
 #include "socketer_internal.hpp"
-#include "unix_pathname.hpp"
 
 void* operator new(astia::usz size, void* where) noexcept;
 
@@ -1457,7 +1457,7 @@ namespace astia::fs {
             unix_rename_record record;
 
             long unix_rc =
-                rename_unix_path(old_path, new_path, old_operation.instance(), &record);
+                vfs_rename_socket(old_path, new_path, old_operation.instance(), &record);
             if (unix_rc < 0) {
                 restore_mount_targets(new_path, old_path, mount_record);
 
@@ -1483,8 +1483,8 @@ namespace astia::fs {
                 renamed ? renamed.value : static_cast<long>(error_errno(renamed.error));
             if (renamed_rc < 0) {
                 if (unix_rc == 2)
-                    restore_unix_path(new_path, old_path, old_operation.instance(),
-                                      record);
+                    vfs_restore_socket(new_path, old_path, old_operation.instance(),
+                                       record);
 
                 restore_mount_targets(new_path, old_path, mount_record);
             }
@@ -1556,7 +1556,7 @@ namespace astia::fs {
         if (string_equal(entry->target, path))
             co_return directory_dir;
 
-        const file_type unix_type = unix_node_type(path, operation.instance());
+        const file_type unix_type = vfs_socket_type(path, operation.instance());
         if (unix_type != directory_unknown)
             co_return unix_type;
 
@@ -1595,7 +1595,7 @@ namespace astia::fs {
         mount_entry* entry = operation.entry();
 
         if (string_equal(entry->target, path) ||
-            unix_node_type(path, operation.instance()) != directory_unknown) {
+            vfs_socket_type(path, operation.instance()) != directory_unknown) {
             // Mount roots and unix endpoints are registry metadata: no
             // storage backend is involved, so the synchronous accessors are
             // the authoritative source.
@@ -1666,7 +1666,7 @@ namespace astia::fs {
 
         mm::shptr<file> unix_endpoint;
 
-        if (lookup_unix_path(resolved, unix_endpoint) == 0) {
+        if (lookup_vfs_socket(resolved, unix_endpoint) == 0) {
             auto result = open_unix_endpoint(unix_endpoint, flags);
             if (result) {
                 result->set_path(resolved);
@@ -1746,7 +1746,7 @@ namespace astia::fs {
 
         mm::shptr<file> unix_endpoint;
 
-        if (lookup_unix_path(resolved, unix_endpoint) == 0) {
+        if (lookup_vfs_socket(resolved, unix_endpoint) == 0) {
             auto result = open_unix_endpoint(unix_endpoint, flags);
             if (result) {
                 result->set_path(resolved);
@@ -1802,7 +1802,7 @@ namespace astia::fs {
 
         mm::shptr<file> unix_endpoint;
 
-        if (lookup_unix_path(path, unix_endpoint) == 0) {
+        if (lookup_vfs_socket(path, unix_endpoint) == 0) {
             auto result = open_unix_endpoint(unix_endpoint, flags);
             if (result) {
                 result->set_path(path);
@@ -1865,7 +1865,7 @@ namespace astia::fs {
 
         mm::shptr<file> unix_endpoint;
 
-        if (lookup_unix_path(path, unix_endpoint) == 0) {
+        if (lookup_vfs_socket(path, unix_endpoint) == 0) {
             auto result = open_unix_endpoint(unix_endpoint, flags);
             if (result) {
                 result->set_path(path);
@@ -2103,10 +2103,10 @@ namespace astia::fs {
         if (old_operation.instance() != new_operation.instance())
             co_return -EXDEV;
 
-        if (unix_node_type(old_resolved, old_operation.instance()) != directory_unknown)
+        if (vfs_socket_type(old_resolved, old_operation.instance()) != directory_unknown)
             co_return -EPERM;
 
-        if (unix_node_type(new_resolved, new_operation.instance()) != directory_unknown)
+        if (vfs_socket_type(new_resolved, new_operation.instance()) != directory_unknown)
             co_return -EEXIST;
 
         auto result = co_await old_operation.instance()->link(
@@ -2129,7 +2129,7 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             co_return -EROFS;
 
-        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
+        long unix_rc = vfs_socket_chmod(path, operation.instance(), permissions);
 
         if (unix_rc != -ENOENT)
             co_return unix_rc;
@@ -2156,7 +2156,7 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             co_return -EROFS;
 
-        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
+        long unix_rc = vfs_socket_chmod(path, operation.instance(), permissions);
 
         if (unix_rc != -ENOENT)
             co_return unix_rc;
@@ -2207,7 +2207,7 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             co_return -EROFS;
 
-        long unix_rc = unix_chown_path(path, operation.instance(), uid, gid);
+        long unix_rc = vfs_socket_chown(path, operation.instance(), uid, gid);
 
         if (unix_rc != -ENOENT)
             co_return unix_rc;
@@ -2306,8 +2306,9 @@ namespace astia::fs {
             break;
         }
 
-        co_return read_unix_directory(resolved, operation.instance(), index - base,
-                                      astia::span<char>(name, capacity), type, inode);
+        co_return vfs_read_socket_directory(resolved, operation.instance(), index - base,
+                                            astia::span<char>(name, capacity), type,
+                                            inode);
     }
 
     core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
@@ -2366,8 +2367,9 @@ namespace astia::fs {
             if (path_rc < 0)
                 co_return path_rc;
 
-            co_return read_unix_directory(path, owner, index - base,
-                                          astia::span<char>(name, capacity), type, inode);
+            co_return vfs_read_socket_directory(path, owner, index - base,
+                                                astia::span<char>(name, capacity), type,
+                                                inode);
         }
 
         char path[path_max]{};
@@ -2530,7 +2532,7 @@ namespace astia::fs {
                 operation.instance()->device() != expected->device)
                 co_return -EAGAIN;
 
-            long unix_rc = remove_unix_path(resolved, operation.instance(), directory);
+            long unix_rc = vfs_remove_socket(resolved, operation.instance(), directory);
             if (unix_rc != 0)
                 co_return unix_rc > 0 ? 0 : unix_rc;
 
@@ -2584,7 +2586,7 @@ namespace astia::fs {
         if (!operation)
             return {};
 
-        file_mode unix_mode = unix_node_mode(path, operation.instance());
+        file_mode unix_mode = vfs_socket_mode(path, operation.instance());
 
         if (unix_mode.exists())
             return unix_mode;
@@ -2787,10 +2789,10 @@ namespace astia::fs {
         if (!operation)
             return {};
 
-        file_type unix_type = unix_node_type(path, operation.instance());
+        file_type unix_type = vfs_socket_type(path, operation.instance());
 
         return unix_type != directory_unknown
-                   ? unix_node_uid(path, operation.instance())
+                   ? vfs_socket_uid(path, operation.instance())
                    : operation.instance()->node_uid(
                          relative_path(*operation.entry(), path));
     }
@@ -2801,10 +2803,10 @@ namespace astia::fs {
         if (!operation)
             return {};
 
-        file_type unix_type = unix_node_type(path, operation.instance());
+        file_type unix_type = vfs_socket_type(path, operation.instance());
 
         return unix_type != directory_unknown
-                   ? unix_node_gid(path, operation.instance())
+                   ? vfs_socket_gid(path, operation.instance())
                    : operation.instance()->node_gid(
                          relative_path(*operation.entry(), path));
     }

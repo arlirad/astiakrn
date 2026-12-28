@@ -13,7 +13,7 @@
 #include <astia/resource_limits.hpp>
 #include <astia/span.hpp>
 
-#include "../fs/unix_pathname.hpp"
+#include "../fs/node.hpp"
 #include "../proc/process.hpp"
 #include "../sys/aio.hpp"
 #include "proc.hpp"
@@ -741,6 +741,7 @@ namespace astia::fs {
                     return;
 
                 bool                 bound;
+                u64                  bind_generation;
                 mm::shptr<unix_file> peer;
                 mm::shptr<unix_file> target;
                 mm::shptr<channel>   channel;
@@ -748,7 +749,9 @@ namespace astia::fs {
                 {
                     core::spinlock_guard guard(_lock);
 
-                    bound = _bound;
+                    bound            = _bound;
+                    bind_generation  = _bind_generation;
+                    _bind_generation = 0;
 
                     _bound              = false;
                     _closed             = true;
@@ -762,7 +765,7 @@ namespace astia::fs {
                 cancel_accept_waiters();
 
                 if (bound)
-                    unregister_unix_path(this);
+                    unregister_vfs_socket(this, bind_generation);
                 if (channel) {
                     {
                         core::spinlock_guard guard(channel->lock);
@@ -951,8 +954,8 @@ namespace astia::fs {
 
                 auto self = mm::shptr<file>::borrowed(this);
 
-                rc = register_unix_path(n, self, uid_t{current->euid()},
-                                        gid_t{current->egid()});
+                rc = register_vfs_socket(n, self, uid_t{current->euid()},
+                                         gid_t{current->egid()}, &_bind_generation);
                 if (rc < 0) {
                     abort_bind();
 
@@ -972,7 +975,7 @@ namespace astia::fs {
                 if (kind() == state::dgram) {
                     mm::shptr<file> endpoint;
 
-                    if (lookup_unix_path(n, endpoint) < 0)
+                    if (lookup_vfs_socket(n, endpoint) < 0)
                         return -ECONNREFUSED;
 
                     auto* target = static_cast<unix_file*>(endpoint.get());
@@ -991,7 +994,7 @@ namespace astia::fs {
 
                 mm::shptr<file> endpoint;
 
-                if (lookup_unix_path(n, endpoint) < 0) {
+                if (lookup_vfs_socket(n, endpoint) < 0) {
                     abort_connect();
 
                     return -ECONNREFUSED;
@@ -1050,7 +1053,7 @@ namespace astia::fs {
 
                 mm::shptr<file> endpoint;
 
-                if (lookup_unix_path(n, endpoint) < 0)
+                if (lookup_vfs_socket(n, endpoint) < 0)
                     return -ECONNREFUSED;
 
                 auto* target = static_cast<unix_file*>(endpoint.get());
@@ -1612,6 +1615,7 @@ namespace astia::fs {
             core::wait_queue      _accept_waiters;
             u32                   _opens{1};
             u64                   _ino{next_socket_inode()};
+            u64                   _bind_generation{};
             mm::shweak<unix_file> _self;
 
             unix_dgram_view  _dgram_view{*this};
