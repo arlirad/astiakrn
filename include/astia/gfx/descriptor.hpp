@@ -21,4 +21,13 @@ namespace astia::gfx {
     };
 
     void set_descriptor_ops(const descriptor_ops& ops);
+
+    /// Install an anonymous file into the current process's descriptor table
+    /// and return its fd, or a negative errno.  This is the module-facing
+    /// entry point for DRM PRIME/fence descriptors.
+    i32 install_descriptor(const mm::shptr<fs::file>& file, u32 status_flags);
+
+    /// Resolve an fd in the current process to its backing file, or an empty
+    /// pointer when the fd is not valid for the current process.
+    mm::shptr<fs::file> resolve_descriptor(i32 fd);
 } // namespace astia::gfx

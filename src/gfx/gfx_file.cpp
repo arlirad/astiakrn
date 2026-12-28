@@ -165,6 +165,24 @@ namespace astia::gfx {
         registered_descriptor_ops = ops;
     }
 
+    i32 install_descriptor(const mm::shptr<fs::file>& file, u32 status_flags) {
+        if (!file)
+            return -EINVAL;
+
+        if (registered_descriptor_ops.install == nullptr)
+            return -ENOSYS;
+
+        return registered_descriptor_ops.install(registered_descriptor_ops.context, file,
+                                                 status_flags);
+    }
+
+    mm::shptr<fs::file> resolve_descriptor(i32 fd) {
+        if (fd < 0 || registered_descriptor_ops.resolve == nullptr)
+            return {};
+
+        return registered_descriptor_ops.resolve(registered_descriptor_ops.context, fd);
+    }
+
     // --- display ---------------------------------------------------------
 
     namespace {
