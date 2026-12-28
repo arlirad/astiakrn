@@ -4,6 +4,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/platform.hpp>
@@ -1290,7 +1291,9 @@ namespace astia::usb::ehci {
 
             void detach_function() {
                 if (active_function_.valid()) {
-                    (void) astia::hw::drivers().unbind_sync(active_function_);
+                    (void) astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->unbind_sync(active_function_);
 
                     active_function_ = {};
                 }
@@ -1382,9 +1385,13 @@ namespace astia::usb::ehci {
                 // process, so the thread-context adapter cannot be used
                 // (-ESRCH).  The class driver's start path is synchronous,
                 // so drive the binding coroutine here directly.
-                auto operation = astia::hw::drivers().bind_device(
-                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
-                    active_function_);
+                auto operation =
+                    astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->bind_device(
+                            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(
+                                candidate),
+                            active_function_);
 
                 unsigned spins = 0;
 
@@ -1834,7 +1841,9 @@ namespace astia::usb::ehci {
                 if (pci == nullptr)
                     co_return -ENODEV;
 
-                auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+                auto* stable =
+                    astia::di::current().resolve<astia::hw::pci_registry>()->find(
+                        pci->device().bdf);
 
                 if (stable == nullptr)
                     co_return -ENODEV;
@@ -1891,16 +1900,18 @@ namespace astia::usb::ehci {
     int register_pci_driver() {
         astia::hw::driver_handle handle{};
 
-        return static_cast<int>(astia::hw::drivers().register_driver(
-            pci_driver_instance, handle, astia::hw::kernel_owner,
-            astia::hw::driver_resource_mmio));
+        return static_cast<int>(
+            astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+                pci_driver_instance, handle, astia::hw::kernel_owner,
+                astia::hw::driver_resource_mmio));
     }
 
     int register_platform_driver() {
         astia::hw::driver_handle handle{};
 
-        return static_cast<int>(astia::hw::drivers().register_driver(
-            platform_driver_instance, handle, astia::hw::kernel_owner,
-            astia::hw::driver_resource_mmio));
+        return static_cast<int>(
+            astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+                platform_driver_instance, handle, astia::hw::kernel_owner,
+                astia::hw::driver_resource_mmio));
     }
 } // namespace astia::usb::ehci

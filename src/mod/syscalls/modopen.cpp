@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 
 #include "../module.hpp"
@@ -65,7 +66,9 @@ namespace astia::mod::syscalls {
             // waiting for exactly the drivers this entrypoint registered.
             // Retry now, while the caller's task can still suspend in a
             // probe, so the loader does not need a second request.
-            (void) co_await hw::drivers().rebind_pending();
+            (void) co_await di::current()
+                .resolve<hw::driver_registry>()
+                ->rebind_pending();
 
             astia_module_id id{};
 

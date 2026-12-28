@@ -4,6 +4,7 @@
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/pci_irq.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
@@ -39,7 +40,8 @@ class e1000e_driver final : public astia::hw::driver {
         if (pci == nullptr)
             co_return -ENODEV;
 
-        auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+        auto* stable = astia::di::current().resolve<astia::hw::pci_registry>()->find(
+            pci->device().bdf);
 
         if (stable == nullptr)
             co_return -ENODEV;
@@ -137,9 +139,12 @@ class e1000e_driver final : public astia::hw::driver {
     }
 
     astia::core::task<bool> selftest() override {
-        for (astia::u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
-            const auto* info       = astia::hw::pci_devices().at_info(index);
-            e1000e*     controller = info == nullptr ? nullptr : controller_of(*info);
+        for (astia::u32 index = 0;
+             index < astia::di::current().resolve<astia::hw::pci_registry>()->count();
+             ++index) {
+            const auto* info =
+                astia::di::current().resolve<astia::hw::pci_registry>()->at_info(index);
+            e1000e* controller = info == nullptr ? nullptr : controller_of(*info);
 
             if (controller != nullptr)
                 co_return controller->selftest() == 0;
@@ -154,7 +159,7 @@ e1000e_driver driver;
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
-    co_return astia::hw::drivers().register_driver(
+    co_return astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
         driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
             astia::hw::driver_resource_msix | astia::hw::driver_resource_async) == 0

@@ -1,6 +1,7 @@
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/device_file.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/fs/device_node.hpp>
 #include <astia/hw/driver.hpp>
@@ -30,7 +31,8 @@ namespace {
             if (pci_info == nullptr)
                 co_return -ENODEV;
 
-            auto* pci = astia::hw::pci_devices().find(pci_info->device().bdf);
+            auto* pci = astia::di::current().resolve<astia::hw::pci_registry>()->find(
+                pci_info->device().bdf);
             if (pci == nullptr)
                 co_return -ENODEV;
 
@@ -140,9 +142,12 @@ namespace {
         }
 
         astia::core::task<bool> selftest() override {
-            for (astia::u32 index = 0; index < astia::hw::pci_devices().count();
+            for (astia::u32 index = 0;
+                 index < astia::di::current().resolve<astia::hw::pci_registry>()->count();
                  ++index) {
-                const auto* info = astia::hw::pci_devices().at_info(index);
+                const auto* info =
+                    astia::di::current().resolve<astia::hw::pci_registry>()->at_info(
+                        index);
                 const auto* pci =
                     info == nullptr ? nullptr : astia::hw::pci_device_info::get(*info);
                 auto* controller =
@@ -183,7 +188,7 @@ namespace {
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
-    co_return astia::hw::drivers().register_driver(
+    co_return astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
         driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
             astia::hw::driver_resource_device_file) == 0

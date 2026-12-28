@@ -18,7 +18,7 @@ namespace astia::dev::blk {
 
 namespace astia::di {
     struct context;
-    inline context* active_context = nullptr;
+    extern context* active_context;
 
     using kernel_context_base =
         context_base<singleton<astia::dev::blk::cache>, singleton<evt::mediator>,

@@ -2,6 +2,7 @@
 
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/usb.hpp>
 #include <astia/log.hpp>
@@ -1220,7 +1221,9 @@ namespace astia::usb::ohci {
 
             void detach_function() {
                 if (active_function_.valid()) {
-                    (void) astia::hw::drivers().unbind_sync(active_function_);
+                    (void) astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->unbind_sync(active_function_);
 
                     active_function_ = {};
                 }
@@ -1294,9 +1297,13 @@ namespace astia::usb::ohci {
                 // process, so the thread-context adapter cannot be used
                 // (-ESRCH).  The class driver's start path is synchronous, so
                 // drive the binding coroutine here directly.
-                auto operation = astia::hw::drivers().bind_device(
-                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
-                    active_function_);
+                auto operation =
+                    astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->bind_device(
+                            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(
+                                candidate),
+                            active_function_);
 
                 unsigned spins = 0;
 

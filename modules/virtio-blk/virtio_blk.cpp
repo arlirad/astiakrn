@@ -7,6 +7,7 @@
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
 #include <astia/dev/pci_irq.hpp>
+#include <astia/di/context.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/hw/pci.hpp>
@@ -1584,7 +1585,8 @@ namespace {
             const auto* pci = astia::hw::pci_device_info::get(info);
             if (pci == nullptr)
                 co_return -ENODEV;
-            auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+            auto* stable = astia::di::current().resolve<astia::hw::pci_registry>()->find(
+                pci->device().bdf);
             if (stable == nullptr || !probe_pci(*stable))
                 co_return -ENODEV;
             auto block = astia::mm::share<virtio_block>(device);
@@ -1963,7 +1965,7 @@ namespace {
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
-    co_return astia::hw::drivers().register_driver(
+    co_return astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
         driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
             astia::hw::driver_resource_device_file | astia::hw::driver_resource_async) ==

@@ -214,6 +214,8 @@ namespace {
 } // namespace
 
 int main() {
+    xhci_test::install_di_context();
+
     test_probe_reads_address_64();
     test_ac64_clear_uses_low_dma();
     test_ac64_clear_high_only_fails_without_programming();

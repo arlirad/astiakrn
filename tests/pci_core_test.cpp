@@ -11,6 +11,7 @@
 #endif
 #include <astia/dev/device.hpp>
 #include <astia/dev/driver.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 
@@ -181,7 +182,7 @@ namespace {
 
         astia::hw::pci_reset_config_backend();
 
-        return astia::hw::pci_devices().at(0);
+        return astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
     }
 
     bool map_bar(astia::u64 physical, astia::u64 size, bool,
@@ -252,9 +253,9 @@ ASTIA_TEST(pci_enumerates_caps_bars_and_filters) {
 
     ASTIA_CHECK(astia_test::run_task(astia::hw::pci_enumerate(), enumerated));
     ASTIA_CHECK(enumerated == 2);
-    ASTIA_CHECK(astia::hw::pci_devices().count() == 2);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::pci_registry>()->count() == 2);
 
-    auto* device = astia::hw::pci_devices().at(0);
+    auto* device = astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
     ASTIA_CHECK(device->bdf == astia::hw::pci_bdf(0, 3, 0));
@@ -328,8 +329,8 @@ ASTIA_TEST(pci_bus_master_and_resource_ownership) {
     ASTIA_CHECK(astia_test::run_task(astia::hw::pci_enumerate(), enumerated));
     ASTIA_CHECK(enumerated == 2);
 
-    auto* first  = astia::hw::pci_devices().at(0);
-    auto* second = astia::hw::pci_devices().at(1);
+    auto* first  = astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
+    auto* second = astia::di::current().resolve<astia::hw::pci_registry>()->at(1);
 
     ASTIA_CHECK(first != nullptr && second != nullptr);
     ASTIA_CHECK(astia::hw::pci_enable_bus_master(*first));
@@ -339,7 +340,7 @@ ASTIA_TEST(pci_bus_master_and_resource_ownership) {
     ASTIA_CHECK(!astia::hw::pci_map_bar(*second, 0));
     ASTIA_CHECK(astia::hw::pci_unmap_bar(*first, 0));
     ASTIA_CHECK(astia::hw::pci_map_bar(*second, 0));
-    astia::hw::pci_devices().clear();
+    astia::di::current().resolve<astia::hw::pci_registry>()->clear();
     ASTIA_CHECK(unmap_count == 2);
     astia::hw::pci_reset_config_backend();
 }
@@ -393,19 +394,32 @@ ASTIA_TEST(pci_interrupt_capability_is_explicit) {
 ASTIA_TEST(pci_devices_are_named_children_of_the_pci_bus) {
     ASTIA_CHECK(enumerate_msi_only(0) != nullptr);
 
-    ASTIA_CHECK(astia::hw::pci_bus().parent() == &astia::hw::core_bus());
-    ASTIA_CHECK(std::strcmp(astia::hw::pci_bus().name(), "pci") == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::bus_topology>()->pci_bus().parent() ==
+        &astia::di::current().resolve<astia::hw::bus_topology>()->core);
+    ASTIA_CHECK(
+        std::strcmp(
+            astia::di::current().resolve<astia::hw::bus_topology>()->pci_bus().name(),
+            "pci") == 0);
 
-    const auto* info = astia::hw::pci_devices().at_info(0);
+    const auto* info =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at_info(0);
 
     ASTIA_CHECK(info != nullptr);
-    ASTIA_CHECK(info->parent() == &astia::hw::pci_bus());
+    ASTIA_CHECK(info->parent() ==
+                &astia::di::current().resolve<astia::hw::bus_topology>()->pci_bus());
     ASTIA_CHECK(std::strncmp(info->name(), "pci:00:03.0", 12) == 0);
-    ASTIA_CHECK(astia::hw::pci_bus().child_count() == 2);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::bus_topology>()
+                    ->pci_bus()
+                    .child_count() == 2);
 
-    astia::hw::pci_devices().clear();
+    astia::di::current().resolve<astia::hw::pci_registry>()->clear();
 
-    ASTIA_CHECK(astia::hw::pci_bus().child_count() == 0);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::bus_topology>()
+                    ->pci_bus()
+                    .child_count() == 0);
 }
 
 ASTIA_TEST(pci_registry_accepts_exact_capacity_only) {

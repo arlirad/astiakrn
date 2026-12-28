@@ -164,8 +164,6 @@ namespace astia::dev {
         u32        count_ = 0;
     };
 
-    pci_registry& pci_devices();
-
     using pci_filter_fn = bool (*)(const pci_device&);
 
     core::task<u32>          pci_enumerate(pci_filter_fn filter = nullptr);

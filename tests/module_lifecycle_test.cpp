@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/dev/capabilities.hpp>
+#include <astia/di/context.hpp>
 #include <astia/module.hpp>
 #include <astia/resource_limits.hpp>
 
@@ -79,11 +80,14 @@ namespace {
 
     bool registry_is_empty() {
         for (astia::u32 i = 0; i < astia::hw::driver_registry::max_drivers; ++i) {
-            if (astia::hw::drivers().valid(astia::hw::driver_handle{i + 1}))
+            if (astia::di::current().resolve<astia::hw::driver_registry>()->valid(
+                    astia::hw::driver_handle{i + 1}))
                 return false;
         }
 
-        return astia::hw::drivers().driver_count() == 0;
+        return astia::di::current()
+                   .resolve<astia::hw::driver_registry>()
+                   ->driver_count() == 0;
     }
 
     struct observation {
@@ -1732,8 +1736,9 @@ ASTIA_TEST(module_lifecycle_close_unbinds_module_owned_drivers) {
     owner_test_driver        driver;
     astia::hw::driver_handle registered{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            driver, registered, owner, astia::hw::driver_resource_async) == 0);
 
     astia::mm::shptr<owner_test_info> info(new owner_test_info(7));
 
@@ -1744,12 +1749,14 @@ ASTIA_TEST(module_lifecycle_close_unbinds_module_owned_drivers) {
     astia::i64               bind_result = -1;
 
     ASTIA_CHECK(astia_test::run_task(
-        astia::hw::drivers().bind_device(
+        astia::di::current().resolve<astia::hw::driver_registry>()->bind_device(
             static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound),
         bind_result));
     ASTIA_CHECK(bind_result == 0);
     ASTIA_CHECK(bound.valid());
-    ASTIA_CHECK(astia::hw::drivers().devices_owned_by(owner) == 1);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->devices_owned_by(
+            owner) == 1);
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
 
     auto closing = astia::mod::close(id);
@@ -1760,10 +1767,16 @@ ASTIA_TEST(module_lifecycle_close_unbinds_module_owned_drivers) {
                 *closing.value() == astia::mod::module_error::ok);
     ASTIA_CHECK(driver.stop_calls == 1);
     ASTIA_CHECK(driver.remove_calls == 1);
-    ASTIA_CHECK(astia::hw::drivers().devices_owned_by(owner) == 0);
-    ASTIA_CHECK(!astia::hw::drivers().valid(bound));
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
-    ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->devices_owned_by(
+            owner) == 0);
+    ASTIA_CHECK(
+        !astia::di::current().resolve<astia::hw::driver_registry>()->valid(bound));
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(
+        !astia::di::current().resolve<astia::hw::driver_registry>()->valid(registered));
     ASTIA_CHECK(registry_is_empty());
 }
 
@@ -1784,10 +1797,14 @@ ASTIA_TEST(module_lifecycle_close_unregisters_unbound_module_drivers) {
     owner_test_driver        driver;
     astia::hw::driver_handle registered{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 1);
-    ASTIA_CHECK(astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 1);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->valid(registered));
 
     // No device is bound, so only the registration points into the image.
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
@@ -1801,8 +1818,11 @@ ASTIA_TEST(module_lifecycle_close_unregisters_unbound_module_drivers) {
                 *closing.value() == astia::mod::module_error::ok);
     ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(state.registry_empty_at_unmap);
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
-    ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(
+        !astia::di::current().resolve<astia::hw::driver_registry>()->valid(registered));
     ASTIA_CHECK(registry_is_empty());
 
     auto repeated = astia::mod::close(id);
@@ -1859,8 +1879,9 @@ ASTIA_TEST(module_lifecycle_in_flight_reference_defers_unmap_with_registration) 
     owner_test_driver        driver;
     astia::hw::driver_handle registered{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            driver, registered, owner, astia::hw::driver_resource_async) == 0);
 
     // An in-flight operation (callback or task holding a reference) keeps the
     // image mapped even once its registrations are gone.
@@ -1871,7 +1892,9 @@ ASTIA_TEST(module_lifecycle_in_flight_reference_defers_unmap_with_registration) 
     closing.resume();
     ASTIA_CHECK(!closing.done());
     ASTIA_CHECK(state.unmapped == 1);
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 0);
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
 
     ASTIA_CHECK(astia::mod::release(id) == astia::mod::module_error::ok);
@@ -1901,8 +1924,9 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
 
     astia::hw::driver_handle registered{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            driver, registered, owner, astia::hw::driver_resource_async) == 0);
 
     astia::mm::shptr<owner_test_info> info(new owner_test_info(9));
 
@@ -1913,7 +1937,7 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
     astia::i64               bind_result = -1;
 
     ASTIA_CHECK(astia_test::run_task(
-        astia::hw::drivers().bind_device(
+        astia::di::current().resolve<astia::hw::driver_registry>()->bind_device(
             static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound),
         bind_result));
     ASTIA_CHECK(bind_result == 0);
@@ -1926,9 +1950,13 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
                 *refused.value() == astia::mod::module_error::busy);
     ASTIA_CHECK(state.unmapped == 1);
     ASTIA_CHECK(driver.remove_calls == 1);
-    ASTIA_CHECK(astia::hw::drivers().devices_owned_by(owner) == 1);
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 1);
-    ASTIA_CHECK(astia::hw::drivers().valid(bound));
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->devices_owned_by(
+            owner) == 1);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 1);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::driver_registry>()->valid(bound));
 
     driver.remove_error = astia::error_t::enone;
 
@@ -1940,9 +1968,13 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
                 *retried.value() == astia::mod::module_error::ok);
     ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(driver.remove_calls == 2);
-    ASTIA_CHECK(!astia::hw::drivers().valid(bound));
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
-    ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(
+        !astia::di::current().resolve<astia::hw::driver_registry>()->valid(bound));
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(
+        !astia::di::current().resolve<astia::hw::driver_registry>()->valid(registered));
     ASTIA_CHECK(registry_is_empty());
 }
 
@@ -1961,8 +1993,9 @@ ASTIA_TEST(module_lifecycle_probe_lease_keeps_image_mapped_until_completion) {
     suspended_probe_driver   driver(gate);
     astia::hw::driver_handle registered{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            driver, registered, owner, astia::hw::driver_resource_async) == 0);
 
     astia::mm::shptr<owner_test_info> info(new owner_test_info(31));
 
@@ -1970,8 +2003,9 @@ ASTIA_TEST(module_lifecycle_probe_lease_keeps_image_mapped_until_completion) {
         static_cast<astia::mm::shptr<owner_test_info>&&>(info));
 
     astia::hw::device_handle bound{};
-    auto                     binding = astia::hw::drivers().bind_device(
-        static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound);
+    auto                     binding =
+        astia::di::current().resolve<astia::hw::driver_registry>()->bind_device(
+            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound);
 
     binding.resume();
     ASTIA_CHECK(!binding.done());
@@ -2026,8 +2060,9 @@ ASTIA_TEST(module_lifecycle_destroyed_probe_releases_image_lease) {
     suspended_probe_driver   driver(gate);
     astia::hw::driver_handle registered{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            driver, registered, owner, astia::hw::driver_resource_async) == 0);
 
     astia::mm::shptr<owner_test_info> info(new owner_test_info(32));
 
@@ -2037,8 +2072,9 @@ ASTIA_TEST(module_lifecycle_destroyed_probe_releases_image_lease) {
     astia::hw::device_handle bound{};
 
     {
-        auto binding = astia::hw::drivers().bind_device(
-            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound);
+        auto binding =
+            astia::di::current().resolve<astia::hw::driver_registry>()->bind_device(
+                static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound);
 
         binding.resume();
         ASTIA_CHECK(!binding.done());
@@ -2064,7 +2100,9 @@ ASTIA_TEST(module_lifecycle_destroyed_probe_releases_image_lease) {
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
     ASTIA_CHECK(state.unmapped == 2);
-    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::driver_registry>()
+                    ->registrations_owned_by(owner) == 0);
     ASTIA_CHECK(registry_is_empty());
 }
 

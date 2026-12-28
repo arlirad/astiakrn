@@ -13,6 +13,18 @@ namespace astia::hw {
         constexpr u32 max_interrupt_cells       = 4;
         constexpr u32 max_depth                 = 64; // matches the FDT walker
 
+        platform_registry& current_platform_registry() {
+            return *di::current().resolve<platform_registry>();
+        }
+
+        bus& current_platform_bus() {
+            return di::current().resolve<bus_topology>()->platform_bus();
+        }
+
+        driver_registry& current_driver_registry() {
+            return *di::current().resolve<driver_registry>();
+        }
+
         /// Nodes the platform bus publishes for this slice.  A driver matches
         /// on the same strings, so the table and the drivers stay in step.
         constexpr const char* platform_compatible_table[] = {
@@ -266,9 +278,9 @@ namespace astia::hw {
                 }
 
                 const mm::shptr<platform_device_info> added =
-                    platform_devices().add_shared(pending_);
+                    current_platform_registry().add_shared(pending_);
                 if (added)
-                    (void) platform_bus().add_child(added);
+                    (void) current_platform_bus().add_child(added);
 
                 pending_   = platform_device{};
                 candidate_ = false;
@@ -438,32 +450,28 @@ namespace astia::hw {
         return index < max_devices ? devices_[index] : mm::shptr<platform_device_info>{};
     }
 
-    platform_registry& platform_devices() {
-        return *di::current().resolve<platform_registry>();
-    }
-
     core::task<bool> platform_add(const platform_device& value) {
-        (void) platform_bus();
+        (void) current_platform_bus();
 
         const mm::shptr<platform_device_info> added =
-            platform_devices().add_shared(value);
+            current_platform_registry().add_shared(value);
 
-        if (!added || !platform_bus().add_child(added))
+        if (!added || !current_platform_bus().add_child(added))
             co_return false;
 
         mm::shptr<hw::device_info> candidate(added);
 
         hw::device_handle handle{};
 
-        (void) co_await drivers().bind_device(
+        (void) co_await current_driver_registry().bind_device(
             static_cast<mm::shptr<hw::device_info>&&>(candidate), handle);
 
         co_return true;
     }
 
     core::task<u32> platform_enumerate(const u8* blob, u32 window_size) {
-        platform_devices().clear();
-        (void) platform_bus();
+        current_platform_registry().clear();
+        (void) current_platform_bus();
 
         if (blob == nullptr || window_size == 0)
             co_return 0;
@@ -476,15 +484,16 @@ namespace astia::hw {
         device_visitor devices{finder.entries(), finder.count()};
 
         if (boot::fdt::walk(blob, window_size, devices) != boot::fdt::error::none) {
-            platform_devices().clear();
+            current_platform_registry().clear();
 
             co_return 0;
         }
 
-        const u32 count = platform_devices().count();
+        const u32 count = current_platform_registry().count();
 
         for (u32 index = 0; index < count; ++index) {
-            mm::shptr<platform_device_info> owned = platform_devices().at_shared(index);
+            mm::shptr<platform_device_info> owned =
+                current_platform_registry().at_shared(index);
             if (!owned)
                 continue;
 
@@ -492,7 +501,7 @@ namespace astia::hw {
 
             hw::device_handle handle{};
 
-            (void) co_await drivers().bind_device(
+            (void) co_await current_driver_registry().bind_device(
                 static_cast<mm::shptr<hw::device_info>&&>(candidate), handle);
         }
 

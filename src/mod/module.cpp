@@ -17,6 +17,7 @@
 #include <astia/core/handler.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dev/device_file.hpp>
+#include <astia/di/context.hpp>
 #include <astia/elf.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
@@ -1419,8 +1420,10 @@ namespace astia::mod {
             // registrations that point at its driver objects.
             const hw::owner_id owner = driver_owner(id);
 
-            if (hw::drivers().devices_owned_by(owner) != 0 ||
-                hw::drivers().registrations_owned_by(owner) != 0)
+            if (di::current().resolve<hw::driver_registry>()->devices_owned_by(owner) !=
+                    0 ||
+                di::current().resolve<hw::driver_registry>()->registrations_owned_by(
+                    owner) != 0)
                 return module_error::busy;
 
             if (!begin_unload_locked(*slot, plan))
@@ -1479,8 +1482,10 @@ namespace astia::mod {
         // must not run: the image could still be reached from a callback.
         const hw::owner_id owner = driver_owner(id);
 
-        if (hw::drivers().devices_owned_by(owner) != 0) {
-            const auto released = co_await hw::drivers().unbind_owner(owner);
+        if (di::current().resolve<hw::driver_registry>()->devices_owned_by(owner) != 0) {
+            const auto released =
+                co_await di::current().resolve<hw::driver_registry>()->unbind_owner(
+                    owner);
 
             if (!released || released.value < 0)
                 co_return module_error::busy;
@@ -1489,10 +1494,14 @@ namespace astia::mod {
         // A registration with no bound device is still a raw `driver*` into
         // the image, reachable from every later bind_device() scan.  Drop it
         // before the image can be unmapped.
-        if (hw::drivers().registrations_owned_by(owner) != 0) {
-            const i64 removed = hw::drivers().unregister_owner(owner);
+        if (di::current().resolve<hw::driver_registry>()->registrations_owned_by(owner) !=
+            0) {
+            const i64 removed =
+                di::current().resolve<hw::driver_registry>()->unregister_owner(owner);
 
-            if (removed < 0 || hw::drivers().registrations_owned_by(owner) != 0)
+            if (removed < 0 ||
+                di::current().resolve<hw::driver_registry>()->registrations_owned_by(
+                    owner) != 0)
                 co_return module_error::busy;
         }
 
@@ -1545,10 +1554,16 @@ namespace astia::mod {
                         // drained, so nothing can add one now: this final
                         // scan closes the window between the teardown above
                         // and the unmap below.
-                        if (hw::drivers().registrations_owned_by(owner) != 0)
-                            (void) hw::drivers().unregister_owner(owner);
+                        if (di::current()
+                                .resolve<hw::driver_registry>()
+                                ->registrations_owned_by(owner) != 0)
+                            (void) di::current()
+                                .resolve<hw::driver_registry>()
+                                ->unregister_owner(owner);
 
-                        if (hw::drivers().registrations_owned_by(owner) != 0)
+                        if (di::current()
+                                .resolve<hw::driver_registry>()
+                                ->registrations_owned_by(owner) != 0)
                             early = module_error::busy;
                         else if (!begin_unload_locked(*slot, plan))
                             early = module_error::busy;
@@ -2216,7 +2231,7 @@ namespace astia::mod {
         if (!interrupts)
             arch::cpu::interrupts();
 
-        auto passed = co_await hw::drivers().selftests();
+        auto passed = co_await di::current().resolve<hw::driver_registry>()->selftests();
 
         if (!interrupts)
             arch::cpu::nointerrupts();

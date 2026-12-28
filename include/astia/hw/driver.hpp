@@ -536,5 +536,4 @@ namespace astia::hw {
         u32                     _device_count = 0; // bound + claiming
     };
 
-    driver_registry& drivers();
 } // namespace astia::hw

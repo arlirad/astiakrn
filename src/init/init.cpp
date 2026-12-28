@@ -4,6 +4,11 @@
 
 void* operator new(astia::usz size, void* where) noexcept;
 
+namespace astia::di {
+    context*        active_context = nullptr;
+    failure_handler on_failure     = nullptr;
+} // namespace astia::di
+
 namespace astia::init {
     context& boot_context() {
         alignas(context) static u8 storage[sizeof(context)]{};

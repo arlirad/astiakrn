@@ -6,6 +6,7 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dev/pci_irq.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/pci.hpp>
 
 void* operator new(astia::usz size, void* where) noexcept;
@@ -496,7 +497,8 @@ namespace astia::dev {
         // Every slot, not count(): the registry may have holes after a
         // failed add, and count() only counts the live entries.
         for (u32 index = 0; index < astia::hw::pci_registry::max_devices; ++index) {
-            auto info = astia::hw::pci_devices().shared_at(index);
+            auto info =
+                di::current().resolve<astia::hw::pci_registry>()->shared_at(index);
 
             if (!info || &info->mutable_device() != &device)
                 continue;

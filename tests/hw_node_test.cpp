@@ -1,3 +1,4 @@
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/node.hpp>
 #include <astia/hw/usb.hpp>
@@ -93,7 +94,11 @@ ASTIA_TEST(hw_node_detach_unlinks_both_directions) {
 }
 
 ASTIA_TEST(hw_core_bus_is_the_named_root) {
-    ASTIA_CHECK(std::strcmp(astia::hw::core_bus().name(), "core") == 0);
-    ASTIA_CHECK(astia::hw::core_bus().kind() == astia::hw::bus_kind::core);
-    ASTIA_CHECK(astia::hw::core_bus().parent() == nullptr);
+    ASTIA_CHECK(
+        std::strcmp(astia::di::current().resolve<astia::hw::bus_topology>()->core.name(),
+                    "core") == 0);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::bus_topology>()->core.kind() ==
+                astia::hw::bus_kind::core);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::bus_topology>()->core.parent() ==
+                nullptr);
 }
