@@ -1,6 +1,7 @@
 #include "raw_socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/builder.hpp>
 #include <astia/net/checksum.hpp>
@@ -62,31 +63,35 @@ namespace astia::ip {
     }
 
     void raw_socket::enqueue(const ipv4_header& header, const net::packet_view& payload) {
-        core::spinlock_guard guard(_lock);
+        {
+            core::spinlock_guard guard(_lock);
 
-        if (_count == queue_depth)
-            return; // drop: raw traffic is best effort
+            if (_count == queue_depth)
+                return; // drop: raw traffic is best effort
 
-        datagram& entry = _queue[(_head + _count) % queue_depth];
+            datagram& entry = _queue[(_head + _count) % queue_depth];
 
-        const usz header_bytes = sizeof(ipv4_header);
+            const usz header_bytes = sizeof(ipv4_header);
 
-        for (usz index = 0; index < header_bytes; ++index) {
-            entry.data[index] = reinterpret_cast<const u8*>(&header)[index];
+            for (usz index = 0; index < header_bytes; ++index) {
+                entry.data[index] = reinterpret_cast<const u8*>(&header)[index];
+            }
+
+            const usz room = sizeof entry.data - header_bytes;
+
+            u32 copied = static_cast<u32>(payload.length);
+            if (copied > room)
+                copied = static_cast<u32>(room);
+
+            if (copied != 0)
+                (void) payload.copy_to(entry.data + header_bytes, copied);
+
+            entry.length = static_cast<u32>(header_bytes) + copied;
+
+            ++_count;
         }
 
-        const usz room = sizeof entry.data - header_bytes;
-
-        u32 copied = static_cast<u32>(payload.length);
-        if (copied > room)
-            copied = static_cast<u32>(room);
-
-        if (copied != 0)
-            (void) payload.copy_to(entry.data + header_bytes, copied);
-
-        entry.length = static_cast<u32>(header_bytes) + copied;
-
-        ++_count;
+        fs::notify_ready(this);
     }
 
     fs::file_mode raw_socket::mode() const {

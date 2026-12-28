@@ -1,5 +1,6 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/core/task.hpp>
+#include <astia/fs/ready.hpp>
 #include <astia/net/checksum.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/multicast.hpp>
@@ -16,6 +17,7 @@
 #include "../proto/icmp.hpp"
 #include "../proto/igmp.hpp"
 #include "../proto/ipv4.hpp"
+#include "../raw/raw_socket.hpp"
 #include "../raw/raw_table.hpp"
 #include "../types/address_helper.hpp"
 #include "support/timer_host.hpp"
@@ -45,6 +47,24 @@ namespace astia::crypto {
         return false;
     }
 } // namespace astia::crypto
+
+namespace astia::fs {
+    int   notify_ready_calls  = 0;
+    file* notify_ready_target = nullptr;
+
+    void notify_ready(file* value) {
+        ++notify_ready_calls;
+        notify_ready_target = value;
+    }
+} // namespace astia::fs
+
+namespace astia::mm::heap {
+    optional<u8*> alloc(usz) {
+        return error_t::enomem;
+    }
+
+    void free(void*) {}
+} // namespace astia::mm::heap
 
 namespace {
     using astia::span;
@@ -1566,6 +1586,77 @@ namespace {
         co_return astia::error_t::enone;
     }
 
+    void test_raw_socket_loopback_notifies_readiness() {
+        astia::ip::inet_address_helper helper;
+
+        assert(astia::net::register_address_helper(helper));
+        assert(astia::ip::ensure_loopback());
+
+        astia_sockaddr target{};
+
+        target.family  = AF_INET;
+        target.len     = 8;
+        target.data[2] = 127;
+        target.data[3] = 0;
+        target.data[4] = 0;
+        target.data[5] = 1;
+
+        astia::ip::raw_socket socket(1); // IPPROTO_ICMP
+
+        assert(socket.registered());
+
+        astia::fs::notify_ready_calls  = 0;
+        astia::fs::notify_ready_target = nullptr;
+
+        u8 echo[datagram_size]{};
+
+        make_echo_request(echo);
+
+        auto sent =
+            socket.sendto(span<const u8>(echo + 20, datagram_size - 20), target);
+
+        while (!sent.done()) {
+            assert(sent.resume());
+        }
+
+        assert(!sent.failed());
+        assert(sent.value() != nullptr);
+        assert(*sent.value() == static_cast<astia::i64>(datagram_size - 20));
+
+        // Both the loopback echo request and the ICMP reply reach the raw
+        // endpoint; each enqueue must wake a poll waiter parked on it.
+        assert(astia::fs::notify_ready_calls == 2);
+        assert(astia::fs::notify_ready_target ==
+               static_cast<astia::fs::file*>(&socket));
+
+        u8 receive[1500]{};
+
+        for (u32 index = 0; index < 2; ++index) {
+            auto received = socket.recvfrom(span<u8>(receive, sizeof receive));
+
+            while (!received.done()) {
+                assert(received.resume());
+            }
+
+            assert(!received.failed());
+            assert(received.value() != nullptr);
+
+            const astia::fs::message& message = *received.value();
+
+            assert(message.length == static_cast<astia::i64>(datagram_size));
+            assert(receive[9] == 1); // ICMP
+            assert(receive[12] == 127 && receive[15] == 1);
+            assert(receive[16] == 127 && receive[19] == 1);
+            assert(receive[20] == (index == 0 ? 8 : 0));
+            assert(internet_checksum_value(receive + 20, datagram_size - 20) == 0);
+            assert(get16(receive + 24) == 0x55aa);
+            assert(get16(receive + 26) == 7);
+        }
+
+        astia::net::unregister_address_helper(helper);
+        astia::ip::remove_loopback();
+    }
+
     void test_tcp_over_loopback() {
         astia::ip::inet_address_helper helper;
 
@@ -1717,6 +1808,7 @@ int main() {
     test_arp_pending_detach_fails();
     test_loopback_deferred_bursts();
     test_loopback();
+    test_raw_socket_loopback_notifies_readiness();
     test_tcp_over_loopback();
 
     return 0;
