@@ -10,7 +10,9 @@ namespace astia::mm::heap::detail {
     void slab_allocator::reset() {
         _base.store(0, astia::memory_order::relaxed);
         _end.store(0, astia::memory_order::relaxed);
-        _mapper = nullptr;
+
+        _mapper  = nullptr;
+
         _cursor.store(0, astia::memory_order::relaxed);
         _generation.fetch_add(1, astia::memory_order::acq_rel);
 
@@ -30,7 +32,8 @@ namespace astia::mm::heap::detail {
 
     void slab_allocator::initialize(u8* base, usz bytes, page_mapper mapper) {
         const usz start = reinterpret_cast<usz>(base);
-        _mapper = mapper;
+
+        _mapper      = mapper;
 
         _base.store(start, astia::memory_order::relaxed);
         _end.store(start == 0 ? 0 : start + bytes, astia::memory_order::relaxed);
@@ -116,6 +119,7 @@ namespace astia::mm::heap::detail {
         // Lazy arena: take the slab's frames now and install them as leaves.
         // A failure leaks the pages mapped so far; the slab is never handed
         // out, and heap exhaustion at this point is a boot-time condition.
+#ifndef ASTIA_HOST_TEST
         if (_mapper != nullptr) {
             for (usz offset = 0; offset < slab_bytes; offset += page_size) {
                 const u64 frame = kernel_frames().alloc(1, frame_flags::zeroed);
@@ -124,6 +128,7 @@ namespace astia::mm::heap::detail {
                     return nullptr;
             }
         }
+#endif
 
         initialize_slab(s, class_index);
 

@@ -128,8 +128,8 @@ namespace astia::mm::heap::detail {
         if (!w.valid())
             return false;
 
-        free_insert(b);
         coalesce(guard, w, b);
+        free_insert(last->free ? last : b);
 
         return true;
     }
