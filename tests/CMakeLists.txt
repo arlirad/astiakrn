@@ -597,13 +597,17 @@ astia_add_test_label(astia_armv7_signal_test "armv7;signal;host;deterministic")
 add_executable(astia_armv7_irq_test
         armv7_irq_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7/generic_support.cpp
-        support/freestanding_new.cpp)
+        support/main.cpp
+        support/cpu_relax_host.cpp
+        support/freestanding_new.cpp
+)
 set_target_properties(astia_armv7_irq_test PROPERTIES LINK_OPTIONS "")
-target_link_libraries(astia_armv7_irq_test PRIVATE c astia_test_support)
+target_link_libraries(astia_armv7_irq_test PRIVATE c)
 target_include_directories(astia_armv7_irq_test BEFORE PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/armv7
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7)
-target_include_directories(astia_armv7_irq_test PRIVATE ${_astia_test_includes})
+target_include_directories(astia_armv7_irq_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/support ${_astia_test_includes})
 target_compile_options(astia_armv7_irq_test PRIVATE
         -fno-threadsafe-statics -ffunction-sections -fdata-sections)
 target_link_options(astia_armv7_irq_test PRIVATE -Wl,--gc-sections)

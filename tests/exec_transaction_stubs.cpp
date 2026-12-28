@@ -3,10 +3,6 @@
 #include "../src/proc/cwd_context.hpp"
 #include "../src/proc/process.hpp"
 
-namespace astia::core {
-    void cancel_resume(std::coroutine_handle<>, u64) {}
-} // namespace astia::core
-
 namespace astia::proc {
     cwd_context::cwd_context() = default;
 
