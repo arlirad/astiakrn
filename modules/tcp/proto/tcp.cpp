@@ -46,11 +46,6 @@ namespace astia::tcp {
 
             _owner._wake_head = nullptr;
 
-            for (connection* cursor = list; cursor != nullptr;
-                 cursor             = cursor->wake_next) {
-                cursor->wake_queued = false;
-            }
-
             _owner._state_lock.unlock();
             _gate.unlock();
             _owner.deliver_wakes(list);
@@ -2345,8 +2340,13 @@ namespace astia::tcp {
 
         arch::interrupt_spinlock_guard guard(_state_lock);
 
+        // Keep each node marked as queued until its waiters have been
+        // delivered.  Clearing it before the delivery lets a concurrent
+        // notification reuse wake_next while this pass is still walking the
+        // list, losing the remainder of the wake list.
         for (connection* cursor = list; cursor != nullptr; cursor = cursor->wake_next) {
-            cursor->wake_next = nullptr;
+            cursor->wake_next   = nullptr;
+            cursor->wake_queued = false;
 
             if (cursor->refs != 0)
                 --cursor->refs;
