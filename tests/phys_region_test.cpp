@@ -342,34 +342,6 @@ ASTIA_TEST(pinned_buffer_holds_frames_across_vma_release) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
 }
 
-ASTIA_TEST(pinned_buffer_exposes_one_contiguous_window) {
-    const auto before = init_mm_world();
-    auto*      region = phys_region::create(4, true);
-
-    ASTIA_CHECK(region != nullptr);
-
-    astia::mm::pinned_buffer pin;
-
-    ASTIA_CHECK(pin.acquire(region, 1, 3, false));
-
-    // A region is a contiguous frame run and the direct map is linear, so the
-    // pinned range is a single kernel window.  That is the property the ring
-    // leans on to hand a device one base address instead of a scatter list.
-    auto* base = static_cast<astia::u8*>(pin.direct(0));
-
-    ASTIA_CHECK(base == region->page_direct(1));
-
-    for (astia::usz page = 0; page < pin.pages(); ++page) {
-        ASTIA_CHECK(pin.direct(page) == base + page * phys_region::frame_size);
-        ASTIA_CHECK(pin.phys(page) ==
-                    region->base() + (1 + page) * phys_region::frame_size);
-    }
-
-    pin.release();
-    region->release();
-    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
-}
-
 ASTIA_TEST(pinned_buffer_page_accessors_bound_the_index) {
     const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
@@ -386,23 +358,16 @@ ASTIA_TEST(pinned_buffer_page_accessors_bound_the_index) {
     // The last pinned page is still addressable, and names the region's frame.
     ASTIA_CHECK(pin.phys(0) == region->page_base(1));
     ASTIA_CHECK(pin.phys(1) == region->page_base(2));
-    ASTIA_CHECK(pin.direct(1) == region->page_direct(2));
-
     // One past the pin is rejected, not resolved to the region's next frame:
     // invalid_frame is all bits set, which no page-aligned frame can be.
     ASTIA_CHECK(pin.phys(pin.pages()) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(pin.phys(pin.pages()) != region->page_base(3));
-    ASTIA_CHECK(pin.direct(pin.pages()) == nullptr);
-
     // A huge index must be rejected before _first + index can wrap back
     // into the pin.
     ASTIA_CHECK(pin.phys(~astia::usz{0}) == astia::mm::allocator::invalid_frame);
-    ASTIA_CHECK(pin.direct(~astia::usz{0}) == nullptr);
-
     // An empty pin has no page 0 at all.
     pin.release();
     ASTIA_CHECK(pin.phys(0) == astia::mm::allocator::invalid_frame);
-    ASTIA_CHECK(pin.direct(0) == nullptr);
 
     region->release();
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
@@ -426,22 +391,10 @@ ASTIA_TEST(pinned_buffer_lazy_phys_materializes_the_backing_frame) {
     ASTIA_CHECK(first != astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(first == region->page_base(1));
     ASTIA_CHECK(first != static_cast<astia::u64>(1) * phys_region::frame_size);
-    ASTIA_CHECK(astia::mm::kernel_frames().to_phys(pin.direct(0)) == first);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 1);
 
-    // The page is materialized demand-zero, like the fault would have made
-    // it, and a repeated lookup must not zero it again.
-    auto* bytes = static_cast<astia::u8*>(pin.direct(0));
-
-    for (astia::usz b = 0; b < phys_region::frame_size; ++b) {
-        ASTIA_CHECK(bytes[b] == 0);
-    }
-
-    bytes[0] = 0x5a;
-
-    // Repeated access is stable and does not allocate the page again.
+    // Repeated lookup is stable and does not allocate the page again.
     ASTIA_CHECK(pin.phys(0) == first);
-    ASTIA_CHECK(bytes[0] == 0x5a);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 1);
 
     // The second pinned page has its own frame; the unpinned page stays
@@ -483,11 +436,9 @@ ASTIA_TEST(pinned_buffer_lazy_phys_reports_materialization_failure) {
     ASTIA_CHECK(held_count != 0);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == 0);
 
-    // No frame can be allocated, so there is no address to report.  The
-    // accessor must say so instead of falling back to the lazy base.
+    // No frame can be allocated, so the physical accessor reports failure
+    // instead of falling back to the lazy base.
     ASTIA_CHECK(pin.phys(0) == astia::mm::allocator::invalid_frame);
-    ASTIA_CHECK(pin.phys(0) == astia::mm::allocator::invalid_frame);
-    ASTIA_CHECK(pin.direct(0) == nullptr);
     ASTIA_CHECK(region->page_base(0) == astia::mm::allocator::invalid_frame);
 
     // iovec::physical() must not turn the sentinel into a small bogus address
@@ -603,7 +554,6 @@ ASTIA_TEST(pinned_buffer_rejects_second_acquire_without_disturbing_the_pin) {
     ASTIA_CHECK(!pin.acquire(other, 0, 1, true));
     ASTIA_CHECK(pin.valid());
     ASTIA_CHECK(pin.pages() == 2);
-    ASTIA_CHECK(pin.direct(0) == held->page_direct(1));
     ASTIA_CHECK(pin.phys(0) == held->base() + phys_region::frame_size);
     ASTIA_CHECK(held->references() == 2);
     ASTIA_CHECK(held->destination_pinned(1));
@@ -635,15 +585,12 @@ ASTIA_TEST(pinned_buffer_reacquires_after_release) {
 
     ASTIA_CHECK(pin.acquire(first, 0, 1, false));
     ASTIA_CHECK(!pin.acquire(second, 0, 1, false));
-    ASTIA_CHECK(pin.direct(0) == first->page_direct(0));
-
     pin.release();
     ASTIA_CHECK(!pin.valid());
     ASTIA_CHECK(first->references() == 1);
     ASTIA_CHECK(second->references() == 1);
 
     ASTIA_CHECK(pin.acquire(second, 1, 1, true));
-    ASTIA_CHECK(pin.direct(0) == second->page_direct(1));
     ASTIA_CHECK(second->references() == 2);
     ASTIA_CHECK(second->destination_pinned(1));
 
@@ -775,7 +722,7 @@ ASTIA_TEST(iovec_holds_every_entry_across_vma_release) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
 }
 
-ASTIA_TEST(iovec_cursor_walks_entries_in_kernel_address_space) {
+ASTIA_TEST(iovec_cursor_walks_physical_entries) {
     const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
@@ -791,19 +738,18 @@ ASTIA_TEST(iovec_cursor_walks_entries_in_kernel_address_space) {
     ASTIA_CHECK(!list.done());
     ASTIA_CHECK(list.remaining() == 5100);
 
-    // The window names the entry's first byte, not the page it sits on: the
-    // in-page offset is part of the operation, not of the pin.
-    ASTIA_CHECK(list.window() == static_cast<char*>(region->page_direct(0)) + 16);
+    // Pinned user entries expose physical chunks; CPU callers create a
+    // temporary mapping when they need an address.
+    ASTIA_CHECK(list.window() == nullptr);
     ASTIA_CHECK(list.chunk() == 5000);
     ASTIA_CHECK(list.advance(4080) == 4080); // rest of page 0
     ASTIA_CHECK(list.remaining() == 1020);
 
-    // Same entry, now running on into its second page — and it runs on into
-    // the frame that actually follows, because a region is contiguous.
-    ASTIA_CHECK(list.window() == static_cast<char*>(region->page_direct(1)));
+    // Same entry, now running on into its second physical page.
+    ASTIA_CHECK(list.window() == nullptr);
     ASTIA_CHECK(list.chunk() == 920);
     ASTIA_CHECK(list.advance(920) == 920); // rest of entry 0
-    ASTIA_CHECK(list.window() == static_cast<char*>(region->page_direct(2)));
+    ASTIA_CHECK(list.window() == nullptr);
     ASTIA_CHECK(list.chunk() == 100);
     ASTIA_CHECK(list.advance(100) == 100);
     ASTIA_CHECK(list.done());
@@ -863,7 +809,7 @@ ASTIA_TEST(iovec_walks_a_kernel_entry_like_any_other) {
     // built list to be walkable.  Without this the window would be empty and
     // every operation would park forever.
     ASTIA_CHECK(list.remaining() == list.bytes());
-    ASTIA_CHECK(list.window() == static_cast<char*>(region->page_direct(0)) + 8);
+    ASTIA_CHECK(list.window() == nullptr);
     ASTIA_CHECK(list.advance(100) == 100);
     // The next entry is an in-kernel caller's buffer: there is nothing to
     // pin, so its window is simply the pointer it handed us.  The cursor

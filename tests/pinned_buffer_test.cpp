@@ -17,8 +17,8 @@
 //    release() or move-assign to replace it (pinned_buffer.hpp).
 //  * release() is idempotent and safe on an empty buffer, and drops exactly
 //    the references acquire() took.
-//  * direct()/phys() name only pages in [0, pages()); everything else is
-//    nullptr/invalid_frame, including an index that would wrap.
+//  * phys() names only pages in [0, pages()); everything else is invalid_frame,
+//    including an index that would wrap.
 //  * the pin is a snapshot: it keeps the frames and the region object alive
 //    while the mapping that created it is unmapped or re-mapped.
 //  * moving transfers ownership rather than duplicating it, and move-assign
@@ -109,7 +109,6 @@ ASTIA_TEST(pinned_buffer_refuses_a_zero_length_pin) {
 
     ASTIA_CHECK(!pin.valid());
     ASTIA_CHECK(pin.pages() == 0);
-    ASTIA_CHECK(pin.direct(0) == nullptr);
     ASTIA_CHECK(pin.phys(0) == allocator::invalid_frame);
 
     // The refused pins took nothing, in the region or in the allocator.
@@ -150,7 +149,6 @@ ASTIA_TEST(pinned_buffer_refuses_a_range_beyond_the_region) {
     // The refusals left the buffer able to take a legal pin, which is the
     // proof that none of them recorded a partial range.
     ASTIA_CHECK(pin.acquire(region, 1, 2, true));
-    ASTIA_CHECK(pin.direct(0) == region->page_direct(1));
     ASTIA_CHECK(region->references() == 2);
     ASTIA_CHECK(region->destination_pinned(1));
     ASTIA_CHECK(region->destination_pinned(2));
@@ -237,8 +235,6 @@ ASTIA_TEST(pinned_buffer_refuses_a_second_acquire_of_the_same_range) {
     ASTIA_CHECK(region->references() == 2);
     ASTIA_CHECK(pin.valid());
     ASTIA_CHECK(pin.pages() == 2);
-    ASTIA_CHECK(pin.direct(0) == region->page_direct(1));
-    ASTIA_CHECK(pin.direct(1) == region->page_direct(2));
     ASTIA_CHECK(pin.phys(0) == region->page_base(1));
     ASTIA_CHECK(pin.phys(1) == region->page_base(2));
     ASTIA_CHECK(region->destination_pinned(1));
@@ -272,7 +268,6 @@ ASTIA_TEST(pinned_buffer_release_without_acquire_is_a_noop) {
         pin.release();
         ASTIA_CHECK(!pin.valid());
         ASTIA_CHECK(pin.pages() == 0);
-        ASTIA_CHECK(pin.direct(0) == nullptr);
         ASTIA_CHECK(pin.phys(0) == allocator::invalid_frame);
     }
 
@@ -333,7 +328,6 @@ ASTIA_TEST(pinned_buffer_survives_a_page_table_change) {
 
     ASTIA_CHECK(pin.acquire(region, 1, 2, true));
 
-    void* const      window = pin.direct(0);
     const astia::u64 first  = pin.phys(0);
     const astia::u64 second = pin.phys(1);
 
@@ -349,24 +343,8 @@ ASTIA_TEST(pinned_buffer_survives_a_page_table_change) {
     ASTIA_CHECK(pin.valid());
     ASTIA_CHECK(pin.pages() == 2);
     ASTIA_CHECK(pin.contiguous());
-    ASTIA_CHECK(pin.direct(0) == window);
-    ASTIA_CHECK(pin.direct(1) ==
-                static_cast<astia::u8*>(window) + phys_region::frame_size);
     ASTIA_CHECK(pin.phys(0) == first);
     ASTIA_CHECK(pin.phys(1) == second);
-
-    // The bytes are the same bytes the operation was handed — the frames were
-    // never freed, and the destination mark keeps a CoW split off them.
-    auto* bytes = static_cast<astia::u8*>(window);
-
-    bytes[0]                           = 0x5a;
-    bytes[phys_region::frame_size - 1] = 0xa5;
-
-    ASTIA_CHECK(static_cast<astia::u8*>(pin.direct(0))[0] == 0x5a);
-    ASTIA_CHECK(static_cast<astia::u8*>(pin.direct(0))[phys_region::frame_size - 1] ==
-                0xa5);
-    ASTIA_CHECK(pin.direct(1) != pin.direct(0));
-    ASTIA_CHECK(static_cast<astia::u8*>(pin.direct(1))[0] == 0);
 
     pin.release();
     ASTIA_CHECK(reclaimed(before));
@@ -387,8 +365,6 @@ ASTIA_TEST(pinned_buffer_names_exactly_its_pages) {
 
     // The first and last pinned pages name the region's frames, not the
     // region's first or the pin's own first page.
-    ASTIA_CHECK(pin.direct(0) == region->page_direct(1));
-    ASTIA_CHECK(pin.direct(1) == region->page_direct(2));
     ASTIA_CHECK(pin.phys(0) == region->page_base(1));
     ASTIA_CHECK(pin.phys(1) == region->page_base(2));
 
@@ -396,12 +372,10 @@ ASTIA_TEST(pinned_buffer_names_exactly_its_pages) {
     // invalid_frame is all bits set, which no page-aligned frame can be.
     ASTIA_CHECK(pin.phys(2) == allocator::invalid_frame);
     ASTIA_CHECK(pin.phys(2) != region->page_base(3));
-    ASTIA_CHECK(pin.direct(2) == nullptr);
 
     // A huge index is rejected before _first + index can wrap back into the
     // pin.
     ASTIA_CHECK(pin.phys(~astia::usz{0}) == allocator::invalid_frame);
-    ASTIA_CHECK(pin.direct(~astia::usz{0}) == nullptr);
 
     // Bounds checks allocate nothing and take nothing.
     ASTIA_CHECK(region->references() == 2);
@@ -442,7 +416,6 @@ ASTIA_TEST(pinned_buffer_move_transfers_the_pin) {
 
         ASTIA_CHECK(moved.valid());
         ASTIA_CHECK(moved.pages() == 2);
-        ASTIA_CHECK(moved.direct(0) == first->page_direct(0));
         ASTIA_CHECK(moved.phys(1) == first->page_base(1));
         ASTIA_CHECK(first->references() == 2);
 
@@ -461,7 +434,6 @@ ASTIA_TEST(pinned_buffer_move_transfers_the_pin) {
     // is what makes the transfer, rather than a second owner, observable.
     ASTIA_CHECK(target.valid());
     ASTIA_CHECK(target.pages() == 2);
-    ASTIA_CHECK(target.direct(0) == first->page_direct(0));
     ASTIA_CHECK(target.phys(1) == first->page_base(1));
     ASTIA_CHECK(first->references() == 2);
     ASTIA_CHECK(first->destination_pinned(0));

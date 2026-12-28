@@ -1,7 +1,6 @@
 #pragma once
 
 #include <astia/common.hpp>
-#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/phys_region.hpp>
 
 // A user range held still for the duration of an asynchronous operation.
@@ -16,9 +15,7 @@
 // lets a device use the pinned physical frames without racing the page tables.
 //
 // v1 pins a range inside a *single* phys_region.  The physical address is kept
-// independently for devices that program DMA themselves.  A compatibility
-// kernel alias is created only when a legacy CPU caller asks for direct();
-// normal DMA submission does not allocate a virtual alias.
+// independently for devices that program DMA themselves.
 //
 // The pin holds two references on the region, and it needs both.  The
 // mapping coverage keeps every frame out of the allocator; the allocation
@@ -69,10 +66,6 @@ namespace astia::mm {
             return _count;
         }
 
-        /// Compatibility kernel address of page `index` for a CPU caller.
-        /// nullptr for an index outside [0, pages()) or when mapping fails.
-        void* direct(usz index = 0) const;
-
         /// Physical address of page `index`, for a device that programs its
         /// own DMA.  A lazy page is materialized zero-filled on first use,
         /// so the result is always the frame that actually backs the mapping
@@ -99,6 +92,5 @@ namespace astia::mm {
         usz            _first       = 0;
         usz            _count       = 0;
         bool           _destination = false;
-        kernel_mapping _mapping;
     };
 } // namespace astia::mm

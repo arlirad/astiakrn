@@ -1094,6 +1094,9 @@ namespace astia::mm {
 
         const pinned_segment& segment = _segments[_index];
 
+        if (segment.frames.valid())
+            return nullptr;
+
         return segment.base + segment.offset + _offset;
     }
 

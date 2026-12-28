@@ -104,9 +104,8 @@ namespace astia::mm {
         usz  remaining() const;
         bool done() const; // nothing left to move
 
-        /// Compatibility kernel address of the next byte, or nullptr when
-        /// done.  This legacy accessor may create a persistent alias; DMA
-        /// callers should use physical() and map only around CPU copies.
+        /// Kernel address of the next byte for a kernel entry, or nullptr for
+        /// pinned user pages and when done.  DMA callers should use physical().
         void* window() const;
 
         /// Physical address of the next byte, for a device that programs its

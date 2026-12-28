@@ -4,8 +4,7 @@
 namespace astia::mm {
     pinned_buffer::pinned_buffer(pinned_buffer&& other) noexcept
         : _region(other._region), _first(other._first), _count(other._count),
-          _destination(other._destination),
-          _mapping(static_cast<kernel_mapping&&>(other._mapping)) {
+          _destination(other._destination) {
         other._region      = nullptr;
         other._first       = 0;
         other._count       = 0;
@@ -20,7 +19,6 @@ namespace astia::mm {
             _first             = other._first;
             _count             = other._count;
             _destination       = other._destination;
-            _mapping           = static_cast<kernel_mapping&&>(other._mapping);
             other._region      = nullptr;
             other._first       = 0;
             other._count       = 0;
@@ -81,39 +79,12 @@ namespace astia::mm {
         _count       = 0;
         _destination = false;
 
-        _mapping.release();
-
         if (region != nullptr) {
             if (destination)
                 region->release_destination(first, count);
 
             region->release_range(first, count);
         }
-    }
-
-    void* pinned_buffer::direct(usz index) const {
-#ifdef ASTIA_HOST_TEST
-        return has_page(index) ? _region->page_direct(_first + index) : nullptr;
-#else
-        if (!has_page(index))
-            return nullptr;
-
-        auto* self = const_cast<pinned_buffer*>(this);
-
-        const u64 frame = self->phys(index);
-
-        if (frame == allocator::invalid_frame)
-            return nullptr;
-
-        if (!self->_mapping.valid() && !self->_mapping.reserve(self->_count))
-            return nullptr;
-
-        if (self->_mapping.address(index) == nullptr &&
-            !self->_mapping.install(index, frame))
-            return nullptr;
-
-        return _mapping.address(index);
-#endif
     }
 
     bool pinned_buffer::contiguous() const {

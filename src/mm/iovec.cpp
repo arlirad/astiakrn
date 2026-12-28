@@ -155,10 +155,9 @@ namespace astia::mm {
             return segment.base + byte; // kernel memory: nothing was pinned
         }
 
-        // This legacy accessor asks the pin for a compatibility mapping. New
-        // asynchronous users carry the physical address instead.
-        return static_cast<u8*>(segment.frames.direct(byte / phys_region::frame_size)) +
-               (byte % phys_region::frame_size);
+        // Pinned user pages have no persistent kernel alias.  CPU consumers
+        // map the physical chunk for the duration of their operation.
+        return nullptr;
     }
 
     u64 iovec::physical() {
