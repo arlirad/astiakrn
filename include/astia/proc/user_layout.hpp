@@ -4,6 +4,7 @@
 #include <astia/arch/user_layout_policy.hpp>
 #include <astia/common.hpp>
 #include <astia/proc/user_layout_constants.hpp>
+#include <astia/resource_limits.hpp>
 
 namespace astia::proc {
     using user_layout_policy = arch::user_layout_policy;
@@ -98,8 +99,128 @@ namespace astia::proc {
     inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
     inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;
 
+    inline constexpr u64 user_tls_payload_max_pages =
+        (process_tls_stride - user_dso_tls_reserve) / mm::page_size;
+    inline constexpr u64 user_tls_mapping_max =
+        user_dso_tls_reserve + user_tls_payload_max_pages * mm::page_size;
+    inline constexpr u64 user_tls_initial_base =
+        user_tls_base - user_dso_tls_reserve;
+    inline constexpr u64 user_tls_initial_top =
+        user_tls_initial_base <= ~u64{0} - user_tls_mapping_max
+            ? user_tls_initial_base + user_tls_mapping_max
+            : 0;
+    inline constexpr u64 user_dl_top = user_tls_initial_base;
+
+    template <typename Policy>
+    concept policy_has_tls_arena_lower_bound =
+        requires { Policy::tls_arena_lower_bound; };
+
+    template <typename Policy>
+    constexpr u64 tls_arena_lower_bound_of() {
+        if constexpr (policy_has_tls_arena_lower_bound<Policy>)
+            return static_cast<u64>(Policy::tls_arena_lower_bound);
+        else
+            return user_image_base;
+    }
+
+    constexpr u64 user_tls_arena_lower_bound =
+        tls_arena_lower_bound_of<user_layout_policy>();
+    constexpr u64 user_tls_slot_capacity =
+        process_tls_first > user_tls_arena_lower_bound &&
+                user_tls_mapping_max != 0
+            ? (process_tls_first - user_tls_arena_lower_bound) / user_tls_mapping_max
+            : 0;
+    constexpr u64 user_tls_arena_floor =
+        process_tls_first -
+        user_tls_slot_capacity * user_tls_mapping_max;
+    constexpr u64 user_tls_arena_top =
+        process_tls_first <= ~u64{0} - user_tls_mapping_max
+            ? process_tls_first + user_tls_mapping_max
+            : 0;
+
+    constexpr bool tls_slot_range(u32 slot, u64 mapping_bytes, u64& base) {
+        if (mapping_bytes == 0 || mapping_bytes > user_tls_mapping_max ||
+            static_cast<u64>(slot) >= user_tls_slot_capacity ||
+            static_cast<u64>(slot) > process_tls_first / mapping_bytes)
+            return false;
+
+        const u64 offset = static_cast<u64>(slot) * mapping_bytes;
+
+        base            = process_tls_first - offset;
+
+        return base >= user_tls_arena_floor && base <= process_tls_first &&
+               mapping_bytes <= user_address_limit - base &&
+               mapping_bytes <= user_tls_arena_top - base;
+    }
+
+    constexpr bool user_range_overlaps(u64 base, u64 bytes, u64 first, u64 last) {
+        return bytes != 0 && base < last && first < base + bytes &&
+               base + bytes >= base;
+    }
+
+    constexpr bool user_range_overlaps_reserved(u64 base, u64 bytes) {
+        if (bytes == 0 || base > user_address_limit ||
+            bytes > user_address_limit - base)
+            return true;
+
+        const u64 ring_last =
+            user_ring_base + static_cast<u64>(resource_limits::abi::aio_ring_slots) *
+                                 user_ring_slot_span;
+
+        if (user_range_overlaps(base, bytes, user_ring_base, ring_last) ||
+            user_range_overlaps(base, bytes, user_tls_arena_floor, user_tls_arena_top) ||
+            user_range_overlaps(base, bytes, user_tls_initial_base, user_tls_initial_top))
+            return true;
+
+#if defined(__arm__)
+#if defined(ASTIA_ARMV7_SUN4I)
+        if (user_range_overlaps(base, bytes, 0x01c00000ull, 0x02000000ull) ||
+            user_range_overlaps(base, bytes, 0x40000000ull, 0x82000000ull))
+            return true;
+#else
+        if (user_range_overlaps(base, bytes, 0x08000000ull, 0x10000000ull) ||
+            user_range_overlaps(base, bytes, user_layout_policy::shared_pcie_base,
+                                user_layout_policy::shared_pcie_end) ||
+            user_range_overlaps(base, bytes, user_layout_policy::shared_ram_base,
+                                user_layout_policy::shared_ram_end))
+            return true;
+#endif
+#elif defined(__riscv) && __riscv_xlen == 32
+        if (user_range_overlaps(base, bytes, 0x0c000000ull, 0x12000000ull) ||
+            user_range_overlaps(base, bytes, 0x10000000ull, 0x10000100ull))
+            return true;
+#endif
+
+        return false;
+    }
+
+    constexpr bool user_range_overlaps_executable_reserved(u64 base, u64 bytes) {
+        if (user_range_overlaps_reserved(base, bytes))
+            return true;
+
+#if defined(__arm__) && !defined(ASTIA_ARMV7_SUN4I)
+        return user_range_overlaps(base, bytes, user_layout_policy::shared_pcie_base,
+                                   user_layout_policy::shared_ram_end);
+#endif
+
+        return false;
+    }
+
     static_assert(user_tls_base - user_dso_tls_reserve >=
                   user_layout_policy::process_tls_first);
+    static_assert(process_tls_stride >= user_tls_mapping_max &&
+                  process_tls_stride % mm::page_size == 0);
+    static_assert(user_tls_slot_capacity >= resource_limits::policy::threads_per_process);
+    static_assert(user_tls_arena_floor >= user_tls_arena_lower_bound);
+    static_assert(user_tls_arena_top > process_tls_first &&
+                  user_tls_arena_top <= user_address_limit);
+    static_assert(user_tls_initial_base < user_tls_initial_top &&
+                  user_tls_initial_top <= user_address_limit);
+    static_assert(user_tls_arena_floor >= user_stack_top ||
+                  user_tls_arena_top <= user_stack_top - user_stack_bytes);
+    static_assert(user_tls_initial_base >= user_layout_policy::process_tls_first);
+    static_assert(user_mmap_top < user_dl_top);
+    static_assert(user_dl_top <= user_tls_initial_base);
 
     constexpr bool is_user_address_canonical(u64 address) {
         return user_layout_policy::is_canonical(address);

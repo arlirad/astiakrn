@@ -21,6 +21,7 @@ namespace astia::arch::aarch64 {
         inline static constexpr u64 ring_base          = 0x0000700000000000ull;
         inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
+        inline static constexpr u64 tls_arena_lower_bound = stack_top;
 
         // Exception entry switches to the kernel stack, so user stack pages
         // can stay demand-paged and grow through a repaired write fault.

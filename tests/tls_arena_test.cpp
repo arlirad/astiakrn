@@ -1,6 +1,7 @@
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/phys_region.hpp>
+#include <astia/arch/tls.hpp>
 #include <astia/proc/user_layout.hpp>
 
 #include "../src/proc/tls_arena.hpp"
@@ -88,7 +89,7 @@ ASTIA_TEST(tls_arena_reserve_costs_no_frames_until_touched) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
 }
 
-ASTIA_TEST(tls_arena_payload_copy_spans_lazy_pages) {
+    ASTIA_TEST(tls_arena_payload_copy_spans_lazy_pages) {
     init_world();
 
     astia::proc::tls_arena layout{};
@@ -137,5 +138,35 @@ ASTIA_TEST(tls_arena_payload_copy_spans_lazy_pages) {
         ASTIA_CHECK(second[i] == source[8 + i]);
     }
 
-    region->release();
-}
+        region->release();
+    }
+
+    ASTIA_TEST(tls_arena_accepts_four_page_payload) {
+        init_world();
+
+        astia::proc::tls_arena layout{};
+
+        ASTIA_CHECK(astia::proc::measure_tls_arena(4, layout));
+        ASTIA_CHECK(layout.reserve_pages == reserve_pages);
+        ASTIA_CHECK(layout.payload_pages == 4);
+        ASTIA_CHECK(layout.total_pages == reserve_pages + 4);
+    }
+
+    ASTIA_TEST(tls_arena_accepts_page_rounded_tcb_payload) {
+        init_world();
+
+        const astia::u64 payload_bytes =
+            astia::arch::tls_thread_pointer_offset() +
+            4 * astia::mm::page_size + astia::proc::user_tls_tcb_headroom +
+            astia::mm::page_size - 1;
+        const astia::u64 payload_pages = payload_bytes / astia::mm::page_size;
+
+        astia::proc::tls_arena layout{};
+
+        ASTIA_CHECK(payload_bytes >= 20735);
+        ASTIA_CHECK(payload_pages == 5);
+        ASTIA_CHECK(payload_pages <= astia::proc::user_tls_payload_max_pages);
+        ASTIA_CHECK(astia::proc::measure_tls_arena(
+            static_cast<astia::usz>(payload_pages), layout));
+        ASTIA_CHECK(layout.total_pages == reserve_pages + payload_pages);
+    }

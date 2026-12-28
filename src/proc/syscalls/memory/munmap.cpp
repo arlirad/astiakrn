@@ -31,10 +31,8 @@ namespace astia::proc::syscalls {
 
             const u64 length = static_cast<u64>(len);
 
-            // The user half comes from the layout policy, not kernel_base
-            // (0 on unified-address-space ports such as ppc32).  Null is
-            // never a valid mapping address here: the VMA placer refuses it.
-            if (addr == 0 || !is_user_address_range(addr, length))
+            if (addr >= astia::proc::user_address_limit ||
+                length > astia::proc::user_address_limit - addr)
                 co_return -EINVAL;
 
             co_return process->unmap(addr, static_cast<usz>(length));

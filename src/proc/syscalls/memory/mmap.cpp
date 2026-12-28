@@ -40,7 +40,8 @@ namespace astia::proc::syscalls {
             if (length > ~bytes_t{0} - mm::page_mask)
                 co_return -EINVAL;
 
-            if (addr != 0 && !is_user_address_range(addr, length))
+            if (addr >= astia::proc::user_address_limit ||
+                (addr != 0 && length > astia::proc::user_address_limit - addr))
                 co_return -EINVAL;
 
             if ((flags & MAP_ANONYMOUS) != 0) {

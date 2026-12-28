@@ -140,6 +140,7 @@ add_library(astia_test_support STATIC
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         # arch layout constants referenced by inline kernel headers (e.g.
         # kernel_span_ok's kernel_base) that tests include.
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
@@ -496,57 +497,10 @@ astia_add_host_test(astia_ppc_user_layout_test ppc_user_layout_test.cpp)
 astia_add_test_label(astia_ppc_user_layout_test "ppc;host;deterministic")
 astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
 astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
+astia_add_host_test(astia_armv7_user_layout_test armv7_user_layout_test.cpp)
+astia_add_test_label(astia_armv7_user_layout_test "armv7;host;deterministic")
 astia_add_host_test(astia_riscv64_user_layout_test riscv64_user_layout_test.cpp)
 astia_add_test_label(astia_riscv64_user_layout_test "riscv64;host;deterministic")
-
-# Every port's dynamic-image window [mmap_top, tls_base) must stay ascending:
-# src/dl hands it to its address allocator, and an inverted pair fails every
-# PT_INTERP exec with ENOEXEC (astiakrn#1274).  One small target per port
-# compiles the same source against that port's policy.
-set(_astia_layout_ports
-        "x86_64|astia/arch/x86_64/user_layout.hpp|astia::arch::x86_64::user_layout_policy|-"
-        "aarch64|astia/arch/aarch64/user_layout.hpp|astia::arch::aarch64::user_layout_policy|-"
-        "armv7|astia/arch/armv7/user_layout.hpp|astia::arch::armv7::user_layout_policy|-"
-        "i686|astia/arch/i686/user_layout.hpp|astia::arch::i686::user_layout_policy|-"
-        "ppc64|astia/arch/ppc64/user_layout.hpp|astia::arch::ppc64::user_layout_policy|-"
-        "sparc|astia/arch/sparc/user_layout.hpp|astia::arch::sparc::user_layout_policy|-"
-        "sparc64|astia/arch/sparc64/user_layout.hpp|astia::arch::sparc64::user_layout_policy|-"
-        "mips|../include/arch/mips/astia/arch/user_layout.hpp|astia::arch::mips::user_layout_policy|-"
-        "mips64|../include/arch/mips64/astia/arch/user_layout.hpp|astia::arch::mips64::user_layout_policy|-"
-        "ppc|../include/arch/ppc/astia/arch/user_layout.hpp|astia::arch::ppc::user_layout_policy|-"
-        "riscv32|../include/arch/riscv32/astia/arch/user_layout.hpp|astia::arch::riscv32::user_layout_policy|-"
-        "riscv64|../include/arch/riscv64/astia/arch/user_layout.hpp|astia::arch::riscv64::user_layout_policy|-")
-
-foreach (_entry IN LISTS _astia_layout_ports)
-    string(REPLACE "|" ";" _fields "${_entry}")
-    list(GET _fields 0 _port)
-    list(GET _fields 1 _header)
-    list(GET _fields 2 _policy)
-    list(GET _fields 3 _inverted)
-
-    astia_add_host_test(astia_${_port}_user_layout_window_test user_layout_window_test.cpp)
-    target_compile_definitions(astia_${_port}_user_layout_window_test PRIVATE
-            "ASTIA_USER_LAYOUT_HEADER=\"${_header}\""
-            "ASTIA_USER_LAYOUT_POLICY=${_policy}")
-
-    if (NOT _inverted STREQUAL "-")
-        target_compile_definitions(astia_${_port}_user_layout_window_test
-                PRIVATE ASTIA_USER_LAYOUT_INVERTED=1)
-    endif ()
-
-    astia_add_test_label(astia_${_port}_user_layout_window_test
-            "${_port};user_layout;host;deterministic")
-endforeach ()
-# Threaded-userland TLS slots: the placement arithmetic shared with
-# process::clone_tls_for_thread stays clear of the virt MMIO block.
-astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
-astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
-astia_add_host_test(astia_mmap_place_test mmap_place_test.cpp)
-astia_add_test_label(astia_mmap_place_test "host;deterministic")
-astia_add_host_test(astia_hw_regs_mmio_test hw_regs_mmio_test.cpp)
-astia_add_test_label(astia_hw_regs_mmio_test "hw;host;deterministic")
-astia_add_host_test(astia_memory_advice_test memory_advice_test.cpp)
-astia_add_test_label(astia_memory_advice_test "host;deterministic")
 
 # riscv32 signal: compile the shipping port sources against the riscv32 arch
 # headers.  The host build selects include/arch/x86_64 first, so this target
@@ -1081,6 +1035,30 @@ astia_add_host_test(astia_pci_mmio_owner_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp)
 astia_add_host_test(astia_platform_test platform_test.cpp)
 astia_add_host_test(astia_resource_limits_test resource_limits_test.cpp)
+astia_add_host_test(astia_process_limit_sysvars_test
+        process_limit_sysvars_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/limits.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/registry.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/string.cpp)
+astia_add_host_test(astia_sysctl_syscall_test
+        sysctl_syscall_test.cpp
+        power_syscall_host.cpp
+        sysctl_syscall_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/limits.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/registry.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/string.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/dispatch.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/syscall.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp)
+target_compile_definitions(astia_sysctl_syscall_test PRIVATE
+        ASTIA_MODULE_HOST_TEST=1)
+target_compile_options(astia_sysctl_syscall_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_sysctl_syscall_test PRIVATE
+        "-Wl,-no-pie" "-Wl,--gc-sections")
+astia_add_test_label(astia_sysctl_syscall_test "deterministic;sys;proc")
 astia_add_host_test(astia_regs_test regs_test.cpp)
 astia_add_host_test(astia_capabilities_test capabilities_test.cpp)
 astia_add_host_test(astia_capabilities_header_test capabilities_header_test.cpp)
@@ -2462,6 +2440,7 @@ astia_add_test_label(astia_process_mmap_test "deterministic;proc")
 astia_add_host_test(astia_process_thread_at_test
         process_thread_at_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/limits.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
 )

@@ -319,7 +319,8 @@ ASTIA_TEST(tls_clone_rejects_a_thread_pointer_outside_the_vma) {
 
     astia::proc::tls_thread_pointer tp{};
 
-    ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.base, tp));
+    ASTIA_CHECK(astia::proc::locate_tls_thread_pointer(source, source.base, tp));
+    ASTIA_CHECK(tp.page.value == 0 && tp.byte_offset == 0);
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.end(), tp));
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.base - 1, tp));
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.end() + 1, tp));

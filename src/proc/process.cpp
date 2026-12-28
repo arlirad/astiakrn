@@ -20,6 +20,7 @@
 #include "events.hpp"
 #include "exec/executor.hpp"
 #include "exec/hooks.hpp"
+#include "limits.hpp"
 #include "proc.hpp"
 #include "rlimit_policy.hpp"
 #include "scheduler.hpp"
@@ -222,6 +223,70 @@ namespace astia::proc {
     }
 
     namespace {
+        class thread_pointer_buffer {
+            public:
+            bool allocate(u32 capacity) {
+                if (capacity == 0) {
+                    _valid = true;
+
+                    return true;
+                }
+
+                if constexpr (sizeof(usz) < sizeof(u32)) {
+                    if (capacity > static_cast<u32>(
+                                       ~usz{} / sizeof(mm::shptr<thread>))) {
+                        _valid = false;
+
+                        return false;
+                    }
+                }
+
+                auto storage = mm::heap::alloc(sizeof(mm::shptr<thread>) * capacity);
+                if (storage) {
+                    _values = reinterpret_cast<mm::shptr<thread>*>(storage.value);
+                }
+                else {
+                    _valid = false;
+
+                    return false;
+                }
+
+                for (u32 i = 0; i < capacity; ++i) {
+                    ::new (&_values[i]) mm::shptr<thread>;
+                }
+
+                _capacity = capacity;
+                _valid    = true;
+
+                return true;
+            }
+
+            ~thread_pointer_buffer() {
+                for (u32 i = 0; i < _capacity; ++i) {
+                    _values[i].~shptr();
+                }
+
+                mm::heap::free(_values);
+            }
+
+            bool valid() const {
+                return _valid;
+            }
+
+            mm::shptr<thread>& operator[](u32 index) {
+                return _values[index];
+            }
+
+            thread* pointer(u32 index) const {
+                return _values[index].get();
+            }
+
+            private:
+            mm::shptr<thread>* _values = nullptr;
+            u32 _capacity = 0;
+            bool _valid = true;
+        };
+
         // Process-owned thread and lifecycle state stays on each process's
         // lock.  The waitpid/signal waiter lists have their own IRQ-safe lock: their
         // register-before-scan protocol must remain atomic with interrupts
@@ -918,9 +983,50 @@ namespace astia::proc {
         // is still closed.
         _descriptors.clear_all();
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             _threads[i] = {};
+
+            _threads[i].~shptr();
         }
+
+        mm::heap::free(_threads);
+    }
+
+    bool process::ensure_thread_capacity(u32 capacity) {
+        if (capacity <= _thread_capacity)
+            return true;
+
+        constexpr u64 max_thread_count =
+            static_cast<u64>(~usz{}) / sizeof(mm::shptr<thread>);
+
+        if (static_cast<u64>(capacity) > max_thread_count)
+            return false;
+
+        const usz bytes =
+            static_cast<usz>(static_cast<u64>(capacity) * sizeof(mm::shptr<thread>));
+
+        auto storage = mm::heap::alloc_zeroed(bytes);
+        if (!storage)
+            return false;
+
+        auto* next = reinterpret_cast<mm::shptr<thread>*>(storage.value);
+
+        for (u32 i = 0; i < capacity; ++i) {
+            ::new (&next[i]) mm::shptr<thread>;
+        }
+
+        for (u32 i = 0; i < _thread_capacity; ++i) {
+            next[i] = static_cast<mm::shptr<thread>&&>(_threads[i]);
+
+            _threads[i].~shptr();
+        }
+
+        mm::heap::free(_threads);
+
+        _threads          = next;
+        _thread_capacity = capacity;
+
+        return true;
     }
 
     void process::discard_image() {
@@ -937,7 +1043,12 @@ namespace astia::proc {
 
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        const u32 limit = thread_admission_limit();
+
+        if (_thread_count >= limit || !ensure_thread_capacity(limit))
+            return false;
+
+        for (u32 i = 0; i < limit; ++i) {
             if (!_threads[i]) {
                 value->owner_slot(i);
 
@@ -953,12 +1064,12 @@ namespace astia::proc {
     }
 
     mm::shptr<thread> process::thread_at(u32 index) const {
-        if (index >= max_threads_per_process)
-            return {};
-
         // The slot clear runs under this lock; copying outside it could read a
         // torn control pointer or retain after the last reference was dropped.
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
+        if (index >= _thread_capacity)
+            return {};
 
         return _threads[index];
     }
@@ -966,22 +1077,54 @@ namespace astia::proc {
     cpu_usage process::cpu_accounting() {
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-        thread* threads[max_threads_per_process];
+        thread_pointer_buffer threads;
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
-            threads[i] = _threads[i].get();
+        if (!threads.allocate(_thread_capacity))
+            return {};
+
+        if (_thread_capacity == 0)
+            return {};
+
+        for (u32 i = 0; i < _thread_capacity; ++i) {
+            threads[i] = _threads[i];
         }
 
-        return sum_cpu_usage(threads, max_threads_per_process);
+        if constexpr (sizeof(usz) < sizeof(u32)) {
+            if (_thread_capacity >
+                static_cast<u32>(~usz{} / sizeof(thread*)))
+                return {};
+        }
+
+        auto storage = mm::heap::alloc(sizeof(thread*) * _thread_capacity);
+        if (!storage)
+            return {};
+
+        auto** pointers = reinterpret_cast<thread**>(storage.value);
+
+        for (u32 i = 0; i < _thread_capacity; ++i) {
+            pointers[i] = threads.pointer(i);
+        }
+
+        const cpu_usage result = sum_cpu_usage(pointers, _thread_capacity);
+
+        mm::heap::free(pointers);
+
+        return result;
     }
 
     void process::request_exit(thread* caller, i32 status) {
-        thread* wake_list[max_threads_per_process];
+        thread_pointer_buffer wake_list;
+
+        u32 snapshot_capacity = 0;
+        bool fallback_wake = false;
 
         u32 count = 0;
 
         {
             arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
+            snapshot_capacity = _thread_capacity;
+            fallback_wake = !wake_list.allocate(snapshot_capacity);
 
             if (!process_exit_requested()) {
                 astia::atomic_ref<i32>(_requested_exit_status)
@@ -990,7 +1133,7 @@ namespace astia::proc {
                     .store(1, astia::memory_order::release);
             }
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < snapshot_capacity; ++i) {
                 thread* value = _threads[i].get();
 
                 if (value == nullptr || value == caller ||
@@ -1001,16 +1144,26 @@ namespace astia::proc {
                 value->request_cancellation();
                 (void) value->wake_wait();
 
-                if (value->state() == thread_state::blocked)
-                    wake_list[count++] = value;
+                if (!fallback_wake && value->state() == thread_state::blocked)
+                    wake_list[count++] = _threads[i];
             }
         }
 
         futex_remove_process(this);
         sys::io_interrupt_process(this, -EINTR);
 
-        for (u32 i = 0; i < count; ++i) {
-            wake_blocked(wake_list[i]);
+        if (fallback_wake) {
+            for (u32 i = 0; i < snapshot_capacity; ++i) {
+                auto value = thread_at(i);
+
+                if (value && value->state() == thread_state::blocked)
+                    wake_blocked(value.get());
+            }
+        }
+        else {
+            for (u32 i = 0; i < count; ++i) {
+                wake_blocked(wake_list[i].get());
+            }
         }
     }
 
@@ -1033,7 +1186,7 @@ namespace astia::proc {
             if (state() == process_state::zombie || state() == process_state::dead)
                 return false;
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < _thread_capacity; ++i) {
                 if (_threads[i] && _threads[i].get() != value &&
                     _threads[i]->state() != thread_state::dead)
                     return false;
@@ -1200,7 +1353,7 @@ namespace astia::proc {
         if (value.action != signal_action::ignore)
             return true;
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             const auto target = thread_at(i);
             if (target)
                 target->signals().discard_pending(signal);
@@ -1211,12 +1364,18 @@ namespace astia::proc {
 
     void process::signal_state_change(signal_number signal) {
         if (signal == signal_number::cont || signal == signal_number::kill) {
-            thread* wake_list[max_threads_per_process];
+            thread_pointer_buffer wake_list;
+
+            u32 snapshot_capacity = 0;
+            bool fallback_wake = false;
 
             u32 count = 0;
 
             {
                 arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
+                snapshot_capacity = _thread_capacity;
+                fallback_wake = !wake_list.allocate(snapshot_capacity);
 
                 if (state() != process_state::stopped)
                     return;
@@ -1227,16 +1386,27 @@ namespace astia::proc {
                     astia::atomic_ref<u8>(_continued_event)
                         .store(1, astia::memory_order::release);
 
-                for (u32 i = 0; i < max_threads_per_process; ++i) {
+                for (u32 i = 0; i < snapshot_capacity; ++i) {
                     thread* value = _threads[i].get();
 
-                    if (value != nullptr && value->state() == thread_state::blocked)
-                        wake_list[count++] = value;
+                    if (!fallback_wake && value != nullptr &&
+                        value->state() == thread_state::blocked)
+                        wake_list[count++] = _threads[i];
                 }
             }
 
-            for (u32 i = 0; i < count; ++i) {
-                wake_blocked(wake_list[i]);
+            if (fallback_wake) {
+                for (u32 i = 0; i < snapshot_capacity; ++i) {
+                    auto value = thread_at(i);
+
+                    if (value && value->state() == thread_state::blocked)
+                        wake_blocked(value.get());
+                }
+            }
+            else {
+                for (u32 i = 0; i < count; ++i) {
+                    wake_blocked(wake_list[i].get());
+                }
             }
 
             signal_info info{};
@@ -1267,7 +1437,7 @@ namespace astia::proc {
             astia::atomic_ref<u8>(_stop_event).store(1, astia::memory_order::release);
             state(process_state::stopped);
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < _thread_capacity; ++i) {
                 thread* value = _threads[i].get();
 
                 if (value != nullptr && value->state() != thread_state::dead)
@@ -1286,12 +1456,18 @@ namespace astia::proc {
     }
 
     void process::request_kill() {
-        thread* wake_list[max_threads_per_process];
+        thread_pointer_buffer wake_list;
+
+        u32 snapshot_capacity = 0;
+        bool fallback_wake = false;
 
         u32 count = 0;
 
         {
             arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
+            snapshot_capacity = _thread_capacity;
+            fallback_wake = !wake_list.allocate(snapshot_capacity);
 
             if (state() == process_state::zombie || state() == process_state::dead)
                 return;
@@ -1299,7 +1475,7 @@ namespace astia::proc {
             if (state() == process_state::stopped)
                 state(process_state::runnable);
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < snapshot_capacity; ++i) {
                 thread* value = _threads[i].get();
 
                 if (value == nullptr || value->state() == thread_state::dead)
@@ -1307,13 +1483,23 @@ namespace astia::proc {
 
                 value->request_kill();
 
-                if (value->state() == thread_state::blocked)
-                    wake_list[count++] = value;
+                if (!fallback_wake && value->state() == thread_state::blocked)
+                    wake_list[count++] = _threads[i];
             }
         }
 
-        for (u32 i = 0; i < count; ++i) {
-            wake_blocked(wake_list[i]);
+        if (fallback_wake) {
+            for (u32 i = 0; i < snapshot_capacity; ++i) {
+                auto value = thread_at(i);
+
+                if (value && value->state() == thread_state::blocked)
+                    wake_blocked(value.get());
+            }
+        }
+        else {
+            for (u32 i = 0; i < count; ++i) {
+                wake_blocked(wake_list[i].get());
+            }
         }
     }
 
@@ -1356,7 +1542,7 @@ namespace astia::proc {
         const signal_mask    bit    = signal_bit(signal);
         const rt_signal_mask rt_bit = rt_signal_bit(signal);
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             const auto value = thread_at(i);
             if (!value)
                 continue;
@@ -1439,7 +1625,7 @@ namespace astia::proc {
     mm::shptr<thread> process::take_thread(thread* value) {
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             if (_threads[i] && _threads[i].get() == value) {
                 mm::shptr<thread> taken = _threads[i];
 
@@ -1467,7 +1653,7 @@ namespace astia::proc {
         // table; re-check the entry because the slot may have been reused.
         const u32 slot = value->owner_slot();
 
-        if (slot < max_threads_per_process && _threads[slot] &&
+        if (slot < _thread_capacity && _threads[slot] &&
             _threads[slot].get() == value)
             return _threads[slot];
 
@@ -1480,7 +1666,7 @@ namespace astia::proc {
         {
             arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < _thread_capacity; ++i) {
                 if (_threads[i] && _threads[i].get() == value) {
                     value->owner_slot(~u32{0});
 
@@ -2051,7 +2237,7 @@ namespace astia::proc {
     }
 
     void process::reset_signal_stacks_for_exec() {
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             const auto value = thread_at(i);
             if (value) {
                 value->signal_stack(0, 0, ASTIA_SS_DISABLE);
@@ -2278,22 +2464,23 @@ namespace astia::proc {
             return {};
 
         const tid_t id = proc::allocate_tid();
+        auto value = mm::share<thread>(this, id);
+
+        if (!value || !add_thread(value))
+            return {};
 
         u64 fs_base   = _tls_tcb;
         u64 tls_base  = 0;
         usz tls_pages = 0;
 
-        if (_tls_tcb != 0 && !clone_tls_for_thread(id, fs_base, tls_base, tls_pages))
-            return {};
-
-        auto value = mm::share<thread>(this, id);
-
-        if (!value ||
+        if ((_tls_tcb != 0 &&
+             !clone_tls_for_thread(value->owner_slot(), fs_base, tls_base, tls_pages)) ||
             !value->prepare_user_start(entry, user_stack_top, fs_base, argument,
-                                       argument1) ||
-            !add_thread(value)) {
+                                       argument1)) {
             if (tls_base != 0 && tls_pages != 0)
                 (void) unmap(tls_base, tls_pages * mm::phys_region::frame_size);
+
+            (void) take_thread(value.get());
 
             return {};
         }
@@ -2317,7 +2504,7 @@ namespace astia::proc {
         return value;
     }
 
-    bool process::clone_tls_for_thread(tid_t id, u64& fs_base, u64& mapping_base,
+    bool process::clone_tls_for_thread(u32 slot, u64& fs_base, u64& mapping_base,
                                        usz& mapping_pages) {
         if (_tls_tcb == 0) {
             mapping_base  = 0;
@@ -2328,81 +2515,70 @@ namespace astia::proc {
 
         const u64 page_bytes = mm::phys_region::frame_size;
 
-        u64 base         = 0;
-        u64 new_fs_base  = 0;
-        usz source_pages = 0;
+        mmap_region* source = nullptr;
 
-        mm::phys_region* copy = nullptr;
+        for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+            if (it->covers(_tls_tcb) && it->backing != nullptr) {
+                source = it;
 
-        // The VMA list and the template backing are owned by _mmap_lock:
-        // scan, place and copy under it, then install (which reserves the
-        // address itself) once it is released.  If another thread takes the
-        // chosen base in between, install_mapping fails cleanly.
-        {
-            arch::interrupt_spinlock_guard guard(_mmap_lock);
-
-            mmap_region* source = nullptr;
-
-            for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (it->covers(_tls_tcb - 1) && it->backing != nullptr) {
-                    source = it;
-
-                    break;
-                }
+                break;
             }
+        }
 
-            if (source == nullptr)
+        if (source == nullptr)
+            return false;
+
+        if (slot >= thread_admission_limit() ||
+            static_cast<u64>(slot) >= user_tls_slot_capacity)
+            return false;
+
+        if (source->pages == 0 ||
+            source->pages > static_cast<usz>(~u64{} / page_bytes))
+            return false;
+
+        const u64 mapping_bytes = static_cast<u64>(source->pages) * page_bytes;
+        u64 base = 0;
+
+        if (!tls_slot_range(slot, mapping_bytes, base))
+            return false;
+
+        for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+            if (base < it->end() && it->base < base + mapping_bytes)
                 return false;
+        }
 
-            const tls_slot_layout layout{process_tls_first, process_tls_stride,
-                                         max_threads_per_process};
+        tls_thread_pointer tp{};
 
-            if (!place_tls_slot(
-                    layout, id, source->size(),
-                    [this](u64 candidate, u64 bytes) {
-                        return tls_slot_range_free(_mmap_regions, candidate, bytes);
-                    },
-                    base))
-                return false;
+        if (!locate_tls_thread_pointer(*source, _tls_tcb, tp))
+            return false;
 
-            tls_thread_pointer tp{};
+        auto* copy = mm::phys_region::create_lazy(source->pages);
+        if (copy == nullptr)
+            return false;
 
-            if (!locate_tls_thread_pointer(*source, _tls_tcb, tp))
-                return false;
+        const u64 new_fs_base =
+            base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
 
-            // Give the thread its own lazy TLS image: only pages the process
-            // has already materialised are copied, the unused reserve stays
-            // demand-zero.  Sharing the region itself would require lazy page
-            // references, and each thread needs a private copy of the
-            // template anyway for its own errno and TLS variables.
-            source_pages = source->pages;
-            copy         = mm::phys_region::create_lazy(source_pages);
+        if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
+            copy->release();
 
-            if (copy == nullptr)
-                return false;
-
-            new_fs_base =
-                base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
-
-            if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
-                copy->release();
-
-                return false;
-            }
+            return false;
         }
 
         u64 installed = 0;
 
-        if (!install_mapping(base, source_pages,
+        if (!install_mapping(base, source->pages,
                              map_protection::read | map_protection::write, copy, {}, 0,
-                             installed, 0, false, false, base, /*cow=*/false)) {
+                             installed, 0, false, false, base, /*cow=*/false,
+                             /*beyond_eof=*/false, /*floor=*/0,
+                             /*internal_tls=*/true)) {
             copy->release();
 
             return false;
         }
 
         mapping_base  = base;
-        mapping_pages = source_pages;
+        mapping_pages = source->pages;
         fs_base       = new_fs_base;
 
         return true;
@@ -2411,7 +2587,7 @@ namespace astia::proc {
     mm::shptr<thread> process::thread_by_tid(tid_t id) {
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             if (_threads[i] && _threads[i]->tid() == id)
                 return _threads[i];
         }
@@ -2423,7 +2599,7 @@ namespace astia::proc {
                                                  thread_stack_snapshot& snapshot) {
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
             if (!_threads[i] || _threads[i]->tid() != id ||
                 _threads[i]->state() == thread_state::dead)
                 continue;

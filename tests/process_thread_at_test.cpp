@@ -15,6 +15,8 @@
 #include "support/test.hpp"
 
 #include <atomic>
+#include <cstring>
+#include <new>
 #include <thread>
 
 namespace astia::arch {
@@ -28,7 +30,19 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::mm::heap {
-    void free(void*) {}
+    optional<u8*> alloc_zeroed(usz bytes) {
+        auto* value = static_cast<u8*>(::operator new(bytes, std::nothrow));
+        if (value == nullptr)
+            return {};
+
+        std::memset(value, 0, bytes);
+
+        return value;
+    }
+
+    void free(void* value) {
+        ::operator delete(value);
+    }
 } // namespace astia::mm::heap
 
 namespace astia::proc {

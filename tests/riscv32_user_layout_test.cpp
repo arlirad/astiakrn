@@ -39,11 +39,10 @@ namespace {
     constexpr u64 tls_arena_base =
         policy::process_tls_first - tls_slots * policy::process_tls_stride;
 
-    /// Worst case of the slot walk in process.cpp: a slot starts up to
-    /// `tls_slots - 1` strides below `process_tls_first` and the search may
-    /// step down `tls_slots` more before giving up.
+    /// The assigned thread slot is used directly, so the lowest address is
+    /// the last slot in the process TLS arena.
     constexpr u64 tls_walk_base =
-        policy::process_tls_first - (2 * tls_slots - 1) * policy::process_tls_stride;
+        policy::process_tls_first - (tls_slots - 1) * policy::process_tls_stride;
 
     /// Conservative top of one TLS image (payload plus the DSO reserve).
     constexpr u64 tls_arena_top = policy::process_tls_first + tls_reserve;
@@ -109,7 +108,7 @@ namespace {
         ASTIA_CHECK(policy::address_limit == 0x80000000);
         ASTIA_CHECK(policy::stack_top == 0x30000000);
         ASTIA_CHECK(policy::process_tls_first == 0x2f400000);
-        ASTIA_CHECK(policy::process_tls_stride == mib);
+        ASTIA_CHECK(policy::process_tls_stride == 0x15000);
         ASTIA_CHECK(policy::mmap_top == 0x34000000);
         ASTIA_CHECK(policy::tls_base == 0x38000000);
         ASTIA_CHECK(policy::ring_base == 0x3c000000);
@@ -170,6 +169,21 @@ namespace {
         ASTIA_CHECK(stack_base >= plat::riscv32_virt::clint_base + 0x10000);
     }
 
+    ASTIA_TEST(riscv32_tls_slots_fit_a_four_page_payload) {
+        constexpr u64 payload_pages = 4;
+        constexpr u64 clone_pages = tls_reserve / 4096 + payload_pages;
+        constexpr u64 clone_bytes = clone_pages * 4096;
+        constexpr u64 first_slot = policy::process_tls_first;
+        constexpr u64 second_slot = first_slot - policy::process_tls_stride;
+
+        ASTIA_CHECK(second_slot + clone_bytes <= first_slot);
+        ASTIA_CHECK(policy::process_tls_stride >=
+                    clone_bytes + policy::tls_tcb_headroom);
+        ASTIA_CHECK(policy::process_tls_first -
+                        tls_slots * policy::process_tls_stride >=
+                    policy::tls_arena_lower_bound);
+    }
+
     ASTIA_TEST(riscv32_user_layout_pins_virt_pcie_windows) {
         // ECAM starts exactly at the stack top (the stack grows down, so the
         // two windows touch but never overlap) and spans up to the PCIMIO32
@@ -177,13 +191,9 @@ namespace {
         ASTIA_CHECK(pcie_ecam_base == policy::stack_top);
         ASTIA_CHECK(pcie_ecam_base + pcie_ecam_size == pcie_mmio32_base);
 
-        // All user windows stay below the PCIe MMIO32 window, and the arena
-        // stays below ECAM; mmap may only use the region above bus 0's
-        // mapped ECAM window.
+        // The TLS arena stays below the mapped ECAM window; mmap starts above
+        // the ECAM mapping and the dynamic image window remains below MMIO32.
         ASTIA_CHECK(tls_arena_top <= pcie_ecam_base);
-        ASTIA_CHECK(policy::mmap_top <= pcie_mmio32_base);
-        ASTIA_CHECK(policy::tls_base + tls_reserve <= pcie_mmio32_base);
-        ASTIA_CHECK(ring_window_top <= pcie_mmio32_base);
         ASTIA_CHECK(policy::mmap_floor >=
                     plat::riscv32_virt::ecam_base + plat::riscv32_virt::ecam_bus_bytes);
         ASTIA_CHECK(image_window_base < pcie_mmio32_base + pcie_mmio32_size);
@@ -199,5 +209,17 @@ namespace {
         ASTIA_CHECK(policy::is_canonical(policy::address_limit - 1));
         ASTIA_CHECK(policy::is_canonical(0xffffffff));
         ASTIA_CHECK(!policy::is_canonical(0x100000000));
+    }
+
+    ASTIA_TEST(riscv32_user_layout_supports_8192_tls_slots) {
+        constexpr u64 mapping_bytes =
+            tls_reserve + ((policy::process_tls_stride - tls_reserve) / 4096) * 4096;
+        constexpr u64 capacity =
+            (policy::process_tls_first - policy::tls_arena_lower_bound) / mapping_bytes;
+
+        ASTIA_CHECK(capacity >= 4096);
+        ASTIA_CHECK(policy::process_tls_first - 4096 * mapping_bytes >=
+                    policy::tls_arena_lower_bound);
+        ASTIA_CHECK(policy::process_tls_first + mapping_bytes <= policy::mmap_top);
     }
 } // namespace

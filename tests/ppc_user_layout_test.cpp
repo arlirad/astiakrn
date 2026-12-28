@@ -34,11 +34,11 @@ namespace {
                                             policy::ring_slot_span <=
                     policy::address_limit);
 
-        // Per-thread TLS slots are placed upward from process_tls_first and
-        // must never enter the dynamic-image window.
-        ASTIA_CHECK(policy::process_tls_first +
+        // Per-thread TLS slots are placed downward from process_tls_first
+        // and must stay above the lower user window.
+        ASTIA_CHECK(policy::process_tls_first -
                         static_cast<u64>(resource_limits::policy::threads_per_process) *
-                            policy::process_tls_stride <=
-                    policy::mmap_top);
+                            policy::process_tls_stride >=
+                    policy::tls_arena_lower_bound);
     }
 } // namespace

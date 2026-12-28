@@ -150,6 +150,10 @@ namespace astia::proc {
             node->file_offset = source.file_offset + (base - source.base);
         }
 
+        bool overlaps_reserved_user_range(u64 base, u64 bytes) {
+            return user_range_overlaps_reserved(base, bytes);
+        }
+
         /// The AIO ring slots are mapped directly, bypassing the VMA list, so
         /// no ordinary mapping (placed or fixed) may cover their window even
         /// though no region describes it.  The window follows the ring's own
@@ -443,7 +447,8 @@ namespace astia::proc {
                                   mm::phys_region*                region,
                                   const mm::shptr<fs::open_file>& file, u64 file_offset,
                                   u64& base_out, usz region_page, bool shared, bool stack,
-                                  u64 fixed_base, bool cow, bool beyond_eof, u64 floor) {
+                                  u64 fixed_base, bool cow, bool beyond_eof, u64 floor,
+                                  bool internal_tls) {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         // `pages` is a validated syscall length or an internal region size;
@@ -481,7 +486,8 @@ namespace astia::proc {
                 if ((base % page_bytes) != 0 || base + want < base ||
                     base + want > user_address_limit ||
                     !is_user_address_canonical(base) ||
-                    !is_user_address_canonical(base + want - 1))
+                    !is_user_address_canonical(base + want - 1) ||
+                    (!internal_tls && overlaps_reserved_user_range(base, want)))
                     base = 0;
 
                 for (mmap_region* it = _mmap_regions; base != 0 && it != nullptr;
@@ -750,7 +756,8 @@ namespace astia::proc {
         // flag, whose exemption is for placement only.
         if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr < user_mmap_floor ||
                       addr + want < addr || addr + want > user_address_limit ||
-                      in_aio_ring_window(addr, want) || in_pci_window(addr, want)))
+                      in_aio_ring_window(addr, want) || in_pci_window(addr, want) ||
+                      overlaps_reserved_user_range(addr, want)))
             return -EINVAL;
 
         astia_rlimit address_limit{};
@@ -824,7 +831,8 @@ namespace astia::proc {
 
         if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
                       addr + want > user_address_limit ||
-                      in_aio_ring_window(addr, want) || in_pci_window(addr, want)))
+                      in_aio_ring_window(addr, want) || in_pci_window(addr, want) ||
+                      overlaps_reserved_user_range(addr, want)))
             co_return -EINVAL;
 
         astia_rlimit address_limit{};

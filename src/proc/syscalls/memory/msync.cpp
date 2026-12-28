@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
+#include <astia/arch/layout.hpp>
 #include <astia/proc/user_layout.hpp>
 
 #include "../../proc.hpp"
@@ -15,11 +16,8 @@ namespace astia::proc::syscalls {
             if (process == nullptr)
                 co_return -ESRCH;
 
-            // The user half comes from the layout policy, not kernel_base
-            // (0 on unified-address-space ports such as ppc32).  Null is
-            // never a valid mapping address here: the VMA placer refuses it.
-            if (len <= 0 || addr == 0 ||
-                !is_user_address_range(addr, static_cast<u64>(len)) ||
+            if (len <= 0 || addr >= astia::proc::user_address_limit ||
+                (static_cast<u64>(len) > astia::proc::user_address_limit - addr) ||
                 (addr % mm::phys_region::frame_size) != 0)
                 co_return -EINVAL;
 
