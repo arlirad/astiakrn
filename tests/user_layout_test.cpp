@@ -4,10 +4,10 @@
 
 using astia::proc::is_user_address_canonical;
 using astia::proc::is_user_address_range;
+using astia::proc::tls_slot_range;
 using astia::proc::user_address_limit;
 using astia::proc::user_image_base;
 using astia::proc::user_tls_mapping_max;
-using astia::proc::tls_slot_range;
 
 ASTIA_TEST(user_layout_canonical_addresses) {
     ASTIA_CHECK(is_user_address_canonical(0));

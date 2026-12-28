@@ -6,8 +6,8 @@
 using logs = astia::log::context<"proc">;
 #include <astia/shutdown.hpp>
 
-#include "proc.hpp"
 #include "limits.hpp"
+#include "proc.hpp"
 #include "scheduler.hpp"
 #include "shutdown_executor.hpp"
 #include "utsname.hpp"

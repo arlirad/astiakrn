@@ -233,8 +233,7 @@ namespace astia::proc {
                 }
 
                 if constexpr (sizeof(usz) < sizeof(u32)) {
-                    if (capacity > static_cast<u32>(
-                                       ~usz{} / sizeof(mm::shptr<thread>))) {
+                    if (capacity > static_cast<u32>(~usz{} / sizeof(mm::shptr<thread>))) {
                         _valid = false;
 
                         return false;
@@ -282,9 +281,9 @@ namespace astia::proc {
             }
 
             private:
-            mm::shptr<thread>* _values = nullptr;
-            u32 _capacity = 0;
-            bool _valid = true;
+            mm::shptr<thread>* _values   = nullptr;
+            u32                _capacity = 0;
+            bool               _valid    = true;
         };
 
         // Process-owned thread and lifecycle state stays on each process's
@@ -1023,7 +1022,7 @@ namespace astia::proc {
 
         mm::heap::free(_threads);
 
-        _threads          = next;
+        _threads         = next;
         _thread_capacity = capacity;
 
         return true;
@@ -1090,8 +1089,7 @@ namespace astia::proc {
         }
 
         if constexpr (sizeof(usz) < sizeof(u32)) {
-            if (_thread_capacity >
-                static_cast<u32>(~usz{} / sizeof(thread*)))
+            if (_thread_capacity > static_cast<u32>(~usz{} / sizeof(thread*)))
                 return {};
         }
 
@@ -1115,8 +1113,8 @@ namespace astia::proc {
     void process::request_exit(thread* caller, i32 status) {
         thread_pointer_buffer wake_list;
 
-        u32 snapshot_capacity = 0;
-        bool fallback_wake = false;
+        u32  snapshot_capacity = 0;
+        bool fallback_wake     = false;
 
         u32 count = 0;
 
@@ -1124,7 +1122,7 @@ namespace astia::proc {
             arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
             snapshot_capacity = _thread_capacity;
-            fallback_wake = !wake_list.allocate(snapshot_capacity);
+            fallback_wake     = !wake_list.allocate(snapshot_capacity);
 
             if (!process_exit_requested()) {
                 astia::atomic_ref<i32>(_requested_exit_status)
@@ -1366,8 +1364,8 @@ namespace astia::proc {
         if (signal == signal_number::cont || signal == signal_number::kill) {
             thread_pointer_buffer wake_list;
 
-            u32 snapshot_capacity = 0;
-            bool fallback_wake = false;
+            u32  snapshot_capacity = 0;
+            bool fallback_wake     = false;
 
             u32 count = 0;
 
@@ -1375,7 +1373,7 @@ namespace astia::proc {
                 arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
                 snapshot_capacity = _thread_capacity;
-                fallback_wake = !wake_list.allocate(snapshot_capacity);
+                fallback_wake     = !wake_list.allocate(snapshot_capacity);
 
                 if (state() != process_state::stopped)
                     return;
@@ -1458,8 +1456,8 @@ namespace astia::proc {
     void process::request_kill() {
         thread_pointer_buffer wake_list;
 
-        u32 snapshot_capacity = 0;
-        bool fallback_wake = false;
+        u32  snapshot_capacity = 0;
+        bool fallback_wake     = false;
 
         u32 count = 0;
 
@@ -1467,7 +1465,7 @@ namespace astia::proc {
             arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
             snapshot_capacity = _thread_capacity;
-            fallback_wake = !wake_list.allocate(snapshot_capacity);
+            fallback_wake     = !wake_list.allocate(snapshot_capacity);
 
             if (state() == process_state::zombie || state() == process_state::dead)
                 return;
@@ -1653,8 +1651,7 @@ namespace astia::proc {
         // table; re-check the entry because the slot may have been reused.
         const u32 slot = value->owner_slot();
 
-        if (slot < _thread_capacity && _threads[slot] &&
-            _threads[slot].get() == value)
+        if (slot < _thread_capacity && _threads[slot] && _threads[slot].get() == value)
             return _threads[slot];
 
         return {};
@@ -2463,8 +2460,8 @@ namespace astia::proc {
         if (!_address_space.attached() || entry == 0 || user_stack_top == 0)
             return {};
 
-        const tid_t id = proc::allocate_tid();
-        auto value = mm::share<thread>(this, id);
+        const tid_t id    = proc::allocate_tid();
+        auto        value = mm::share<thread>(this, id);
 
         if (!value || !add_thread(value))
             return {};
@@ -2532,12 +2529,11 @@ namespace astia::proc {
             static_cast<u64>(slot) >= user_tls_slot_capacity)
             return false;
 
-        if (source->pages == 0 ||
-            source->pages > static_cast<usz>(~u64{} / page_bytes))
+        if (source->pages == 0 || source->pages > static_cast<usz>(~u64{} / page_bytes))
             return false;
 
         const u64 mapping_bytes = static_cast<u64>(source->pages) * page_bytes;
-        u64 base = 0;
+        u64       base          = 0;
 
         if (!tls_slot_range(slot, mapping_bytes, base))
             return false;

@@ -62,7 +62,7 @@ namespace astia::proc {
     class process {
         friend bool astia_test_internal_tls_clone_installs_reserved_slot();
 
-      public:
+        public:
         inline static constexpr u32 max_supplementary_groups = 16;
 
         process(pid_t id, pid_t parent, const char* name);
@@ -854,10 +854,10 @@ namespace astia::proc {
         u64                    _alarm_interval = 0;
         mutable core::spinlock _alarm_lock{};
 
-        mm::shptr<thread>* _threads = nullptr;
+        mm::shptr<thread>* _threads         = nullptr;
         u32                _thread_capacity = 0;
         u32                _thread_count    = 0;
-        using child_list                = rcu::vector<mm::shptr<process>, 4>;
+        using child_list                    = rcu::vector<mm::shptr<process>, 4>;
         child_list _children;
         /// AIO rings owned by this process, linked through ring_slot.  The
         /// AIO subsystem owns the list and guards it with its own lock.

@@ -1,9 +1,8 @@
-#include "support/test.hpp"
-
 #include <astia/resource_limits.hpp>
 #include <astia/sysvars.hpp>
 
 #include "../src/proc/limits.hpp"
+#include "support/test.hpp"
 
 ASTIA_TEST(process_limit_sysvars_publish_policy_defaults) {
     ASTIA_CHECK(astia::proc::register_process_limit_sysvars());

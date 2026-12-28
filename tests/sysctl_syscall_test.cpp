@@ -19,8 +19,7 @@ namespace {
         astia::proc::host_test::process_present = true;
 
         if (!astia::proc::register_process_limit_sysvars() ||
-            !astia::sys::register_descriptor(
-                &astia::sys::syscalls::sysctl::descriptor))
+            !astia::sys::register_descriptor(&astia::sys::syscalls::sysctl::descriptor))
             return false;
 
         ready = true;
@@ -32,11 +31,10 @@ namespace {
                            astia::u32 flags) {
         astia::arch::syscall_return image{};
 
-        return astia::sys::dispatch(astia::sys::syscall_id::sysctl,
-                                    reinterpret_cast<astia::u64>(path),
-                                    reinterpret_cast<astia::u64>(value),
-                                    reinterpret_cast<astia::u64>(&length), flags, 0, 0,
-                                    image);
+        return astia::sys::dispatch(
+            astia::sys::syscall_id::sysctl, reinterpret_cast<astia::u64>(path),
+            reinterpret_cast<astia::u64>(value), reinterpret_cast<astia::u64>(&length),
+            flags, 0, 0, image);
     }
 } // namespace
 
@@ -47,12 +45,12 @@ ASTIA_TEST(sysctl_root_write_changes_effective_process_limit) {
 
     const char path[] = "proc.max_processes";
 
-    astia::u32 value   = 2048;
+    astia::u32 value  = 2048;
     astia::u64 length = sizeof value;
 
     ASTIA_CHECK(call_sysctl(path, &value, length, SYSCTL_WRITE) == 0);
 
-    const auto entry = astia::sysvars::find(path);
+    const auto entry  = astia::sysvars::find(path);
     astia::u64 loaded = 0;
 
     ASTIA_CHECK(entry && astia::sysvars::load(entry.value, loaded));
@@ -74,7 +72,7 @@ ASTIA_TEST(sysctl_non_root_write_is_denied_and_value_is_unchanged) {
 
     const char path[] = "proc.max_processes";
 
-    astia::u32 value   = 4096;
+    astia::u32 value  = 4096;
     astia::u64 length = sizeof value;
 
     ASTIA_CHECK(call_sysctl(path, &value, length, SYSCTL_WRITE) == -EACCES);

@@ -171,16 +171,14 @@ namespace {
 
     ASTIA_TEST(riscv32_tls_slots_fit_a_four_page_payload) {
         constexpr u64 payload_pages = 4;
-        constexpr u64 clone_pages = tls_reserve / 4096 + payload_pages;
-        constexpr u64 clone_bytes = clone_pages * 4096;
-        constexpr u64 first_slot = policy::process_tls_first;
-        constexpr u64 second_slot = first_slot - policy::process_tls_stride;
+        constexpr u64 clone_pages   = tls_reserve / 4096 + payload_pages;
+        constexpr u64 clone_bytes   = clone_pages * 4096;
+        constexpr u64 first_slot    = policy::process_tls_first;
+        constexpr u64 second_slot   = first_slot - policy::process_tls_stride;
 
         ASTIA_CHECK(second_slot + clone_bytes <= first_slot);
-        ASTIA_CHECK(policy::process_tls_stride >=
-                    clone_bytes + policy::tls_tcb_headroom);
-        ASTIA_CHECK(policy::process_tls_first -
-                        tls_slots * policy::process_tls_stride >=
+        ASTIA_CHECK(policy::process_tls_stride >= clone_bytes + policy::tls_tcb_headroom);
+        ASTIA_CHECK(policy::process_tls_first - tls_slots * policy::process_tls_stride >=
                     policy::tls_arena_lower_bound);
     }
 

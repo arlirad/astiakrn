@@ -101,7 +101,7 @@ namespace astia::proc {
     bool astia_test_internal_tls_clone_installs_reserved_slot() {
         init_world();
 
-        alignas(process) static unsigned char  storage[sizeof(process)];
+        alignas(process) static unsigned char        storage[sizeof(process)];
         alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
         auto* p = make_process(storage, map_storage);
 
@@ -118,14 +118,15 @@ namespace astia::proc {
             return false;
         }
 
-        u64 fs_base = 0;
-        u64 mapping_base = 0;
+        u64 fs_base       = 0;
+        u64 mapping_base  = 0;
         usz mapping_pages = 0;
 
         const bool cloned =
             p->clone_tls_for_thread(0, fs_base, mapping_base, mapping_pages);
         const bool installed = cloned && mapping_base == process_tls_first &&
-                               mapping_pages == 1 && p->find_region(mapping_base) != nullptr;
+                               mapping_pages == 1 &&
+                               p->find_region(mapping_base) != nullptr;
 
         if (mapping_base != 0 && mapping_pages != 0)
             (void) p->unmap(mapping_base, mapping_pages * mm::phys_region::frame_size);
@@ -458,28 +459,25 @@ ASTIA_TEST(process_mmap_fixed_rejects_tls_slot_zero_extent) {
     alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
     auto*                                        p = make_process(storage, map_storage);
 
-    const u64 page = mm::phys_region::frame_size;
+    const u64 page           = mm::phys_region::frame_size;
     const u64 slot_zero      = proc::process_tls_first;
     const u64 slot_zero_tail = proc::process_tls_first + page;
 
     ASTIA_CHECK(p->map_anonymous(slot_zero, page, read_write,
                                  map_flags::priv | map_flags::anonymous |
-                                     map_flags::fixed) ==
-                static_cast<u64>(-EINVAL));
+                                     map_flags::fixed) == static_cast<u64>(-EINVAL));
     ASTIA_CHECK(p->find_region(slot_zero) == nullptr);
 
     ASTIA_CHECK(p->map_anonymous(slot_zero_tail, page, read_write,
                                  map_flags::priv | map_flags::anonymous |
-                                     map_flags::fixed) ==
-                static_cast<u64>(-EINVAL));
+                                     map_flags::fixed) == static_cast<u64>(-EINVAL));
     ASTIA_CHECK(p->find_region(slot_zero_tail) == nullptr);
 
     const u64 initial_tls = proc::user_tls_initial_base;
 
     ASTIA_CHECK(p->map_anonymous(initial_tls, page, read_write,
                                  map_flags::priv | map_flags::anonymous |
-                                     map_flags::fixed) ==
-                static_cast<u64>(-EINVAL));
+                                     map_flags::fixed) == static_cast<u64>(-EINVAL));
     ASTIA_CHECK(p->find_region(initial_tls) == nullptr);
 }
 

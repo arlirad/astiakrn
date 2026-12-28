@@ -1,8 +1,8 @@
+#include "limits.hpp"
+
 #include <astia/atomic.hpp>
 #include <astia/resource_limits.hpp>
 #include <astia/sysvars.hpp>
-
-#include "limits.hpp"
 
 namespace astia::proc {
     namespace {

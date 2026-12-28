@@ -14,6 +14,7 @@ add_library(proc STATIC
         thread.cpp
         user_mem.cpp
         limits.cpp
+        utsname.cpp
         fd_table.cpp
         scheduler.cpp
         shutdown_executor.cpp

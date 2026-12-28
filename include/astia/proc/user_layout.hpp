@@ -103,8 +103,7 @@ namespace astia::proc {
         (process_tls_stride - user_dso_tls_reserve) / mm::page_size;
     inline constexpr u64 user_tls_mapping_max =
         user_dso_tls_reserve + user_tls_payload_max_pages * mm::page_size;
-    inline constexpr u64 user_tls_initial_base =
-        user_tls_base - user_dso_tls_reserve;
+    inline constexpr u64 user_tls_initial_base = user_tls_base - user_dso_tls_reserve;
     inline constexpr u64 user_tls_initial_top =
         user_tls_initial_base <= ~u64{0} - user_tls_mapping_max
             ? user_tls_initial_base + user_tls_mapping_max
@@ -126,17 +125,14 @@ namespace astia::proc {
     constexpr u64 user_tls_arena_lower_bound =
         tls_arena_lower_bound_of<user_layout_policy>();
     constexpr u64 user_tls_slot_capacity =
-        process_tls_first > user_tls_arena_lower_bound &&
-                user_tls_mapping_max != 0
+        process_tls_first > user_tls_arena_lower_bound&& user_tls_mapping_max != 0
             ? (process_tls_first - user_tls_arena_lower_bound) / user_tls_mapping_max
             : 0;
     constexpr u64 user_tls_arena_floor =
-        process_tls_first -
-        user_tls_slot_capacity * user_tls_mapping_max;
-    constexpr u64 user_tls_arena_top =
-        process_tls_first <= ~u64{0} - user_tls_mapping_max
-            ? process_tls_first + user_tls_mapping_max
-            : 0;
+        process_tls_first - user_tls_slot_capacity * user_tls_mapping_max;
+    constexpr u64 user_tls_arena_top = process_tls_first <= ~u64{0} - user_tls_mapping_max
+                                           ? process_tls_first + user_tls_mapping_max
+                                           : 0;
 
     constexpr bool tls_slot_range(u32 slot, u64 mapping_bytes, u64& base) {
         if (mapping_bytes == 0 || mapping_bytes > user_tls_mapping_max ||
@@ -146,7 +142,7 @@ namespace astia::proc {
 
         const u64 offset = static_cast<u64>(slot) * mapping_bytes;
 
-        base            = process_tls_first - offset;
+        base = process_tls_first - offset;
 
         return base >= user_tls_arena_floor && base <= process_tls_first &&
                mapping_bytes <= user_address_limit - base &&
@@ -154,18 +150,16 @@ namespace astia::proc {
     }
 
     constexpr bool user_range_overlaps(u64 base, u64 bytes, u64 first, u64 last) {
-        return bytes != 0 && base < last && first < base + bytes &&
-               base + bytes >= base;
+        return bytes != 0 && base < last && first < base + bytes && base + bytes >= base;
     }
 
     constexpr bool user_range_overlaps_reserved(u64 base, u64 bytes) {
-        if (bytes == 0 || base > user_address_limit ||
-            bytes > user_address_limit - base)
+        if (bytes == 0 || base > user_address_limit || bytes > user_address_limit - base)
             return true;
 
         const u64 ring_last =
-            user_ring_base + static_cast<u64>(resource_limits::abi::aio_ring_slots) *
-                                 user_ring_slot_span;
+            user_ring_base +
+            static_cast<u64>(resource_limits::abi::aio_ring_slots) * user_ring_slot_span;
 
         if (user_range_overlaps(base, bytes, user_ring_base, ring_last) ||
             user_range_overlaps(base, bytes, user_tls_arena_floor, user_tls_arena_top) ||

@@ -1,5 +1,6 @@
-#include "../include/astia/arch/armv7/user_layout.hpp"
 #include <astia/proc/user_layout.hpp>
+
+#include "../include/astia/arch/armv7/user_layout.hpp"
 #include "support/test.hpp"
 
 namespace {
@@ -7,7 +8,7 @@ namespace {
     using policy = astia::arch::armv7::user_layout_policy;
 
     constexpr u64 page_size = 4096;
-    constexpr u64 reserve = 64 * 1024;
+    constexpr u64 reserve   = 64 * 1024;
     constexpr u64 mapping_bytes =
         reserve + ((policy::process_tls_stride - reserve) / page_size) * page_size;
 
@@ -16,8 +17,7 @@ namespace {
             (policy::process_tls_first - policy::stack_top) / mapping_bytes;
 
         ASTIA_CHECK(capacity >= 8192);
-        ASTIA_CHECK(policy::process_tls_first - 8192 * mapping_bytes >=
-                    0x50000000ull);
+        ASTIA_CHECK(policy::process_tls_first - 8192 * mapping_bytes >= 0x50000000ull);
         ASTIA_CHECK(policy::process_tls_first + mapping_bytes <= policy::mmap_top);
         ASTIA_CHECK(policy::mmap_top < policy::tls_base);
         ASTIA_CHECK(policy::tls_base < policy::ring_base);

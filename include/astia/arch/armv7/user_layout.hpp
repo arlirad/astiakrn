@@ -31,23 +31,23 @@ namespace astia::arch::armv7 {
         /// process TLS stride is the minimum geometry; cloned mappings use
         /// their actual rounded size.
 #if defined(ASTIA_ARMV7_SUN4I)
-        inline static constexpr u64 stack_top          = kernel_window_base / 8;
-        inline static constexpr u64 mmap_top           = 0x20000000ull;
-        inline static constexpr u64 process_tls_first  = 0x37000000ull;
-        inline static constexpr u64 tls_base           = 0x38000000ull;
-        inline static constexpr u64 ring_base          = 0x3a000000ull;
+        inline static constexpr u64 stack_top             = kernel_window_base / 8;
+        inline static constexpr u64 mmap_top              = 0x20000000ull;
+        inline static constexpr u64 process_tls_first     = 0x37000000ull;
+        inline static constexpr u64 tls_base              = 0x38000000ull;
+        inline static constexpr u64 ring_base             = 0x3a000000ull;
         inline static constexpr u64 tls_arena_lower_bound = stack_top;
 #else
-        inline static constexpr u64 stack_top          = 0x18000000ull;
-        inline static constexpr u64 mmap_top           = 0x7b000000ull;
-        inline static constexpr u64 process_tls_first  = 0x7a000000ull;
-        inline static constexpr u64 tls_base           = 0x7c000000ull;
-        inline static constexpr u64 ring_base          = 0x7d000000ull;
+        inline static constexpr u64 stack_top             = 0x18000000ull;
+        inline static constexpr u64 mmap_top              = 0x7b000000ull;
+        inline static constexpr u64 process_tls_first     = 0x7a000000ull;
+        inline static constexpr u64 tls_base              = 0x7c000000ull;
+        inline static constexpr u64 ring_base             = 0x7d000000ull;
         inline static constexpr u64 tls_arena_lower_bound = 0x50000000ull;
-        inline static constexpr u64 shared_pcie_base   = 0x30000000ull;
-        inline static constexpr u64 shared_pcie_end    = 0x40000000ull;
-        inline static constexpr u64 shared_ram_base    = 0x40000000ull;
-        inline static constexpr u64 shared_ram_end     = 0x80000000ull;
+        inline static constexpr u64 shared_pcie_base      = 0x30000000ull;
+        inline static constexpr u64 shared_pcie_end       = 0x40000000ull;
+        inline static constexpr u64 shared_ram_base       = 0x40000000ull;
+        inline static constexpr u64 shared_ram_end        = 0x80000000ull;
 #endif
         inline static constexpr u64 process_tls_stride = 0x00015000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;

@@ -829,10 +829,10 @@ namespace astia::proc {
         const u64 want  = pages * page_bytes;
         const int fixed = has(flags, map_flags::fixed);
 
-        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit ||
-                      in_aio_ring_window(addr, want) || in_pci_window(addr, want) ||
-                      overlaps_reserved_user_range(addr, want)))
+        if (fixed &&
+            (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
+             addr + want > user_address_limit || in_aio_ring_window(addr, want) ||
+             in_pci_window(addr, want) || overlaps_reserved_user_range(addr, want)))
             co_return -EINVAL;
 
         astia_rlimit address_limit{};

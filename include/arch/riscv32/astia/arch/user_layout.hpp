@@ -44,7 +44,7 @@ namespace astia::arch::riscv32 {
         inline static constexpr u64 ring_base      = 0x000000003c000000ull;
         inline static constexpr u64 ring_slot_span = 0x0000000000010000ull;
 
-        inline static constexpr u64 tls_tcb_headroom = 256;
+        inline static constexpr u64 tls_tcb_headroom      = 256;
         inline static constexpr u64 tls_arena_lower_bound = 0x0000000010000000ull;
 
         inline static constexpr u64 pci_ecam_base  = 0x0000000030000000ull;
