@@ -12,6 +12,7 @@
  *   intact, and %g1 is the caller's global (PSTATE.AG is flipped around the
  *   read), so the number survives.
  * - Clobbered: %o0 (result) and memory. */
+#if defined(__sparc__)
 static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
                               long a5) {
     register long g1 __asm__("g1") = nr;
@@ -29,3 +30,22 @@ static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long 
 
     return o0;
 }
+#else
+/* The host build compiles shared kernel TUs which include this header for
+ * the public API, but the SPARC register constraints exist only on a SPARC
+ * target.  Nothing calls the trap on the host, so the stub only has to
+ * compile.  __sparc__ is a target macro, so a cross build for SPARC still
+ * gets the real trap above. */
+static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
+                              long a5) {
+    (void) nr;
+    (void) a0;
+    (void) a1;
+    (void) a2;
+    (void) a3;
+    (void) a4;
+    (void) a5;
+
+    return -1;
+}
+#endif
