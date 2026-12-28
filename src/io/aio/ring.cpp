@@ -474,6 +474,7 @@ namespace astia::io::aio::ring {
             slot.notify_tail     = cq_tail;
 
             (void) slot.owner->signals().send(signal_number::aio);
+            slot.owner->interrupt_signal_io(signal_number::aio);
             slot.owner->wake_signal_waiters();
 
             // Userspace can also park on the generation word with FUTEX_WAIT
