@@ -10,6 +10,7 @@ using logs = astia::log::context<"gfx">::child<"i915">;
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/phys_region.hpp>
 
+#include "../virtio_gpu.hpp"
 #include "internal.hpp"
 #include "vblank_timer.hpp"
 
@@ -979,6 +980,9 @@ namespace astia::gfx {
                         _qemu_vga =
                             (vendor == 0x1234 && device == 0x1111) ||
                             (vendor == 0x1af4 && (device == 0x1050 || device == 0x1040));
+
+                        if (vendor == 0x1af4 && (device == 0x1050 || device == 0x1040))
+                            (void) _virtio_gpu.initialize(vga);
                     }
                 }
 
@@ -1090,6 +1094,40 @@ namespace astia::gfx {
                 return true;
             }
 
+            gpu_adapter_info gpu_identity() const override {
+                if (!_virtio_gpu.present())
+                    return {};
+
+                gpu_adapter_info info{};
+                info.driver     = "virtio_gpu";
+                info.pci_vendor = _virtio_gpu.vendor_id();
+                info.pci_device = _virtio_gpu.device_id();
+
+                return info;
+            }
+
+            bool gpu_query_param(gpu_param param, u64& value) const override {
+                if (!_virtio_gpu.present())
+                    return false;
+
+                return _virtio_gpu.query_param(param, value);
+            }
+
+            bool gpu_query_capset_info(u32 index, gpu_capset_info& info) const override {
+                if (!_virtio_gpu.present())
+                    return false;
+
+                return _virtio_gpu.capset_info(index, info);
+            }
+
+            bool gpu_query_capset(u32 id, u32 version, void* data, usz capacity,
+                                  usz& size) override {
+                if (!_virtio_gpu.present())
+                    return false;
+
+                return _virtio_gpu.capset(id, version, data, capacity, size);
+            }
+
             bool set_vblank_handler(vblank_handler handler, void* context) override {
                 if (!_qemu_vga)
                     return false;
@@ -1183,6 +1221,7 @@ namespace astia::gfx {
             boot::framebuffer_pixel_format _format =
                 boot::framebuffer_pixel_format::bgrx8888;
             detail::vblank_timer _vblank;
+            virtio_gpu_engine    _virtio_gpu;
             bool                 _qemu_vga = false;
         };
 

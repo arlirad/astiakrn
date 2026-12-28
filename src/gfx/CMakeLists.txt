@@ -8,7 +8,8 @@ if (ARCH STREQUAL "x86_64")
     list(APPEND _gfx_sources
             amdgpu/amdgpu.cpp
             i915/i915_cmd.cpp
-            i915/i915.cpp)
+            i915/i915.cpp
+            virtio_gpu.cpp)
     set(_astia_gfx_backend i915/i915.cpp)
 elseif (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "ppc" OR ARCH STREQUAL "sparc64")
     # No GPU probes on these ports yet: the stub returns no device.
