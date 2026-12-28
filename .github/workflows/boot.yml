@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  boot:
+  x86_64-boot:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
