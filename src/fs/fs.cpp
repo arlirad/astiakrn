@@ -3350,6 +3350,17 @@ namespace astia::fs {
         return contract ? contract->memory_region() : nullptr;
     }
 
+    mm::phys_region* open_file::mapping_at(u64 file_offset, u64& region_offset) const {
+        region_offset = file_offset;
+
+        if (!_parent)
+            return nullptr;
+
+        auto contract = _parent->as_mappable();
+
+        return contract ? contract->mapping_at(file_offset, region_offset) : nullptr;
+    }
+
     file_mode open_file::mode() const {
         return !_parent ? _mode : _parent->mode();
     }
