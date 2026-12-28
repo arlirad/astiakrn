@@ -233,8 +233,10 @@ namespace astia::arch {
     const u64 image_base = 0xFFFFFF8000000000ull;
     // No recursive window yet (no page_map port); 0 = disabled.
     const u64 recursive_base = 0;
-    // No direct-map contract yet (no page_map port); 0 = disabled.
-    const u64 direct_map_limit = 0;
+    // TTBR1 provides a 1 TiB high-half alias for physical memory. The boot
+    // stage populates the pages firmware reports as usable and the
+    // loader-owned ranges it needs to read.
+    const u64 direct_map_limit = 1ull << 40;
 
     void cpu::halt() {
         __asm__ volatile("wfi");

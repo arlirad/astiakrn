@@ -1,5 +1,6 @@
 #include "early_boot.hpp"
 
+#include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/boot/aarch64/fdt.hpp>
 #include <astia/dev/tty_input.hpp>
@@ -30,7 +31,7 @@ namespace astia::boot::aarch64::virt::early {
         using astia::hw::pl011::pl011_uart;
 
         // TTBR1 window for the kernel direct map (TCR_EL1.T1SZ = 16).
-        constexpr u64 direct_map_base = 0xffff000000000000ull;
+        constexpr u64 direct_map_base = astia::arch::kernel_base;
 
         using astia::arch::page_flags;
         using astia::arch::page_map;
@@ -126,7 +127,10 @@ namespace astia::boot::aarch64::virt::early {
             const u64 start = align_down(base, page_size);
             u64       end   = 0;
 
-            if (!align_up(base + size, page_size, end) || end <= start)
+            u64 raw_end = 0;
+
+            if (!mm::range_end(base, size, raw_end) ||
+                !align_up(raw_end, page_size, end) || end <= start)
                 return false;
 
             u64 address = start;
@@ -397,6 +401,19 @@ namespace astia::boot::aarch64::virt::early {
                     return false;
             }
 
+            // Loader-owned RAM may be described outside /memory, so it is not
+            // guaranteed to have a usable-region alias. Keep the initrd and
+            // DTB reachable through the same high map before the generic
+            // frame accessors start returning direct-map pointers.
+            if (st.parsed.initrd_end > st.parsed.initrd_start &&
+                !map_direct_region(direct, st.parsed.initrd_start,
+                                   st.parsed.initrd_end - st.parsed.initrd_start,
+                                   ram_flags))
+                return false;
+
+            if (!map_direct_region(direct, dtb_base, dtb_size, ram_flags))
+                return false;
+
             astia::arch::set_kernel_direct_map(direct.root(), direct_map_base);
             astia::arch::kernel_page_map()->activate();
 
@@ -420,7 +437,7 @@ namespace astia::boot::aarch64::virt::early {
         // The frame allocator reserves `boot_data` plus the kernel image; mark
         // the DTB there so the heap's backing frames never zero a read-only
         // DTB page.
-        st.generic.boot_data.paddr = dtb_address;
+        st.generic.boot_data.paddr = dtb_base;
         st.generic.boot_data.size  = dtb_size;
 
         console_backend.set_base(st.parsed.console.base);
