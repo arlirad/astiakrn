@@ -86,18 +86,50 @@ namespace astia::fs::filesystems {
         }
 
         bool reserved_name(const char* name) {
-            if (string_equal(name, "tty") || string_equal(name, "ptmx") ||
-                string_equal(name, "pts"))
-                return true;
+            return string_equal(name, "tty") || string_equal(name, "ptmx") ||
+                   string_equal(name, "pts");
+        }
 
-            // devfs has no nested directory objects; a registration whose
-            // canonical name contains a slash is not a direct /dev entry.
+        bool has_slash(const char* name) {
             for (const char* cursor = name; *cursor != '\0'; ++cursor) {
                 if (*cursor == '/')
                     return true;
             }
 
             return false;
+        }
+
+        /// Return the single-component child name when `canonical` is a
+        /// direct entry below the registered directory `dir`.
+        const char* direct_child_name(const char* canonical, const char* dir) {
+            if (canonical == nullptr || dir == nullptr)
+                return nullptr;
+
+            const char* name   = canonical;
+            const char* cursor = dir;
+
+            while (*cursor != '\0') {
+                if (*name != *cursor)
+                    return nullptr;
+
+                ++name;
+                ++cursor;
+            }
+
+            if (*name != '/')
+                return nullptr;
+
+            ++name;
+
+            if (*name == '\0')
+                return nullptr;
+
+            for (const char* probe = name; *probe != '\0'; ++probe) {
+                if (*probe == '/')
+                    return nullptr;
+            }
+
+            return name;
         }
 
         bool access_allowed(const device_node_info& info, u32 flags) {
@@ -253,7 +285,7 @@ namespace astia::fs::filesystems {
                 if (rc <= 0)
                     return rc;
 
-                if (reserved_name(info.name))
+                if (reserved_name(info.name) || has_slash(info.name))
                     continue;
 
                 if (ordinal++ != index - 3)
@@ -280,7 +312,32 @@ namespace astia::fs::filesystems {
             }
         }
 
-        return -ENOTDIR;
+        device_node_info directory{};
+
+        if (fs::lookup_device_node(dir, directory) < 0 ||
+            directory.type != file_type::directory)
+            return -ENOTDIR;
+
+        u64 ordinal        = 0;
+        u64 registry_index = 0;
+
+        while (true) {
+            device_node_info info{};
+
+            const long rc = fs::enumerate_device_nodes(registry_index++, info);
+            if (rc <= 0)
+                return rc;
+
+            const char* child = direct_child_name(info.name, dir);
+            if (child == nullptr)
+                continue;
+
+            if (ordinal++ != index)
+                continue;
+
+            return copy_directory_entry(child, info.type, device_inode(info.handle), name,
+                                        capacity, type, inode);
+        }
     }
 
     file_type devfs_mount::node_type_sync(const char* path) const {

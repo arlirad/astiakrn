@@ -19,8 +19,12 @@ namespace {
     astia::u32 caller_euid = 0;
     astia::u32 caller_egid = 0;
 
-    constexpr char default_block_path[]  = "/dev/testblk";
-    constexpr char explicit_block_path[] = "/dev/testblk-explicit";
+    constexpr char default_block_path[]    = "/dev/testblk";
+    constexpr char explicit_block_path[]   = "/dev/testblk-explicit";
+    constexpr char dri_directory_path[]    = "/dev/dri";
+    constexpr char dri_node_path[]         = "/dev/dri/renderD128";
+    constexpr char nested_directory_path[] = "/dev/dri/sub";
+    constexpr char nested_node_path[]      = "/dev/dri/sub/aux0";
 
     bool no_mapping(astia::u64, astia::u64) {
         return true;
@@ -100,6 +104,30 @@ namespace {
         descriptor.permissions = astia::fs::file_permissions{0640};
         descriptor.uid         = astia::uid_t{7};
         descriptor.gid         = astia::gid_t{8};
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
+
+        descriptor.name        = dri_directory_path + 5;
+        descriptor.node        = {};
+        descriptor.type        = astia::fs::file_type::directory;
+        descriptor.permissions = astia::fs::file_permissions{0755};
+        descriptor.uid         = {};
+        descriptor.gid         = {};
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
+
+        descriptor.name = nested_directory_path + 5;
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
+
+        descriptor.name = dri_node_path + 5;
+        descriptor.node = astia::mm::shptr<astia::fs::file>::borrowed(&default_file);
+        descriptor.type = astia::fs::file_type::character;
+        descriptor.permissions = astia::fs::file_permissions{0600};
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
+
+        descriptor.name = nested_node_path + 5;
 
         ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
 
@@ -388,11 +416,13 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
     initialize_runtime();
     register_devices();
 
-    bool saw_tty  = false;
-    bool saw_ptmx = false;
-    bool saw_pts  = false;
-    bool saw_blk  = false;
-    bool saw_ex   = false;
+    bool saw_tty    = false;
+    bool saw_ptmx   = false;
+    bool saw_pts    = false;
+    bool saw_dri    = false;
+    bool saw_blk    = false;
+    bool saw_ex     = false;
+    bool saw_nested = false;
 
     for (astia::u64 index = 0;; ++index) {
         char name[64]{};
@@ -423,6 +453,17 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
 
             ASTIA_CHECK(type == astia::fs::directory_dir);
         }
+        else if (astia::string_equal(name, "dri")) {
+            saw_dri = true;
+
+            ASTIA_CHECK(type == astia::fs::directory_dir);
+            ASTIA_CHECK(inode != 0);
+        }
+        else if (astia::string_equal(name, "dri/renderD128") ||
+                 astia::string_equal(name, "dri/sub") ||
+                 astia::string_equal(name, "dri/sub/aux0")) {
+            saw_nested = true;
+        }
         else if (astia::string_equal(name, "testblk")) {
             saw_blk = true;
 
@@ -440,6 +481,8 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
     ASTIA_CHECK(saw_tty);
     ASTIA_CHECK(saw_ptmx);
     ASTIA_CHECK(saw_pts);
+    ASTIA_CHECK(saw_dri);
+    ASTIA_CHECK(!saw_nested);
     ASTIA_CHECK(saw_blk);
     ASTIA_CHECK(saw_ex);
 
@@ -450,4 +493,94 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
 
     ASTIA_CHECK(astia::fs::read_directory_sync("/dev/pts", 0, child, sizeof child, &type,
                                                &inode) == 0);
+}
+
+ASTIA_TEST(devfs_lists_registered_device_directories) {
+    initialize_runtime();
+    register_devices();
+    set_caller(0, 0);
+
+    const astia::fs::file_mode directory_mode = astia::fs::node_mode(dri_directory_path);
+
+    ASTIA_CHECK(directory_mode.is_directory());
+    ASTIA_CHECK(directory_mode.permissions().raw() == 0755);
+    ASTIA_CHECK(astia::fs::node_type_sync(dri_directory_path) ==
+                astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync(nested_directory_path) ==
+                astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_inode(dri_directory_path) != 0);
+    ASTIA_CHECK(astia::fs::node_type_sync(dri_node_path) ==
+                astia::fs::file_type::character);
+
+    bool saw_render = false;
+    bool saw_sub    = false;
+    bool saw_aux0   = false;
+
+    for (astia::u64 index = 0;; ++index) {
+        char name[64]{};
+
+        astia::fs::file_type type  = astia::fs::directory_unknown;
+        astia::u64           inode = 0;
+
+        const long rc = astia::fs::read_directory_sync(dri_directory_path, index, name,
+                                                       sizeof name, &type, &inode);
+
+        ASTIA_CHECK(rc >= 0);
+
+        if (rc == 0)
+            break;
+
+        if (astia::string_equal(name, "renderD128")) {
+            saw_render = true;
+
+            ASTIA_CHECK(type == astia::fs::file_type::character);
+            ASTIA_CHECK(inode != 0);
+        }
+        else if (astia::string_equal(name, "sub")) {
+            saw_sub = true;
+
+            ASTIA_CHECK(type == astia::fs::directory_dir);
+            ASTIA_CHECK(inode != 0);
+        }
+        else if (astia::string_equal(name, "aux0")) {
+            saw_aux0 = true;
+        }
+    }
+
+    ASTIA_CHECK(saw_render);
+    ASTIA_CHECK(saw_sub);
+    ASTIA_CHECK(!saw_aux0);
+
+    char child[64]{};
+
+    astia::fs::file_type type  = astia::fs::directory_unknown;
+    astia::u64           inode = 0;
+
+    ASTIA_CHECK(astia::fs::read_directory_sync(nested_directory_path, 0, child,
+                                               sizeof child, &type, &inode) == 1);
+    ASTIA_CHECK(astia::string_equal(child, "aux0"));
+    ASTIA_CHECK(type == astia::fs::file_type::character);
+    ASTIA_CHECK(astia::fs::read_directory_sync(nested_directory_path, 1, child,
+                                               sizeof child, &type, &inode) == 0);
+
+    long error = 0;
+
+    ASTIA_CHECK(astia::fs::open(dri_node_path, ASTIA_AIO_O_RDONLY, &error));
+    ASTIA_CHECK(error == 0);
+    ASTIA_CHECK(astia::fs::open(nested_node_path, ASTIA_AIO_O_RDONLY, &error));
+    ASTIA_CHECK(error == 0);
+    ASTIA_CHECK(!astia::fs::open("/dev/dri/missing", ASTIA_AIO_O_RDONLY, &error));
+    ASTIA_CHECK(error == -ENOENT);
+
+    error = 0;
+
+    ASTIA_CHECK(!astia::fs::open(dri_directory_path, ASTIA_AIO_O_RDONLY, &error));
+    ASTIA_CHECK(error == -EISDIR);
+
+    error = 0;
+
+    ASTIA_CHECK(astia::fs::read_directory_sync("/dev/not-a-directory", 0, child,
+                                               sizeof child, &type, &inode) == -ENOTDIR);
+    ASTIA_CHECK(astia::fs::read_directory_sync(nested_node_path, 0, child, sizeof child,
+                                               &type, &inode) == -ENOTDIR);
 }

@@ -389,3 +389,42 @@ ASTIA_TEST(devfs_mounts_special_and_pending_pseudo_nodes) {
     ASTIA_CHECK(astia::fs::node_type_sync("/dev/pts") == astia::fs::directory_dir);
     ASTIA_CHECK(astia::fs::node_mode("/dev/tty").permissions().raw() == 0666);
 }
+
+ASTIA_TEST(device_registry_directory_entries) {
+    initialize_runtime();
+    mount_devfs();
+
+    astia::fs::device_node_handle handle{};
+
+    astia::fs::device_node_descriptor directory{};
+
+    directory.name        = "registry-dir";
+    directory.type        = astia::fs::file_type::directory;
+    directory.permissions = astia::fs::default_directory_permissions;
+
+    ASTIA_CHECK(astia::fs::register_device_node(directory, handle) == 0);
+
+    astia::fs::device_node_info info{};
+
+    ASTIA_CHECK(astia::fs::lookup_device_node("registry-dir", info) == 0);
+    ASTIA_CHECK(info.type == astia::fs::file_type::directory);
+    ASTIA_CHECK(info.capabilities == 0);
+
+    astia::mm::shptr<astia::fs::file>              opened;
+    astia::mm::shptr<astia::fs::device_node_lease> lease;
+
+    ASTIA_CHECK(astia::fs::open_device_node("registry-dir", opened, lease) == -EISDIR);
+    ASTIA_CHECK(!opened);
+    ASTIA_CHECK(!lease);
+
+    directory.name = "registry-dir-with-node";
+    directory.node = astia::mm::shptr<astia::fs::file>::borrowed(&node_file);
+
+    astia::fs::device_node_handle rejected{};
+
+    ASTIA_CHECK(astia::fs::register_device_node(directory, rejected) == -EINVAL);
+    ASTIA_CHECK(!rejected);
+
+    ASTIA_CHECK(astia::fs::unregister_device_node(handle) == 0);
+    ASTIA_CHECK(astia::fs::lookup_device_node("registry-dir", info) == -ENOENT);
+}

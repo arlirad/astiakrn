@@ -132,7 +132,8 @@ namespace astia::fs {
 
         bool supported_type(file_type type) {
             return type == file_type::character || type == file_type::block ||
-                   type == file_type::fifo || type == file_type::socket;
+                   type == file_type::fifo || type == file_type::socket ||
+                   type == file_type::directory;
         }
 
         node_entry* find_node_locked(u32 slot, u64 generation) {
@@ -230,6 +231,9 @@ namespace astia::fs {
                 if (entry->state != device_node_state::active)
                     return -EBUSY;
 
+                if (entry->type == file_type::directory)
+                    return -EISDIR;
+
                 node = entry->node;
 
                 ++entry->open_count;
@@ -316,11 +320,19 @@ namespace astia::fs {
         if (descriptor.version != device_node_descriptor_version)
             return -EINVAL;
 
-        if (!canonical_name(descriptor.name) || !descriptor.node)
+        if (!canonical_name(descriptor.name))
             return -EINVAL;
 
         if (!supported_type(descriptor.type))
             return -EINVAL;
+
+        if (descriptor.type == file_type::directory) {
+            if (descriptor.node)
+                return -EINVAL;
+        }
+        else if (!descriptor.node) {
+            return -EINVAL;
+        }
 
         if ((descriptor.lifetime.retain == nullptr) !=
             (descriptor.lifetime.release == nullptr))
@@ -349,7 +361,7 @@ namespace astia::fs {
             requested[requested_count++] = alias;
         }
 
-        const u32 derived = derive_capabilities(*descriptor.node);
+        const u32 derived = descriptor.node ? derive_capabilities(*descriptor.node) : 0;
 
         if (descriptor.capabilities != 0 && (descriptor.capabilities & ~derived) != 0)
             return -EINVAL;
