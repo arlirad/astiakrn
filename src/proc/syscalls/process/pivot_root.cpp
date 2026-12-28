@@ -48,7 +48,7 @@ namespace astia::proc::syscalls {
 
             char root[fs::path_max]{};
 
-            if (owner->copy_root(root, sizeof root) != 0 || root[0] != '/' ||
+            if (owner->copy_root(root, sizeof root) < 0 || root[0] != '/' ||
                 root[1] != '\0')
                 co_return -EINVAL;
 

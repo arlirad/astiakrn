@@ -711,6 +711,48 @@ ASTIA_TEST(aio_filesystem_openat_installs_production_descriptor) {
     ASTIA_CHECK(descriptor_present(3));
 }
 
+ASTIA_TEST(aio_filesystem_openat_resumes_with_slot_owner_in_foreign_context) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(astia::fs::file_mode(astia::fs::file_type::regular));
+
+    auto* node = new aio_test::fake_file;
+
+    set_open_file(aio_test::make_open_file(node));
+
+    astia::core::completion<long> gate;
+
+    set_node_info_gate(&gate);
+
+    char path[] = "/tmp/aio-foreign";
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    bind_slot_owner(slot);
+
+    astia_sqe sqe = sqe_for(OP_OPENAT);
+
+    sqe.address  = reinterpret_cast<u64>(path);
+    sqe.op_flags = 0;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.count() == 0);
+
+    set_defer_resumes(true);
+    ASTIA_CHECK(gate.complete_deferred(0));
+    clear_current_process();
+    ASTIA_CHECK(drain_deferred_resumes() >= 1);
+
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.result(0) == 3);
+    ASTIA_CHECK(descriptor_present(3));
+
+    clear_node_info_gate();
+}
+
 ASTIA_TEST(aio_filesystem_openat_rejects_reserved_access_mode) {
     using namespace aio::test_support;
 
@@ -2994,6 +3036,52 @@ ASTIA_TEST(aio_filesystem_statx_parks_metadata_and_another_sqe_completes) {
     ASTIA_CHECK(first.count() == 1);
     ASTIA_CHECK(first.result(0) == 0);
 
+    clear_node_info_gate();
+}
+
+ASTIA_TEST(aio_filesystem_statx_resumes_with_slot_owner_in_foreign_context) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(astia::fs::file_mode(astia::fs::file_type::regular));
+
+    auto* node = new aio_test::fake_file;
+
+    set_open_file(aio_test::make_open_file(node));
+
+    astia::core::completion<long> gate;
+
+    set_node_info_gate(&gate);
+
+    astia_stat out{};
+
+    char path[] = "/tmp/aio-foreign-statx";
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    bind_slot_owner(slot);
+    expect_memory_owner_from_current();
+
+    astia_sqe statx = sqe_for(OP_STATX);
+
+    statx.address = reinterpret_cast<u64>(path);
+    statx.offset  = reinterpret_cast<u64>(&out);
+    statx.length  = sizeof out;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, statx));
+    ASTIA_CHECK(capture.count() == 0);
+
+    set_defer_resumes(true);
+    ASTIA_CHECK(gate.complete_deferred(0));
+    clear_current_process();
+    ASTIA_CHECK(drain_deferred_resumes() >= 1);
+
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.result(0) == 0);
+
+    clear_expected_memory_owner();
     clear_node_info_gate();
 }
 

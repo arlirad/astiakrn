@@ -10,12 +10,16 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                getpeername_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            auto handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
             const auto address =
-                memory::user_ptr<astia_sockaddr>(view.address()).validate();
+                memory::user_ptr<astia_sockaddr>(view.address()).validate_for(current);
             if (!address)
                 co_return -EFAULT;
 
@@ -31,8 +35,7 @@ namespace astia::io::aio::operations {
             if (rc < 0)
                 co_return static_cast<i32>(rc);
 
-            if (!memory::copy_out_for(proc::current_process(), address.value.bytes(),
-                                      &result))
+            if (!memory::copy_out_for(current, address.value.bytes(), &result))
                 co_return -EFAULT;
 
             co_return 0;

@@ -1,5 +1,6 @@
 #include <astia/hw/pci.hpp>
 #include <astia/io.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 
 #include <cassert>
@@ -114,15 +115,28 @@ namespace astia::hw {
 
         return true;
     }
+
+    u64 pci_bar_size(const pci_device&, u8) {
+        return 0x1000;
+    }
 } // namespace astia::hw
+
+namespace astia::log::detail {
+    void prefix(record_builder&, level, const char*, u32) {}
+
+    void emit(level, const char*, u32) {}
+} // namespace astia::log::detail
 
 namespace {
     struct fake_device {
+        astia::hw::pci_device pci{};
         alignas(uint32_t) volatile unsigned char common[0x40]{};
         alignas(uint32_t) volatile unsigned char notify[0x40]{};
+        alignas(uint32_t) volatile unsigned char device_config[0x40]{};
     };
 
-    void configure(controller& value, fake_device& fake, unsigned size = 8) {
+    void configure(controller& value, fake_device& fake, unsigned size = 8,
+                   bool restartable = false) {
         value.started           = true;
         value.capacity          = 2048;
         value.flush_supported   = true;
@@ -132,6 +146,15 @@ namespace {
         value.common            = mmio{fake.common};
         value.notify            = mmio{fake.notify};
         value.notify_cap.length = sizeof fake.notify;
+
+        if (restartable) {
+            value.pci             = &fake.pci;
+            value.device_config   = mmio{fake.device_config};
+            value.device_cap      = {true, 0, 0, 8};
+            fake.common[0x04]     = 0x01;
+            fake.common[0x05]     = 0x02;
+            fake.device_config[1] = 0x08;
+        }
 
         value._requestqueue.size              = size;
         value._requestqueue.descriptor_offset = 0;
@@ -409,9 +432,8 @@ namespace {
         controller  value{};
         fake_device fake{};
 
-        configure(value, fake);
+        configure(value, fake, 8, true);
 
-        value.ring_reset            = true;
         value._requestqueue.enabled = false;
 
         alignas(8) unsigned char buffer[512]{};
@@ -448,7 +470,6 @@ namespace {
         assert(value._requestqueue.descriptors_available());
 
         value._requestqueue.enabled = false;
-        value.ring_reset            = false;
 
         value.release();
     }
@@ -541,9 +562,7 @@ namespace {
         controller  value{};
         fake_device fake{};
 
-        configure(value, fake);
-
-        value.ring_reset = true;
+        configure(value, fake, 8, true);
 
         alignas(8) unsigned char buffer[512]{};
 
@@ -577,7 +596,6 @@ namespace {
         assert(value._requestqueue.descriptors_available());
 
         value._requestqueue.enabled = false;
-        value.ring_reset            = false;
 
         value.release();
     }

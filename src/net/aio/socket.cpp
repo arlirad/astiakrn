@@ -53,7 +53,7 @@ namespace astia::io::aio::operations {
             if (!protocol_matches(type, view.aux()))
                 co_return -EPROTONOSUPPORT;
 
-            proc::process* current = proc::current_process();
+            auto* current = owner_of(slot);
             if (current == nullptr)
                 co_return -ESRCH;
 

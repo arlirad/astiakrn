@@ -196,6 +196,12 @@ namespace astia::fs {
 
                 auto& request = operation->request();
 
+                // request.owner is only consulted by terminals (foreground and
+                // TOSTOP checks).  User-facing AIO read/write handlers call
+                // this path once from their submitting context, before any
+                // suspension, and the captured caller rides the parked request.
+                // Later filesystem submissions from a resumed handler are
+                // metadata I/O to non-terminal files, whose owner is unused.
                 proc::process* caller =
                     &proc::current_process != nullptr ? proc::current_process() : nullptr;
 
@@ -304,6 +310,8 @@ namespace astia::fs {
             if (!target)
                 co_return error_t::enosys;
 
+            // See submit_vector: owner-scoped terminal checks only consume this
+            // value for user-facing requests submitted before the first await.
             proc::process* caller =
                 &proc::current_process != nullptr ? proc::current_process() : nullptr;
 

@@ -10,13 +10,14 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                pipe_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            const auto out = memory::user_ptr<i32>(view.address()).validate(2);
-            if (!out)
-                co_return -EFAULT;
-
-            proc::process* current = proc::current_process();
+            auto* current = owner_of(slot);
             if (current == nullptr)
                 co_return -ESRCH;
+
+            const auto out =
+                memory::user_ptr<i32>(view.address()).validate_for(current, 2);
+            if (!out)
+                co_return -EFAULT;
 
             auto pipe = fs::create_pipe();
             if (!pipe)
@@ -51,7 +52,7 @@ namespace astia::io::aio::operations {
 
             i32 result[2] = {read_fd, write_fd};
 
-            if (!memory::copy_out(out.value.bytes(2), result)) {
+            if (!memory::copy_out_for(current, out.value.bytes(2), result)) {
                 current->clear_descriptor(fd_t{read_fd});
                 current->clear_descriptor(fd_t{write_fd});
 

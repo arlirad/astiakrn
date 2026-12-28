@@ -20,18 +20,18 @@ namespace astia::io::aio::operations {
         /// Apply an F_GETLK/F_SETLK/F_SETLKW request.  The byte range is
         /// relative to the start of the file; SEEK_CUR/SEEK_END would need
         /// the stream position, which the userspace layer resolves itself.
-        long record_lock(const fs::open_file& handle, proc::process& current,
+        long record_lock(const fs::open_file& handle, proc::process& owner,
                          fcntl_view view) {
             if (view.length() != sizeof(astia_flock))
                 return -EINVAL;
 
-            const auto user = view.lock().validate();
+            const auto user = view.lock().validate_for(&owner);
             if (!user)
                 return -EFAULT;
 
             astia_flock request{};
 
-            if (!memory::copy_in(&request, user.value.bytes()))
+            if (!memory::copy_in(&owner, &request, user.value.bytes()))
                 return -EFAULT;
 
             if (request.l_whence != 0 || request.l_start < 0 || request.l_len < 0)
@@ -40,7 +40,7 @@ namespace astia::io::aio::operations {
             const u32 device =
                 handle.mount_owner() != nullptr ? handle.mount_owner()->device() : 0;
             const u64 inode  = fs::node_inode(handle);
-            const u32 pid    = raw_id(current.pid());
+            const u32 pid    = raw_id(owner.pid());
             const u64 start  = static_cast<u64>(request.l_start);
             const u64 length = static_cast<u64>(request.l_len);
 
@@ -59,7 +59,7 @@ namespace astia::io::aio::operations {
                 request.l_pid    = static_cast<int32_t>(found.pid);
                 request.l_whence = 0;
 
-                if (!memory::copy_out(user.value.bytes(), &request))
+                if (!memory::copy_out_for(&owner, user.value.bytes(), &request))
                     return -EFAULT;
 
                 return 0;
@@ -73,7 +73,7 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                fcntl_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            proc::process* current = proc::current_process();
+            proc::process* current = owner_of(slot);
             auto           mapped  = mapper<fd_t>::from(view.fd());
 
             if (current == nullptr || !mapped.has_value ||

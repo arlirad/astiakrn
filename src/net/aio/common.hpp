@@ -17,6 +17,7 @@
 namespace astia::io::aio::operations {
     using namespace ::astia::io::aio::ring;
     using ::astia::io::aio::dispatch::file_for;
+    using ::astia::io::aio::dispatch::owner_of;
     using ::astia::io::aio::dispatch::parent_writable_sync;
 
     inline constexpr usz max_operation_bytes = ASTIA_AIO_MAX_OPERATION_BYTES;
@@ -152,13 +153,12 @@ namespace astia::io::aio::operations {
     /// root and working directory.  The result is a host-canonical pathname
     /// that the socket layer registers and looks up verbatim, so a chrooted
     /// process cannot name an endpoint outside its own tree.
-    inline long resolve_unix_path(const astia_sockaddr& address, char* path,
-                                  usz capacity) {
+    inline long resolve_unix_path(proc::process* current, const astia_sockaddr& address,
+                                  char* path, usz capacity) {
         const long decoded = decode_unix_path(address, path, capacity);
         if (decoded < 0)
             return decoded;
 
-        auto* current = proc::current_process();
         if (current == nullptr)
             return -ESRCH;
 

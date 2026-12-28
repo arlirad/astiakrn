@@ -28,7 +28,7 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              chmod_view                        view,
                                              core::cltoken token) noexcept {
-            auto* current = proc::current_process();
+            auto* current = owner_of(slot);
             if (current == nullptr)
                 co_return -ESRCH;
 

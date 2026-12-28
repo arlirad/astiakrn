@@ -87,6 +87,9 @@ namespace astia::io::aio::test_support {
     void reset_environment();
     void install_current_process();
     void clear_current_process();
+    void bind_slot_owner(ring::ring_slot& slot);
+    void expect_memory_owner_from_current();
+    void clear_expected_memory_owner();
 
     u32                    open_path_calls();
     const chown_record&    last_chown_path();

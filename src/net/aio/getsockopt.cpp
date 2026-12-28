@@ -12,19 +12,23 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                getsockopt_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            auto handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
-            auto length = memory::user_ptr<u32>(view.offset()).validate();
+            auto length = memory::user_ptr<u32>(view.offset()).validate_for(current);
 
-            if (!length || !memory::user_span_writable_ok_for(proc::current_process(),
-                                                              length.value.bytes()))
+            if (!length ||
+                !memory::user_span_writable_ok_for(current, length.value.bytes()))
                 co_return -EFAULT;
 
             u32 capacity = 0;
 
-            if (!memory::copy_in(&capacity, length.value.bytes()))
+            if (!memory::copy_in(current, &capacity, length.value.bytes()))
                 co_return -EFAULT;
 
             if (capacity > max_operation_bytes)
@@ -53,11 +57,10 @@ namespace astia::io::aio::operations {
             const u32 result_length = capacity < actual ? capacity : actual;
 
             const bool copied =
-                memory::copy_out_for(proc::current_process(),
+                memory::copy_out_for(current,
                                      span<u8>::bytes(view.address(), result_length),
                                      storage.value) &&
-                memory::copy_out_for(proc::current_process(), length.value.bytes(),
-                                     &actual);
+                memory::copy_out_for(current, length.value.bytes(), &actual);
 
             mm::heap::free(storage.value);
 

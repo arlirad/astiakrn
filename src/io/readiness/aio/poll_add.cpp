@@ -10,7 +10,11 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                poll_add_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            const mm::shptr<fs::open_file> handle = dispatch::file_for(view.fd());
+            auto* const owner = owner_of(slot);
+            if (owner == nullptr)
+                co_return -ESRCH;
+
+            const mm::shptr<fs::open_file> handle = dispatch::file_for(owner, view.fd());
             if (!handle)
                 co_return POLLNVAL;
 
@@ -75,8 +79,7 @@ namespace astia::io::aio::operations {
             publish_waiter_hint(slot, park_index, handle->parent().get());
 
             if (ready_generation() != generation)
-                dispatch::resume_parked(proc::current_process(), ring, *p, &slot,
-                                        park_generation);
+                dispatch::resume_parked(owner, ring, *p, &slot, park_generation);
 
             co_return aio_result::pending;
         }

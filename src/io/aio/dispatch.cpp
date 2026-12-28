@@ -603,6 +603,10 @@ namespace astia::io::aio::dispatch {
             return file_for(proc::current_process(), fd);
         }
 
+        proc::process* owner_of(const ring_slot& slot) {
+            return slot.owner ? slot.owner.get() : proc::current_process();
+        }
+
         bool publish_pending(astia_rings* ring, parked_op& op) {
             ring_slot* const slot = op.slot;
 
@@ -987,8 +991,11 @@ namespace astia::io::aio::dispatch {
                                             const astia_sqe&              s,
                                             ::astia::io::direction        direction,
                                             bool                          vectored) {
-            pinned_io                out;
-            mm::shptr<fs::open_file> handle = file_for(s.fd);
+            pinned_io out;
+
+            proc::process* const owner = owner_of(slot);
+
+            mm::shptr<fs::open_file> handle = file_for(owner, s.fd);
             if (!handle)
                 return error_t::ebadf;
 
@@ -1035,8 +1042,7 @@ namespace astia::io::aio::dispatch {
                 const bool kernel_buffer =
                     slot.kernel_buffers && memory::kernel_span_ok(ranges[i]);
 
-                if (!kernel_buffer &&
-                    !user_buffer_ok_for(slot.owner.get(), ranges[i], direction))
+                if (!kernel_buffer && !user_buffer_ok_for(owner, ranges[i], direction))
                     return error_t::efault;
 
                 if (ranges[i].length() > max_operation_bytes ||
@@ -1045,9 +1051,8 @@ namespace astia::io::aio::dispatch {
 
                 total += ranges[i].length();
 
-                const long pinned =
-                    memory::pin_user_span_for(slot.owner.get(), ranges[i], direction,
-                                              out.entries, slot.kernel_buffers);
+                const long pinned = memory::pin_user_span_for(
+                    owner, ranges[i], direction, out.entries, slot.kernel_buffers);
                 if (pinned < 0)
                     return error_from_errno(-pinned);
             }
@@ -1103,6 +1108,10 @@ namespace astia::io::aio::dispatch {
 
     mm::shptr<fs::open_file> file_for(i32 fd) {
         return detail::file_for(fd);
+    }
+
+    proc::process* owner_of(const ring::ring_slot& slot) {
+        return detail::owner_of(slot);
     }
 
     long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,

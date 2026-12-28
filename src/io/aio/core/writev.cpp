@@ -18,7 +18,7 @@ namespace astia::io::aio::operations {
                 co_return 0;
 
             const u64 limit = io.value.handle->mode().is_regular()
-                                  ? dispatch::file_size_limit_for(slot.owner.get())
+                                  ? dispatch::file_size_limit_for(owner_of(slot))
                                   : ~u64{0};
 
             auto result = co_await io.value.handle->writev(io.value.view(), view.offset(),

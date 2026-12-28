@@ -24,18 +24,17 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              unlinkat_view                     view,
                                              core::cltoken token) noexcept {
+            auto* const current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
             char path[fs::path_max];
 
-            long copy_rc = copy_user_string(path, sizeof path, view.path());
+            long copy_rc = copy_user_string(current, path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
-            auto* current = proc::current_process();
-
             char resolved[fs::path_max];
-
-            if (current == nullptr)
-                co_return -ESRCH;
 
             auto resolved_result = co_await resolve_at(current, view.dirfd(), path,
                                                        resolved, sizeof resolved, false);

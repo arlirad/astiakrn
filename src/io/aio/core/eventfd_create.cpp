@@ -218,7 +218,7 @@ namespace astia::io::aio::operations {
                 view.initial() == UINT64_MAX)
                 co_return -EINVAL;
 
-            proc::process* current = proc::current_process();
+            proc::process* current = owner_of(slot);
             if (!current)
                 co_return -ESRCH;
 

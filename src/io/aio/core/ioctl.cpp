@@ -201,6 +201,10 @@ namespace astia::io::aio::operations {
             if (has_parked(slot))
                 co_return aio_result::retry;
 
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
             request_layout layout{};
 
             const bool builtin = builtin_layout(view.request(), layout);
@@ -208,7 +212,7 @@ namespace astia::io::aio::operations {
             mm::shptr<fs::open_file> handle;
 
             if (!builtin) {
-                handle = file_for(view.fd());
+                handle = file_for(current, view.fd());
                 if (!handle)
                     co_return -EBADF;
 
@@ -228,13 +232,13 @@ namespace astia::io::aio::operations {
             const usz expected = layout.size;
 
             const auto argument =
-                memory::user_ptr<u8>(view.argument()).validate(expected);
+                memory::user_ptr<u8>(view.argument()).validate_for(current, expected);
 
             if (view.size() != expected || !argument)
                 co_return -EFAULT;
 
             if (!handle) {
-                handle = file_for(view.fd());
+                handle = file_for(current, view.fd());
                 if (!handle)
                     co_return -EBADF;
             }
@@ -244,7 +248,7 @@ namespace astia::io::aio::operations {
             alignas(8) u8 ioctl_storage[fs::max_ioctl_request_bytes]{};
 
             if (layout.input && expected != 0 &&
-                !memory::copy_in(ioctl_storage, argument.value.bytes(expected)))
+                !memory::copy_in(current, ioctl_storage, argument.value.bytes(expected)))
                 co_return -EFAULT;
 
             void* kernel_arg =
@@ -256,7 +260,7 @@ namespace astia::io::aio::operations {
                 rc = handle->ioctl(view.request(), kernel_arg, expected);
             }
             else {
-                ioctl_user_memory access{proc::current_process()};
+                ioctl_user_memory access{current};
 
                 rc =
                     handle->ioctl_with_user(view.request(), kernel_arg, expected, access);
@@ -266,7 +270,8 @@ namespace astia::io::aio::operations {
                 rc = proc::acquire_controlling_terminal(handle);
 
             if (rc >= 0 && layout.output && expected != 0 &&
-                !memory::copy_out(argument.value.bytes(expected), ioctl_storage))
+                !memory::copy_out_for(current, argument.value.bytes(expected),
+                                      ioctl_storage))
                 co_return -EFAULT;
 
             astia::atomic_thread_fence(astia::memory_order::seq_cst);

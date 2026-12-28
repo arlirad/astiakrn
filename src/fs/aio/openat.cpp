@@ -62,7 +62,7 @@ namespace astia::io::aio::operations {
                 (ASTIA_AIO_O_DIRECTORY | ASTIA_AIO_O_CREAT))
                 co_return -EINVAL;
 
-            auto* current = proc::current_process();
+            auto* current = owner_of(slot);
 
             char resolved[fs::path_max];
 
@@ -95,7 +95,7 @@ namespace astia::io::aio::operations {
             if (resolved[0] == '/' && resolved[1] == 'd' && resolved[2] == 'e' &&
                 resolved[3] == 'v' && resolved[4] == '/' && resolved[5] == 't' &&
                 resolved[6] == 't' && resolved[7] == 'y' && resolved[8] == '\0' &&
-                !proc::has_controlling_terminal())
+                !current->controlling_terminal())
                 co_return -ENXIO;
 
             fs::node_metadata existing_info{};
@@ -201,17 +201,10 @@ namespace astia::io::aio::operations {
             // The decisive check runs on the object that was actually bound,
             // so a metadata read that raced the replacement cannot authorize
             // a different node.
-            auto* cred = proc::current_process();
-            if (cred == nullptr)
-                co_return -ESRCH;
-
-            if (!creating && !access_allowed(*cred, handle->mode(), handle_uid(*handle),
-                                             handle_gid(*handle), access))
+            if (!creating &&
+                !access_allowed(*current, handle->mode(), handle_uid(*handle),
+                                handle_gid(*handle), access))
                 co_return -EACCES;
-
-            current = proc::current_process();
-            if (current == nullptr)
-                co_return -ESRCH;
 
             const auto installed = current->allocate_descriptor(
                 handle, (view.open_flags() & ASTIA_AIO_O_CLOEXEC) != 0

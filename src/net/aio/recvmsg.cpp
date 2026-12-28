@@ -42,16 +42,16 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              recvmsg_view                      view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            mm::shptr<fs::open_file> handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
             if (view.length() > max_operation_bytes)
                 co_return -EINVAL;
-
-            auto* current = proc::current_process();
-            if (!current)
-                co_return -ESRCH;
 
             descriptor_rollback rollback(*current);
 
@@ -61,13 +61,13 @@ namespace astia::io::aio::operations {
                 co_return -EFAULT;
 
             const auto header_ptr =
-                memory::user_ptr<astia_msghdr>(view.offset()).validate();
+                memory::user_ptr<astia_msghdr>(view.offset()).validate_for(current);
             if (!header_ptr)
                 co_return -EFAULT;
 
             astia_msghdr header{};
 
-            if (!memory::copy_in(&header, header_ptr.value.bytes()))
+            if (!memory::copy_in(current, &header, header_ptr.value.bytes()))
                 co_return -EFAULT;
 
             if (header.controllen != 0) {
@@ -87,7 +87,8 @@ namespace astia::io::aio::operations {
             optional<memory::validated_user_ptr<astia_sockaddr>> source_ptr;
 
             if (source != 0) {
-                source_ptr = memory::user_ptr<astia_sockaddr>(source).validate();
+                source_ptr =
+                    memory::user_ptr<astia_sockaddr>(source).validate_for(current);
 
                 if (!source_ptr ||
                     !memory::user_span_writable_ok_for(current, source_ptr.value.bytes()))

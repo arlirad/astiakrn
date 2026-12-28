@@ -27,7 +27,7 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              readlinkat_view                   view,
                                              core::cltoken token) noexcept {
-            auto* current = proc::current_process();
+            auto* current = owner_of(slot);
             if (!current)
                 co_return -ESRCH;
 
@@ -44,13 +44,13 @@ namespace astia::io::aio::operations {
 
             auto out = span<u8>::bytes(view.buffer(), view.capacity());
 
-            if (!memory::user_span_writable_ok(out))
+            if (!memory::user_span_writable_ok_for(current, out))
                 co_return -EFAULT;
 
             // The fixed path limit is also the VFS's maximum link length, so
             // an oversized user capacity is harmless.
-            const auto copied = co_await copy_symlink_to_user(resolved, view.buffer(),
-                                                              view.capacity(), token);
+            const auto copied = co_await copy_symlink_to_user(
+                current, resolved, view.buffer(), view.capacity(), token);
 
             co_return copied ? static_cast<i32>(copied.value) : -EIO;
         }

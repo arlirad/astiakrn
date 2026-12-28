@@ -51,16 +51,22 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              statx_view                        view,
                                              core::cltoken token) noexcept {
+            // The ring slot names the submitting process.  This handler may
+            // resume in another thread's context after filesystem I/O, so the
+            // owner and every user-memory check come from the slot.
+            proc::process* const owner = owner_of(slot);
+            if (owner == nullptr)
+                co_return -ESRCH;
+
             // Footnote ‡ of <astia/api/aio.h>: address NULL means fd is
             // the stat target (fstat), otherwise address is a pathname
             // resolved relative to the directory fd (or AT_FDCWD).
-            const auto out = memory::user_ptr<astia_stat>(view.out()).validate();
+            const auto out = memory::user_ptr<astia_stat>(view.out()).validate_for(owner);
             if (!out)
                 co_return -EFAULT;
 
             if (!memory::user_span_writable_ok_for(
-                    proc::current_process(),
-                    span<u8>::bytes(view.out(), sizeof(astia_stat))))
+                    owner, span<u8>::bytes(view.out(), sizeof(astia_stat))))
                 co_return -EFAULT;
 
             if (view.size() != sizeof(astia_stat))
@@ -71,10 +77,9 @@ namespace astia::io::aio::operations {
             // memory and publish through the validating copy-out.
             astia_stat result{};
 
-            auto publish = [&view](const astia_stat& value) -> long {
-                if (!memory::copy_out_for(proc::current_process(),
-                                          span<u8>::bytes(view.out(), sizeof value),
-                                          &value))
+            auto publish = [&view, owner](const astia_stat& value) -> long {
+                if (!memory::copy_out_for(
+                        owner, span<u8>::bytes(view.out(), sizeof value), &value))
                     return -EFAULT;
 
                 return 0;
@@ -87,12 +92,8 @@ namespace astia::io::aio::operations {
             const char* identity_path = nullptr;
 
             if (view.address() != 0) {
-                auto* current = proc::current_process();
-                if (current == nullptr)
-                    co_return -EINVAL;
-
                 const auto resolved_rc = co_await resolve_user_path_at(
-                    current, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
+                    owner, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
                     view.path(), resolved, sizeof resolved,
                     (view.stat_flags() & STATX_NOFOLLOW) == 0, token);
                 if (!resolved_rc)
@@ -198,7 +199,7 @@ namespace astia::io::aio::operations {
                 handle = opened.value;
             }
             else {
-                handle = file_for(view.fd_or_dirfd());
+                handle = file_for(owner, view.fd_or_dirfd());
                 if (!handle)
                     co_return -EBADF;
 

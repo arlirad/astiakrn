@@ -30,8 +30,11 @@ namespace astia::io::aio::operations {
                 (view.sleep_flags() & ~SLEEP_ABSOLUTE) != 0 || view.aux() != 0)
                 co_return -EINVAL;
 
-            if (view.remaining() != 0 && !memory::user_span_writable_ok(span<u8>::bytes(
-                                             view.remaining(), sizeof(u64))))
+            auto* const owner = owner_of(slot);
+
+            if (view.remaining() != 0 &&
+                !memory::user_span_writable_ok_for(
+                    owner, span<u8>::bytes(view.remaining(), sizeof(u64))))
                 co_return -EFAULT;
 
             if (arch::timer_hz() == 0)

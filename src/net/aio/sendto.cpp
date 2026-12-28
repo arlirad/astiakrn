@@ -13,15 +13,19 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              sendto_view                       view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            mm::shptr<fs::open_file> handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
             const auto address =
-                memory::user_ptr<astia_sockaddr>(view.offset()).validate();
+                memory::user_ptr<astia_sockaddr>(view.offset()).validate_for(current);
 
             if (!memory::user_span_ok_for(
-                    span<u8>::bytes(view.address(), view.length())) ||
+                    current, span<u8>::bytes(view.address(), view.length())) ||
                 !address)
                 co_return -EFAULT;
 
@@ -30,18 +34,15 @@ namespace astia::io::aio::operations {
 
             astia_sockaddr a{};
 
-            if (!memory::copy_in(&a, address.value.bytes()))
+            if (!memory::copy_in(current, &a, address.value.bytes()))
                 co_return -EFAULT;
 
             if (a.family == AF_UNIX) {
                 char socket_path[fs::path_max]{};
-                long path_rc = resolve_unix_path(a, socket_path, sizeof socket_path);
+                long path_rc =
+                    resolve_unix_path(current, a, socket_path, sizeof socket_path);
                 if (path_rc < 0)
                     co_return static_cast<i32>(path_rc);
-
-                auto* current = proc::current_process();
-                if (current == nullptr)
-                    co_return -ESRCH;
 
                 if (!socket_node_writable(current, socket_path))
                     co_return -EACCES;
@@ -58,7 +59,7 @@ namespace astia::io::aio::operations {
             span<u8> kernel(storage.value, view.length());
 
             if (view.length() != 0 &&
-                !memory::copy_in(kernel.data(),
+                !memory::copy_in(current, kernel.data(),
                                  span<u8>::bytes(view.address(), view.length()))) {
                 mm::heap::free(storage.value);
 

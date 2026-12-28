@@ -77,17 +77,17 @@ namespace astia::io::aio::operations {
             // A null path is the futimens form: dirfd is then the open file.
             const bool by_fd = view.address() == 0;
 
+            auto* const current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
             char path[fs::path_max];
 
             if (!by_fd) {
-                long copy_rc = copy_user_string(path, sizeof path, view.path());
+                long copy_rc = copy_user_string(current, path, sizeof path, view.path());
                 if (copy_rc < 0)
                     co_return static_cast<i32>(copy_rc);
             }
-
-            auto* current = proc::current_process();
-            if (current == nullptr)
-                co_return -ESRCH;
 
             if ((view.flags() & ~static_cast<u32>(AT_SYMLINK_NOFOLLOW)) != 0)
                 co_return -EINVAL;
@@ -135,11 +135,12 @@ namespace astia::io::aio::operations {
             };
 
             if (view.times() != 0) {
-                auto source = memory::user_ptr<astia_timespec>(view.times()).validate(2);
+                auto source = memory::user_ptr<astia_timespec>(view.times())
+                                  .validate_for(current, 2);
                 if (!source)
                     co_return -EFAULT;
 
-                if (!memory::copy_in(input, source.value.bytes(2)))
+                if (!memory::copy_in(current, input, source.value.bytes(2)))
                     co_return -EFAULT;
             }
 
