@@ -98,8 +98,8 @@ jobs:
     timeout-minutes: 45
     env:
       BINUTILS_VERSION: "2.47"
-      ASTIA_SPARC_BINUTILS: ${{ runner.temp }}/binutils-sparc-elf
-      ASTIA_SPARC_KERNEL_BUILD: ${{ runner.temp }}/build-sparc-sun4m
+      ASTIA_SPARC_BINUTILS: ${{ github.workspace }}/.binutils-sparc-elf
+      ASTIA_SPARC_KERNEL_BUILD: ${{ github.workspace }}/build-sparc-sun4m
     steps:
       - name: Check out this kernel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -111,7 +111,7 @@ jobs:
         id: sparc-binutils-cache
         uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
         with:
-          path: ${{ runner.temp }}/binutils-sparc-elf
+          path: ${{ github.workspace }}/.binutils-sparc-elf
           key: ${{ runner.os }}-binutils-sparc-elf-2.47-v1
 
       - name: Install SPARC boot dependencies
