@@ -15,8 +15,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 # Bare-metal targets have no C library headers of their own, but the host
 # libstdc++ headers still pull in glibc's <features.h> through the target
 # config.  The freestanding shim satisfies it (see the shim's comment).
+astia_port_find_host_cxx_includes()
 set(CMAKE_CXX_FLAGS_INIT
-        "${CMAKE_CXX_FLAGS_INIT} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+        "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 astia_port_expose_host_c_includes()
 
 # The bare-metal driver does not consume every flag Compilers.cmake passes to
