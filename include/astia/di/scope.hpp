@@ -2,6 +2,7 @@
 
 #include <astia/common.hpp>
 #include <astia/di/failure.hpp>
+#include <astia/mm/shptr.hpp>
 
 #include <type_traits>
 
@@ -55,6 +56,31 @@ namespace astia::di {
         }
     };
 
+    template <typename Scope>
+    struct owned;
+
+    template <typename T>
+    struct owned<singleton<T>> {
+        using service_type = T;
+
+        mm::shptr<T> value{};
+
+        void adopt(mm::shptr<T> service) noexcept {
+            value = static_cast<mm::shptr<T>&&>(service);
+        }
+
+        service_type* resolve() const noexcept {
+            if (!value)
+                fail("owned service is not bound");
+
+            return value.get();
+        }
+
+        service_type* get() const noexcept {
+            return value.get();
+        }
+    };
+
     template <typename Service, typename... Bindings>
     struct binding_match;
 
@@ -92,6 +118,12 @@ namespace astia::di {
         template <typename Service>
         void provide(Service& service) noexcept {
             binding<Service, Bindings...>().bind(service);
+        }
+
+        template <typename Service>
+        void adopt(mm::shptr<Service> service) noexcept {
+            binding<Service, Bindings...>().adopt(
+                static_cast<mm::shptr<Service>&&>(service));
         }
 
         private:

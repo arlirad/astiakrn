@@ -25,7 +25,7 @@ namespace astia::di {
                      singleton<hw::bus_topology>, singleton<hw::driver_registry>,
                      singleton<hw::pci_registry>, singleton<hw::platform_registry>,
                      singleton<hw::mmio_window_allocator>,
-                     deferred<singleton<astia::dev::blk::partitioner>>>;
+                     owned<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.
     struct context : kernel_context_base {
