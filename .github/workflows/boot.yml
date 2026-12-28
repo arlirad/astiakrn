@@ -149,7 +149,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils clang-18 cmake g++ lld-18 ninja-build \
+            binutils clang-18 cmake g++ lld-18 ninja-build vgabios \
             qemu-system-mips64
 
       - name: Expose the pinned LLVM tools

@@ -152,6 +152,7 @@ namespace {
         // A real load here proves the supervisor TLB1 window is global in
         // hardware; translate() alone would only inspect the software record.
         unrelated_child.activate();
+
         if (ok)
             ok = *probe == marker;
 
@@ -161,7 +162,8 @@ namespace {
 
         astia::arch::kernel_page_map()->activate();
 
-        const bool           unmapped              = parent->unmap(window);
+        const bool unmapped = parent->unmap(window);
+
         const astia::paddr_t parent_after_unmap    = parent->translate(window);
         const astia::paddr_t child_after_unmap     = child.translate(window);
         const astia::paddr_t unrelated_after_unmap = unrelated_child.translate(window);
