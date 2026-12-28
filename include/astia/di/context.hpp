@@ -29,6 +29,10 @@ namespace astia::fs {
     struct fs_state;
 }
 
+namespace astia::io::aio {
+    struct aio_state;
+}
+
 namespace astia::di {
     struct context;
     extern context* active_context;
@@ -43,6 +47,7 @@ namespace astia::di {
         owned<singleton<astia::net::neighbour_state>>,
         owned<singleton<astia::net::address_helper_state>>,
         owned<singleton<astia::net::driver_state>>, owned<singleton<astia::fs::fs_state>>,
+        owned<singleton<astia::io::aio::aio_state>>,
         owned<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.

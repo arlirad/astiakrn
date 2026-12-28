@@ -15,12 +15,8 @@
 
 namespace astia::io::aio {
     namespace {
-        user_memory_adapter g_user_memory{};
-
         ready_list& ready_files() {
-            static ready_list value;
-
-            return value;
+            return detail::state().ready_files;
         }
 
         void note_ready_file(const io_device* dev) {
@@ -49,11 +45,11 @@ namespace astia::io::aio {
     }
 
     void set_user_memory_adapter(const user_memory_adapter& adapter) {
-        g_user_memory = adapter;
+        detail::state().user_memory = adapter;
     }
 
     const user_memory_adapter& user_memory() {
-        return g_user_memory;
+        return detail::state().user_memory;
     }
 
     void prune_deferred_ready() {
@@ -73,7 +69,7 @@ namespace astia::io::aio {
     long io_submit(astia_rings* ring, u32 to_submit) {
         io_process_deferred_ready();
 
-        ring_guard           pool_guard(g_ring_pool_lock);
+        ring_guard           pool_guard(ring_pool_lock());
         mm::shptr<ring_slot> slot = slot_of(ring);
 
         if (!slot || !ring_layout_ok(*slot, ring))
@@ -178,7 +174,7 @@ namespace astia::io::aio {
         {
             ring_guard guard(slot->lock);
 
-            if (ring::parked_total.load(astia::memory_order::acquire) != 0)
+            if (detail::state().parked_total.load(astia::memory_order::acquire) != 0)
                 reap_completed(*slot, cleanup);
         }
 
@@ -189,7 +185,7 @@ namespace astia::io::aio {
     }
 
     bool io_allow_kernel_buffers(astia_rings* ring) {
-        ring_guard           pool_guard(g_ring_pool_lock);
+        ring_guard           pool_guard(ring_pool_lock());
         mm::shptr<ring_slot> slot = slot_of(ring);
 
         if (!slot || slot->owner.get() != proc::current_process())
@@ -235,7 +231,7 @@ namespace astia::io::aio {
         note_device_ready(dev);
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-            ring_guard           pool_guard(g_ring_pool_lock);
+            ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
             if (!slot_ptr)
@@ -280,7 +276,7 @@ namespace astia::io::aio {
 
         void reclaim_detached_slots() {
             for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-                ring_guard           pool_guard(g_ring_pool_lock);
+                ring_guard           pool_guard(ring_pool_lock());
                 mm::shptr<ring_slot> slot = ring::slot_at(i);
 
                 if (!slot)
@@ -317,7 +313,7 @@ namespace astia::io::aio {
                 cleanup.release();
 
                 {
-                    ring_guard pool_flip(g_ring_pool_lock);
+                    ring_guard pool_flip(ring_pool_lock());
 
                     slot->reclaiming.store(false, astia::memory_order::release);
 
@@ -331,19 +327,19 @@ namespace astia::io::aio {
         // Discovery is lock-free: the counters are nonzero only while some
         // ring has work the scans could act on, so an idle submit touches no
         // ring-pool lock at all.
-        if (ring::reclaim_pending.load(astia::memory_order::acquire) != 0)
+        if (detail::state().reclaim_pending.load(astia::memory_order::acquire) != 0)
             reclaim_detached_slots();
 
         service_ready_files();
 
-        if (ring::parked_total.load(astia::memory_order::acquire) == 0)
+        if (detail::state().parked_total.load(astia::memory_order::acquire) == 0)
             return;
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
             // One pool lookup per ring, not per parked slot: taking the global
             // pool lock for every (ring, slot) pair made an empty submit walk
             // 1024 lock acquisitions before doing any work.
-            ring_guard           pool_guard(g_ring_pool_lock);
+            ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
             if (!slot_ptr || !slot_ptr->used || !slot_ptr->owner)
@@ -409,7 +405,7 @@ namespace astia::io::aio {
             ring::owner_ring_indices(owner, indices, kernel_ring_slot_count);
 
         for (u32 j = 0; j < count; ++j) {
-            ring_guard           pool_guard(g_ring_pool_lock);
+            ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(indices[j]);
 
             if (!slot_ptr || !slot_ptr->used || slot_ptr->owner.get() != owner)
@@ -505,7 +501,7 @@ namespace astia::io::aio {
 
             rings &= rings - 1;
 
-            ring_guard           pool_guard(g_ring_pool_lock);
+            ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(index);
 
             if (!slot_ptr || !slot_ptr->used)
@@ -582,7 +578,7 @@ namespace astia::io::aio {
             return;
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-            ring_guard           pool_guard(g_ring_pool_lock);
+            ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot = ring::slot_at(i);
 
             if (!slot || !slot->used || slot->owner.get() != owner)
@@ -614,7 +610,8 @@ namespace astia::io::aio {
 
                     slot->used = false;
 
-                    ring::reclaim_pending.fetch_add(1, astia::memory_order::release);
+                    detail::state().reclaim_pending.fetch_add(
+                        1, astia::memory_order::release);
 
                     deferred_reclaim = true;
                 }
@@ -644,7 +641,7 @@ namespace astia::io::aio {
             clear_slot(*slot, cleanup);
             cleanup.release();
 
-            ring_guard pool_flip(g_ring_pool_lock);
+            ring_guard pool_flip(ring_pool_lock());
 
             slot->reclaiming.store(false, astia::memory_order::release);
 
@@ -659,7 +656,7 @@ namespace astia::io::aio {
             return;
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-            ring_guard           pool_guard(g_ring_pool_lock);
+            ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot = ring::slot_at(i);
 
             if (!slot || !slot->used || slot->owner.get() != owner)
@@ -699,7 +696,8 @@ namespace astia::io::aio {
                     slot->continuation_ops.load(astia::memory_order::acquire) != 0) {
                     slot->detached_reclaim = true;
 
-                    ring::reclaim_pending.fetch_add(1, astia::memory_order::release);
+                    detail::state().reclaim_pending.fetch_add(
+                        1, astia::memory_order::release);
                     continue;
                 }
             }
@@ -722,7 +720,7 @@ namespace astia::io::aio {
             cleanup.release();
 
             {
-                ring_guard pool_flip(g_ring_pool_lock);
+                ring_guard pool_flip(ring_pool_lock());
 
                 slot->reclaiming.store(false, astia::memory_order::release);
 

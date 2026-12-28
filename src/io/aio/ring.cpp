@@ -19,47 +19,19 @@ namespace astia::io::aio::ring {
     static_assert(mapping_bytes <= sizeof(ring_slot::map));
     static_assert(slot_count <= 64, "ring ids index 64-bit bitmaps");
 
-    /// Lock order: a ring-slot lock (ring_lock) may be held while taking the
-    /// pool lock, never the other way round.  slot_at()/slot_of() return a
-    /// counted mm::shptr keepalive, so this lock only guards registry lookup
-    /// and validation - it is always released before a slot lock is taken.
-    ring_lock g_ring_pool_lock;
+    ring_lock& ring_pool_lock() {
+        return detail::state().ring_pool_lock;
+    }
 
     namespace {
+        using ring_tree = rcu::tree<u32, mm::shptr<ring_slot>>;
+
         /// Ring registry: id -> slot.  Ids are the index into the per-ring
         /// bitmaps, so a slot keeps its id for the rest of the boot and is
         /// reused once it is free.  The tree gives lock-free readers.
-        using ring_tree = rcu::tree<u32, mm::shptr<ring_slot>>;
-
         ring_tree& ring_registry() {
-            static ring_tree value;
-
-            return value;
+            return detail::state().ring_registry;
         }
-
-        alignas(8) atomic<u64> g_ring_ids{0};
-
-        constexpr u32 waiter_index_buckets = resource_limits::queue::aio_waiter_buckets;
-        constexpr u16 waiter_index_none    = 0xffff;
-
-        struct waiter_index_entry {
-            const fs::file* key        = nullptr;
-            u16             next       = waiter_index_none;
-            u64             generation = 0;
-        };
-
-        core::spinlock g_waiter_bucket_locks[waiter_index_buckets];
-        u16            g_waiter_index_heads[waiter_index_buckets] = {
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
-            waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none};
-        waiter_index_entry g_waiter_index[slot_count * parked_slot_count];
-        atomic<u32>        g_ready_generation{0};
 
         u32 waiter_index_hash(const fs::file* key) {
             return (static_cast<u32>(reinterpret_cast<u64>(key) >> 4) &
@@ -70,13 +42,11 @@ namespace astia::io::aio::ring {
             return slot * parked_slot_count + park_index;
         }
 
-        core::spinlock g_owner_lock;
-
         void add_owner_ring(ring_slot& slot) {
             if (!slot.owner)
                 return;
 
-            arch::interrupt_spinlock_guard guard(g_owner_lock);
+            arch::interrupt_spinlock_guard guard(detail::state().owner_lock);
 
             ring_slot* head = static_cast<ring_slot*>(slot.owner->aio_ring_head());
 
@@ -94,7 +64,7 @@ namespace astia::io::aio::ring {
             if (!slot.owner)
                 return;
 
-            arch::interrupt_spinlock_guard guard(g_owner_lock);
+            arch::interrupt_spinlock_guard guard(detail::state().owner_lock);
 
             ring_slot* head = static_cast<ring_slot*>(slot.owner->aio_ring_head());
 
@@ -121,15 +91,15 @@ namespace astia::io::aio::ring {
     void clear_all_armed(ring_slot& slot) {
         const u64 previous = slot.armed_mask.exchange(0, memory_order::acq_rel);
         if (previous != 0)
-            g_armed_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
-                                          memory_order::acq_rel);
+            detail::state().armed_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
+                                                        memory_order::acq_rel);
     }
 
     u32 owner_ring_indices(proc::process* owner, u8* out, u32 capacity) {
         if (owner == nullptr || out == nullptr || capacity == 0)
             return 0;
 
-        arch::interrupt_spinlock_guard guard(g_owner_lock);
+        arch::interrupt_spinlock_guard guard(detail::state().owner_lock);
 
         u32 count = 0;
 
@@ -217,50 +187,54 @@ namespace astia::io::aio::ring {
         const u32 number = waiter_index_number(slot.pool_index, park_index);
         const u32 bucket = waiter_index_hash(key);
 
-        g_waiter_bucket_locks[bucket].lock();
+        auto& state = detail::state();
 
-        g_waiter_index[number].key        = key;
-        g_waiter_index[number].next       = g_waiter_index_heads[bucket];
-        g_waiter_index[number].generation = slot.park[park_index].generation;
-        g_waiter_index_heads[bucket]      = static_cast<u16>(number);
+        state.waiter_bucket_locks[bucket].lock();
 
-        g_waiter_bucket_locks[bucket].unlock();
+        state.waiter_index[number].key        = key;
+        state.waiter_index[number].next       = state.waiter_index_heads[bucket];
+        state.waiter_index[number].generation = slot.park[park_index].generation;
+        state.waiter_index_heads[bucket]      = static_cast<u16>(number);
+
+        state.waiter_bucket_locks[bucket].unlock();
     }
 
     void waiter_index_remove(const ring_slot& slot, u32 park_index) {
         const u32 number = waiter_index_number(slot.pool_index, park_index);
 
-        const fs::file* key = g_waiter_index[number].key;
+        auto& state = detail::state();
+
+        const fs::file* key = state.waiter_index[number].key;
         if (key == nullptr)
             return;
 
         const u32 bucket = waiter_index_hash(key);
 
-        g_waiter_bucket_locks[bucket].lock();
+        state.waiter_bucket_locks[bucket].lock();
 
-        u16* link = &g_waiter_index_heads[bucket];
+        u16* link = &state.waiter_index_heads[bucket];
 
         while (*link != waiter_index_none) {
             if (*link == number) {
-                *link = g_waiter_index[number].next;
+                *link = state.waiter_index[number].next;
 
                 break;
             }
 
-            link = &g_waiter_index[*link].next;
+            link = &state.waiter_index[*link].next;
         }
 
-        g_waiter_index[number] = {};
+        state.waiter_index[number] = {};
 
-        g_waiter_bucket_locks[bucket].unlock();
+        state.waiter_bucket_locks[bucket].unlock();
     }
 
     u32 ready_generation() {
-        return g_ready_generation.load(memory_order::acquire);
+        return detail::state().ready_generation.load(memory_order::acquire);
     }
 
     void note_device_ready(const fs::file*) {
-        (void) g_ready_generation.fetch_add(1, memory_order::acq_rel);
+        (void) detail::state().ready_generation.fetch_add(1, memory_order::acq_rel);
 
         if (astia_readiness_notify != nullptr)
             astia_readiness_notify();
@@ -353,7 +327,7 @@ namespace astia::io::aio::ring {
 
             ++cleanup.pending;
 
-            parked_total.fetch_sub(1, memory_order::release);
+            detail::state().parked_total.fetch_sub(1, memory_order::release);
 
             op.clear();
         }
@@ -392,7 +366,7 @@ namespace astia::io::aio::ring {
         slot.detached_head = nullptr;
 
         if (slot.detached_reclaim)
-            reclaim_pending.fetch_sub(1, memory_order::release);
+            detail::state().reclaim_pending.fetch_sub(1, memory_order::release);
 
         slot.detached_reclaim    = false;
         slot.reclaim_in_progress = false;
@@ -624,7 +598,7 @@ namespace astia::io::aio::ring {
         mm::shptr<ring_slot> removed;
 
         if (ring_registry().remove(index, removed))
-            g_ring_ids.fetch_and(~(u64{1} << index), memory_order::acq_rel);
+            detail::state().ring_ids.fetch_and(~(u64{1} << index), memory_order::acq_rel);
     }
 
     long setup(u32 entries, u32 flags, astia_rings** out) {
@@ -640,7 +614,7 @@ namespace astia::io::aio::ring {
 
         const u32 cq = sq * 2 < 64 ? 64 : sq * 2;
 
-        ring_guard pool_guard(g_ring_pool_lock);
+        ring_guard pool_guard(ring_pool_lock());
 
         mm::shptr<ring_slot> slot_ptr;
 
@@ -665,7 +639,7 @@ namespace astia::io::aio::ring {
             // slot is ~20 KiB of parked-operation tables, so it is allocated
             // only for rings that actually exist and reused for the rest of
             // the boot.
-            const u64 ids = g_ring_ids.load(memory_order::acquire);
+            const u64 ids = detail::state().ring_ids.load(memory_order::acquire);
 
             while (index < slot_count && (ids & (u64{1} << index)) != 0) {
                 ++index;
@@ -685,7 +659,7 @@ namespace astia::io::aio::ring {
             if (!ring_registry().insert(index, 0, slot_ptr))
                 return -ENOMEM;
 
-            g_ring_ids.fetch_or(ring_bit, memory_order::acq_rel);
+            detail::state().ring_ids.fetch_or(ring_bit, memory_order::acq_rel);
             slot_ptr->reclaiming.store(true, memory_order::release);
         }
 
@@ -801,7 +775,7 @@ namespace astia::io::aio::ring {
     }
 
     long destroy(astia_rings* ring) {
-        ring_guard           pool_guard(g_ring_pool_lock);
+        ring_guard           pool_guard(ring_pool_lock());
         mm::shptr<ring_slot> slot = slot_of(ring);
 
         if (!slot || !ring_layout_ok(*slot, ring))
@@ -921,7 +895,7 @@ namespace astia::io::aio::ring {
         cleanup.release();
 
         {
-            ring_guard pool_flip(g_ring_pool_lock);
+            ring_guard pool_flip(ring_pool_lock());
 
             slot->used = false;
 

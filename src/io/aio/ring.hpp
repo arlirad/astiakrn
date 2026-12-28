@@ -16,42 +16,13 @@
 #include "aio.hpp"
 #include "memory.hpp"
 #include "ring_layout.hpp"
+#include "state.hpp"
 
 namespace astia::io::aio::runner {
     struct detached_state;
 }
 
 namespace astia::io::aio::ring {
-    /// Global discovery counters for the deferred-ready scan: a nonzero value
-    /// means some ring may need servicing, so the common idle submit skips the
-    /// ring-pool walk (and its locks) entirely.
-    inline astia::atomic<u32> parked_total{0};
-    inline astia::atomic<u32> reclaim_pending{0};
-
-    inline constexpr u32 slot_count = resource_limits::queue::aio_ring_slots;
-    inline constexpr u32 parked_slot_count =
-        resource_limits::queue::aio_parked_operations;
-    inline constexpr u32 kernel_ring_slot_count = slot_count;
-    inline constexpr u32 parked_operation_slots = parked_slot_count;
-    inline constexpr usz mapping_bytes =
-        sizeof(astia_rings) + sizeof(astia_sq_ring) + sizeof(astia_cq_ring) +
-        sizeof(astia_sqe) * kernel_ring_max_entries +
-        sizeof(astia_cqe) * (2 * kernel_ring_max_entries);
-    inline constexpr usz mapping_pages =
-        align_up(mapping_bytes, mm::page_size) / mm::page_size;
-    inline constexpr u32 user_mapping_pages = static_cast<u32>(mapping_pages);
-
-    /// Per-ring recursive lock (one depth per CPU).  Lock order: a slot lock
-    /// may be held while taking g_ring_pool_lock, never the other way round.
-    struct ring_lock {
-        core::spinlock       lock;
-        static constexpr u32 cpu_slots = arch::platform::max_cpu_count;
-        u32                  depth[cpu_slots]{};
-
-        void acquire();
-        void release();
-    };
-
     class ring_guard {
         public:
         explicit ring_guard(ring_lock& lock);
@@ -255,7 +226,7 @@ namespace astia::io::aio::ring {
     /// RCU registry, so the lookup is lock-free.
     mm::shptr<ring_slot> slot_at(u32 index);
     mm::shptr<ring_slot> retain_slot(ring_slot& slot);
-    extern ring_lock     g_ring_pool_lock;
+    ring_lock&           ring_pool_lock();
 
     astia_rings*         rings_of(const ring_slot& slot);
     mm::shptr<ring_slot> slot_of(const astia_rings* ring);
@@ -278,7 +249,7 @@ namespace astia::io::aio::ring {
             slot.park[i].owner      = parked_op::claim::none;
             slot.park[i].slot       = &slot;
 
-            parked_total.fetch_add(1, memory_order::release);
+            detail::state().parked_total.fetch_add(1, memory_order::release);
 
             return &slot.park[i];
         }
@@ -291,7 +262,7 @@ namespace astia::io::aio::ring {
             return;
 
         op.clear();
-        parked_total.fetch_sub(1, memory_order::release);
+        detail::state().parked_total.fetch_sub(1, memory_order::release);
     }
 
     void detach_parked(ring_slot& slot, parked_cleanup& cleanup,
@@ -327,14 +298,12 @@ namespace astia::io::aio::ring {
     /// Parked deadlines are tracked as a per-ring bitmask so the timer tick
     /// can skip rings with no armed sleep/timeout/poll operation.  The global
     /// bitmap makes the idle tick O(1).
-    alignas(8) inline atomic<u64> g_armed_ring_bitmap{0};
-
     inline bool any_armed() {
-        return g_armed_ring_bitmap.load(memory_order::acquire) != 0;
+        return detail::state().armed_ring_bitmap.load(memory_order::acquire) != 0;
     }
 
     inline u64 armed_ring_bitmap() {
-        return g_armed_ring_bitmap.load(memory_order::acquire);
+        return detail::state().armed_ring_bitmap.load(memory_order::acquire);
     }
 
     inline u64 armed_mask(const ring_slot& slot) {
@@ -349,8 +318,8 @@ namespace astia::io::aio::ring {
         const u64 previous = slot.armed_mask.fetch_or(bit, memory_order::acq_rel);
 
         if (previous == 0)
-            g_armed_ring_bitmap.fetch_or(u64{1} << slot.pool_index,
-                                         memory_order::acq_rel);
+            detail::state().armed_ring_bitmap.fetch_or(u64{1} << slot.pool_index,
+                                                       memory_order::acq_rel);
     }
 
     inline void clear_armed(ring_slot& slot, u32 park_index) {
@@ -361,8 +330,8 @@ namespace astia::io::aio::ring {
         const u64 previous = slot.armed_mask.fetch_and(~bit, memory_order::acq_rel);
 
         if (previous == bit)
-            g_armed_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
-                                          memory_order::acq_rel);
+            detail::state().armed_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
+                                                        memory_order::acq_rel);
     }
 
     void clear_all_armed(ring_slot& slot);
