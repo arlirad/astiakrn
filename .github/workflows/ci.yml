@@ -188,6 +188,11 @@ jobs:
             platform: sun4m
             boot: sun4m
             apt_extra: ""
+          - arch: sparc64
+            toolchain: sparc64-sun4u
+            platform: sun4u
+            boot: sun4u
+            apt_extra: binutils-sparc64-linux-gnu g++-sparc64-linux-gnu libc++-18-dev
     steps:
       - name: Check out this kernel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -229,6 +234,12 @@ jobs:
       - name: Expose the pinned LLVM tools
         run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
 
+      - name: Check SPARC64 GNU tools
+        if: matrix.arch == 'sparc64'
+        run: |
+          test -x /usr/bin/sparc64-linux-gnu-ld
+          test -f /usr/include/c++/v1/type_traits
+
       - name: Restore SPARC binutils
         if: matrix.arch == 'sparc'
         id: sparc-binutils-cache
@@ -253,6 +264,13 @@ jobs:
 
       - name: Configure
         run: |
+          extra=()
+          if [[ "${{ matrix.arch }}" == "sparc64" ]]; then
+            extra+=(
+              -DASTIA_SPARC64_BINUTILS=/usr
+              -DASTIA_SPARC64_LIBGCC="$(sparc64-linux-gnu-gcc -print-libgcc-file-name)"
+            )
+          fi
           cmake -S . -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-${{ matrix.toolchain }}.cmake \
             -DARCH=${{ matrix.arch }} \
@@ -261,7 +279,8 @@ jobs:
             -DASTIA_BUILD_TESTS=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-18 \
-            -DCMAKE_CXX_COMPILER=clang++-18
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            "${extra[@]}"
 
       - name: Build the bring-up image
         run: |

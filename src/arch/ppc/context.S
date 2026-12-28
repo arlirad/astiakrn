@@ -406,7 +406,10 @@ astia_ppc_context_bootstrap:
  * The scheduler has already restored r13 (thread pointer), r2 (the
  * compiler's ppc32 TLS base, derived from r13) and is running on this
  * thread's kernel stack, masked.  rfi loads SRR0/SRR1 and drops to problem
- * state (MSR[PR]=1).
+ * state (MSR[PR]=1). This bootstrap does not call C: unlike the kernel
+ * context bootstrap, it enters at the user stack top and does not reserve a
+ * kernel ABI linkage area there. If it needs a C helper, prepare a linkage
+ * area and enter below it before making that call.
  */
 .p2align 2
 .global astia_ppc_user_bootstrap

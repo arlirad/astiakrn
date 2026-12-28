@@ -20,13 +20,17 @@ namespace {
 
     constexpr u32 stack_top = 0x0655a4f0; // 16-byte aligned, as thread.cpp passes it
 
-    // astia_ppc_context_start's prologue in the ppc32 image:
+    // Observed astia_ppc_context_start compiler prologue in the ppc32 image
+    // (context.S calls this C function directly):
     //   mflr  r0
     //   stwu  r1, -32(r1)
     //   stw   r31, 28(r1)
     //   stw   r0, 36(r1)   ; LR save = incoming SP + 4
     constexpr u32 start_frame_bytes = 32;
     constexpr u32 start_lr_slot     = 36;
+
+    static_assert(start_frame_bytes >= arch::kernel_linkage_bytes);
+    static_assert(start_lr_slot == start_frame_bytes + sizeof(u32));
 } // namespace
 
 ASTIA_TEST(ppc_kernel_entry_reserves_the_caller_linkage_area) {
