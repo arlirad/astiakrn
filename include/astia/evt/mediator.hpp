@@ -189,6 +189,7 @@ namespace astia::evt {
                 slots_[index].key         = identity;
                 slots_[index].fingerprint = type_fingerprint;
                 slots_[index].destroy     = &destroy<Event>;
+                slots_[index].storage     = value;
 
                 return value;
             }
