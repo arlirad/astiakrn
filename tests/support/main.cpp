@@ -9,6 +9,7 @@ namespace astia::core {
 
 int main() {
     astia::di::context context{};
+
     astia::di::install(context);
 
     if (astia::core::initialize_resume_queues != nullptr)
