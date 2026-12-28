@@ -69,14 +69,28 @@ namespace astia::io::aio::ring {
         bool                  _held = true;
     };
 
+    struct ring_slot;
+
     struct parked_op {
         enum class kind : u8 {
             operation,
             oom_completion,
         };
 
-        bool                     used;
+        bool used;
+
+        enum class claim : u8 {
+            none,
+            completion,
+            resume,
+            cancellation,
+            reclaim,
+        };
+
         kind                     type                 = kind::operation;
+        claim                    owner                = claim::none;
+        u64                      generation           = 0;
+        u64                      claim_generation     = 0;
         bool                     done                 = false;
         bool                     resuming             = false;
         bool                     control              = false;
@@ -100,13 +114,14 @@ namespace astia::io::aio::ring {
         mm::shptr<fs::open_file> handle;
         ::astia::io::operation*  operation = nullptr;
         core::cltoken            token{};
+        ring_slot*               slot = nullptr;
 
         void clear() {
-            if (operation != nullptr)
-                operation->release_owner();
-
             operation            = nullptr;
             used                 = false;
+            owner                = claim::none;
+            generation           = 0;
+            claim_generation     = 0;
             type                 = kind::operation;
             done                 = false;
             resuming             = false;
@@ -130,11 +145,13 @@ namespace astia::io::aio::ring {
             fd                   = 0;
             handle               = {};
             token                = {};
+            slot                 = nullptr;
         }
     };
 
     struct parked_cleanup {
         mm::shptr<fs::open_file> handles[parked_slot_count];
+        ::astia::io::operation*  operations[parked_slot_count]{};
         /// Parked slots detached since the last release, so an empty batch
         /// does not walk the whole table.
         u32 pending = 0;
@@ -143,13 +160,29 @@ namespace astia::io::aio::ring {
     };
 
     struct ring_slot {
-        ring_lock                lock;
-        bool                     used;
+        ring_lock lock;
+        ring_lock cq_lock;
+        bool      used;
+
+        enum class lifecycle : u8 {
+            free,
+            active,
+            reclaiming,
+        };
+
+        lifecycle                state      = lifecycle::free;
+        u64                      generation = 0;
+        atomic<u64>              lifecycle_generation{0};
+        u64                      operation_generation = 0;
+        bool                     sq_claimed           = false;
+        u64                      sq_claim_generation  = 0;
+        u32                      sq_claim_head        = 0;
         mm::shptr<proc::process> owner;
         u64                      user_base;
         ring_layout              layout;
         u32                      waiters;
         atomic<u32>              detached_ops;
+        atomic<u32>              continuation_ops;
         runner::detached_state*  detached_head;
 
         struct pending_detached_cqe {
@@ -157,10 +190,14 @@ namespace astia::io::aio::ring {
             i32  result;
             bool used;
             bool ready;
+            bool publishing = false;
+            u64  generation = 0;
         };
 
         pending_detached_cqe pending_detached[aio::kernel_ring_max_entries];
         bool                 detached_reclaim;
+        bool                 reclaim_in_progress;
+        u32                  cq_reserved;
         atomic<bool>         reclaiming;
         bool                 notify_pending;
         u32                  notify_signaled;
@@ -191,7 +228,8 @@ namespace astia::io::aio::ring {
             if (slot.pending_detached[i].used)
                 continue;
 
-            slot.pending_detached[i] = {user_data, 0, true, false};
+            slot.pending_detached[i] = {user_data, 0,     true,
+                                        false,     false, ++slot.operation_generation};
             index                    = i;
 
             return true;
@@ -216,10 +254,12 @@ namespace astia::io::aio::ring {
     /// The ring registered under `index`, or nullptr.  Readers walk the
     /// RCU registry, so the lookup is lock-free.
     mm::shptr<ring_slot> slot_at(u32 index);
+    mm::shptr<ring_slot> retain_slot(ring_slot& slot);
     extern ring_lock     g_ring_pool_lock;
 
     astia_rings*         rings_of(const ring_slot& slot);
     mm::shptr<ring_slot> slot_of(const astia_rings* ring);
+    bool                 ring_handle_ok(const ring_slot& slot, const astia_rings* ring);
     bool                 ring_layout_ok(const ring_slot& slot, const astia_rings* ring);
 
     long map_ring_for_user(ring_slot& slot, u32 index, proc::process* owner, u64* out);
@@ -233,7 +273,10 @@ namespace astia::io::aio::ring {
             if (slot.park[i].used)
                 continue;
 
-            slot.park[i].used = true;
+            slot.park[i].used       = true;
+            slot.park[i].generation = ++slot.operation_generation;
+            slot.park[i].owner      = parked_op::claim::none;
+            slot.park[i].slot       = &slot;
 
             parked_total.fetch_add(1, memory_order::release);
 
@@ -241,6 +284,14 @@ namespace astia::io::aio::ring {
         }
 
         return nullptr;
+    }
+
+    inline void release_park_slot(ring_slot&, parked_op& op) {
+        if (!op.used)
+            return;
+
+        op.clear();
+        parked_total.fetch_sub(1, memory_order::release);
     }
 
     void detach_parked(ring_slot& slot, parked_cleanup& cleanup,
@@ -256,6 +307,17 @@ namespace astia::io::aio::ring {
     bool cq_post(ring_slot& slot, u64 user_data, i32 result);
     bool cq_post(astia_rings* ring, u64 user_data, i32 result);
     bool cq_post_guarded(astia_rings* ring, u64 user_data, i32 result);
+
+    struct cq_reservation {
+        ring_slot*   slot      = nullptr;
+        astia_rings* ring      = nullptr;
+        u32          remaining = 0;
+    };
+
+    bool cq_reserve(ring_slot& slot, const astia_rings* ring, u32 count,
+                    cq_reservation& reservation);
+    bool cq_post_reserved(cq_reservation& reservation, u64 user_data, i32 result);
+    void cq_release(cq_reservation& reservation);
     bool cq_has_capacity(const ring_slot& slot, const astia_rings* ring, u32 count);
     void cq_retrigger(ring_slot& slot);
 
@@ -327,8 +389,6 @@ namespace astia::io::aio::ring {
     u32  owner_ring_indices(proc::process* owner, u8* out, u32 capacity);
     void clear_waiter_hint(const ring_slot& slot, u32 park_index);
     void publish_waiter_hint(const ring_slot& slot, u32 park_index, const fs::file* key);
-    void snapshot_waiters(const fs::file* key,
-                          bool (&indexed)[slot_count][parked_slot_count]);
 
     /// Drop a cleared ring from the registry and release its id; the
     /// slot is freed once its last reference goes.  Caller holds the pool lock.

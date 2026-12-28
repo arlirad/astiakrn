@@ -6,6 +6,9 @@
 
 #include "resume_queue_host.hpp"
 
+#include <atomic>
+#include <thread>
+
 namespace astia::arch {
     namespace {
         struct irq_binding {
@@ -21,6 +24,7 @@ namespace astia::arch {
         bool           line_masked[16]{};
         core::spinlock irq_lock;
         void (*eoi_observer)(u8 irq) = nullptr;
+        std::atomic<u32> next_host_cpu{0};
     } // namespace
 
     static thread_local bool interrupts_enabled = true;
@@ -78,7 +82,10 @@ namespace astia::arch {
     }
 
     u32 cpu::current_index() {
-        return 0;
+        static thread_local const u32 index =
+            next_host_cpu.fetch_add(1, std::memory_order_relaxed) % 64;
+
+        return index;
     }
 
     static thread_local bool reschedule_pending = false;

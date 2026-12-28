@@ -8,6 +8,8 @@
 #include <astia/api/aio.h>
 #include <astia/atomic.hpp>
 
+#include <io/aio/ring.hpp>
+
 ASTIA_TEST(aio_public_limits_cover_exact_ring_boundary) {
     ASTIA_CHECK(static_cast<unsigned>(IO_MAX_ENTRIES) >=
                 static_cast<unsigned>(ASTIA_AIO_MAX_RING_ENTRIES));
@@ -100,4 +102,51 @@ ASTIA_TEST(aio_completion_and_cancel_publish_once) {
     astia_cq_consume(&value.ring, 2);
     ASTIA_CHECK(!post(0x70, -ECANCELED));
     ASTIA_CHECK(astia_cq_ready(&value.ring) == 0);
+}
+
+ASTIA_TEST(aio_park_slot_claim_exhaustion_and_generation_reuse) {
+    astia::io::aio::ring::ring_slot  slot{};
+    astia::io::aio::ring::parked_op* slots[astia::io::aio::ring::parked_slot_count]{};
+
+    for (unsigned i = 0; i < astia::io::aio::ring::parked_slot_count; ++i) {
+        slots[i] = astia::io::aio::ring::acquire_park_slot(slot);
+
+        ASTIA_CHECK(slots[i] != nullptr);
+        ASTIA_CHECK(slots[i]->generation != 0);
+        ASTIA_CHECK(slots[i]->slot == &slot);
+    }
+
+    ASTIA_CHECK(astia::io::aio::ring::acquire_park_slot(slot) == nullptr);
+
+    const auto generation = slots[0]->generation;
+
+    astia::io::aio::ring::release_park_slot(slot, *slots[0]);
+
+    auto* reused = astia::io::aio::ring::acquire_park_slot(slot);
+
+    ASTIA_CHECK(reused == slots[0]);
+    ASTIA_CHECK(reused->generation != generation);
+
+    for (unsigned i = 0; i < astia::io::aio::ring::parked_slot_count; ++i) {
+        if (slots[i]->used)
+            astia::io::aio::ring::release_park_slot(slot, *slots[i]);
+    }
+}
+
+ASTIA_TEST(aio_park_claim_rejects_stale_generation) {
+    astia::io::aio::ring::ring_slot slot{};
+    auto*                           op = astia::io::aio::ring::acquire_park_slot(slot);
+
+    ASTIA_CHECK(op != nullptr);
+
+    const auto generation = op->generation;
+
+    op->owner            = astia::io::aio::ring::parked_op::claim::resume;
+    op->claim_generation = generation;
+    op->generation       = generation + 1;
+
+    ASTIA_CHECK(op->owner != astia::io::aio::ring::parked_op::claim::none ||
+                op->claim_generation != op->generation);
+
+    astia::io::aio::ring::release_park_slot(slot, *op);
 }

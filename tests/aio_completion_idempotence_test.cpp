@@ -5,6 +5,9 @@
 #include "support/aio_test_file.hpp"
 #include "support/test.hpp"
 
+#include <atomic>
+#include <thread>
+
 using namespace astia;
 #include <io/aio/dispatch.hpp>
 #include <io/aio/handler.hpp>
@@ -89,6 +92,178 @@ ASTIA_TEST(aio_detached_completion_survives_a_full_cq_once) {
 
     aio::dispatch::retry_pending(slot, &capture.ring);
     ASTIA_CHECK(capture.count() == 1);
+}
+
+ASTIA_TEST(aio_concurrent_cq_publishers_preserve_every_tail_update) {
+    aio::ring::ring_slot slot{};
+
+    slot.layout = aio::ring::ring_layout::make(4, 512);
+
+    astia_rings* rings = reinterpret_cast<astia_rings*>(slot.map);
+
+    rings->magic                      = RINGS_MAGIC;
+    rings->version                    = API_VERSION;
+    rings->features                   = FEAT_SINGLE_MMAP;
+    rings->sq_entries                 = slot.layout.sq_entries;
+    rings->cq_entries                 = slot.layout.cq_entries;
+    rings->sq_off                     = slot.layout.sq_off;
+    rings->cq_off                     = slot.layout.cq_off;
+    rings->sqes_off                   = slot.layout.sqes_off;
+    rings->cqes_off                   = slot.layout.cqes_off;
+    slot.layout.cq(slot.map)->entries = slot.layout.cq_entries;
+    slot.layout.cq(slot.map)->mask    = slot.layout.cq_mask;
+
+    constexpr u32 producer_count     = 4;
+    constexpr u32 posts_per_producer = 64;
+    constexpr u32 expected           = producer_count * posts_per_producer;
+
+    std::atomic<bool> started{false};
+    std::atomic<bool> finished{false};
+    std::atomic<u32>  consumed{0};
+
+    std::thread consumer([&] {
+        while (!started.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+
+        while (!finished.load(std::memory_order_acquire) ||
+               consumed.load(std::memory_order_relaxed) != expected) {
+            astia_cq_ring* cq = slot.layout.cq(slot.map);
+
+            const u32 head =
+                astia::atomic_ref(cq->head).load(astia::memory_order::relaxed);
+            const u32 tail =
+                astia::atomic_ref(cq->tail).load(astia::memory_order::acquire);
+
+            if (head == tail) {
+                std::this_thread::yield();
+                continue;
+            }
+
+            astia::atomic_ref(cq->head).store(head + 1, astia::memory_order::release);
+            consumed.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    std::thread producers[producer_count];
+
+    for (u32 producer = 0; producer < producer_count; ++producer) {
+        producers[producer] = std::thread([&, producer] {
+            started.store(true, std::memory_order_release);
+
+            for (u32 i = 0; i < posts_per_producer; ++i) {
+                while (!aio::ring::cq_post(slot, (producer << 16) | i,
+                                           static_cast<i32>(i))) {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    for (auto& producer : producers) {
+        producer.join();
+    }
+
+    finished.store(true, std::memory_order_release);
+    consumer.join();
+
+    ASTIA_CHECK(consumed.load(std::memory_order_relaxed) == expected);
+    ASTIA_CHECK(astia::atomic_ref(slot.layout.cq(slot.map)->tail)
+                    .load(astia::memory_order::acquire) == expected);
+}
+
+ASTIA_TEST(aio_pending_park_cqe_releases_claim_when_cq_is_full) {
+    aio::ring::ring_slot slot{};
+
+    slot.layout = aio::ring::ring_layout::make(4, 64);
+
+    astia_rings* rings = reinterpret_cast<astia_rings*>(slot.map);
+
+    rings->magic                      = RINGS_MAGIC;
+    rings->version                    = API_VERSION;
+    rings->features                   = FEAT_SINGLE_MMAP;
+    rings->sq_entries                 = slot.layout.sq_entries;
+    rings->cq_entries                 = slot.layout.cq_entries;
+    rings->sq_off                     = slot.layout.sq_off;
+    rings->cq_off                     = slot.layout.cq_off;
+    rings->sqes_off                   = slot.layout.sqes_off;
+    rings->cqes_off                   = slot.layout.cqes_off;
+    slot.layout.sq(slot.map)->entries = slot.layout.sq_entries;
+    slot.layout.sq(slot.map)->mask    = slot.layout.sq_mask;
+    slot.layout.cq(slot.map)->entries = slot.layout.cq_entries;
+    slot.layout.cq(slot.map)->mask    = slot.layout.cq_mask;
+
+    astia_cq_ring* cq = slot.layout.cq(slot.map);
+
+    cq->head = 0;
+    cq->tail = cq->entries;
+
+    auto& op = slot.park[0];
+
+    op.used              = true;
+    op.slot              = &slot;
+    op.generation        = 1;
+    op.pending_cqe       = true;
+    op.pending_user_data = 0x9911;
+    op.pending_result    = 17;
+
+    ASTIA_CHECK(!aio::dispatch::publish_pending(rings, op));
+    ASTIA_CHECK(op.owner == aio::ring::parked_op::claim::none);
+    ASTIA_CHECK(op.pending_cqe);
+
+    cq->head = cq->tail;
+
+    ASTIA_CHECK(aio::dispatch::publish_pending(rings, op));
+    ASTIA_CHECK(!op.pending_cqe);
+    ASTIA_CHECK(op.done);
+    ASTIA_CHECK(cq->tail == cq->head + 1);
+    ASTIA_CHECK(slot.layout.cqe(slot.map, cq->head)->user_data == 0x9911);
+}
+
+ASTIA_TEST(aio_concurrent_pending_retries_publish_one_detached_cqe) {
+    aio::ring::ring_slot slot{};
+
+    slot.layout = aio::ring::ring_layout::make(4, 64);
+
+    astia_rings* rings = reinterpret_cast<astia_rings*>(slot.map);
+
+    rings->magic                      = RINGS_MAGIC;
+    rings->version                    = API_VERSION;
+    rings->features                   = FEAT_SINGLE_MMAP;
+    rings->sq_entries                 = slot.layout.sq_entries;
+    rings->cq_entries                 = slot.layout.cq_entries;
+    rings->sq_off                     = slot.layout.sq_off;
+    rings->cq_off                     = slot.layout.cq_off;
+    rings->sqes_off                   = slot.layout.sqes_off;
+    rings->cqes_off                   = slot.layout.cqes_off;
+    slot.layout.cq(slot.map)->entries = slot.layout.cq_entries;
+    slot.layout.cq(slot.map)->mask    = slot.layout.cq_mask;
+    slot.pending_detached[0]          = {0x4422, 23, true, true, false, 9};
+
+    std::atomic<bool> go{false};
+
+    std::thread first([&] {
+        while (!go.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+
+        aio::dispatch::retry_pending(slot, rings);
+    });
+    std::thread second([&] {
+        while (!go.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+
+        aio::dispatch::retry_pending(slot, rings);
+    });
+
+    go.store(true, std::memory_order_release);
+    first.join();
+    second.join();
+
+    ASTIA_CHECK(!slot.pending_detached[0].used);
+    ASTIA_CHECK(slot.layout.cq(slot.map)->tail == 1);
+    ASTIA_CHECK(slot.layout.cqe(slot.map, 0)->user_data == 0x4422);
 }
 
 ASTIA_TEST(aio_exhausted_detached_records_complete_with_ebusy_without_running) {

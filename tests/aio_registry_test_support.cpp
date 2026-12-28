@@ -21,6 +21,7 @@
 #include "../src/proc/process.hpp"
 
 #include <cstdlib>
+#include <mutex>
 
 namespace astia::io::aio::test_support {
     namespace detail {
@@ -777,6 +778,7 @@ namespace astia::io::aio::test_support {
                 op.operation->request().cancel_device(false,
                                                       core::cancel_reason::shutdown);
                 op.operation->request().acknowledge();
+                op.operation->release_owner();
             }
 
             ring::clear_armed(slot, i);
@@ -804,8 +806,15 @@ namespace astia::io::aio {
 } // namespace astia::io::aio
 
 namespace astia::io::aio::ring {
+    namespace {
+        std::recursive_mutex host_ring_mutex;
+    }
+
     void ring_lock::acquire() {
         const u32 cpu = arch::cpu::current_index();
+
+        host_ring_mutex.lock();
+
         if (cpu < cpu_slots)
             ++depth[cpu];
     }
@@ -815,6 +824,8 @@ namespace astia::io::aio::ring {
 
         if (cpu < cpu_slots && depth[cpu] != 0)
             --depth[cpu];
+
+        host_ring_mutex.unlock();
     }
 
     ring_guard::ring_guard(ring_lock& value) : _lock(value) {
@@ -843,7 +854,23 @@ namespace astia::io::aio::ring {
     }
 
     bool cq_post(ring_slot& slot, u64 user_data, i32 result) {
-        return cq_post(reinterpret_cast<astia_rings*>(slot.map), user_data, result);
+        ring_guard     guard(slot.cq_lock);
+        astia_rings*   ring = reinterpret_cast<astia_rings*>(slot.map);
+        astia_cq_ring* cq   = astia_rings_cq(ring);
+
+        const u32 head =
+            astia::atomic_ref<u32>(cq->head).load(astia::memory_order::acquire);
+        const u32 tail =
+            astia::atomic_ref<u32>(cq->tail).load(astia::memory_order::relaxed);
+
+        if (tail - head >= cq->entries - slot.cq_reserved)
+            return false;
+
+        astia_rings_cqes(ring)[tail & cq->mask] = {user_data, result, 0};
+
+        astia::atomic_ref<u32>(cq->tail).store(tail + 1, astia::memory_order::release);
+
+        return true;
     }
 
     bool cq_post(astia_rings* ring, u64 user_data, i32 result) {
@@ -867,6 +894,70 @@ namespace astia::io::aio::ring {
 
     bool cq_post_guarded(astia_rings* ring, u64 user_data, i32 result) {
         return cq_post(ring, user_data, result);
+    }
+
+    bool cq_reserve(ring_slot& slot, const astia_rings* ring, u32 count,
+                    cq_reservation& reservation) {
+        ring_guard guard(slot.cq_lock);
+
+        if (ring == nullptr)
+            return false;
+
+        astia_cq_ring* cq = astia_rings_cq(const_cast<astia_rings*>(ring));
+
+        const u32 head =
+            astia::atomic_ref<u32>(cq->head).load(astia::memory_order::acquire);
+        const u32 tail =
+            astia::atomic_ref<u32>(cq->tail).load(astia::memory_order::relaxed);
+
+        if (tail - head + slot.cq_reserved + count > cq->entries)
+            return false;
+
+        slot.cq_reserved += count;
+        reservation.slot      = &slot;
+        reservation.ring      = const_cast<astia_rings*>(ring);
+        reservation.remaining = count;
+
+        return true;
+    }
+
+    bool cq_post_reserved(cq_reservation& reservation, u64 user_data, i32 result) {
+        if (reservation.slot == nullptr || reservation.remaining == 0)
+            return false;
+
+        ring_slot& slot = *reservation.slot;
+
+        ring_guard     guard(slot.cq_lock);
+        astia_rings*   ring = reservation.ring;
+        astia_cq_ring* cq   = astia_rings_cq(ring);
+
+        const u32 head =
+            astia::atomic_ref<u32>(cq->head).load(astia::memory_order::acquire);
+        const u32 tail =
+            astia::atomic_ref<u32>(cq->tail).load(astia::memory_order::relaxed);
+
+        if (tail - head >= cq->entries)
+            return false;
+
+        astia_rings_cqes(ring)[tail & cq->mask] = {user_data, result, 0};
+
+        astia::atomic_ref<u32>(cq->tail).store(tail + 1, astia::memory_order::release);
+        --slot.cq_reserved;
+        --reservation.remaining;
+
+        return true;
+    }
+
+    void cq_release(cq_reservation& reservation) {
+        if (reservation.slot == nullptr || reservation.remaining == 0)
+            return;
+
+        ring_guard guard(reservation.slot->cq_lock);
+
+        reservation.slot->cq_reserved -= reservation.remaining;
+        reservation.remaining = 0;
+        reservation.slot      = nullptr;
+        reservation.ring      = nullptr;
     }
 
     bool cq_has_capacity(const ring_slot&, const astia_rings* ring, u32 count) {

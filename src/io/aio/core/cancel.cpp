@@ -18,20 +18,40 @@ namespace astia::io::aio::operations {
                cancel_view view, [[maybe_unused]] core::cltoken token) noexcept {
             const u64 target = view.target();
 
-            auto has_capacity = [&slot, ring](u32 count) {
-                return cq_has_capacity(slot, ring, count);
-            };
-
             for (u32 i = 0; i < parked_operation_slots; ++i) {
                 parked_op& p = slot.park[i];
 
-                if (p.used && p.type == parked_op::kind::operation && !p.done &&
-                    p.operation != nullptr &&
-                    p.operation->request().user_data() == target) {
-                    // Cancellation needs two CQ slots.  Do not consume the
-                    // SQE if either completion could be lost.
-                    if (!has_capacity(2))
+                u64 generation = 0;
+
+                {
+                    ring::ring_guard guard(slot.lock);
+
+                    if (p.used && p.type == parked_op::kind::operation && !p.done &&
+                        p.operation != nullptr &&
+                        p.operation->request().user_data() == target &&
+                        p.owner == parked_op::claim::none && !p.resuming) {
+                        if (p.generation == 0)
+                            p.generation = 1;
+
+                        p.slot             = &slot;
+                        generation         = p.generation;
+                        p.owner            = parked_op::claim::cancellation;
+                        p.claim_generation = generation;
+                    }
+                }
+
+                if (generation != 0) {
+                    ring::cq_reservation ack{};
+
+                    if (!ring::cq_reserve(slot, ring, 1, ack)) {
+                        ring::ring_guard guard(slot.lock);
+
+                        if (p.generation == generation &&
+                            p.claim_generation == generation)
+                            p.owner = parked_op::claim::none;
+
                         co_return aio_result::retry;
+                    }
 
                     (void) p.operation->request().cancel_device(
                         false, astia::core::cancel_reason::request);
@@ -44,54 +64,87 @@ namespace astia::io::aio::operations {
                     if (p.handle)
                         p.handle->cancel(p.operation->request());
 
-                    // A queued result already owns this operation's only
-                    // completion.  Deliver that record as the cancellation
-                    // instead of posting a second one for the same user_data.
-                    if (p.pending_cqe) {
-                        p.pending_result = -ECANCELED;
+                    dispatch::complete_control(proc::current_process(), ring, p,
+                                               -ECANCELED, generation,
+                                               parked_op::claim::cancellation);
 
-                        if (!publish_pending(ring, p))
-                            co_return aio_result::retry;
-                    }
-                    else if (!cq_post(ring, target, -ECANCELED)) {
+                    if (!ring::cq_post_reserved(ack, view.user_data(), 0)) {
+                        ring::cq_release(ack);
+
                         co_return aio_result::retry;
                     }
 
-                    p.done = true;
-
-                    co_return cq_post(ring, view.user_data(), 0) ? aio_result::pending
-                                                                 : aio_result::retry;
+                    co_return aio_result::pending;
                 }
 
                 if (p.used && p.type == parked_op::kind::oom_completion && !p.done &&
                     p.pending_cqe && p.pending_user_data == target) {
-                    if (!has_capacity(2))
+                    ring::cq_reservation ack{};
+
+                    if (!ring::cq_reserve(slot, ring, 1, ack))
                         co_return aio_result::retry;
 
-                    if (!publish_pending(ring, p))
-                        co_return aio_result::retry;
+                    {
+                        ring::ring_guard guard(slot.lock);
 
-                    co_return cq_post(ring, view.user_data(), 0) ? aio_result::pending
-                                                                 : aio_result::retry;
+                        if (!p.used || !p.pending_cqe || p.pending_user_data != target) {
+                            ring::cq_release(ack);
+
+                            co_return -ENOENT;
+                        }
+
+                        p.pending_result = -ECANCELED;
+                    }
+
+                    if (!publish_pending(ring, p)) {
+                        ring::cq_release(ack);
+
+                        co_return aio_result::retry;
+                    }
+
+                    if (!ring::cq_post_reserved(ack, view.user_data(), 0)) {
+                        ring::cq_release(ack);
+
+                        co_return aio_result::retry;
+                    }
+
+                    co_return aio_result::pending;
                 }
             }
 
-            for (runner::detached_state* entry = slot.detached_head; entry != nullptr;
-                 entry                         = entry->next) {
-                if (entry->user_data != target || entry->cancel.get() == token.source())
-                    continue;
+            mm::shptr<core::clsource> target_source;
 
+            {
+                ring::ring_guard guard(slot.lock);
+
+                for (runner::detached_state* entry = slot.detached_head; entry != nullptr;
+                     entry                         = entry->next) {
+                    if (entry->user_data == target &&
+                        entry->cancel.get() != token.source()) {
+                        target_source = entry->cancel;
+
+                        break;
+                    }
+                }
+            }
+
+            if (target_source) {
                 // The target publishes its own -ECANCELED when it finishes;
                 // this SQE only needs its own completion slot.
-                if (!has_capacity(1))
+                ring::cq_reservation ack{};
+
+                if (!ring::cq_reserve(slot, ring, 1, ack))
                     co_return aio_result::retry;
 
-                const auto source = entry->cancel;
+                target_source->cancel(astia::core::cancel_reason::request);
 
-                source->cancel(astia::core::cancel_reason::request);
+                if (!ring::cq_post_reserved(ack, view.user_data(), 0)) {
+                    ring::cq_release(ack);
 
-                co_return cq_post(ring, view.user_data(), 0) ? aio_result::pending
-                                                             : aio_result::retry;
+                    co_return aio_result::retry;
+                }
+
+                co_return aio_result::pending;
             }
 
             co_return -ENOENT;
