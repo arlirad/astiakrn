@@ -60,10 +60,24 @@ namespace astia::fs {
         /// object reference for the caller (retain_ref semantics),
         /// released with release_ref() once the mapping owns its own
         /// references.  nullptr when the object has no shareable frames.
-        virtual mm::phys_region* memory_region()                   = 0;
-        virtual core::task<i64>  sync_mapping(mm::phys_region* mapping, u64 offset,
-                                              u64 length, u32 flags,
-                                              core::cltoken token) = 0;
+        virtual mm::phys_region* memory_region() = 0;
+
+        /// Resolve the backing region for a mapping at `file_offset`.  The
+        /// returned region carries one object reference (retain_ref), or
+        /// nullptr when no backing exists there.  `region_offset` receives
+        /// the byte offset inside that region corresponding to `file_offset`
+        /// and must be page-aligned; the default addresses a byte offset
+        /// inside memory_region(), while object-addressed files (DRM fake
+        /// mmap offsets) select a region and return offset zero within it.
+        virtual mm::phys_region* mapping_at(u64 file_offset, u64& region_offset) {
+            region_offset = file_offset;
+
+            return memory_region();
+        }
+
+        virtual core::task<i64> sync_mapping(mm::phys_region* mapping, u64 offset,
+                                             u64 length, u32 flags,
+                                             core::cltoken token) = 0;
     };
 
     class truncatable {

@@ -181,6 +181,7 @@ namespace astia::fs {
         long chmod(file_permissions permissions);
         long sync_mapping(mm::phys_region* mapping, u64 offset, u64 length, u32 flags);
         mm::phys_region* mapping() const;
+        mm::phys_region* mapping_at(u64 file_offset, u64& region_offset) const;
         file_mode        mode() const;
 
         /// Metadata of the node this description is bound to.  Every accessor

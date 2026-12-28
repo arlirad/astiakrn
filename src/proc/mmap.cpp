@@ -842,9 +842,12 @@ namespace astia::proc {
             co_return -EBADF;
 
         const long file_size = file->size();
-        if (file_size < 0) { // devices have no contents to map
-            if (!has(flags, map_flags::priv) || !file->mode().is_character_device() ||
-                !is_zero_device(*file))
+
+        if (file_size < 0 && has(flags, map_flags::priv)) {
+            // Private mappings of a device without contents are only the
+            // anonymous zero device; shared mappings resolve a region
+            // through the mappable contract below (DRM fake offsets).
+            if (!file->mode().is_character_device() || !is_zero_device(*file))
                 co_return -ENODEV;
 
             const u32 access_mode = file->flags() & fs::open_file_access_mask;
@@ -906,15 +909,18 @@ namespace astia::proc {
         };
 
         if (has(flags, map_flags::shared)) {
-            auto* shared_region = file->mapping();
+            u64 region_offset = 0;
+
+            auto* shared_region = file->mapping_at(off, region_offset);
 
             // A backend without shared frames has no MAP_SHARED at all; it
             // is not the same as a file whose current end is shorter than
-            // the mapping (that tail faults with SIGBUS).
+            // the mapping (that tail faults with SIGBUS).  An unsized device
+            // with no region at this offset keeps the historical -ENODEV.
             if (shared_region == nullptr)
-                co_return -ENOSYS;
+                co_return file_size < 0 ? -ENODEV : -ENOSYS;
 
-            // memory_region() hands back one reference for us.  The VMA takes
+            // mapping_at() hands back one reference for us.  The VMA takes
             // its own references below (share_range + install_mapping), so
             // drop ours on every path out of this scope.
             struct region_reference {
@@ -925,10 +931,15 @@ namespace astia::proc {
                 }
             } region_guard{shared_region};
 
+            if ((region_offset % page_bytes) != 0)
+                co_return -EINVAL;
+
             if (fixed)
                 (void) unmap(addr, want);
 
-            const usz first = static_cast<usz>(off / page_bytes);
+            const u64 first64 = region_offset / page_bytes;
+            const usz first = first64 < shared_region->pages() ? static_cast<usz>(first64)
+                                                               : shared_region->pages();
             const usz backed =
                 first < shared_region->pages()
                     ? static_cast<usz>(shared_region->pages() - first < pages

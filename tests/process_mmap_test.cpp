@@ -5,6 +5,7 @@
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/memory_map.hpp>
+#include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/proc/user_layout.hpp>
 #include <astia/resource_limits.hpp>
@@ -81,6 +82,79 @@ namespace {
 
         ready = true;
     }
+
+    /// An unsized character file whose fake mmap offsets select distinct
+    /// backing regions, the shape a DRM GEM object mapping needs.
+    class offset_mapping_file final : public astia::fs::file, public astia::fs::mappable {
+        public:
+        offset_mapping_file(astia::mm::phys_region* first, astia::mm::phys_region* second)
+            : _first(first), _second(second) {}
+
+        ~offset_mapping_file() override {
+            if (_first != nullptr)
+                _first->release();
+
+            if (_second != nullptr)
+                _second->release();
+        }
+
+        astia::optional<astia::fs::mappable&> as_mappable() override {
+            return *this;
+        }
+
+        long size() const override {
+            return -1;
+        }
+
+        astia::fs::file_mode mode() const override {
+            return astia::fs::file_mode(astia::fs::file_type::character,
+                                        astia::fs::file_permissions{0600});
+        }
+
+        astia::mm::phys_region* memory_region() override {
+            return retain(_first);
+        }
+
+        astia::mm::phys_region* mapping_at(astia::u64  offset,
+                                           astia::u64& region_offset) override {
+            if (offset == 0x10000) {
+                region_offset = 0;
+
+                return retain(_first);
+            }
+
+            if (offset == 0x20000) {
+                region_offset = 0;
+
+                return retain(_second);
+            }
+
+            if (offset == 0x11000) {
+                region_offset = 0x100;
+
+                return retain(_first);
+            }
+
+            return nullptr;
+        }
+
+        astia::core::task<astia::i64> sync_mapping(astia::mm::phys_region*, astia::u64,
+                                                   astia::u64, astia::u32,
+                                                   astia::core::cltoken) override {
+            co_return 0;
+        }
+
+        private:
+        static astia::mm::phys_region* retain(astia::mm::phys_region* region) {
+            if (region == nullptr || !region->retain_ref())
+                return nullptr;
+
+            return region;
+        }
+
+        astia::mm::phys_region* _first;
+        astia::mm::phys_region* _second;
+    };
 
     template <typename Storage, typename MapStorage>
     astia::proc::process* make_process(Storage& storage, MapStorage& map_storage) {
@@ -711,4 +785,66 @@ ASTIA_TEST(process_mmap_unmap_ref_holder_keeps_split_sibling_backing) {
     // simulated fork's.  With the reference released, this is 1 and the
     // next release frees the backing under `right`.
     ASTIA_CHECK(back->references() == 2);
+}
+
+ASTIA_TEST(process_mmap_shared_selects_region_by_file_offset) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+
+    auto* first  = mm::phys_region::create(1, true);
+    auto* second = mm::phys_region::create(1, true);
+
+    ASTIA_CHECK(first != nullptr);
+    ASTIA_CHECK(second != nullptr);
+    ASTIA_CHECK(first->page_base(0) != second->page_base(0));
+
+    auto* node = new offset_mapping_file(first, second);
+    auto  description =
+        mm::share<fs::open_file>(mm::shptr<fs::file>(node), ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(description);
+    ASTIA_CHECK(description->size() < 0);
+
+    const auto installed = p->allocate_descriptor(description, 0);
+
+    ASTIA_CHECK(installed);
+
+    const fd_t fd = installed.value;
+
+    u64 result = 0;
+
+    ASTIA_CHECK(astia_test::run_task(
+        p->map_file(fd, 0, page, read_write, map_flags::shared, 0x20000), result));
+    ASTIA_CHECK(result != 0);
+
+    auto* vma = p->find_region(result);
+
+    ASTIA_CHECK(vma != nullptr);
+
+    if (vma != nullptr) {
+        ASTIA_CHECK(vma->shared);
+        ASTIA_CHECK(vma->backing == second);
+        ASTIA_CHECK(vma->region_page == 0);
+        ASTIA_CHECK(vma->file_offset == 0x20000);
+        ASTIA_CHECK(p->memory_space().translate(result) == second->page_base(0));
+    }
+
+    u64 bad = 0;
+
+    ASTIA_CHECK(astia_test::run_task(
+        p->map_file(fd, 0, page, read_write, map_flags::shared, 0x30000), bad));
+    ASTIA_CHECK(bad == static_cast<u64>(-static_cast<i64>(ENODEV)));
+
+    u64 unaligned = 0;
+
+    ASTIA_CHECK(astia_test::run_task(
+        p->map_file(fd, 0, page, read_write, map_flags::shared, 0x11000), unaligned));
+    ASTIA_CHECK(unaligned == static_cast<u64>(-static_cast<i64>(EINVAL)));
 }
