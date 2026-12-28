@@ -1173,6 +1173,7 @@ astia_add_arena_test(astia_sigaltstack_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -1256,6 +1257,7 @@ astia_add_arena_test(astia_unix_stat_binding_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
@@ -2358,6 +2360,7 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2466,6 +2469,7 @@ astia_add_arena_test(astia_process_mmap_test
         support/resume_queue_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2498,6 +2502,7 @@ astia_add_arena_test(astia_process_credentials_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2518,6 +2523,7 @@ astia_add_arena_test(astia_process_rlimit_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2640,6 +2646,7 @@ astia_add_arena_test(astia_phys_region_test
         phys_region_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2652,6 +2659,7 @@ astia_add_arena_test(astia_phys_region_test
 astia_add_arena_test(astia_pinned_buffer_test
         pinned_buffer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp

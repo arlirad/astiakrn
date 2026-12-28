@@ -27,7 +27,11 @@ namespace astia::hw {
             if (!window.configured()) {
                 const arch::mmio_window_bounds bounds = arch::mmio_window();
 
-                window.configure(bounds.base, bounds.limit);
+                const u64 span = bounds.limit - bounds.base;
+
+                // The upper half is reserved for cacheable RAM windows. MMIO
+                // keeps the lower half so the two VA allocators cannot overlap.
+                window.configure(bounds.base, bounds.base + span / 2);
             }
 
             return window;

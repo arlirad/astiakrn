@@ -104,9 +104,9 @@ namespace astia::mm {
         usz  remaining() const;
         bool done() const; // nothing left to move
 
-        /// Kernel address of the next byte, or nullptr when done.  Direct
-        /// mapped, so it stays valid when the operation resumes in IRQ
-        /// context.
+        /// Kernel address of the next byte, or nullptr when done.  The pin
+        /// owns this mapping, so it stays valid when the operation resumes in
+        /// IRQ context.
         void* window() const;
 
         /// Physical address of the next byte, for a device that programs its

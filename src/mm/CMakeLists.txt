@@ -7,6 +7,7 @@ add_library(mm STATIC
         new.cpp
         placement_new.cpp
         phys_region.cpp
+        kernel_mapping.cpp
         pinned_buffer.cpp
         iovec.cpp
         dma_buffer.cpp

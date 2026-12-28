@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/phys_region.hpp>
 
 // A user range held still for the duration of an asynchronous operation.
@@ -15,14 +16,10 @@
 // lets a device move bytes or program DMA without racing the page tables:
 // the addresses it is given stay mapped and stay backed until unpin().
 //
-// v1 pins a range inside a *single* phys_region.  That covers the case that
-// matters without needing scatter/gather: a region is a contiguous frame run
-// and the kernel direct map is linear, so the whole pinned range is one
-// contiguous kernel window — direct() — which a device can be handed instead
-// of the user's address.  The window is page-granular, like the pin itself:
-// direct() names the first pinned page, and a range that started mid-page is
-// reached by adding that offset, which the operation's own description of
-// the buffer — not the pin — carries.
+// v1 pins a range inside a *single* phys_region.  The pin owns a separate
+// cacheable kernel window for the pages, so CPU access stays valid even after
+// the submitting process changes its user mappings.  The physical address is
+// kept independently for devices that program DMA themselves.
 //
 // The pin holds two references on the region, and it needs both.  The
 // mapping coverage keeps every frame out of the allocator; the allocation
@@ -99,9 +96,10 @@ namespace astia::mm {
             return _region != nullptr && index < _count;
         }
 
-        phys_region* _region      = nullptr;
-        usz          _first       = 0;
-        usz          _count       = 0;
-        bool         _destination = false;
+        phys_region*   _region      = nullptr;
+        usz            _first       = 0;
+        usz            _count       = 0;
+        bool           _destination = false;
+        kernel_mapping _mapping;
     };
 } // namespace astia::mm
