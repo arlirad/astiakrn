@@ -54,6 +54,46 @@ namespace astia::mod {
         using logs        = astia::log::context<"mod">;
         using initrd_logs = logs::child<"initrd">;
 
+        /// Load one image without running it; quiet on failure so a deferred
+        /// module can be retried once its provider loaded.
+        module_error try_load(span<const u8> data, const char* name, module_id& id) {
+            module_load_options options{};
+
+            options.resident = true;
+
+            if (name != nullptr)
+                module_name_from_path(name, options.name);
+
+            return load_image(data, options, id);
+        }
+
+        /// Run a loaded module and log the outcome.  `name` labels an initrd
+        /// file; when null the boot-module index `i` is used instead.
+        void run_and_log(module_id id, const char* name, u64 i) {
+            const auto run_error = run_boot(id);
+
+            int rc = run_error == module_error::ok ? 0 : -1;
+
+            if (run_error != module_error::ok) {
+                if (name != nullptr)
+                    logs::error("%s failed to run (%s)", name,
+                                run_error == module_error::would_block
+                                    ? "suspended before scheduler"
+                                    : "entry rejected");
+                else
+                    logs::error("module %llu failed to run",
+                                static_cast<unsigned long long>(i));
+            }
+
+            if (name != nullptr)
+                logs::info("%s rc=%d", name, rc);
+            else
+                logs::info("module %llu rc=%d", static_cast<unsigned long long>(i), rc);
+
+            if (run_error != module_error::ok)
+                log::flush();
+        }
+
         // Load one ELF image and run it, logging the outcome. `name` labels an
         // initrd file; when null the boot-module index `i` is used instead.
         // Boot modules are resident: once their entrypoint (and any driver
@@ -89,15 +129,8 @@ namespace astia::mod {
                 return;
             }
 
-            module_load_options options{};
-
-            options.resident = true;
-
-            if (name != nullptr)
-                module_name_from_path(name, options.name);
-
             module_id          id{};
-            const module_error load_error = load_image(data, options, id);
+            const module_error load_error = try_load(data, name, id);
 
             if (load_error != module_error::ok) {
                 const int code = module_errno(load_error);
@@ -118,28 +151,7 @@ namespace astia::mod {
                 return;
             }
 
-            const auto run_error = run_boot(id);
-
-            int rc = run_error == module_error::ok ? 0 : -1;
-
-            if (run_error != module_error::ok) {
-                if (name != nullptr)
-                    logs::error("%s failed to run (%s)", name,
-                                run_error == module_error::would_block
-                                    ? "suspended before scheduler"
-                                    : "entry rejected");
-                else
-                    logs::error("module %llu failed to run",
-                                static_cast<unsigned long long>(i));
-            }
-
-            if (name != nullptr)
-                logs::info("%s rc=%d", name, rc);
-            else
-                logs::info("module %llu rc=%d", static_cast<unsigned long long>(i), rc);
-
-            if (run_error != module_error::ok)
-                log::flush();
+            run_and_log(id, name, i);
         }
 
         /// Modules are the ET_REL files under `mod/`; every other initrd
@@ -320,13 +332,29 @@ namespace astia::mod {
 #endif
         }
 
+        struct pending_module {
+            span<const u8> data;
+            const char*    name = nullptr;
+        };
+
+        /// One initrd module load pass.  Modules are queued first because a
+        /// module may import symbols from another module that appears later
+        /// in the image: a failed load is retried after the others load.
+        struct initrd_load {
+            const boot_policy* policy = nullptr;
+            pending_module     items[max_modules];
+            usz                count = 0;
+        };
+
         bool visit_initrd_file(void* context, const initrd::file& f) {
+            initrd_load* plan = static_cast<initrd_load*>(context);
+
             if (!is_module_path(f.name))
                 return true;
 
             // With mod/boot present, only that set is the kernel's; the rest
             // is loaded on demand by userspace.
-            if (static_cast<const boot_policy*>(context)->split && !is_boot_path(f.name))
+            if (plan->policy->split && !is_boot_path(f.name))
                 return true;
 
             // ET_REL belongs to the kernel-module loader.  Executables
@@ -334,10 +362,40 @@ namespace astia::mod {
             if (elf::loader::kind_of(f.data, f.size) != elf::loader::kind::relocatable)
                 return true;
 
-            load_and_run(span<const u8>(static_cast<const u8*>(f.data), f.size), f.name,
-                         0);
+            if (plan->count < max_modules)
+                plan->items[plan->count++] = {
+                    span<const u8>(static_cast<const u8*>(f.data), f.size), f.name};
 
             return true;
+        }
+
+        /// Load and run the queued modules.  Retries while progress is made,
+        /// then reports the modules that still cannot load.
+        void load_pending(initrd_load& plan) {
+            bool progress = true;
+
+            while (progress) {
+                progress = false;
+
+                for (usz i = 0; i < plan.count;) {
+                    module_id id{};
+
+                    if (try_load(plan.items[i].data, plan.items[i].name, id) !=
+                        module_error::ok) {
+                        ++i;
+                        continue;
+                    }
+
+                    run_and_log(id, plan.items[i].name, 0);
+
+                    plan.items[i] = plan.items[--plan.count];
+                    progress      = true;
+                }
+            }
+
+            for (usz i = 0; i < plan.count; ++i) {
+                load_and_run(plan.items[i].data, plan.items[i].name, 0);
+            }
         }
 
         net::driver_owner resolve_net_owner() {
@@ -431,7 +489,12 @@ namespace astia::mod {
             if (policy.split)
                 initrd_logs::info("mod/boot present: userspace owns the other modules");
 
-            initrd::each(arc, visit_initrd_file, &policy);
+            initrd_load plan;
+
+            plan.policy = &policy;
+
+            initrd::each(arc, visit_initrd_file, &plan);
+            load_pending(plan);
         }
 
         // Every other module the loader reported is a bare ELF image, or

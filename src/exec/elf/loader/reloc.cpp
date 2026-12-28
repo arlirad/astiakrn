@@ -574,6 +574,17 @@ namespace astia::elf::loader {
                 offset = exec_size;
         }
 
+        // Hand the real section placements to an interested caller (the
+        // module symbol registry) before the temporary table is released.
+        if (e.section != nullptr) {
+            for (u16 index = 0; index < v.shnum; ++index) {
+                if (sec_base_storage[index] != nullptr)
+                    e.section(e.section_ctx, index,
+                              reinterpret_cast<u64>(sec_base_storage[index]),
+                              sh_size(v, index));
+            }
+        }
+
         const void* const* sec_base = sec_base_storage;
 
         // ELFv2 TOC base: .toc + 0x8000.  `.TOC.` is an undefined global in
