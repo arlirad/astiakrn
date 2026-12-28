@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/core/timeout.hpp>
+#include <astia/di/context.hpp>
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
@@ -45,7 +46,7 @@ namespace astia::udp {
                                  static_cast<u8>(address >> 16),
                                  static_cast<u8>(address >> 8), static_cast<u8>(address)};
 
-            net::registry& registry = net::devices();
+            net::registry& registry = *di::current().resolve<net::registry>();
 
             const u32 count = registry.count();
 
@@ -104,7 +105,8 @@ namespace astia::udp {
             net::link_ref handle = decision.value.egress;
 
             if (ip != nullptr && ip->ifindex != 0) {
-                net::netdev* device = net::devices().at(ip->ifindex - 1);
+                net::netdev* device =
+                    di::current().resolve<net::registry>()->at(ip->ifindex - 1);
 
                 if (device == nullptr || device->attached() == nullptr)
                     co_return -ENODEV;

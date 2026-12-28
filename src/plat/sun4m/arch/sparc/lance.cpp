@@ -6,6 +6,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/log.hpp>
 #include <astia/mapping.hpp>
@@ -901,7 +902,7 @@ namespace astia::plat::sparc_sun4m::lance {
 
         tx().set_kick(&lance_device::kick, this);
 
-        if (!net::devices().register_device(*this)) {
+        if (!di::current().resolve<net::registry>()->register_device(*this)) {
             logs::error("netdev registration failed");
 
             return false;
@@ -910,7 +911,7 @@ namespace astia::plat::sparc_sun4m::lance {
         if (!intc::register_source(lance_irq_source, &lance_device::irq_entry, this)) {
             logs::error("interrupt source %u already claimed", lance_irq_source);
 
-            (void) net::devices().unregister_device(*this);
+            (void) di::current().resolve<net::registry>()->unregister_device(*this);
 
             return false;
         }

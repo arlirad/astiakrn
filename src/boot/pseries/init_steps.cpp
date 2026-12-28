@@ -9,6 +9,7 @@
 #include <astia/arch/ppc64/user_layout.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/task.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
@@ -444,7 +445,8 @@ namespace astia::boot::pseries::early {
     /// Once the NIC driver has attached, give the ethernet interface the same
     /// address so slirp's ARP requests (and forwarded TCP) reach it.
     core::task<void> step_net_address(init::context&) {
-        astia::net::registry::reader view{astia::net::devices()};
+        astia::net::registry::reader view{
+            *astia::di::current().resolve<astia::net::registry>()};
 
         u32 configured = 0;
 

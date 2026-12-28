@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/crypto/random.hpp>
+#include <astia/di/context.hpp>
 #include <astia/net/netlink.hpp>
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
@@ -248,7 +249,8 @@ namespace astia::ppp {
         _netdev.add_link_flags(net::link_up | net::link_admin_up);
         (void) _netdev.attach(mm::shptr<net::link>::borrowed(&_link));
 
-        const bool registered = net::devices().register_device(_netdev);
+        const bool registered =
+            di::current().resolve<net::registry>()->register_device(_netdev);
 
         bool up = false;
 
@@ -272,7 +274,7 @@ namespace astia::ppp {
                 _secondary_dns = _device.secondary_dns();
             }
 
-            const u32 index = net::devices().index_of(_netdev);
+            const u32 index = di::current().resolve<net::registry>()->index_of(_netdev);
 
             if (index != 0 && peer != 0) {
                 u8 peer_bytes[4]{};
@@ -311,7 +313,7 @@ namespace astia::ppp {
     }
 
     void session::teardown() {
-        const u32 index = net::devices().index_of(_netdev);
+        const u32 index = di::current().resolve<net::registry>()->index_of(_netdev);
         if (index != 0) {
             net::forget_routes(index);
 
@@ -326,7 +328,7 @@ namespace astia::ppp {
         _netdev.detach();
 
         if (index != 0)
-            (void) net::devices().unregister_device(_netdev);
+            (void) di::current().resolve<net::registry>()->unregister_device(_netdev);
 
         _port.detach();
 

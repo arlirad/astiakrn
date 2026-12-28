@@ -3,6 +3,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/wait_queue.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/fs/socket.hpp>
 #include <astia/fs/socketer.hpp>
@@ -207,7 +208,7 @@ namespace astia::net {
                 (request.gateway_length != 0 && request.gateway_length != width))
                 return false;
 
-            const u32 index = devices().index_of(device);
+            const u32 index = di::current().resolve<registry>()->index_of(device);
             if (index == 0)
                 return false;
 
@@ -685,7 +686,7 @@ namespace astia::net {
 
             u32 next_dump(span<u8> out) {
                 if (_dump == dump_kind::links) {
-                    const registry::reader view{devices()};
+                    const registry::reader view{*di::current().resolve<registry>()};
 
                     while (_dump_device < view.count()) {
                         const u32 index = _dump_device + 1;
@@ -704,7 +705,7 @@ namespace astia::net {
                     }
                 }
                 else if (_dump == dump_kind::addresses) {
-                    const registry::reader view{devices()};
+                    const registry::reader view{*di::current().resolve<registry>()};
 
                     while (_dump_device < view.count()) {
                         netdev* device = view.at(_dump_device);

@@ -3,28 +3,33 @@
 #include <astia/rcu/vector.hpp>
 
 #include "net_lock.hpp"
+#include "state.hpp"
 
 namespace astia::net {
-    namespace {
-        struct protocol_slot {
+    struct protocol_state {
+        struct slot {
             protocol_id         id{};
             mm::shptr<protocol> value{};
         };
 
-        using protocol_vector = rcu::vector<protocol_slot>;
+        using vector = rcu::vector<slot>;
 
-        protocol_vector& registry() {
-            static constinit protocol_vector value;
+        vector         registry{};
+        core::spinlock publisher_lock;
+    };
 
-            return value;
+    namespace {
+        using protocol_slot   = protocol_state::slot;
+        using protocol_vector = protocol_state::vector;
+
+        protocol_vector& protocol_registry() {
+            return detail::owned_state<protocol_state>().registry;
         }
 
         /// Writers only: serializes the check-then-push/erase sequence; the
         /// vector itself is copy-on-write for readers.
         core::spinlock& publisher_lock() {
-            static constinit core::spinlock value;
-
-            return value;
+            return detail::owned_state<protocol_state>().publisher_lock;
         }
 
         const protocol_slot* find_id(const protocol_vector::reader& view,
@@ -49,7 +54,7 @@ namespace astia::net {
         detail::lock_guard guard(publisher_lock());
 
         {
-            const protocol_vector::reader view{registry()};
+            const protocol_vector::reader view{protocol_registry()};
 
             if (const protocol_slot* found = find_id(view, id); found != nullptr)
                 return found->value.get() == &value;
@@ -60,7 +65,7 @@ namespace astia::net {
         slot.id    = id;
         slot.value = mm::shptr<protocol>::borrowed(&value);
 
-        protocol_vector::writer writer{registry()};
+        protocol_vector::writer writer{protocol_registry()};
 
         return writer.push_back(slot);
     }
@@ -72,7 +77,7 @@ namespace astia::net {
             detail::lock_guard guard(publisher_lock());
 
             {
-                const protocol_vector::reader view{registry()};
+                const protocol_vector::reader view{protocol_registry()};
                 const protocol_slot*          found = find_value(view, value);
 
                 if (found == nullptr)
@@ -81,7 +86,7 @@ namespace astia::net {
                 retiring = found->value;
             }
 
-            protocol_vector::writer writer{registry()};
+            protocol_vector::writer writer{protocol_registry()};
 
             (void) writer.erase([&value](const protocol_slot& slot) {
                 return slot.value.get() == &value;
@@ -106,7 +111,7 @@ namespace astia::net {
         mm::shptr<protocol> value{};
 
         {
-            const protocol_vector::reader view{registry()};
+            const protocol_vector::reader view{protocol_registry()};
 
             if (const protocol_slot* found = find_id(view, id); found != nullptr)
                 value = found->value;
@@ -117,7 +122,7 @@ namespace astia::net {
     }
 
     bool has_protocol(protocol_id id) {
-        const protocol_vector::reader view{registry()};
+        const protocol_vector::reader view{protocol_registry()};
 
         return find_id(view, id) != nullptr;
     }
@@ -131,7 +136,7 @@ namespace astia::net {
         mm::shptr<protocol> value{};
 
         {
-            const protocol_vector::reader view{registry()};
+            const protocol_vector::reader view{protocol_registry()};
 
             if (const protocol_slot* found = find_id(view, id); found != nullptr)
                 value = found->value;
@@ -148,7 +153,7 @@ namespace astia::net {
         mm::shptr<protocol> value{};
 
         {
-            const protocol_vector::reader view{registry()};
+            const protocol_vector::reader view{protocol_registry()};
 
             if (const protocol_slot* found = find_id(view, id); found != nullptr)
                 value = found->value;

@@ -2543,7 +2543,9 @@ namespace astia::usb::xhci {
 
                 rndis_device_.set_name(generated.c_str());
 
-                if (!astia::net::devices().register_device(rndis_device_))
+                if (!astia::di::current()
+                         .resolve<astia::net::registry>()
+                         ->register_device(rndis_device_))
                     return false;
 
                 rndis_registered_ = true;
@@ -3595,7 +3597,9 @@ namespace astia::usb::xhci {
                 if (!rndis_registered_)
                     return;
 
-                (void) astia::net::devices().unregister_device(rndis_device_);
+                (void) astia::di::current()
+                    .resolve<astia::net::registry>()
+                    ->unregister_device(rndis_device_);
 
                 rndis_registered_ = false;
             }

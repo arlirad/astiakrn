@@ -3,25 +3,34 @@
 #include <astia/rcu/vector.hpp>
 
 #include "net_lock.hpp"
+#include "state.hpp"
 
 namespace astia::net {
-    namespace {
-        struct helper_slot {
+    struct address_helper_state {
+        struct slot {
             address_family            family{};
             mm::shptr<address_helper> value{};
         };
 
-        using helper_vector = rcu::vector<helper_slot>;
+        using vector = rcu::vector<slot>;
+
+        vector         registry{};
+        core::spinlock publisher_lock;
+    };
+
+    namespace {
+        using helper_slot   = address_helper_state::slot;
+        using helper_vector = address_helper_state::vector;
 
         helper_vector& helper_registry() {
-            static helper_vector value;
-
-            return value;
+            return detail::owned_state<address_helper_state>().registry;
         }
 
         /// Writers only: serializes check-then-push/erase; readers stay
         /// lock-free on the RCU snapshot.
-        core::spinlock publisher_lock;
+        core::spinlock& publisher_lock() {
+            return detail::owned_state<address_helper_state>().publisher_lock;
+        }
 
         const helper_slot* find_family(const helper_vector::reader& view,
                                        address_family               family) {
@@ -42,7 +51,7 @@ namespace astia::net {
         if (family == address_family::unspecified || value.width() == 0)
             return false;
 
-        detail::lock_guard guard(publisher_lock);
+        detail::lock_guard guard(publisher_lock());
 
         {
             const helper_vector::reader view{helper_registry()};
@@ -65,7 +74,7 @@ namespace astia::net {
         mm::shptr<address_helper> retiring{};
 
         {
-            detail::lock_guard guard(publisher_lock);
+            detail::lock_guard guard(publisher_lock());
 
             {
                 const helper_vector::reader view{helper_registry()};

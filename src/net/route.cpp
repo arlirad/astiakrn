@@ -1,3 +1,4 @@
+#include <astia/di/context.hpp>
 #include <astia/net/address_helper.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
@@ -239,7 +240,7 @@ namespace astia::net {
         if (protocol == protocol_id::none)
             return {};
 
-        const registry::reader view{devices()};
+        const registry::reader view{*di::current().resolve<registry>()};
 
         // Local delivery: an address owned by any interface, or a prefix
         // assigned to loopback, never leaves the host.
