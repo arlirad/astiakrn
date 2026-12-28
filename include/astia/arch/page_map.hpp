@@ -163,8 +163,8 @@ namespace astia::arch {
                    virt < atomic_ref<vaddr_t>(_window_end).load(memory_order::acquire);
         }
 
-        vaddr_t         _window_base  = 0;
-        vaddr_t         _window_end   = 0;
+        vaddr_t _window_base = 0;
+        vaddr_t _window_end  = 0;
     };
 
     /// The kernel's own address space, installed by the arch paging init

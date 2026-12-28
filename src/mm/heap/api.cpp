@@ -1,5 +1,5 @@
-#include <astia/arch/page_map.hpp>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
@@ -133,7 +133,8 @@ namespace astia::mm::heap {
         }
     } // namespace
 
-    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap, prepare_fn prepare) {
+    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap,
+                   prepare_fn prepare) {
         arch::interrupt_spinlock_guard guard(_lock);
 
         if (_initializing.load(astia::memory_order::acquire))
@@ -147,7 +148,7 @@ namespace astia::mm::heap {
         _bytes    = bytes;
         _mapper   = map;
         _unmapper = unmap;
-        _prepare = prepare;
+        _prepare  = prepare;
 
         _window_end.store(0, astia::memory_order::relaxed);
 
@@ -182,7 +183,7 @@ namespace astia::mm::heap {
 
         const map_fn     mapper   = _mapper;
         const unmap_fn   unmapper = _unmapper;
-        const prepare_fn prepare = _prepare;
+        const prepare_fn prepare  = _prepare;
 
         guard.unlock();
 

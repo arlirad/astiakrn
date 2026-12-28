@@ -88,9 +88,9 @@ namespace astia::mm {
             return _region != nullptr && index < _count;
         }
 
-        phys_region*   _region      = nullptr;
-        usz            _first       = 0;
-        usz            _count       = 0;
-        bool           _destination = false;
+        phys_region* _region      = nullptr;
+        usz          _first       = 0;
+        usz          _count       = 0;
+        bool         _destination = false;
     };
 } // namespace astia::mm

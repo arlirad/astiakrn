@@ -797,6 +797,18 @@ namespace astia::io::aio::dispatch {
                 if ((window == nullptr && !has_physical) || chunk == 0)
                     break;
 
+                if (out.buffered >= mm::iovec::max_segments)
+                    return error_t::einval;
+
+                if (has_physical && !out.mappings[out.buffered].map(physical, chunk))
+                    return error_t::enomem;
+
+                if (has_physical)
+                    window = out.mappings[out.buffered].mapped_address();
+
+                if (window == nullptr)
+                    return error_t::enomem;
+
                 out.buffers[out.buffered++] = {window, chunk, has_physical ? physical : 0,
                                                has_physical};
 

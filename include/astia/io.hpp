@@ -535,11 +535,11 @@ namespace astia::io {
         }
 
         private:
-        void*                _buffer    = nullptr;
-        u32                  _length    = 0;
-        u64                  _offset    = 0;
-        u64                  _physical  = 0;
-        u64                  _user_data = 0;
+        void*                _buffer       = nullptr;
+        u32                  _length       = 0;
+        u64                  _offset       = 0;
+        u64                  _physical     = 0;
+        u64                  _user_data    = 0;
         bool                 _has_physical = false;
         device_state         _device;
         const void*          _call_context            = nullptr;

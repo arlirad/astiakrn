@@ -118,7 +118,8 @@ namespace astia::mm {
 
         u64 frame = _region->page_base(page);
 
-        if (frame != allocator::invalid_frame) return frame;
+        if (frame != allocator::invalid_frame)
+            return frame;
 
         // Materialize zero-filled, like the demand-zero fault that would
         // otherwise have produced this page: the caller may be about to read

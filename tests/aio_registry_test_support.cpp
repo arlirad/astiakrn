@@ -5,8 +5,8 @@
 #include <astia/atomic.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/error.hpp>
-#include <astia/mm/heap.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/heap.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/optional.hpp>
 #include <astia/span.hpp>

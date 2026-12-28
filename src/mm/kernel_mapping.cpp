@@ -202,8 +202,7 @@ namespace astia::mm {
         const u64 span       = offset + bytes;
         const u64 page_count = span / page_size + (span % page_size != 0);
 
-        if (page_count == 0 || page_count > ~usz{0} ||
-            page_count > (~u64{0} / page_size))
+        if (page_count == 0 || page_count > ~usz{0} || page_count > (~u64{0} / page_size))
             return false;
 
         const usz pages = static_cast<usz>(page_count);

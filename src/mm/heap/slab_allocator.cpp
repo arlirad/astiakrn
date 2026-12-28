@@ -11,7 +11,7 @@ namespace astia::mm::heap::detail {
         _base.store(0, astia::memory_order::relaxed);
         _end.store(0, astia::memory_order::relaxed);
 
-        _mapper  = nullptr;
+        _mapper = nullptr;
 
         _cursor.store(0, astia::memory_order::relaxed);
         _generation.fetch_add(1, astia::memory_order::acq_rel);
@@ -33,7 +33,7 @@ namespace astia::mm::heap::detail {
     void slab_allocator::initialize(u8* base, usz bytes, page_mapper mapper) {
         const usz start = reinterpret_cast<usz>(base);
 
-        _mapper      = mapper;
+        _mapper = mapper;
 
         _base.store(start, astia::memory_order::relaxed);
         _end.store(start == 0 ? 0 : start + bytes, astia::memory_order::relaxed);
