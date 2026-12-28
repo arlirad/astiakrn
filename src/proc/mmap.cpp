@@ -448,7 +448,7 @@ namespace astia::proc {
                                   const mm::shptr<fs::open_file>& file, u64 file_offset,
                                   u64& base_out, usz region_page, bool shared, bool stack,
                                   u64 fixed_base, bool cow, bool beyond_eof, u64 floor,
-                                  bool internal_tls) {
+                                  bool internal_reserved) {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         // `pages` is a validated syscall length or an internal region size;
@@ -487,7 +487,7 @@ namespace astia::proc {
                     base + want > user_address_limit ||
                     !is_user_address_canonical(base) ||
                     !is_user_address_canonical(base + want - 1) ||
-                    (!internal_tls && overlaps_reserved_user_range(base, want)))
+                    (!internal_reserved && overlaps_reserved_user_range(base, want)))
                     base = 0;
 
                 for (mmap_region* it = _mmap_regions; base != 0 && it != nullptr;
@@ -647,7 +647,7 @@ namespace astia::proc {
         u64 out = 0;
 
         return install_mapping(base, pages, prot, region, mm::shptr<fs::open_file>{}, 0,
-                               out, region_page, false, false, base, cow);
+                               out, region_page, false, false, base, cow, false, 0, true);
     }
 
     bool process::grow_stack(mmap_region* vma, u64 addr, bool write) {
