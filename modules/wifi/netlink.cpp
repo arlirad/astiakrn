@@ -61,8 +61,19 @@ namespace astia::wifi {
             return static_cast<i32>(sizeof row);
         }
 
-        i32 fill_bss(usz index, span<u8> payload) {
-            device* entry = device_at(0);
+        i32 fill_bss(usz index, span<const u8> request, span<u8> payload) {
+            // Optional request body (astia_wifi_interface) selects the
+            // interface; an empty body keeps the old device-0 default.
+            astia_wifi_interface selector{};
+
+            if (!request.empty()) {
+                if (request.size() < sizeof selector)
+                    return 0;
+
+                __builtin_memcpy(&selector, request.data(), sizeof selector);
+            }
+
+            device* entry = device_at(selector.index);
             if (entry == nullptr)
                 return 0;
 
@@ -253,8 +264,8 @@ namespace astia::wifi {
 
         struct scan_results : astia::net::handler<scan_results, ASTIA_NL_WIFI_GET_SCAN,
                                                   astia::net::message_kind::dump> {
-            static i32 fill(usz index, span<u8> payload) {
-                return fill_bss(index, payload);
+            static i32 fill(usz index, span<const u8> request, span<u8> payload) {
+                return fill_bss(index, request, payload);
             }
         };
 

@@ -36,10 +36,13 @@ namespace astia::net {
     struct netlink_entry {
         message_kind kind = message_kind::request;
 
-        i32 (*fill)(usz index, span<u8> payload)          = nullptr;
-        i32 (*mutate)(span<const u8> body)                = nullptr;
-        usz (*event)(const void* value, span<u8> payload) = nullptr;
-        u8 group                                          = 0;
+        /// Largest dump request body carried to a fill callback.
+        static constexpr usz dump_request_max = 64;
+
+        i32 (*fill)(usz index, span<const u8> request, span<u8> payload) = nullptr;
+        i32 (*mutate)(span<const u8> body)                               = nullptr;
+        usz (*event)(const void* value, span<u8> payload)                = nullptr;
+        u8 group                                                         = 0;
     };
 
     /// Handler domain of netlink message types.  Open: modules may add their
@@ -87,8 +90,11 @@ namespace astia::net {
         static constexpr message_kind kind       = Kind;
         static constexpr u8           group      = Group;
 
-        static i32 fill_thunk(usz index, span<u8> payload) noexcept {
-            if constexpr (requires { Derived::fill(index, payload); })
+        static i32 fill_thunk(usz index, span<const u8> request,
+                              span<u8> payload) noexcept {
+            if constexpr (requires { Derived::fill(index, request, payload); })
+                return Derived::fill(index, request, payload);
+            else if constexpr (requires { Derived::fill(index, payload); })
                 return Derived::fill(index, payload);
             else
                 return 0;
