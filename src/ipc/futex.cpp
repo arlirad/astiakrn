@@ -4,6 +4,7 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/resource_limits.hpp>
@@ -150,14 +151,12 @@ namespace astia::proc {
         }
 
         u64 monotonic_now_ns() {
-            const u64 hz = arch::timer_hz();
-            if (hz == 0)
-                return 0;
-
-            const u64 ticks = arch::timer_ticks();
-
-            return (ticks / hz) * nanoseconds_per_second +
-                   (ticks % hz) * nanoseconds_per_second / hz;
+            // Futex timeouts are absolute deadlines against CLOCK_MONOTONIC
+            // (clock_gettime uses arch::timer_ns()).  Deriving "now" from
+            // timer ticks instead makes the two clocks disagree: the tick
+            // counter only starts when interrupts are unmasked, so every
+            // timed futex wait expired late by the whole masked boot interval.
+            return arch::timer_ns();
         }
 
         bool reserve_waiter() {
