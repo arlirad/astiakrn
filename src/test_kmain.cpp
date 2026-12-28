@@ -18,6 +18,8 @@ using logs = astia::log::context<"test">::child<"lifecycle">;
 #include "scheduler.hpp"
 #include "selftest.hpp"
 
+void* operator new(astia::usz size, void* where) noexcept;
+
 #ifndef ASTIA_RUN_SELFTEST
 #define ASTIA_RUN_SELFTEST 1
 #endif
@@ -252,16 +254,23 @@ namespace {
         co_return outcome;
     }
 
+    // The dependency context is a boot-lifetime singleton; keep it out of
+    // the kmain coroutine frame, which must fit the pool's frame slot.
+    alignas(astia::init::context) astia::u8
+        boot_context_storage[sizeof(astia::init::context)]{};
+
+    astia::init::context& boot_context() {
+        return *::new (static_cast<void*>(boot_context_storage)) astia::init::context{};
+    }
+
     /// The whole test-kernel flow, from early init through the userspace
     /// lifecycle.  Early init and the in-kernel selftests run synchronously
     /// before the first co_await; only the lifecycle images suspend.
-    astia::core::task<void> kmain(void* start_info) {
+    astia::core::task<void> kmain(void* start_info, astia::init::context& ctx) {
         logs::info("version=%s", ASTIA_VERSION_STRING);
         logs::info("kmain seed start_info=%p", start_info);
 
         astia::dev::set_framebuffer_console(ASTIA_FRAMEBUFFER_CONSOLE != 0);
-
-        astia::init::context ctx{};
 
         ctx.start_info = start_info;
 
@@ -358,7 +367,7 @@ namespace {
 } // namespace
 
 extern "C" void kmain_entry(void* start_info) {
-    (void) astia::proc::run_boot(kmain(start_info));
+    (void) astia::proc::run_boot(kmain(start_info, boot_context()));
     astia::arch::cpu::nointerrupts();
     halt();
 }
