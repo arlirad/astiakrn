@@ -27,9 +27,15 @@ namespace astia::io::aio {
             if (dev == nullptr)
                 return;
 
+            // Note the device even when its queue is momentarily empty: a
+            // request popped for submission is not parked again until
+            // submit() returns, and its completion interrupt can land in that
+            // window.  Dropping the notification here would lose the wakeup
+            // once the request is re-queued.  Service on an empty queue is a
+            // no-op.
             const auto device = dev->self_reference();
 
-            if (!device || device->pending().empty())
+            if (!device)
                 return;
 
             ready_files().note(device);
