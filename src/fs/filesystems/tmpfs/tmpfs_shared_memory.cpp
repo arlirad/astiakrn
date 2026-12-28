@@ -1,5 +1,6 @@
 #include <astia/mm/share.hpp>
 
+#include "../../state.hpp"
 #include "tmpfs_internal.hpp"
 
 namespace astia::fs::filesystems {
@@ -10,9 +11,7 @@ namespace astia::fs::filesystems {
 
     namespace {
         tmpfs_mount& shared_memory_mount() {
-            static tmpfs_mount mount;
-
-            return mount;
+            return detail::lazy_instance(detail::state().shared_memory);
         }
     } // namespace
 

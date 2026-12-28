@@ -1,17 +1,13 @@
 #include "readiness_waiter.hpp"
 
+#include "state.hpp"
+
 namespace astia::fs {
-    namespace {
-        core::spinlock g_waiter_lock;
-    } // namespace
-
     readiness_waiter_registry& readiness_waiters() {
-        static readiness_waiter_registry value;
-
-        return value;
+        return detail::state().readiness.waiters;
     }
 
     core::spinlock& readiness_waiter_lock() {
-        return g_waiter_lock;
+        return detail::state().readiness.lock;
     }
 } // namespace astia::fs

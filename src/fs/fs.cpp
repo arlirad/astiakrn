@@ -18,7 +18,9 @@
 #include "filesystems/tmpfs/tmpfs.hpp"
 #include "node.hpp"
 #include "path_service.hpp"
+#include "readiness_waiter.hpp"
 #include "socketer_internal.hpp"
+#include "state.hpp"
 
 void* operator new(astia::usz size, void* where) noexcept;
 
@@ -55,25 +57,13 @@ namespace astia::fs {
             u32         owner_generation;
         };
 
-        struct mount_snapshot_entry {
-            bool used  = false;
-            u32  index = 0;
-            char target[path_max]{};
-        };
+        using mount_snapshot_entry = mount_snapshot_state::entry;
 
         type_entry  types[max_types];
         mount_entry mounts[max_mounts];
 
-        // Single-threaded first use (astiakrn#479): the kernel builds with
-        // -fno-threadsafe-statics, so this function-local static has no
-        // initialization guard.  fs::init() touches it during boot-time fs
-        // init, before another thread can race here - readers such as
-        // find_mount_snapshot_index() call it without mount_registry_lock on
-        // that assumption.
         rcu::vector<mount_snapshot_entry>& mount_snapshot_vector() {
-            static rcu::vector<mount_snapshot_entry> value;
-
-            return value;
+            return detail::state().mount_snapshot.entries;
         }
 
         core::spinlock mount_registry_lock;
@@ -585,7 +575,6 @@ namespace astia::fs {
             return hash | (u64{1} << 63);
         }
 
-        filesystems::tmpfs tmpfs_type_instance;
     } // namespace
 
     u32 detail::allocate_mount_device() {
@@ -617,6 +606,8 @@ namespace astia::fs {
         // fs init runs on the boot thread, so touch them all here before
         // anything can race.
         (void) mount_snapshot_vector();
+        (void) readiness_waiters();
+        (void) readiness_waiter_lock();
         prime_socketer_registry();
 
         for (u32 i = 0; i < max_types; ++i) {
@@ -637,10 +628,11 @@ namespace astia::fs {
 
         reset_device_registry();
 
-        const bool ok = register_type(&filesystems::initrd_type()) == 0 &&
-                        register_type(&filesystems::overlay_type()) == 0 &&
-                        register_type(&tmpfs_type_instance) == 0 &&
-                        (!mount_tmp || mount_type("tmpfs", "/tmp") == 0);
+        const bool ok =
+            register_type(&filesystems::initrd_type()) == 0 &&
+            register_type(&filesystems::overlay_type()) == 0 &&
+            register_type(&detail::lazy_instance(detail::state().tmpfs_instance)) == 0 &&
+            (!mount_tmp || mount_type("tmpfs", "/tmp") == 0);
 
         bootstrapping = false;
 
