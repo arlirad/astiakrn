@@ -200,6 +200,10 @@ namespace astia::fs {
 
                 request.nonblock(nonblock);
                 request.uncached(uncached);
+
+                if (entry.has_physical_dma)
+                    request.physical(entry.physical);
+
                 request.call_context(call_context);
                 request.wake_handler_set(wake_file, node);
                 request.owner(caller == nullptr ? io::submitter{}

@@ -90,6 +90,7 @@ namespace {
         astia::u32          generation          = 0;
         astia::io::request* request             = nullptr;
         long                result              = 0;
+        bool                direct_dma          = false;
         dma                 bounce;
     };
 
@@ -487,7 +488,7 @@ namespace {
                 long result =
                     status == 0 ? static_cast<long>(found.request->length()) : -5;
 
-                if (status == 0 &&
+                if (status == 0 && !found.direct_dma &&
                     found.request->direction() == astia::io::direction::input) {
                     auto* destination =
                         static_cast<unsigned char*>(found.request->buffer());
@@ -955,9 +956,6 @@ namespace {
 
                 pending = {};
 
-                if (!pending.bounce.allocate(nvme_protocol::page_count(request.length())))
-                    return -12;
-
                 pending.used          = true;
                 pending.request       = &request;
                 pending.hardware_done = false;
@@ -968,8 +966,24 @@ namespace {
 
                 pending.cid = allocate_cid();
 
+                command command_value{};
+
                 const bool write = request.direction() == astia::io::direction::output;
-                if (write) {
+                const bool direct =
+                    request.has_physical() &&
+                    nvme_protocol::set_prp(command_value, request.physical(),
+                                           request.length());
+
+                pending.direct_dma = direct;
+
+                if (!direct && !pending.bounce.allocate(
+                                   nvme_protocol::page_count(request.length()))) {
+                    pending = {};
+
+                    return -12;
+                }
+
+                if (!direct && write) {
                     auto* source = static_cast<const unsigned char*>(request.buffer());
                     auto* target = static_cast<unsigned char*>(pending.bounce.data());
 
@@ -978,14 +992,12 @@ namespace {
                     }
                 }
 
-                command command_value{};
-
                 command_value.dword[0] = (write ? io_write : io_read) |
                                          (static_cast<unsigned>(pending.cid) << 16);
                 command_value.dword[1] = value.id;
 
-                if (!set_prp(command_value, pending.bounce.physical(),
-                             request.length())) {
+                if (!direct && !set_prp(command_value, pending.bounce.physical(),
+                                        request.length())) {
                     pending.bounce.release();
 
                     pending = {};

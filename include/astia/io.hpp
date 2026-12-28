@@ -187,6 +187,19 @@ namespace astia::io {
             return _offset;
         }
 
+        bool has_physical() const {
+            return _has_physical;
+        }
+
+        u64 physical() const {
+            return _physical;
+        }
+
+        void physical(u64 value) {
+            _physical     = value;
+            _has_physical = true;
+        }
+
         u64 user_data() const {
             return _user_data;
         }
@@ -371,6 +384,8 @@ namespace astia::io {
             _length                = length;
             _offset                = offset;
             _device.owner          = nullptr;
+            _physical              = 0;
+            _has_physical          = false;
             _call_context          = nullptr;
             _device.offset_applied = false;
             _complete              = false;
@@ -500,7 +515,9 @@ namespace astia::io {
         void*                _buffer    = nullptr;
         u32                  _length    = 0;
         u64                  _offset    = 0;
+        u64                  _physical  = 0;
         u64                  _user_data = 0;
+        bool                 _has_physical = false;
         device_state         _device;
         const void*          _call_context            = nullptr;
         astia::io::direction _direction               = astia::io::direction::input;
