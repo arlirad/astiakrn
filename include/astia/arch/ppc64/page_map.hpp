@@ -48,6 +48,11 @@ namespace astia::arch::ppc64 {
     /// the frame allocator can use RAM beyond the early identity window.
     inline constexpr u64 direct_map_base = 0xD000000000000000ull;
 
+    /// Maximum span reserved for direct-map segments.  Runtime segment
+    /// pressure can make the prepared map smaller; the common range query
+    /// reports that effective coverage.
+    inline constexpr u64 direct_map_span = 0xD0000000ull;
+
     /// Register the kernel segments that will carry the direct map for
     /// [0, top) and remember which parts of `memory` are usable.  Returns the
     /// highest physical byte that is covered; a caller must not publish

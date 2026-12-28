@@ -33,8 +33,8 @@ namespace astia::acpi::detail {
             return false;
 
         reader = {
-            identity_limit,       mapped,  window, astia::arch::kernel_base,
-            read_through_mapping, nullptr, &map,
+            identity_limit,       mapped,  window, astia::arch::direct_map_base,
+            read_through_mapping, nullptr, &map,   astia::arch::direct_map_contains,
         };
 
         return true;

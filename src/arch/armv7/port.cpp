@@ -517,7 +517,12 @@ namespace astia::arch {
     const u64 image_base = 0x40200000ull;
     // No recursive window and no direct map contract yet.
     const u64 recursive_base   = 0;
+    const u64 direct_map_base  = kernel_base;
     const u64 direct_map_limit = 0;
+
+    bool direct_map_contains(u64, u64 size) {
+        return size == 0;
+    }
 
     void cpu::halt() {
         __asm__ volatile("wfi");

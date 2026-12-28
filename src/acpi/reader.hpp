@@ -7,14 +7,15 @@
 
 namespace astia::acpi::detail {
     struct physical_reader {
-        u64 identity_limit                   = 0;
-        u64 mapped_limit                     = 0;
-        u64 direct_limit                     = 0;
-        u64 direct_base                      = 0;
+        u64 identity_limit                             = 0;
+        u64 mapped_limit                               = 0;
+        u64 direct_limit                               = 0;
+        u64 direct_base                                = 0;
         bool (*read_mapped)(void* context, u64 address, u8* destination,
-                            usz length)      = nullptr;
-        void*                 mapped_context = nullptr;
-        const mm::memory_map* memory         = nullptr;
+                            usz length)                = nullptr;
+        void*                 mapped_context           = nullptr;
+        const mm::memory_map* memory                   = nullptr;
+        bool (*direct_contains)(u64 address, u64 size) = nullptr;
     };
 
     /// True when [first, end) lies inside one firmware-described range that
@@ -52,8 +53,11 @@ namespace astia::acpi::detail {
             return true;
         }
 
+        const bool direct_range = reader->direct_contains == nullptr ||
+                                  reader->direct_contains(address, length);
+
         if (end <= reader->mapped_limit && address <= ~u64{0} - reader->direct_base &&
-            reader->memory != nullptr &&
+            reader->memory != nullptr && direct_range &&
             direct_map_covers(*reader->memory, address, end)) {
             __builtin_memcpy(destination,
                              reinterpret_cast<const void*>(reader->direct_base + address),
