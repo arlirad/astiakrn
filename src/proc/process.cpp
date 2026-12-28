@@ -1320,6 +1320,31 @@ namespace astia::proc {
     void process::interrupt_signal_io(signal_number signal) {
         const auto disposition = _signals.disposition(signal);
 
+        // The synchronous AIO park waits on the notify word with futex and
+        // installs its SIGAIO handler with SA_RESTART.  A handler still has to
+        // run while a thread is parked there: the handler bumps the notify
+        // word and wakes every peer sharing it.  Wake a futex waiter without
+        // turning the signal into EINTR for unrelated blocking syscalls.
+        if (signal == signal_number::aio &&
+            disposition.action == signal_action::handler &&
+            (disposition.flags & ASTIA_SA_RESTART) != 0) {
+            const signal_mask bit = signal_bit(signal);
+
+            for (u32 i = 0; i < max_threads_per_process; ++i) {
+                const auto value = thread_at(i);
+                if (!value)
+                    continue;
+
+                if ((value->signals().blocked() & bit) != 0)
+                    continue;
+
+                if (futex_interrupt_process(this, signal))
+                    return;
+            }
+
+            return;
+        }
+
         const bool interrupt =
             disposition.action == signal_action::handler
                 ? (disposition.flags & ASTIA_SA_RESTART) == 0
