@@ -192,7 +192,7 @@ jobs:
             toolchain: sparc64-sun4u
             platform: sun4u
             boot: sun4u
-            apt_extra: binutils-sparc64-linux-gnu g++-sparc64-linux-gnu libc++-18-dev
+            apt_extra: binutils-sparc64-linux-gnu libgcc-13-dev-sparc64-cross libc++-18-dev
     steps:
       - name: Check out this kernel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -266,9 +266,12 @@ jobs:
         run: |
           extra=()
           if [[ "${{ matrix.arch }}" == "sparc64" ]]; then
+            sparc64_libgcc="$(dpkg -L libgcc-13-dev-sparc64-cross |
+              awk '/\/libgcc\.a$/ { print; exit }')"
+            test -n "$sparc64_libgcc"
             extra+=(
               -DASTIA_SPARC64_BINUTILS=/usr
-              -DASTIA_SPARC64_LIBGCC="$(sparc64-linux-gnu-gcc -print-libgcc-file-name)"
+              -DASTIA_SPARC64_LIBGCC="$sparc64_libgcc"
             )
           fi
           cmake -S . -B build -G Ninja \
