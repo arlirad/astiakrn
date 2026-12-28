@@ -15,7 +15,7 @@ target_include_directories(sparc_sun4m_stage PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4m/arch/sparc
 )
 
-target_link_libraries(sparc_sun4m_stage PUBLIC arch_sparc plat_sparc_sun4m libcore)
+target_link_libraries(sparc_sun4m_stage PUBLIC plat_sparc_sun4m arch_sparc libcore)
 
 # SPARC V8 bring-up stage.  The image is deliberately self-contained: it
 # links the arch and platform libraries only, not the generic kernel graph.
