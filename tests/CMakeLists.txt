@@ -447,6 +447,14 @@ astia_add_host_test(astia_sparc_context_registry_test sparc_context_registry_tes
 target_include_directories(astia_sparc_context_registry_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
 astia_add_test_label(astia_sparc_context_registry_test "sparc;deterministic;host")
+
+# sparc64 context FPU image: the switch assembly addresses it by offset and
+# the fork wiring will copy it whole.  Host layout pins only; the host cannot
+# execute SPARC instructions.
+astia_add_host_test(astia_sparc64_context_layout_test sparc64_context_layout_test.cpp)
+target_include_directories(astia_sparc64_context_layout_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc64)
+astia_add_test_label(astia_sparc64_context_layout_test "sparc64;arch;host;deterministic")
 astia_add_host_test(astia_sparc_mmu_access_test sparc_mmu_access_test.cpp)
 target_include_directories(astia_sparc_mmu_access_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc)
