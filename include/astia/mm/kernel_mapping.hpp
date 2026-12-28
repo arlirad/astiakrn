@@ -21,9 +21,11 @@ namespace astia::mm {
 
         bool reserve(usz pages);
         bool install(usz index, paddr_t physical);
+        bool map(paddr_t physical, usz bytes);
         void release();
 
         void* address(usz index = 0) const;
+        void* mapped_address() const;
 
         bool valid() const {
             return _base != 0;
@@ -39,6 +41,7 @@ namespace astia::mm {
         u64 _base      = 0;
         usz _pages     = 0;
         usz _mapped    = 0;
+        u64 _offset    = 0;
         u8* _installed = nullptr;
     };
 } // namespace astia::mm

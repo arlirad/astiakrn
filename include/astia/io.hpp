@@ -4,6 +4,7 @@
 #include <astia/common.hpp>
 #include <astia/core/cancellation.hpp>
 #include <astia/core/completion.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/uptr.hpp>
 
 #if defined(__SANITIZE_THREAD__)
@@ -198,6 +199,28 @@ namespace astia::io {
         void physical(u64 value) {
             _physical     = value;
             _has_physical = true;
+        }
+
+        /// Borrow a kernel address for this request only.  A physical request
+        /// gets a fresh mapping owned by `mapping`; callers must keep that
+        /// object alive only for the synchronous operation that uses `value`.
+        /// The mapping must be released before the request parks.
+        bool map_buffer(mm::kernel_mapping& mapping, void*& value) const {
+            if (_buffer != nullptr || !_has_physical) {
+                value = _buffer;
+
+                return value != nullptr || _length == 0;
+            }
+
+            if (!mapping.map(_physical, _length)) {
+                value = nullptr;
+
+                return false;
+            }
+
+            value = mapping.mapped_address();
+
+            return value != nullptr;
         }
 
         u64 user_data() const {

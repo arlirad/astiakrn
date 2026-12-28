@@ -109,10 +109,11 @@ namespace astia::mm {
 
     kernel_mapping::kernel_mapping(kernel_mapping&& other) noexcept
         : _base(other._base), _pages(other._pages), _mapped(other._mapped),
-          _installed(other._installed) {
+          _offset(other._offset), _installed(other._installed) {
         other._base      = 0;
         other._pages     = 0;
         other._mapped    = 0;
+        other._offset    = 0;
         other._installed = nullptr;
     }
 
@@ -123,10 +124,12 @@ namespace astia::mm {
             _base            = other._base;
             _pages           = other._pages;
             _mapped          = other._mapped;
+            _offset          = other._offset;
             _installed       = other._installed;
             other._base      = 0;
             other._pages     = 0;
             other._mapped    = 0;
+            other._offset    = 0;
             other._installed = nullptr;
         }
 
@@ -158,6 +161,7 @@ namespace astia::mm {
         _installed = installed.value;
         _pages     = pages;
         _mapped    = 0;
+        _offset    = 0;
 
         return true;
     }
@@ -185,6 +189,43 @@ namespace astia::mm {
         return true;
     }
 
+    bool kernel_mapping::map(paddr_t physical, usz bytes) {
+        if (bytes == 0)
+            return false;
+
+        const u64 offset = physical & page_mask;
+        const u64 page   = physical - offset;
+
+        if (bytes > ~u64{0} - offset)
+            return false;
+
+        const u64 span       = offset + bytes;
+        const u64 page_count = span / page_size + (span % page_size != 0);
+
+        if (page_count == 0 || page_count > ~usz{0} ||
+            page_count > (~u64{0} / page_size))
+            return false;
+
+        const usz pages = static_cast<usz>(page_count);
+
+        if (!reserve(pages))
+            return false;
+
+        for (usz index = 0; index < pages; ++index) {
+            const u64 delta = static_cast<u64>(index) * page_size;
+
+            if (page > ~u64{0} - delta || !install(index, page + delta)) {
+                release();
+
+                return false;
+            }
+        }
+
+        _offset = offset;
+
+        return true;
+    }
+
     void kernel_mapping::release() {
         if (_base == 0)
             return;
@@ -205,6 +246,7 @@ namespace astia::mm {
         _base      = 0;
         _pages     = 0;
         _mapped    = 0;
+        _offset    = 0;
         _installed = nullptr;
     }
 
@@ -215,20 +257,29 @@ namespace astia::mm {
         return reinterpret_cast<void*>(_base + static_cast<u64>(index) * page_size);
     }
 
+    void* kernel_mapping::mapped_address() const {
+        auto* base = address();
+
+        return base == nullptr ? nullptr : static_cast<u8*>(base) + _offset;
+    }
+
     void kernel_mapping::swap(kernel_mapping& other) noexcept {
         const u64 base   = _base;
         const usz pages  = _pages;
         const usz mapped = _mapped;
+        const u64 offset = _offset;
 
         u8* installed = _installed;
 
         _base            = other._base;
         _pages           = other._pages;
         _mapped          = other._mapped;
+        _offset          = other._offset;
         _installed       = other._installed;
         other._base      = base;
         other._pages     = pages;
         other._mapped    = mapped;
+        other._offset    = offset;
         other._installed = installed;
     }
 } // namespace astia::mm
@@ -240,10 +291,11 @@ namespace astia::mm {
 
     kernel_mapping::kernel_mapping(kernel_mapping&& other) noexcept
         : _base(other._base), _pages(other._pages), _mapped(other._mapped),
-          _installed(other._installed) {
+          _offset(other._offset), _installed(other._installed) {
         other._base      = 0;
         other._pages     = 0;
         other._mapped    = 0;
+        other._offset    = 0;
         other._installed = nullptr;
     }
 
@@ -252,10 +304,12 @@ namespace astia::mm {
             _base            = other._base;
             _pages           = other._pages;
             _mapped          = other._mapped;
+            _offset          = other._offset;
             _installed       = other._installed;
             other._base      = 0;
             other._pages     = 0;
             other._mapped    = 0;
+            other._offset    = 0;
             other._installed = nullptr;
         }
 
@@ -266,6 +320,7 @@ namespace astia::mm {
         _pages     = pages;
         _mapped    = 0;
         _base      = pages == 0 ? 0 : 1;
+        _offset    = 0;
         _installed = nullptr;
 
         return pages != 0;
@@ -280,10 +335,40 @@ namespace astia::mm {
         return true;
     }
 
+    bool kernel_mapping::map(paddr_t physical, usz bytes) {
+        if (bytes == 0)
+            return false;
+
+        const u64 offset     = physical & page_mask;
+        const u64 span       = offset + bytes;
+        const u64 page_count = span / page_size + (span % page_size != 0);
+
+        if (span < offset || page_count == 0 || page_count > ~usz{0})
+            return false;
+
+        const usz pages = static_cast<usz>(page_count);
+
+        if (!reserve(pages))
+            return false;
+
+        for (usz index = 0; index < pages; ++index) {
+            if (!install(index, 0)) {
+                release();
+
+                return false;
+            }
+        }
+
+        _offset = offset;
+
+        return true;
+    }
+
     void kernel_mapping::release() {
         _base      = 0;
         _pages     = 0;
         _mapped    = 0;
+        _offset    = 0;
         _installed = nullptr;
     }
 
@@ -291,20 +376,27 @@ namespace astia::mm {
         return nullptr;
     }
 
+    void* kernel_mapping::mapped_address() const {
+        return nullptr;
+    }
+
     void kernel_mapping::swap(kernel_mapping& other) noexcept {
         const u64 base   = _base;
         const usz pages  = _pages;
         const usz mapped = _mapped;
+        const u64 offset = _offset;
 
         u8* installed = _installed;
 
         _base            = other._base;
         _pages           = other._pages;
         _mapped          = other._mapped;
+        _offset          = other._offset;
         _installed       = other._installed;
         other._base      = base;
         other._pages     = pages;
         other._mapped    = mapped;
+        other._offset    = offset;
         other._installed = installed;
     }
 } // namespace astia::mm

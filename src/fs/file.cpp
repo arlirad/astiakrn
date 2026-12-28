@@ -12,10 +12,15 @@ namespace astia::fs {
         // is marked complete before the engine can mistake the two and wait
         // for a resume that never comes.  A node that genuinely can be "not
         // ready" overrides submit(), parks, and resumes by stage instead.
-        const long result =
-            request.direction() == io::direction::input
-                ? read_ready(request.buffer(), request.length(), request.offset())
-                : write_ready(request.buffer(), request.length(), request.offset());
+        mm::kernel_mapping mapping;
+        void*              buffer = nullptr;
+
+        if (!request.map_buffer(mapping, buffer))
+            return -ENOMEM;
+
+        const long result = request.direction() == io::direction::input
+                                ? read_ready(buffer, request.length(), request.offset())
+                                : write_ready(buffer, request.length(), request.offset());
         if (result == 0)
             request.complete(true);
 

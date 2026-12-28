@@ -13,13 +13,12 @@
 // closes the TOCTOU the syscall boundary warns about ("it is TOCTOU against a
 // concurrent munmap from another thread of the same process; blocking
 // syscalls must therefore keep no user pointer across the block"), and what
-// lets a device move bytes or program DMA without racing the page tables:
-// the addresses it is given stay mapped and stay backed until unpin().
+// lets a device use the pinned physical frames without racing the page tables.
 //
-// v1 pins a range inside a *single* phys_region.  The pin owns a separate
-// cacheable kernel window for the pages, so CPU access stays valid even after
-// the submitting process changes its user mappings.  The physical address is
-// kept independently for devices that program DMA themselves.
+// v1 pins a range inside a *single* phys_region.  The physical address is kept
+// independently for devices that program DMA themselves.  A compatibility
+// kernel alias is created only when a legacy CPU caller asks for direct();
+// normal DMA submission does not allocate a virtual alias.
 //
 // The pin holds two references on the region, and it needs both.  The
 // mapping coverage keeps every frame out of the allocator; the allocation
@@ -70,8 +69,8 @@ namespace astia::mm {
             return _count;
         }
 
-        /// Kernel address of page `index` — what a device should be handed.
-        /// nullptr for an index outside [0, pages()).
+        /// Compatibility kernel address of page `index` for a CPU caller.
+        /// nullptr for an index outside [0, pages()) or when mapping fails.
         void* direct(usz index = 0) const;
 
         /// Physical address of page `index`, for a device that programs its

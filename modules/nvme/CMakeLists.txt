@@ -59,12 +59,14 @@ set(ASTIA_NVME_TEARDOWN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_teardown_unit)
 astia_add_host_unit(
         OUTPUT ${ASTIA_NVME_TEARDOWN_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_teardown_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
@@ -80,12 +82,14 @@ set(ASTIA_NVME_START_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_start_unit)
 astia_add_host_unit(
         OUTPUT ${ASTIA_NVME_START_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_start_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
@@ -101,12 +105,14 @@ set(ASTIA_NVME_ASYNC_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_async_unit)
 astia_add_host_unit(
         OUTPUT ${ASTIA_NVME_ASYNC_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_async_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp

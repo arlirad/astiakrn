@@ -95,8 +95,9 @@ namespace astia::fs {
                 // served, so the offsets come from the requested lengths, not
                 // from the served total.
                 for (usz i = 0; i < count; ++i) {
-                    entries[i] = {buffers[base + i].data, buffers[base + i].length,
-                                  position};
+                    entries[i] = {buffers[base + i].data, buffers[base + i].length, position,
+                                  buffers[base + i].physical,
+                                  buffers[base + i].has_physical_dma};
                     position += buffers[base + i].length;
                     requested += static_cast<i64>(buffers[base + i].length);
                 }
@@ -371,6 +372,8 @@ namespace astia::fs {
 
                     request.nonblock(nonblock);
                     request.uncached(uncached);
+                    if (entry.has_physical_dma)
+                        request.physical(entry.physical);
                     request.call_context(call_context);
                     request.wake_handler_set(wake_file, node);
                     request.owner(caller == nullptr

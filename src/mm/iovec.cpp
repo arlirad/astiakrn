@@ -155,8 +155,8 @@ namespace astia::mm {
             return segment.base + byte; // kernel memory: nothing was pinned
         }
 
-        // The pin owns a stable kernel mapping for each page, so the window
-        // stays valid while the asynchronous operation is parked.
+        // This legacy accessor asks the pin for a compatibility mapping. New
+        // asynchronous users carry the physical address instead.
         return static_cast<u8*>(segment.frames.direct(byte / phys_region::frame_size)) +
                (byte % phys_region::frame_size);
     }

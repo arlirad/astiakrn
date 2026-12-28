@@ -1228,9 +1228,22 @@ namespace {
 
             pending.direct_dma = io.has_physical();
 
-            if (write && !pending.direct_dma)
+            if (write && !pending.direct_dma) {
+                astia::mm::kernel_mapping mapping;
+                void*                     source_buffer = nullptr;
+
+                if (!io.map_buffer(mapping, source_buffer)) {
+                    pending.request.release();
+                    _requestqueue.release_descriptors(head, count);
+
+                    pending = {};
+
+                    return -12;
+                }
+
                 copy_bytes(static_cast<unsigned char*>(pending.request.data()) + 64,
-                           io.buffer(), io.length());
+                           source_buffer, io.length());
+            }
 
             if (!enqueue(pending.request, head, 64, io.length(), write, status_offset,
                          write ? _requestout : _requestin, io.offset(),
@@ -1346,7 +1359,13 @@ namespace {
                     return 0;
                 }
 
-                copy_bytes(pending.io->buffer(), bytes + 64, pending.length);
+                astia::mm::kernel_mapping mapping;
+                void*                     destination = nullptr;
+
+                if (!pending.io->map_buffer(mapping, destination))
+                    return complete_with_error(-12);
+
+                copy_bytes(destination, bytes + 64, pending.length);
 
                 pending.result        = static_cast<long>(pending.length);
                 pending.completed     = true;

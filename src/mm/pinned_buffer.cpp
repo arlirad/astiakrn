@@ -64,22 +64,6 @@ namespace astia::mm {
         _count       = count;
         _destination = destination;
 
-        if (!_mapping.reserve(count)) {
-            release();
-
-            return false;
-        }
-
-        if (!region->lazy()) {
-            for (usz index = 0; index < count; ++index) {
-                if (!_mapping.install(index, phys(index))) {
-                    release();
-
-                    return false;
-                }
-            }
-        }
-
         return true;
     }
 
@@ -116,7 +100,16 @@ namespace astia::mm {
 
         auto* self = const_cast<pinned_buffer*>(this);
 
-        if (self->phys(index) == allocator::invalid_frame)
+        const u64 frame = self->phys(index);
+
+        if (frame == allocator::invalid_frame)
+            return nullptr;
+
+        if (!self->_mapping.valid() && !self->_mapping.reserve(self->_count))
+            return nullptr;
+
+        if (self->_mapping.address(index) == nullptr &&
+            !self->_mapping.install(index, frame))
             return nullptr;
 
         return _mapping.address(index);
@@ -154,12 +147,7 @@ namespace astia::mm {
 
         u64 frame = _region->page_base(page);
 
-        if (frame != allocator::invalid_frame) {
-            if (_mapping.address(index) == nullptr)
-                (void) _mapping.install(index, frame);
-
-            return frame;
-        }
+        if (frame != allocator::invalid_frame) return frame;
 
         // Materialize zero-filled, like the demand-zero fault that would
         // otherwise have produced this page: the caller may be about to read
@@ -168,9 +156,6 @@ namespace astia::mm {
             return allocator::invalid_frame;
 
         frame = _region->page_base(page);
-
-        if (frame != allocator::invalid_frame && _mapping.address(index) == nullptr)
-            (void) _mapping.install(index, frame);
 
         return frame;
     }

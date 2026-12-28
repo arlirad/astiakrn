@@ -80,7 +80,10 @@ namespace astia::dev::blk {
         protected:
         /// Bounds and block alignment, as a device needs them.
         long validate_request(const io::request& request) const {
-            return validate(request.buffer(), request.length(), request.offset());
+            return validate(request.buffer() != nullptr || request.has_physical()
+                                ? reinterpret_cast<void*>(1)
+                                : nullptr,
+                            request.length(), request.offset());
         }
 
         /// Bounds only: a request the cache can serve byte-wise does not have

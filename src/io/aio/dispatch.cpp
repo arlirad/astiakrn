@@ -792,10 +792,10 @@ namespace astia::io::aio::dispatch {
                 usz chunk    = out.entries.chunk();
                 u64 physical = out.entries.physical();
 
-                if (window == nullptr || chunk == 0)
-                    break;
-
                 const bool has_physical = physical != mm::allocator::invalid_frame;
+
+                if ((window == nullptr && !has_physical) || chunk == 0)
+                    break;
 
                 out.buffers[out.buffered++] = {window, chunk, has_physical ? physical : 0,
                                                has_physical};

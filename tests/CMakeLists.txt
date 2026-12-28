@@ -139,6 +139,7 @@ add_library(astia_test_support STATIC
         support/cpu_relax_host.cpp
         support/interrupts_host.cpp
         support/platform_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
         # arch layout constants referenced by inline kernel headers (e.g.
         # kernel_span_ok's kernel_base) that tests include.
@@ -147,6 +148,9 @@ add_library(astia_test_support STATIC
 )
 set_source_files_properties(support/main.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-threadsafe-statics")
+set_source_files_properties(
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
+        PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
 set_source_files_properties(
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-sanitize=vptr")
