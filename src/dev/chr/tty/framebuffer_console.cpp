@@ -4,6 +4,7 @@
 #include <astia/mm/frame/allocator.hpp>
 
 #include "../../console.hpp"
+#include "../../state.hpp"
 #include "virtual_terminal.hpp"
 
 extern "C" {
@@ -12,11 +13,13 @@ extern const unsigned char _binary_aex2_font_psf_end[];
 }
 
 namespace astia::dev {
+    struct framebuffer_console_state {
+        framebuffer_console display{};
+    };
+
     namespace {
         framebuffer_console& display() {
-            static framebuffer_console value;
-
-            return value;
+            return detail::field(detail::state().framebuffer).display;
         }
     } // namespace
 

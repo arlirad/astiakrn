@@ -8,6 +8,7 @@
 #include <astia/init.hpp>
 #include <astia/mm/shptr.hpp>
 
+#include "../dev/state.hpp"
 #include "event_publisher.hpp"
 #include "event_queue.hpp"
 
@@ -44,7 +45,9 @@ namespace astia::input {
 
             return mask;
         }
+    } // namespace
 
+    namespace {
         /// /dev/input0: the kernel input core's event stream.  One
         /// instance is registered on the device node; every open shares it.
         class event_file final : public fs::file,
@@ -71,11 +74,16 @@ namespace astia::input {
             core::wait_queue _waiters{};
             core::spinlock   _lock{};
         };
+    } // namespace
 
+    struct input_event_state {
+        event_file file{};
+    };
+
+    namespace {
         event_file& event() {
-            static event_file instance;
-
-            return instance;
+            return astia::dev::detail::field(astia::dev::detail::state().input_event)
+                .file;
         }
 
         core::task<i64> event_file::readv(span<const fs::buffer> buffers, u64,

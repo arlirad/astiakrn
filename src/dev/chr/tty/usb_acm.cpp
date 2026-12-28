@@ -4,29 +4,23 @@
 
 #include "../../../sys/aio.hpp"
 #include "../../device_file.hpp"
+#include "../../state.hpp"
 
 namespace astia::dev {
-    namespace {
-        // Function-local: a namespace-scope usb_acm would register its
-        // destructor in .init_array, and the x86_64 entry runs no static
-        // constructors (astiakrn#419/#1255).  The terminal lives as long as
-        // the machine does.  First use is single-threaded (boot), and the
-        // kernel builds with -fno-threadsafe-statics, so the .bss guard needs
-        // no lock.
-        usb_acm& acm_terminal() {
-            static usb_acm value{"acm"};
+    struct usb_acm_state {
+        usb_acm     acm;
+        device_file file;
 
-            return value;
+        usb_acm_state() : acm{"acm"}, file{&acm} {}
+    };
+
+    namespace {
+        usb_acm& acm_terminal() {
+            return detail::field(detail::state().usb_acm).acm;
         }
 
-        /// The file object is function-local: a namespace-scope device_file
-        /// would register its destructor from a boot-time initializer, and
-        /// the kernel keeps its constructor allowlist for objects that
-        /// genuinely need one.
         device_file& acm_file() {
-            static device_file file{&acm_terminal()};
-
-            return file;
+            return detail::field(detail::state().usb_acm).file;
         }
 
         bool register_acm_node(const char* name) {
