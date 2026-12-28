@@ -2,6 +2,8 @@
 
 #include <astia/boot/framebuffer.hpp>
 #include <astia/common.hpp>
+#include <astia/core/cancellation.hpp>
+#include <astia/core/task.hpp>
 #include <astia/optional.hpp>
 
 namespace astia::mm {
@@ -15,6 +17,7 @@ namespace astia::gfx {
         cpu_write       = 1u << 1,
         write_combining = 1u << 2,
         contiguous      = 1u << 3,
+        gpu             = 1u << 4,
     };
 
     constexpr surface_usage operator|(surface_usage a, surface_usage b) {
@@ -40,6 +43,34 @@ namespace astia::gfx {
         u32                            pitch  = 0;
         boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
         surface_usage usage = surface_usage::cpu_write | surface_usage::write_combining;
+    };
+
+    enum class gpu_sync_direction : u32 {
+        host_to_device = 0,
+        device_to_host = 1,
+    };
+
+    /// GPU backend identity exposed to the DRM compatibility front end.
+    /// `driver` is null for a display-only device with no command engine.
+    struct gpu_adapter_info {
+        const char* driver = nullptr;
+        u8          uuid[16]{};
+        u16         pci_vendor = 0;
+        u16         pci_device = 0;
+    };
+
+    struct gpu_context_desc {
+        u32         capset      = 0;
+        u32         flags       = 0;
+        const void* params      = nullptr;
+        usz         params_size = 0;
+    };
+
+    struct gpu_submit {
+        u32         context       = 0;
+        u32         flags         = 0;
+        const void* commands      = nullptr;
+        usz         command_bytes = 0;
     };
 
     struct surface_info {
@@ -272,6 +303,76 @@ namespace astia::gfx {
         /// copy through the surface mappings; a GPU driver may override it.
         virtual bool blit(surface& destination, const surface& source,
                           const rect& source_rect, const rect& destination_rect);
+
+        /// GPU backend identity.  A display-only device returns a zero
+        /// adapter info (null `driver`) and fails the operations below.
+        virtual gpu_adapter_info gpu_identity() const {
+            return {};
+        }
+
+        /// Backend-specific `GET_PARAM` query.  Returns false when the
+        /// parameter is unknown or unsupported.
+        virtual bool gpu_query_param(u32 param, u64& value) const {
+            (void) param;
+            (void) value;
+
+            return false;
+        }
+
+        /// Clean/invalidate a surface's backing memory so the GPU sees host
+        /// writes (host_to_device) or the host sees GPU writes
+        /// (device_to_host).  Returns false when the backend cannot do it.
+        virtual bool sync_surface(u32 handle, gpu_sync_direction direction) {
+            (void) handle;
+            (void) direction;
+
+            return false;
+        }
+
+        /// Create a GPU command context.  Returns 0 when the device has no
+        /// command engine or rejects the descriptor; 0 is never a valid
+        /// context handle.
+        virtual u32 create_gpu_context(const gpu_context_desc& desc) {
+            (void) desc;
+
+            return 0;
+        }
+
+        virtual void destroy_gpu_context(u32 context) {
+            (void) context;
+        }
+
+        /// Queue a command stream on a context.  On success `fence` receives
+        /// a completion fence handle, or 0 when submission is synchronous
+        /// and no completion wait is needed.  The command buffer remains
+        /// caller-owned and must stay valid until its fence signals or is
+        /// waited.
+        virtual bool submit_gpu(const gpu_submit& submit, u32& fence) {
+            (void) submit;
+            (void) fence;
+
+            return false;
+        }
+
+        virtual bool gpu_fence_signaled(u32 fence) const {
+            (void) fence;
+
+            return false;
+        }
+
+        /// Wait for a submission fence in task context; this may suspend.
+        /// Returns false for unsupported fences, cancelled tokens, or a
+        /// backend that cannot wait here.
+        virtual core::task<bool> wait_gpu_fence(u32 fence, core::cltoken token) {
+            (void) fence;
+            (void) token;
+
+            co_return false;
+        }
+
+        virtual void destroy_gpu_fence(u32 fence) {
+            (void) fence;
+        }
 
         /// Present `source` on the display without a CPU copy when the
         /// hardware can scan it out directly.  Returns false when the
