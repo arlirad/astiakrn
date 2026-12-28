@@ -252,4 +252,5 @@ namespace astia::io::aio::operations {
 
     extern const operation_descriptor eventfd_create_descriptor =
         eventfd_create::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(eventfd_create);
 } // namespace astia::io::aio::operations

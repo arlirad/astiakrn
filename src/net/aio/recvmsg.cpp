@@ -211,4 +211,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor recvmsg_descriptor = recvmsg::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(recvmsg);
 } // namespace astia::io::aio::operations

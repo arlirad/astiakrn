@@ -65,4 +65,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor poll_add_descriptor = poll_add::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(poll_add);
 } // namespace astia::io::aio::operations

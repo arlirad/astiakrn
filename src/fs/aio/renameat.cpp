@@ -101,4 +101,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor renameat_descriptor = renameat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(renameat);
 } // namespace astia::io::aio::operations

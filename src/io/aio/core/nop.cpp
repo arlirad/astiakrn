@@ -15,4 +15,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor nop_descriptor = nop::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(nop);
 } // namespace astia::io::aio::operations

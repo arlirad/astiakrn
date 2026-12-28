@@ -73,4 +73,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor symlinkat_descriptor = symlinkat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(symlinkat);
 } // namespace astia::io::aio::operations

@@ -172,4 +172,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor readdir_descriptor = readdir::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(readdir);
 } // namespace astia::io::aio::operations

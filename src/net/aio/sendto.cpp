@@ -80,4 +80,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor sendto_descriptor = sendto::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(sendto);
 } // namespace astia::io::aio::operations

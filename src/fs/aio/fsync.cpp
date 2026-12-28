@@ -24,4 +24,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor fsync_descriptor = fsync::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(fsync);
 } // namespace astia::io::aio::operations

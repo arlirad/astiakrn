@@ -196,4 +196,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor ioctl_descriptor = ioctl::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(ioctl);
 } // namespace astia::io::aio::operations

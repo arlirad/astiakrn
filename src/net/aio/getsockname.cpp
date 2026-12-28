@@ -40,4 +40,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor getsockname_descriptor = getsockname::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(getsockname);
 } // namespace astia::io::aio::operations

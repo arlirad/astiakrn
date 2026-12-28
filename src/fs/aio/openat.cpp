@@ -223,4 +223,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor openat_descriptor = openat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(openat);
 } // namespace astia::io::aio::operations

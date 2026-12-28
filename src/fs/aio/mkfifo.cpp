@@ -87,4 +87,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor mkfifo_descriptor = mkfifo::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(mkfifo);
 } // namespace astia::io::aio::operations

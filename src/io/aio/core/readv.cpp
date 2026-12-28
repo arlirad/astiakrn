@@ -27,4 +27,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor readv_descriptor = readv::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(readv);
 } // namespace astia::io::aio::operations

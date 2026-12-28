@@ -15,4 +15,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor wait_descriptor = wait::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(wait);
 } // namespace astia::io::aio::operations

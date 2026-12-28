@@ -31,4 +31,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor writev_descriptor = writev::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(writev);
 } // namespace astia::io::aio::operations

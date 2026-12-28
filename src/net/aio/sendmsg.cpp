@@ -149,4 +149,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor sendmsg_descriptor = sendmsg::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(sendmsg);
 } // namespace astia::io::aio::operations

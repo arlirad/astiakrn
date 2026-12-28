@@ -212,4 +212,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor utimensat_descriptor = utimensat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(utimensat);
 } // namespace astia::io::aio::operations

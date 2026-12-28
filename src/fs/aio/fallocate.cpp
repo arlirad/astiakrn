@@ -43,4 +43,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor fallocate_descriptor = fallocate::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(fallocate);
 } // namespace astia::io::aio::operations

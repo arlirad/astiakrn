@@ -22,4 +22,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor shutdown_descriptor = shutdown::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(shutdown);
 } // namespace astia::io::aio::operations

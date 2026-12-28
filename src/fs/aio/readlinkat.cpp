@@ -57,4 +57,5 @@ namespace astia::io::aio::operations {
     };
 
     extern const operation_descriptor readlinkat_descriptor = readlinkat::descriptor;
+    ASTIA_AIO_PUBLISH_HANDLER(readlinkat);
 } // namespace astia::io::aio::operations
