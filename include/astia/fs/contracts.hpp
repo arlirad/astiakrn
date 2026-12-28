@@ -45,11 +45,58 @@ namespace astia::fs {
         virtual u32 poll(u32 events, u32 flags) = 0;
     };
 
+    /// Largest fixed ioctl argument buffer the AIO core copies for a
+    /// driver-described request.  Requests larger than this are rejected
+    /// before dispatch; pointer-bearing payloads stay in user memory and are
+    /// reached through ioctl_user_access.
+    inline constexpr usz max_ioctl_request_bytes = 512;
+
+    /// Description of a driver-defined ioctl request for the AIO core.
+    /// `size` is the exact fixed argument size the request expects;
+    /// `input` copies user bytes into the kernel buffer before the call and
+    /// `output` copies the buffer back after a successful call.
+    struct ioctl_layout {
+        usz  size   = 0;
+        bool input  = false;
+        bool output = false;
+    };
+
+    /// Current-process user memory access for pointer-bearing ioctl
+    /// payloads.  Implementations validate every range afresh, so a driver
+    /// never dereferences a user address directly.
+    class ioctl_user_access {
+        public:
+        virtual ~ioctl_user_access() = default;
+        virtual bool copy_in(u64 user_address, void* destination, usz bytes) const   = 0;
+        virtual bool copy_out(u64 user_address, const void* source, usz bytes) const = 0;
+    };
+
     class ioctlable {
         public:
         virtual ~ioctlable()                               = default;
         virtual core::task<i64> ioctl(u64 request, void* argp, usz size,
                                       core::cltoken token) = 0;
+
+        /// Describe a driver-defined request the hardcoded core table does
+        /// not know.  Returns false for unknown requests; the default knows
+        /// none.
+        virtual bool ioctl_layout(u64 request, ioctl_layout& layout) const {
+            (void) request;
+            (void) layout;
+
+            return false;
+        }
+
+        /// The AIO core routes driver-described requests here so the driver
+        /// can resolve nested user pointers through `access`.  The default
+        /// forwards to ioctl() for drivers without pointer-bearing payloads.
+        virtual core::task<i64> ioctl_with_user(u64 request, void* argp, usz size,
+                                                ioctl_user_access& access,
+                                                core::cltoken      token) {
+            (void) access;
+
+            return ioctl(request, argp, size, token);
+        }
     };
 
     class mappable {

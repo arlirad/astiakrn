@@ -132,6 +132,9 @@ namespace astia::fs {
         }
 
         long ioctl(u64 request, void* argp, usz size);
+        bool ioctl_layout(u64 request, ioctl_layout& layout) const;
+        long ioctl_with_user(u64 request, void* argp, usz size, ioctl_user_access& access,
+                             core::cltoken token = {});
         long acquire_controlling_terminal(i32 group);
         long size() const;
 

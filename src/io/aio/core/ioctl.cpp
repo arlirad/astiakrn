@@ -7,10 +7,6 @@
 
 namespace astia::io::aio::operations {
     namespace {
-        constexpr usz max_of(usz first, usz second) {
-            return first > second ? first : second;
-        }
-
         bool has_parked(const ring_slot& slot) {
             for (u32 i = 0; i < parked_operation_slots; ++i) {
                 if (slot.park[i].used && !slot.park[i].done)
@@ -19,6 +15,162 @@ namespace astia::io::aio::operations {
 
             return false;
         }
+
+        struct request_layout {
+            usz  size   = 0;
+            bool input  = false;
+            bool output = false;
+        };
+
+        bool builtin_layout(u64 request, request_layout& layout) {
+            if (request == TCGETS || request == TCSETS || request == TCSETSW ||
+                request == TCSETSF) {
+                layout.size   = sizeof(struct termios);
+                layout.input  = request != TCGETS;
+                layout.output = request == TCGETS;
+
+                return true;
+            }
+
+            if (request == TCFLSH) {
+                layout.size  = sizeof(int);
+                layout.input = true;
+
+                return true;
+            }
+
+            if (request == TCSBRK || request == TCXONC) {
+                layout.size  = sizeof(int);
+                layout.input = true;
+
+                return true;
+            }
+
+            if (request == TIOCGWINSZ || request == TIOCSWINSZ) {
+                layout.size   = sizeof(struct winsize);
+                layout.input  = request == TIOCSWINSZ;
+                layout.output = request == TIOCGWINSZ;
+
+                return true;
+            }
+
+            if (request == TIOCGPGRP || request == TIOCSPGRP || request == TIOCGPTN ||
+                request == TIOCSPTLCK || request == TIOCGPTLCK) {
+                layout.size  = sizeof(i32);
+                layout.input = request == TIOCSPGRP || request == TIOCSPTLCK;
+                layout.output =
+                    request == TIOCGPGRP || request == TIOCGPTN || request == TIOCGPTLCK;
+
+                return true;
+            }
+
+            if (request == TIOCSCTTY) {
+                layout.size = 0;
+
+                return true;
+            }
+
+            if (request == TIOCGNAME) {
+                layout.size   = sizeof(struct astia_tty_name);
+                layout.output = true;
+
+                return true;
+            }
+
+            if (request < GFX_IOCTL_GET_INFO || request > GFX_IOCTL_DROP_MASTER)
+                return false;
+
+            switch (request) {
+            case GFX_IOCTL_GET_INFO:
+                layout.size   = sizeof(struct gfx_info);
+                layout.output = true;
+
+                return true;
+            case GFX_IOCTL_ALLOC_BUFFER:
+                layout.size   = sizeof(struct gfx_alloc);
+                layout.input  = true;
+                layout.output = true;
+
+                return true;
+            case GFX_IOCTL_FREE_BUFFER:
+                layout.size  = sizeof(struct gfx_handle);
+                layout.input = true;
+
+                return true;
+            case GFX_IOCTL_EXPORT_BUFFER:
+                layout.size   = sizeof(struct gfx_fd_export);
+                layout.input  = true;
+                layout.output = true;
+
+                return true;
+            case GFX_IOCTL_IMPORT_BUFFER:
+                layout.size   = sizeof(struct gfx_fd_import);
+                layout.input  = true;
+                layout.output = true;
+
+                return true;
+            case GFX_IOCTL_CREATE_SCANOUT:
+                layout.size  = sizeof(struct gfx_scanout_desc);
+                layout.input = true;
+
+                return true;
+            case GFX_IOCTL_PAGE_FLIP:
+                layout.size   = sizeof(struct gfx_flip);
+                layout.input  = true;
+                layout.output = true;
+
+                return true;
+            case GFX_IOCTL_WAIT_VBLANK:
+                layout.size   = sizeof(struct gfx_vblank);
+                layout.input  = true;
+                layout.output = true;
+
+                return true;
+            case GFX_IOCTL_DESTROY_SCANOUT:
+            case GFX_IOCTL_TAKE_MASTER:
+            case GFX_IOCTL_DROP_MASTER:
+                layout.size = 0;
+
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        class ioctl_user_memory final : public fs::ioctl_user_access {
+            public:
+            explicit ioctl_user_memory(proc::process* owner) : _owner(owner) {}
+
+            bool copy_in(u64 user_address, void* destination, usz bytes) const override {
+                if (bytes == 0)
+                    return true;
+
+                auto source =
+                    memory::user_ptr<u8>(user_address).validate_for(_owner, bytes);
+                if (!source)
+                    return false;
+
+                return memory::copy_in(_owner, destination, source.value.bytes(bytes));
+            }
+
+            bool copy_out(u64 user_address, const void* source,
+                          usz bytes) const override {
+                if (bytes == 0)
+                    return true;
+
+                auto destination =
+                    memory::user_ptr<u8>(user_address).validate_for(_owner, bytes);
+                if (!destination || !memory::user_span_writable_ok_for(
+                                        _owner, destination.value.bytes(bytes)))
+                    return false;
+
+                return memory::copy_out_for(_owner, destination.value.bytes(bytes),
+                                            source);
+            }
+
+            private:
+            proc::process* _owner;
+        };
     } // namespace
 
     struct ioctl_view : op_view {
@@ -49,108 +201,31 @@ namespace astia::io::aio::operations {
             if (has_parked(slot))
                 co_return aio_result::retry;
 
-            // ioctl implementations expect a stable kernel object and
-            // may both read and write it.  Decode the ABI'view.raw typed
-            // requests here instead of passing a caller pointer into a
-            // device (which was both a TOCTOU and kernel-pointer bug).
-            usz  expected = 0;
-            bool input = false, output = false;
+            request_layout layout{};
 
-            if (view.request() == TCGETS || view.request() == TCSETS ||
-                view.request() == TCSETSW || view.request() == TCSETSF) {
-                expected = sizeof(struct termios);
-                input    = view.request() != TCGETS;
-                output   = view.request() == TCGETS;
-            }
-            else if (view.request() == TCFLSH) {
-                expected = sizeof(int);
-                input    = true;
-            }
-            else if (view.request() == TCSBRK || view.request() == TCXONC) {
-                expected = sizeof(int);
-                input    = true;
-            }
-            else if (view.request() == TIOCGWINSZ || view.request() == TIOCSWINSZ) {
-                expected = sizeof(struct winsize);
-                input    = view.request() == TIOCSWINSZ;
-                output   = view.request() == TIOCGWINSZ;
-            }
-            else if (view.request() == TIOCGPGRP || view.request() == TIOCSPGRP ||
-                     view.request() == TIOCGPTN || view.request() == TIOCSPTLCK ||
-                     view.request() == TIOCGPTLCK) {
-                expected = sizeof(i32);
-                input    = view.request() == TIOCSPGRP || view.request() == TIOCSPTLCK;
-                output   = view.request() == TIOCGPGRP || view.request() == TIOCGPTN ||
-                         view.request() == TIOCGPTLCK;
-            }
-            else if (view.request() == TIOCSCTTY) {
-                expected = 0;
-            }
-            else if (view.request() == TIOCGNAME) {
-                expected = sizeof(struct astia_tty_name);
-                output   = true;
-            }
-            else if (view.request() >= GFX_IOCTL_GET_INFO &&
-                     view.request() <= GFX_IOCTL_DROP_MASTER) {
-                switch (view.request()) {
-                case GFX_IOCTL_GET_INFO:
-                    expected = sizeof(struct gfx_info);
-                    output   = true;
+            const bool builtin = builtin_layout(view.request(), layout);
 
-                    break;
-                case GFX_IOCTL_ALLOC_BUFFER:
-                    expected = sizeof(struct gfx_alloc);
-                    input    = true;
-                    output   = true;
+            mm::shptr<fs::open_file> handle;
 
-                    break;
-                case GFX_IOCTL_FREE_BUFFER:
-                    expected = sizeof(struct gfx_handle);
-                    input    = true;
+            if (!builtin) {
+                handle = file_for(view.fd());
+                if (!handle)
+                    co_return -EBADF;
 
-                    break;
-                case GFX_IOCTL_EXPORT_BUFFER:
-                    expected = sizeof(struct gfx_fd_export);
-                    input    = true;
-                    output   = true;
+                fs::ioctl_layout described{};
 
-                    break;
-                case GFX_IOCTL_IMPORT_BUFFER:
-                    expected = sizeof(struct gfx_fd_import);
-                    input    = true;
-                    output   = true;
-
-                    break;
-                case GFX_IOCTL_CREATE_SCANOUT:
-                    expected = sizeof(struct gfx_scanout_desc);
-                    input    = true;
-
-                    break;
-                case GFX_IOCTL_PAGE_FLIP:
-                    expected = sizeof(struct gfx_flip);
-                    input    = true;
-                    output   = true;
-
-                    break;
-                case GFX_IOCTL_WAIT_VBLANK:
-                    expected = sizeof(struct gfx_vblank);
-                    input    = true;
-                    output   = true;
-
-                    break;
-                case GFX_IOCTL_DESTROY_SCANOUT:
-                case GFX_IOCTL_TAKE_MASTER:
-                case GFX_IOCTL_DROP_MASTER:
-                    expected = 0;
-
-                    break;
-                default:
+                if (!handle->ioctl_layout(view.request(), described))
                     co_return -ENOTTY;
-                }
+
+                if (described.size > fs::max_ioctl_request_bytes)
+                    co_return -EINVAL;
+
+                layout.size   = described.size;
+                layout.input  = described.input;
+                layout.output = described.output;
             }
-            else {
-                co_return -ENOTTY;
-            }
+
+            const usz expected = layout.size;
 
             const auto argument =
                 memory::user_ptr<u8>(view.argument()).validate(expected);
@@ -158,21 +233,18 @@ namespace astia::io::aio::operations {
             if (view.size() != expected || !argument)
                 co_return -EFAULT;
 
-            mm::shptr<fs::open_file> handle = file_for(view.fd());
-            if (!handle)
-                co_return -EBADF;
+            if (!handle) {
+                handle = file_for(view.fd());
+                if (!handle)
+                    co_return -EBADF;
+            }
 
             astia::atomic_thread_fence(astia::memory_order::seq_cst);
 
-            constexpr usz termios_size  = sizeof(struct termios);
-            constexpr usz tty_name_size = sizeof(struct astia_tty_name);
-            constexpr usz gfx_size      = sizeof(struct gfx_alloc);
-            constexpr usz ioctl_storage_size =
-                max_of(max_of(termios_size, tty_name_size), gfx_size);
+            alignas(8) u8 ioctl_storage[fs::max_ioctl_request_bytes]{};
 
-            alignas(8) u8 ioctl_storage[ioctl_storage_size]{};
-
-            if (input && !memory::copy_in(ioctl_storage, argument.value.bytes(expected)))
+            if (layout.input && expected != 0 &&
+                !memory::copy_in(ioctl_storage, argument.value.bytes(expected)))
                 co_return -EFAULT;
 
             void* kernel_arg =
@@ -180,12 +252,20 @@ namespace astia::io::aio::operations {
 
             long rc = 0;
 
-            rc = handle->ioctl(view.request(), kernel_arg, expected);
+            if (builtin) {
+                rc = handle->ioctl(view.request(), kernel_arg, expected);
+            }
+            else {
+                ioctl_user_memory access{proc::current_process()};
+
+                rc =
+                    handle->ioctl_with_user(view.request(), kernel_arg, expected, access);
+            }
 
             if (rc >= 0 && view.request() == TIOCSCTTY)
                 rc = proc::acquire_controlling_terminal(handle);
 
-            if (rc >= 0 && output &&
+            if (rc >= 0 && layout.output && expected != 0 &&
                 !memory::copy_out(argument.value.bytes(expected), ioctl_storage))
                 co_return -EFAULT;
 
