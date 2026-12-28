@@ -34,12 +34,14 @@ namespace astia::io::aio::runner {
         core::wake_registration   wake_slot;
         astia::atomic<bool>       consumed{true};
         astia::atomic<bool>       result_sealed{false};
+        astia::atomic<u8>         continuation_state{0};
         u64                       user_data = 0;
         /// Completion record this operation reserved, and whether a reclaim
         /// already completed it.  Both are guarded by the ring lock.
-        u32             pending_index = ~u32{0};
-        bool            abandoned     = false;
-        detached_state* next          = nullptr;
+        u32                 pending_index      = ~u32{0};
+        u64                 pending_generation = 0;
+        astia::atomic<bool> abandoned{false};
+        detached_state*     next = nullptr;
     };
 
     /// Create an operation state whose cancellation source is a child of the

@@ -75,8 +75,10 @@ namespace astia::io::aio::dispatch {
     bool dispatch_one(ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe);
     void retry_pending(ring::ring_slot& slot, astia_rings* ring);
     void resume_parked(proc::process* owner, astia_rings* ring, ring::parked_op& op,
-                       ring::ring_slot* slot = nullptr);
+                       ring::ring_slot* slot = nullptr, u64 generation = 0,
+                       ring::parked_op::claim claimed = ring::parked_op::claim::none);
     void complete_control(proc::process* owner, astia_rings* ring, ring::parked_op& op,
-                          i32 result);
+                          i32 result, u64 generation = 0,
+                          ring::parked_op::claim claimed = ring::parked_op::claim::none);
     u64  poll_now_ns();
 } // namespace astia::io::aio::dispatch

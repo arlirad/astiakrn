@@ -452,13 +452,69 @@ namespace astia::io::aio::dispatch {
             }
         }
 
+        bool publish_pending(astia_rings* ring, parked_op& op);
+
         void complete_control(proc::process* owner, astia_rings* ring, parked_op& op,
-                              i32 result) {
+                              i32 result, u64 expected_generation,
+                              parked_op::claim expected_claim) {
             if (op.type != parked_op::kind::operation || op.operation == nullptr)
                 return;
 
-            if (op.done || op.pending_cqe)
-                return;
+            ring_slot* const slot = op.slot;
+
+            const u64 generation =
+                expected_generation == 0 ? op.generation : expected_generation;
+
+            if (slot != nullptr) {
+                ring::ring_guard guard(slot->lock);
+
+                if (!op.used || op.done || op.generation != generation ||
+                    (expected_claim != parked_op::claim::none &&
+                     op.claim_generation != generation) ||
+                    (expected_claim == parked_op::claim::none
+                         ? op.owner != parked_op::claim::none
+                         : op.owner != expected_claim))
+                    return;
+
+                if (op.pending_cqe) {
+                    if (expected_claim == parked_op::claim::cancellation)
+                        op.pending_result = result;
+
+                    guard.unlock();
+                    (void) publish_pending(ring, op);
+
+                    return;
+                }
+
+                if (expected_claim == parked_op::claim::none)
+                    op.owner = parked_op::claim::completion;
+
+                op.claim_generation = generation;
+
+                guard.unlock();
+            }
+
+            struct claim_release {
+                parked_op& value;
+                u64        generation;
+
+                ~claim_release() {
+                    if (value.slot == nullptr) {
+                        value.resuming = false;
+
+                        return;
+                    }
+
+                    ring::ring_guard guard(value.slot->lock);
+
+                    if (value.used && value.generation == generation &&
+                        value.claim_generation == generation &&
+                        value.owner != parked_op::claim::none) {
+                        value.owner    = parked_op::claim::none;
+                        value.resuming = false;
+                    }
+                }
+            } release{op, generation};
 
             if (result == -EINTR && op.sleeping && !op.sleep_absolute &&
                 op.sleep_remaining_user != 0) {
@@ -480,16 +536,56 @@ namespace astia::io::aio::dispatch {
                     op.operation->request().completion()->complete_deferred(
                         static_cast<i64>(result));
 
-                op.done = true;
-            }
-            else if (!cq_post(ring, op.operation->request().user_data(),
-                              static_cast<i32>(result))) {
-                op.pending_cqe       = true;
-                op.pending_user_data = op.operation->request().user_data();
-                op.pending_result    = static_cast<i32>(result);
+                if (slot != nullptr) {
+                    ring::ring_guard guard(slot->lock);
+
+                    if ((op.owner == parked_op::claim::completion ||
+                         op.owner == parked_op::claim::cancellation ||
+                         op.owner == parked_op::claim::resume) &&
+                        op.claim_generation == generation) {
+                        op.done     = true;
+                        op.owner    = parked_op::claim::none;
+                        op.resuming = false;
+                    }
+                }
+                else {
+                    op.done = true;
+                }
             }
             else {
-                op.done = true;
+                const bool posted =
+                    slot != nullptr && slot->layout.valid()
+                        ? cq_post(*slot, op.operation->request().user_data(),
+                                  static_cast<i32>(result))
+                        : cq_post(ring, op.operation->request().user_data(),
+                                  static_cast<i32>(result));
+
+                if (slot != nullptr) {
+                    ring::ring_guard guard(slot->lock);
+
+                    if ((op.owner != parked_op::claim::completion &&
+                         op.owner != parked_op::claim::cancellation &&
+                         op.owner != parked_op::claim::resume) ||
+                        op.claim_generation != generation)
+                        return;
+
+                    if (posted) {
+                        op.done = true;
+                    }
+                    else {
+                        op.pending_user_data = op.operation->request().user_data();
+                        op.pending_result    = static_cast<i32>(result);
+                        op.pending_cqe       = true;
+                    }
+
+                    op.owner    = parked_op::claim::none;
+                    op.resuming = false;
+                }
+                else if (!posted) {
+                    op.pending_user_data = op.operation->request().user_data();
+                    op.pending_result    = static_cast<i32>(result);
+                    op.pending_cqe       = true;
+                }
             }
         }
 
@@ -508,8 +604,33 @@ namespace astia::io::aio::dispatch {
         }
 
         bool publish_pending(astia_rings* ring, parked_op& op) {
-            if (!op.pending_cqe)
+            ring_slot* const slot = op.slot;
+
+            const u64 generation = op.generation;
+
+            parked_op::claim previous_claim = parked_op::claim::none;
+
+            if (slot != nullptr) {
+                ring::ring_guard guard(slot->lock);
+
+                if (!op.used || op.generation != generation || !op.pending_cqe)
+                    return !op.used || op.generation != generation;
+
+                if (op.done || (op.owner != parked_op::claim::none &&
+                                op.owner != parked_op::claim::resume &&
+                                op.owner != parked_op::claim::completion &&
+                                op.owner != parked_op::claim::cancellation))
+                    return false;
+
+                previous_claim      = op.owner;
+                op.owner            = parked_op::claim::completion;
+                op.claim_generation = generation;
+
+                guard.unlock();
+            }
+            else if (!op.pending_cqe) {
                 return true;
+            }
 
             // `done` and `pending_cqe` are mutually exclusive: a finished
             // operation has already published its completion, so a queued
@@ -517,17 +638,48 @@ namespace astia::io::aio::dispatch {
             if (op.done) {
                 op.pending_cqe = false;
 
+                if (slot != nullptr)
+                    op.owner = parked_op::claim::none;
+
                 return true;
             }
 
             if (op.token.canceled())
                 op.pending_result = -ECANCELED;
 
-            if (!cq_post(ring, op.pending_user_data, op.pending_result))
-                return false;
+            const bool posted =
+                slot != nullptr ? cq_post(*slot, op.pending_user_data, op.pending_result)
+                                : cq_post(ring, op.pending_user_data, op.pending_result);
+            if (!posted) {
+                if (slot != nullptr) {
+                    ring::ring_guard guard(slot->lock);
 
-            op.pending_cqe = false;
-            op.done        = true;
+                    if (op.used && op.generation == generation &&
+                        op.owner == parked_op::claim::completion &&
+                        op.claim_generation == generation)
+                        op.owner = previous_claim;
+                }
+
+                return false;
+            }
+
+            if (slot != nullptr) {
+                ring::ring_guard guard(slot->lock);
+
+                if (!op.used || op.generation != generation ||
+                    op.owner != parked_op::claim::completion ||
+                    op.claim_generation != generation)
+                    return false;
+
+                op.pending_cqe = false;
+                op.done        = true;
+                op.owner       = parked_op::claim::none;
+                op.resuming    = false;
+            }
+            else {
+                op.pending_cqe = false;
+                op.done        = true;
+            }
 
             return true;
         }
@@ -548,26 +700,56 @@ namespace astia::io::aio::dispatch {
                 return true;
             }
 
-            op.pending_cqe       = true;
             op.pending_user_data = user_data;
             op.pending_result    = result;
+            op.pending_cqe       = true;
 
             return false;
         }
 
         void retry_pending(ring_slot& slot, astia_rings* ring) {
             for (u32 i = 0; i < kernel_ring_max_entries; ++i) {
-                auto& pending = slot.pending_detached[i];
+                u64 user_data  = 0;
+                u64 generation = 0;
+                i32 result     = 0;
 
-                // A used entry without `ready` still belongs to an operation
-                // that has not produced its result yet.
-                if (!pending.used || !pending.ready)
-                    continue;
+                {
+                    ring::ring_guard guard(slot.lock);
 
-                if (!cq_post(ring, pending.user_data, pending.result))
+                    auto& pending = slot.pending_detached[i];
+
+                    if (!pending.used || !pending.ready || pending.publishing)
+                        continue;
+
+                    user_data          = pending.user_data;
+                    result             = pending.result;
+                    generation         = pending.generation;
+                    pending.publishing = true;
+                }
+
+                if (!cq_post(ring, user_data, result)) {
+                    ring::ring_guard guard(slot.lock);
+
+                    auto& pending = slot.pending_detached[i];
+
+                    if (pending.used && pending.ready &&
+                        pending.generation == generation &&
+                        pending.user_data == user_data && pending.result == result)
+                        pending.publishing = false;
+
                     break;
+                }
 
-                pending = {};
+                {
+                    ring::ring_guard guard(slot.lock);
+
+                    auto& pending = slot.pending_detached[i];
+
+                    if (pending.used && pending.ready && pending.user_data == user_data &&
+                        pending.result == result && pending.generation == generation &&
+                        pending.publishing)
+                        pending = {};
+                }
             }
 
             if (ring::parked_total.load(memory_order::acquire) == 0)
@@ -594,23 +776,60 @@ namespace astia::io::aio::dispatch {
         /// operation on to the next entry.  A device that is still not ready
         /// returns 0 and stays parked.
         void resume_parked(proc::process* owner, astia_rings* ring, parked_op& op,
-                           ring_slot* slot) {
+                           ring_slot* slot, u64 generation,
+                           parked_op::claim expected_claim) {
             (void) owner;
-            (void) slot;
+
+            if (slot == nullptr)
+                slot = op.slot;
+
+            if (slot == nullptr)
+                return;
+
+            if (generation == 0)
+                generation = op.generation;
+
+            {
+                ring::ring_guard guard(slot->lock);
+
+                if (!op.used || op.generation != generation || op.done ||
+                    (expected_claim == parked_op::claim::none
+                         ? op.owner != parked_op::claim::none
+                         : op.owner != expected_claim) ||
+                    (expected_claim != parked_op::claim::none &&
+                     op.claim_generation != generation))
+                    return;
+
+                if (expected_claim == parked_op::claim::none)
+                    op.owner = parked_op::claim::resume;
+
+                op.claim_generation = generation;
+            }
+
+            struct resume_claim {
+                ring_slot& slot;
+                parked_op& op;
+                u64        generation;
+
+                ~resume_claim() {
+                    ring::ring_guard guard(slot.lock);
+
+                    if (op.used && op.generation == generation &&
+                        op.claim_generation == generation &&
+                        op.owner == parked_op::claim::resume) {
+                        op.owner    = parked_op::claim::none;
+                        op.resuming = false;
+                    }
+                }
+            } claim{*slot, op, generation};
+
             // Cancellation posts the target CQE and marks the operation done,
             // but the readiness nudge that was already in flight may still
             // reach this slot before task context reaps it.  Never post a
             // second completion for a canceled operation.
 
-            if (op.resuming || op.done)
-                return;
-
-            op.resuming = true;
-
             if (op.pending_cqe) {
                 (void) publish_pending(ring, op);
-
-                op.resuming = false;
 
                 return;
             }
@@ -637,18 +856,44 @@ namespace astia::io::aio::dispatch {
                     op.operation->request().completion()->complete_deferred(
                         static_cast<i64>(result));
 
-                    op.done = true;
-                }
-                else if (!cq_post(ring, op.operation->request().user_data(), result)) {
-                    op.pending_cqe       = true;
-                    op.pending_user_data = op.operation->request().user_data();
-                    op.pending_result    = result;
+                    ring::ring_guard guard(slot->lock);
+
+                    if (!op.used || op.generation != generation ||
+                        op.owner != parked_op::claim::resume ||
+                        op.claim_generation != generation)
+                        return;
+
+                    op.done     = true;
+                    op.owner    = parked_op::claim::none;
+                    op.resuming = false;
                 }
                 else {
-                    op.done = true;
-                }
+                    const bool posted =
+                        slot->layout.valid()
+                            ? cq_post(*slot, op.operation->request().user_data(), result)
+                            : cq_post(ring, op.operation->request().user_data(), result);
 
-                op.resuming = false;
+                    ring::ring_guard guard(slot->lock);
+
+                    if (!op.used || op.generation != generation ||
+                        op.owner != parked_op::claim::resume ||
+                        op.claim_generation != generation)
+                        return;
+
+                    if (posted) {
+                        op.done     = true;
+                        op.owner    = parked_op::claim::none;
+                        op.resuming = false;
+                    }
+                    else {
+                        op.pending_user_data = op.operation->request().user_data();
+                        op.pending_result    = result;
+                        op.pending_cqe       = true;
+
+                        guard.unlock();
+                        (void) publish_pending(ring, op);
+                    }
+                }
 
                 return;
             }
@@ -684,19 +929,46 @@ namespace astia::io::aio::dispatch {
                     op.operation->request().completion()->complete_deferred(
                         static_cast<i64>(result));
 
-                op.done = true;
-            }
-            else if (!cq_post(ring, op.operation->request().user_data(),
-                              static_cast<i32>(result))) {
-                op.pending_cqe       = true;
-                op.pending_user_data = op.operation->request().user_data();
-                op.pending_result    = static_cast<i32>(result);
+                ring::ring_guard guard(slot->lock);
+
+                if (!op.used || op.generation != generation ||
+                    op.owner != parked_op::claim::resume ||
+                    op.claim_generation != generation)
+                    return;
+
+                op.done     = true;
+                op.owner    = parked_op::claim::none;
+                op.resuming = false;
             }
             else {
-                op.done = true;
-            }
+                const bool posted =
+                    slot->layout.valid()
+                        ? cq_post(*slot, op.operation->request().user_data(),
+                                  static_cast<i32>(result))
+                        : cq_post(ring, op.operation->request().user_data(),
+                                  static_cast<i32>(result));
 
-            op.resuming = false;
+                ring::ring_guard guard(slot->lock);
+
+                if (!op.used || op.generation != generation ||
+                    op.owner != parked_op::claim::resume ||
+                    op.claim_generation != generation)
+                    return;
+
+                if (posted) {
+                    op.done     = true;
+                    op.owner    = parked_op::claim::none;
+                    op.resuming = false;
+                }
+                else {
+                    op.pending_user_data = op.operation->request().user_data();
+                    op.pending_result    = static_cast<i32>(result);
+                    op.pending_cqe       = true;
+
+                    guard.unlock();
+                    (void) publish_pending(ring, op);
+                }
+            }
         }
 
         struct dispatch_context {
@@ -941,13 +1213,13 @@ namespace astia::io::aio::dispatch {
     }
 
     void resume_parked(proc::process* owner, astia_rings* ring, parked_op& op,
-                       ring_slot* slot) {
-        detail::resume_parked(owner, ring, op, slot);
+                       ring_slot* slot, u64 generation, parked_op::claim claimed) {
+        detail::resume_parked(owner, ring, op, slot, generation, claimed);
     }
 
     void complete_control(proc::process* owner, astia_rings* ring, parked_op& op,
-                          i32 result) {
-        detail::complete_control(owner, ring, op, result);
+                          i32 result, u64 generation, parked_op::claim claimed) {
+        detail::complete_control(owner, ring, op, result, generation, claimed);
     }
 
     u64 poll_now_ns() {

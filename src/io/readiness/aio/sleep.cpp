@@ -44,10 +44,33 @@ namespace astia::io::aio::operations {
                 (absolute && view.deadline_or_ns() <= now))
                 co_return 0;
 
-            parked_op* p = ring::acquire_park_slot(slot);
-            if (p == nullptr)
-                co_return -EBUSY;
+            ring::ring_guard claim_guard(slot.lock);
+            parked_op*       p = ring::acquire_park_slot(slot);
+            if (p == nullptr) {
+                claim_guard.unlock();
 
+                co_return -EBUSY;
+            }
+
+            const u64 generation = p->generation;
+
+            p->owner = parked_op::claim::resume;
+
+            claim_guard.unlock();
+
+            auto* operation = new ::astia::io::operation(nullptr, 0, 0, view.user_data(),
+                                                         ::astia::io::direction::input);
+
+            ring::ring_guard guard(slot.lock);
+
+            if (!p->used || p->generation != generation ||
+                p->owner != parked_op::claim::resume) {
+                delete operation;
+
+                co_return -EBUSY;
+            }
+
+            p->owner                = parked_op::claim::none;
             p->type                 = parked_op::kind::operation;
             p->done                 = false;
             p->resuming             = false;
@@ -62,20 +85,18 @@ namespace astia::io::aio::operations {
                                                       : now + view.deadline_or_ns());
             p->sleep_remaining_user = absolute ? 0 : view.remaining();
             p->fd                   = -1;
-            p->operation = new ::astia::io::operation(nullptr, 0, 0, view.user_data(),
-                                                      ::astia::io::direction::input);
+            p->operation            = operation;
+
+            const u64 sleep_deadline = p->sleep_deadline;
 
             if (p->operation == nullptr) {
-                p->type = parked_op::kind::oom_completion;
+                p->type              = parked_op::kind::oom_completion;
+                p->pending_user_data = view.user_data();
+                p->pending_result    = -ENOMEM;
+                p->pending_cqe       = true;
 
-                if (cq_post_guarded(ring, view.user_data(), -ENOMEM)) {
-                    p->done = true;
-                }
-                else {
-                    p->pending_cqe       = true;
-                    p->pending_user_data = view.user_data();
-                    p->pending_result    = -ENOMEM;
-                }
+                guard.unlock();
+                (void) dispatch::publish_pending(ring, *p);
 
                 co_return aio_result::pending;
             }
@@ -83,10 +104,11 @@ namespace astia::io::aio::operations {
             p->operation->heap_owned(true);
             ring::note_armed(slot, static_cast<u32>(p - slot.park));
             ring::note_signalable(slot, static_cast<u32>(p - slot.park));
+            guard.unlock();
 
             // Arm the comparator for this deadline instead of waiting for the
             // next periodic tick.
-            astia::arch::arm_next_event(p->sleep_deadline);
+            astia::arch::arm_next_event(sleep_deadline);
 
             co_return aio_result::pending;
         }

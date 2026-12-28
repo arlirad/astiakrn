@@ -19,11 +19,31 @@ namespace astia::io::aio::operations {
             if (ready != 0)
                 co_return static_cast<i32>(ready);
 
-            parked_op* p = ring::acquire_park_slot(slot);
+            ring::ring_guard claim_guard(slot.lock);
+            parked_op*       p = ring::acquire_park_slot(slot);
             if (p == nullptr)
                 co_return -EBUSY;
 
-            const u32 park_index = static_cast<u32>(p - slot.park);
+            const u32 park_index      = static_cast<u32>(p - slot.park);
+            const u64 park_generation = p->generation;
+
+            p->owner = parked_op::claim::resume;
+
+            claim_guard.unlock();
+
+            auto* operation = new ::astia::io::operation(nullptr, 0, 0, view.user_data(),
+                                                         ::astia::io::direction::input);
+
+            ring::ring_guard guard(slot.lock);
+
+            if (!p->used || p->generation != park_generation ||
+                p->owner != parked_op::claim::resume) {
+                delete operation;
+
+                co_return -EBUSY;
+            }
+
+            p->owner = parked_op::claim::none;
 
             p->type                 = parked_op::kind::operation;
             p->done                 = false;
@@ -35,30 +55,28 @@ namespace astia::io::aio::operations {
             p->token                = {};
             p->fd                   = view.fd();
             p->handle               = handle;
-            p->operation = new ::astia::io::operation(nullptr, 0, 0, view.user_data(),
-                                                      ::astia::io::direction::input);
+            p->operation            = operation;
 
             if (p->operation == nullptr) {
-                p->type = parked_op::kind::oom_completion;
+                p->type              = parked_op::kind::oom_completion;
+                p->pending_user_data = view.user_data();
+                p->pending_result    = -ENOMEM;
+                p->pending_cqe       = true;
 
-                if (cq_post_guarded(ring, view.user_data(), -ENOMEM)) {
-                    p->done = true;
-                }
-                else {
-                    p->pending_cqe       = true;
-                    p->pending_user_data = view.user_data();
-                    p->pending_result    = -ENOMEM;
-                }
+                guard.unlock();
+                (void) dispatch::publish_pending(ring, *p);
 
                 co_return aio_result::pending;
             }
 
             p->operation->heap_owned(true);
             ring::note_signalable(slot, park_index);
+            guard.unlock();
             publish_waiter_hint(slot, park_index, handle->parent().get());
 
             if (ready_generation() != generation)
-                dispatch::resume_parked(proc::current_process(), ring, *p);
+                dispatch::resume_parked(proc::current_process(), ring, *p, &slot,
+                                        park_generation);
 
             co_return aio_result::pending;
         }

@@ -43,8 +43,9 @@ namespace astia::io::aio::ring {
         constexpr u16 waiter_index_none    = 0xffff;
 
         struct waiter_index_entry {
-            const fs::file* key  = nullptr;
-            u16             next = waiter_index_none;
+            const fs::file* key        = nullptr;
+            u16             next       = waiter_index_none;
+            u64             generation = 0;
         };
 
         core::spinlock g_waiter_bucket_locks[waiter_index_buckets];
@@ -203,6 +204,12 @@ namespace astia::io::aio::ring {
 
         for (u32 i = 0; i < parked_slot_count; ++i) {
             handles[i] = mm::shptr<fs::open_file>{};
+
+            if (operations[i] != nullptr) {
+                operations[i]->release_owner();
+
+                operations[i] = nullptr;
+            }
         }
     }
 
@@ -212,9 +219,10 @@ namespace astia::io::aio::ring {
 
         g_waiter_bucket_locks[bucket].lock();
 
-        g_waiter_index[number].key   = key;
-        g_waiter_index[number].next  = g_waiter_index_heads[bucket];
-        g_waiter_index_heads[bucket] = static_cast<u16>(number);
+        g_waiter_index[number].key        = key;
+        g_waiter_index[number].next       = g_waiter_index_heads[bucket];
+        g_waiter_index[number].generation = slot.park[park_index].generation;
+        g_waiter_index_heads[bucket]      = static_cast<u16>(number);
 
         g_waiter_bucket_locks[bucket].unlock();
     }
@@ -266,23 +274,6 @@ namespace astia::io::aio::ring {
         waiter_index_insert(slot, park_index, key);
     }
 
-    void snapshot_waiters(const fs::file* key,
-                          bool (&indexed)[slot_count][parked_slot_count]) {
-        arch::interrupt_guard index_gate;
-
-        const u32 bucket = waiter_index_hash(key);
-
-        g_waiter_bucket_locks[bucket].lock();
-
-        for (u16 n = g_waiter_index_heads[bucket]; n != waiter_index_none;
-             n     = g_waiter_index[n].next) {
-            if (g_waiter_index[n].key == key)
-                indexed[n / parked_slot_count][n % parked_slot_count] = true;
-        }
-
-        g_waiter_bucket_locks[bucket].unlock();
-    }
-
     astia_rings* rings_of(const ring_slot& slot) {
         return reinterpret_cast<astia_rings*>(const_cast<u8*>(slot.map));
     }
@@ -294,6 +285,17 @@ namespace astia::io::aio::ring {
         const optional<mm::shptr<ring_slot>> found = ring_registry().retain(index);
 
         return found ? found.value : mm::shptr<ring_slot>{};
+    }
+
+    mm::shptr<ring_slot> retain_slot(ring_slot& target) {
+        mm::shptr<ring_slot> found;
+
+        ring_registry().for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
+            if (!found && slot && slot.get() == &target)
+                found = slot;
+        });
+
+        return found;
     }
 
     mm::shptr<ring_slot> slot_of(const astia_rings* ring) {
@@ -318,6 +320,23 @@ namespace astia::io::aio::ring {
         return found;
     }
 
+    bool ring_handle_ok(const ring_slot& slot, const astia_rings* ring) {
+        if (ring == nullptr)
+            return false;
+
+        const u64 address = reinterpret_cast<u64>(ring);
+
+        proc::process* caller = proc::current_process();
+
+        if ((caller == nullptr || !caller->memory_space().attached()) &&
+            address == reinterpret_cast<u64>(rings_of(slot)))
+            return true;
+
+        return slot.owner.get() == caller && slot.user_base != 0 &&
+               address == slot.user_base +
+                              (reinterpret_cast<u64>(rings_of(slot)) & mm::page_mask);
+    }
+
     void detach_parked(ring_slot& slot, parked_cleanup& cleanup, bool completed_only) {
         for (u32 i = 0; i < parked_slot_count; ++i) {
             parked_op& op = slot.park[i];
@@ -329,7 +348,8 @@ namespace astia::io::aio::ring {
             clear_armed(slot, i);
             clear_signalable(slot, i);
 
-            cleanup.handles[i] = static_cast<mm::shptr<fs::open_file>&&>(op.handle);
+            cleanup.handles[i]    = static_cast<mm::shptr<fs::open_file>&&>(op.handle);
+            cleanup.operations[i] = op.operation;
 
             ++cleanup.pending;
 
@@ -340,6 +360,9 @@ namespace astia::io::aio::ring {
     }
 
     void clear_slot(ring_slot& slot, parked_cleanup& cleanup) {
+        ring_guard slot_guard(slot.lock);
+        ring_guard cq_guard(slot.cq_lock);
+
         for (u32 i = 0; i < parked_slot_count; ++i) {
             if (slot.park[i].used && !slot.park[i].done) {
                 if (slot.park[i].operation != nullptr) {
@@ -364,13 +387,15 @@ namespace astia::io::aio::ring {
         slot.waiters   = 0;
 
         slot.detached_ops.store(0, memory_order::relaxed);
+        slot.continuation_ops.store(0, memory_order::relaxed);
 
         slot.detached_head = nullptr;
 
         if (slot.detached_reclaim)
             reclaim_pending.fetch_sub(1, memory_order::release);
 
-        slot.detached_reclaim = false;
+        slot.detached_reclaim    = false;
+        slot.reclaim_in_progress = false;
 
         for (u32 i = 0; i < aio::kernel_ring_max_entries; ++i) {
             slot.pending_detached[i] = {};
@@ -380,8 +405,10 @@ namespace astia::io::aio::ring {
         slot.notify_signaled = 0;
         slot.notify_tail     = 0;
         slot.kernel_buffers  = false;
+        slot.cq_reserved     = 0;
         slot.owner           = {};
         slot.used            = false;
+        slot.state           = ring_slot::lifecycle::free;
     }
 
     void reap_completed(ring_slot& slot, parked_cleanup& cleanup) {
@@ -389,7 +416,7 @@ namespace astia::io::aio::ring {
     }
 
     bool ring_layout_ok(const ring_slot& slot, const astia_rings* ring) {
-        if (ring == nullptr || !slot.layout.valid())
+        if (!ring_handle_ok(slot, ring) || !slot.layout.valid())
             return false;
 
         return slot.layout.header_matches(slot.map);
@@ -449,7 +476,7 @@ namespace astia::io::aio::ring {
         slot.user_base = 0;
     }
 
-    void cq_retrigger(ring_slot& slot) {
+    static void cq_retrigger_locked(ring_slot& slot) {
         if (!slot.layout.valid())
             return;
 
@@ -493,13 +520,74 @@ namespace astia::io::aio::ring {
         }
     }
 
+    void cq_retrigger(ring_slot& slot) {
+        ring_guard guard(slot.cq_lock);
+
+        cq_retrigger_locked(slot);
+    }
+
     bool cq_post(ring_slot& slot, u64 user_data, i32 result) {
+        ring_guard guard(slot.cq_lock);
+
+        if (slot.layout.cq_pending(slot.map) >= slot.layout.cq_entries - slot.cq_reserved)
+            return false;
+
         if (!slot.layout.post_cqe(slot.map, user_data, result))
             return false;
 
-        cq_retrigger(slot);
+        cq_retrigger_locked(slot);
 
         return true;
+    }
+
+    bool cq_reserve(ring_slot& slot, const astia_rings* ring, u32 count,
+                    cq_reservation& reservation) {
+        ring_guard guard(slot.cq_lock);
+
+        if (ring == nullptr)
+            return false;
+
+        if (count > slot.layout.cq_entries ||
+            slot.layout.cq_pending(slot.map) + slot.cq_reserved + count >
+                slot.layout.cq_entries)
+            return false;
+
+        slot.cq_reserved += count;
+        reservation.slot      = &slot;
+        reservation.ring      = const_cast<astia_rings*>(ring);
+        reservation.remaining = count;
+
+        return true;
+    }
+
+    bool cq_post_reserved(cq_reservation& reservation, u64 user_data, i32 result) {
+        if (reservation.slot == nullptr || reservation.remaining == 0)
+            return false;
+
+        ring_slot& slot = *reservation.slot;
+
+        ring_guard guard(slot.cq_lock);
+
+        if (!slot.layout.post_cqe(slot.map, user_data, result))
+            return false;
+
+        --slot.cq_reserved;
+        --reservation.remaining;
+        cq_retrigger_locked(slot);
+
+        return true;
+    }
+
+    void cq_release(cq_reservation& reservation) {
+        if (reservation.slot == nullptr || reservation.remaining == 0)
+            return;
+
+        ring_guard guard(reservation.slot->cq_lock);
+
+        reservation.slot->cq_reserved -= reservation.remaining;
+        reservation.remaining = 0;
+        reservation.slot      = nullptr;
+        reservation.ring      = nullptr;
     }
 
     bool cq_post(astia_rings* ring, u64 user_data, i32 result) {
@@ -528,7 +616,8 @@ namespace astia::io::aio::ring {
             !slot.layout.header_matches(slot.map) || count > slot.layout.cq_entries)
             return false;
 
-        return slot.layout.cq_pending(slot.map) <= slot.layout.cq_entries - count;
+        return slot.layout.cq_pending(slot.map) + slot.cq_reserved + count <=
+               slot.layout.cq_entries;
     }
 
     void retire(u32 index) {
@@ -565,6 +654,8 @@ namespace astia::io::aio::ring {
                 if (candidate->used || candidate->reclaiming.load(memory_order::acquire))
                     return;
 
+                candidate->reclaiming.store(true, memory_order::release);
+
                 slot_ptr = candidate;
                 index    = key;
             });
@@ -595,20 +686,33 @@ namespace astia::io::aio::ring {
                 return -ENOMEM;
 
             g_ring_ids.fetch_or(ring_bit, memory_order::acq_rel);
+            slot_ptr->reclaiming.store(true, memory_order::release);
         }
 
         ring_slot& slot = *slot_ptr;
 
-        slot.pool_index = index;
+        pool_guard.release_lock();
 
-        clear_slot(slot, slot.cleanup);
-        slot.cleanup.release();
+        {
+            ring_guard guard(slot.lock);
 
-        slot.used = true;
+            slot.pool_index          = index;
+            slot.sq_claimed          = false;
+            slot.sq_claim_generation = 0;
+            slot.sq_claim_head       = 0;
+            slot.state               = ring_slot::lifecycle::reclaiming;
+
+            ++slot.generation;
+            slot.lifecycle_generation.store(slot.generation, memory_order::release);
+        }
 
         proc::process* current = proc::current_process();
         if (current == nullptr) {
-            slot.used = false;
+            ring_guard guard(slot.lock);
+
+            slot.reclaiming.store(false, memory_order::release);
+
+            slot.state = ring_slot::lifecycle::free;
 
             return -ENFILE;
         }
@@ -616,7 +720,11 @@ namespace astia::io::aio::ring {
         slot.owner = proc::retain_process(current->pid());
 
         if (!slot.owner) {
-            slot.used = false;
+            ring_guard guard(slot.lock);
+
+            slot.reclaiming.store(false, memory_order::release);
+
+            slot.state = ring_slot::lifecycle::free;
 
             return -ENFILE;
         }
@@ -625,29 +733,32 @@ namespace astia::io::aio::ring {
 
         const ring_layout layout = ring_layout::make(sq, cq);
 
-        slot.layout = layout;
-
         astia_rings* r = rings_of(slot);
 
-        r->magic      = RINGS_MAGIC;
-        r->version    = API_VERSION;
-        r->features   = FEAT_SINGLE_MMAP;
-        r->sq_entries = layout.sq_entries;
-        r->cq_entries = layout.cq_entries;
-        r->sq_off     = layout.sq_off;
-        r->cq_off     = layout.cq_off;
-        r->sqes_off   = layout.sqes_off;
-        r->cqes_off   = layout.cqes_off;
+        {
+            ring_guard guard(slot.lock);
 
-        astia_sq_ring* sqp = layout.sq(slot.map);
+            slot.layout   = layout;
+            r->magic      = RINGS_MAGIC;
+            r->version    = API_VERSION;
+            r->features   = FEAT_SINGLE_MMAP;
+            r->sq_entries = layout.sq_entries;
+            r->cq_entries = layout.cq_entries;
+            r->sq_off     = layout.sq_off;
+            r->cq_off     = layout.cq_off;
+            r->sqes_off   = layout.sqes_off;
+            r->cqes_off   = layout.cqes_off;
 
-        sqp->mask    = layout.sq_mask;
-        sqp->entries = layout.sq_entries;
+            astia_sq_ring* sqp = layout.sq(slot.map);
 
-        astia_cq_ring* cqp = layout.cq(slot.map);
+            sqp->mask    = layout.sq_mask;
+            sqp->entries = layout.sq_entries;
 
-        cqp->mask    = layout.cq_mask;
-        cqp->entries = layout.cq_entries;
+            astia_cq_ring* cqp = layout.cq(slot.map);
+
+            cqp->mask    = layout.cq_mask;
+            cqp->entries = layout.cq_entries;
+        }
 
         astia_rings*   visible = r;
         proc::process* owner   = proc::current_process();
@@ -658,6 +769,7 @@ namespace astia::io::aio::ring {
             if (rc < 0) {
                 clear_slot(slot, slot.cleanup);
                 slot.cleanup.release();
+                slot.reclaiming.store(false, memory_order::release);
 
                 return rc;
             }
@@ -671,8 +783,18 @@ namespace astia::io::aio::ring {
             unmap_ring_user(slot, owner);
             clear_slot(slot, slot.cleanup);
             slot.cleanup.release();
+            slot.reclaiming.store(false, memory_order::release);
 
             return -EFAULT;
+        }
+
+        {
+            ring_guard guard(slot.lock);
+
+            slot.used  = true;
+            slot.state = ring_slot::lifecycle::active;
+
+            slot.reclaiming.store(false, memory_order::release);
         }
 
         return 0;
@@ -686,6 +808,11 @@ namespace astia::io::aio::ring {
             return -EINVAL;
 
         proc::process* owner = slot->owner.get();
+
+        const u64 lifecycle_generation =
+            slot->lifecycle_generation.load(memory_order::acquire);
+
+        astia_rings* const ring_identity = rings_of(*slot);
 
         // A ring is process-owned: another process must not be able to tear it
         // down under its owner.  The deferred reclaim path unmaps through
@@ -705,42 +832,100 @@ namespace astia::io::aio::ring {
 
         ring_guard ring_lock_guard(slot->lock);
 
-        parked_cleanup& cleanup = slot->cleanup;
-
-        reap_completed(*slot, cleanup);
-
-        for (runner::detached_state* entry = slot->detached_head; entry != nullptr;
-             entry                         = entry->next) {
-            (void) entry->cancel->cancel(core::cancel_reason::request);
-        }
-
-        if (slot->waiters != 0 || slot->detached_ops.load(memory_order::acquire) != 0) {
+        if (!slot->used || slot->owner.get() != owner ||
+            slot->state != ring_slot::lifecycle::active ||
+            slot->lifecycle_generation.load(memory_order::acquire) !=
+                lifecycle_generation ||
+            rings_of(*slot) != ring_identity || !ring_handle_ok(*slot, ring) ||
+            slot->reclaiming.load(memory_order::acquire)) {
             ring_lock_guard.unlock();
-            pool_guard.unlock();
-            cleanup.release();
 
             return -EBUSY;
         }
 
-        for (u32 i = 0; i < parked_slot_count; ++i) {
-            if (slot->park[i].used) {
-                ring_lock_guard.unlock();
-                pool_guard.unlock();
+        slot->state = ring_slot::lifecycle::reclaiming;
+
+        slot->reclaiming.store(true, memory_order::release);
+
+        parked_cleanup& cleanup = slot->cleanup;
+
+        reap_completed(*slot, cleanup);
+
+        mm::shptr<core::clsource>
+            detached_sources[resource_limits::queue::aio_parked_operations]{};
+
+        u32 detached_count = 0;
+
+        for (runner::detached_state* entry = slot->detached_head;
+             entry != nullptr &&
+             detached_count < resource_limits::queue::aio_parked_operations;
+             entry = entry->next) {
+            detached_sources[detached_count++] = entry->cancel;
+        }
+
+        ring_lock_guard.unlock();
+
+        for (u32 i = 0; i < detached_count; ++i) {
+            if (detached_sources[i])
+                (void) detached_sources[i]->cancel(core::cancel_reason::request);
+        }
+
+        {
+            ring_guard guard(slot->lock);
+
+            if (slot->waiters != 0 || slot->sq_claimed ||
+                slot->detached_ops.load(memory_order::acquire) != 0 ||
+                slot->continuation_ops.load(memory_order::acquire) != 0) {
+                slot->state = ring_slot::lifecycle::active;
+                slot->used  = true;
+
+                slot->reclaiming.store(false, memory_order::release);
+                guard.unlock();
                 cleanup.release();
 
                 return -EBUSY;
             }
+
+            for (u32 i = 0; i < parked_slot_count; ++i) {
+                if (slot->park[i].used) {
+                    slot->state = ring_slot::lifecycle::active;
+                    slot->used  = true;
+
+                    slot->reclaiming.store(false, memory_order::release);
+                    guard.unlock();
+                    cleanup.release();
+
+                    return -EBUSY;
+                }
+            }
+
+            for (u32 i = 0; i < aio::kernel_ring_max_entries; ++i) {
+                if (slot->pending_detached[i].used && slot->pending_detached[i].ready) {
+                    slot->state = ring_slot::lifecycle::active;
+                    slot->used  = true;
+
+                    slot->reclaiming.store(false, memory_order::release);
+                    guard.unlock();
+                    cleanup.release();
+
+                    return -EBUSY;
+                }
+            }
+
+            slot->state = ring_slot::lifecycle::reclaiming;
+            slot->used  = false;
         }
 
-        unmap_ring_user(*slot, proc::current_process());
+        unmap_ring_user(*slot, owner);
         clear_slot(*slot, cleanup);
-        ring_lock_guard.unlock();
         cleanup.release();
 
         {
             ring_guard pool_flip(g_ring_pool_lock);
 
             slot->used = false;
+
+            slot->reclaiming.store(false, memory_order::release);
         }
 
         ::astia::io::aio::prune_deferred_ready();

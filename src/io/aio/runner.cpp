@@ -9,6 +9,22 @@
 
 namespace astia::io::aio::runner {
     namespace {
+        void release_continuation(ring::ring_slot& slot, detached_state& state) {
+            u8 expected = 1;
+
+            if (state.continuation_state.compare_exchange_strong(
+                    expected, 2, astia::memory_order::acq_rel))
+                slot.continuation_ops.fetch_sub(1, astia::memory_order::acq_rel);
+        }
+
+        void abandon_continuation(ring::ring_slot& slot, detached_state& state) {
+            u8 expected = 0;
+
+            if (state.continuation_state.compare_exchange_strong(
+                    expected, 2, astia::memory_order::acq_rel))
+                slot.continuation_ops.fetch_sub(1, astia::memory_order::acq_rel);
+        }
+
         void unlink(ring::ring_slot& slot, detached_state* state) {
             if (slot.detached_head == state) {
                 slot.detached_head = state->next;
@@ -68,53 +84,88 @@ namespace astia::io::aio::runner {
     }
 
     bool reclaim_pending(ring::ring_slot& slot, astia_rings* ring) {
-        bool reclaimed = false;
+        mm::shptr<core::clsource> sources[kernel_ring_max_entries]{};
 
-        for (astia::u32 index = 0; index < kernel_ring_max_entries; ++index) {
-            ring::ring_slot::pending_detached_cqe& pending = slot.pending_detached[index];
+        u64 user_data[kernel_ring_max_entries]{};
+        u64 generations[kernel_ring_max_entries]{};
+        u32 count = 0;
 
-            if (!pending.used || pending.ready)
-                continue;
+        {
+            ring::ring_guard guard(slot.lock);
 
-            detached_state* state = nullptr;
+            for (u32 index = 0;
+                 index < kernel_ring_max_entries && count < kernel_ring_max_entries;
+                 ++index) {
+                auto& pending = slot.pending_detached[index];
 
-            for (detached_state* entry = slot.detached_head; entry != nullptr;
-                 entry                 = entry->next) {
-                if (entry->pending_index == index) {
-                    state = entry;
+                if (!pending.used || pending.ready)
+                    continue;
 
-                    break;
+                detached_state* state = nullptr;
+
+                for (detached_state* entry = slot.detached_head; entry != nullptr;
+                     entry                 = entry->next) {
+                    if (entry->pending_index == index &&
+                        entry->pending_generation == pending.generation) {
+                        state = entry;
+
+                        break;
+                    }
                 }
+
+                if (state == nullptr)
+                    continue;
+
+                state->abandoned.store(true, astia::memory_order::release);
+
+                sources[count]     = state->cancel;
+                user_data[count]   = pending.user_data;
+                generations[count] = pending.generation;
+
+                unlink(slot, state);
+                slot.detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
+                abandon_continuation(slot, *state);
+                ++count;
             }
-
-            if (state == nullptr)
-                continue;
-
-            // Only the exit path reclaims: a live operation waiting for its
-            // device (a tty read for input, a socket read for data) is
-            // indistinguishable from a lost wake by wall-clock time, and
-            // canceling it breaks a healthy long-lived wait (#1210).  A ring
-            // is still reclaimed once its process is gone.
-            state->abandoned = true;
-
-            if (state->cancel)
-                state->cancel->cancel(core::cancel_reason::request);
-
-            unlink(slot, state);
-            slot.detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
-
-            if (!ring::cq_post(ring, pending.user_data, -ECANCELED)) {
-                pending.result = -ECANCELED;
-                pending.ready  = true;
-            }
-            else {
-                pending = {};
-            }
-
-            reclaimed = true;
         }
 
-        return reclaimed;
+        for (u32 i = 0; i < count; ++i) {
+            if (sources[i])
+                sources[i]->cancel(core::cancel_reason::request);
+
+            if (!ring::cq_post(ring, user_data[i], -ECANCELED)) {
+                ring::ring_guard guard(slot.lock);
+
+                for (u32 index = 0; index < kernel_ring_max_entries; ++index) {
+                    auto& pending = slot.pending_detached[index];
+
+                    if (pending.used && !pending.ready &&
+                        pending.generation == generations[i] &&
+                        pending.user_data == user_data[i]) {
+                        pending.result = -ECANCELED;
+                        pending.ready  = true;
+
+                        break;
+                    }
+                }
+            }
+            else {
+                ring::ring_guard guard(slot.lock);
+
+                for (u32 index = 0; index < kernel_ring_max_entries; ++index) {
+                    auto& pending = slot.pending_detached[index];
+
+                    if (pending.used && pending.generation == generations[i] &&
+                        pending.user_data == user_data[i]) {
+                        pending = {};
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return count != 0;
     }
 
     bool launch(core::task<aio_result> operation, mm::shptr<detached_state> state,
@@ -128,29 +179,55 @@ namespace astia::io::aio::runner {
         // operation has executed, its result must land in either the CQ or
         // this entry, so the SQE may only fail to be accepted while nothing
         // has happened yet.
-        if (!ring::reserve_detached_cqe(slot, sqe.user_data, completion_index)) {
-            // No detached record is free.  Preserve the documented
-            // submission contract: refuse the operation (it never runs) but
-            // still consume the SQE with an -EBUSY completion when the CQ
-            // can accept one.  A caller that has room for neither this CQE
-            // nor a detached record gets a short submit return with the SQE
-            // left queued, never a replayed side effect.
-            return ring::cq_post(ring, sqe.user_data, -EBUSY);
+        {
+            ring::ring_guard guard(slot.lock);
+
+            if (!ring::reserve_detached_cqe(slot, sqe.user_data, completion_index)) {
+                // No detached record is free.  Preserve the documented
+                // submission contract: refuse the operation (it never runs) but
+                // still consume the SQE with an -EBUSY completion when the CQ
+                // can accept one.  A caller that has room for neither this CQE
+                // nor a detached record gets a short submit return with the SQE
+                // left queued, never a replayed side effect.
+                guard.unlock();
+
+                return ring::cq_post(ring, sqe.user_data, -EBUSY);
+            }
+
+            state->pending_index = completion_index;
+            state->pending_generation =
+                slot.pending_detached[completion_index].generation;
+
+            state->next        = slot.detached_head;
+            slot.detached_head = state.get();
+
+            slot.detached_ops.fetch_add(1, astia::memory_order::acq_rel);
+            slot.continuation_ops.fetch_add(1, astia::memory_order::acq_rel);
         }
-
-        state->pending_index = completion_index;
-
-        // The submit batch holds the ring lock, so registration is serialized
-        // against io_cancel and io_destroy.
-        state->next        = slot.detached_head;
-        slot.detached_head = state.get();
-
-        slot.detached_ops.fetch_add(1, astia::memory_order::acq_rel);
 
         const core::det_task driver = core::det_task::then(
             static_cast<core::task<aio_result>&&>(operation),
             [state, slot_ptr = &slot, ring, sqe,
              completion_index](optional<aio_result> completed) {
+                u8 expected = 0;
+
+                if (!state->continuation_state.compare_exchange_strong(
+                        expected, 1, astia::memory_order::acq_rel))
+                    return;
+
+                struct continuation_guard {
+                    ring::ring_slot* slot;
+                    detached_state*  state;
+
+                    ~continuation_guard() {
+                        if (slot != nullptr && state != nullptr)
+                            release_continuation(*slot, *state);
+                    }
+                } lifetime{slot_ptr, state.get()};
+
+                if (state->abandoned.load(astia::memory_order::acquire))
+                    return;
+
                 aio_result result =
                     completed ? completed.value : aio_result(completed.error);
                 const core::cltoken token = runner::token(state.get());
@@ -160,39 +237,40 @@ namespace astia::io::aio::runner {
                     result = aio_result(-ECANCELED);
 
                 {
-                    // The continuation resumes outside the submit batch, so
-                    // the ring is re-locked only for publication.
+                    // Claim and unlink under the lock, then publish outside
+                    // it.  CQ notification can wake code that immediately
+                    // re-enters this ring.
                     ring::ring_guard guard(slot_ptr->lock);
 
-                    // A reclaim may already have completed this operation: it
-                    // unlinked the state, released the record and dropped the
-                    // detached count.  This late continuation owns nothing.
-                    if (state->abandoned)
+                    if (state->abandoned.load(astia::memory_order::acquire))
+                        return;
+
+                    if (!slot_ptr->pending_detached[completion_index].used ||
+                        slot_ptr->pending_detached[completion_index].generation !=
+                            state->pending_generation)
                         return;
 
                     unlink(*slot_ptr, state.get());
+                    guard.unlock();
 
-                    if (result.kind() == aio_result::state::complete) {
-                        // The continuation can run from another process's
-                        // ready-queue poll; the slot is the stable handle to
-                        // this ring, the user virtual address is not.  Host
-                        // tests drive a slot without its embedded ring, so
-                        // fall back to the ring pointer they pass.
-                        const bool posted =
+                    bool posted = true;
+
+                    if (result.kind() == aio_result::state::complete)
+                        posted =
                             slot_ptr->layout.valid()
                                 ? ring::cq_post(*slot_ptr, sqe.user_data, result.value())
                                 : ring::cq_post(ring, sqe.user_data, result.value());
-                        if (posted)
-                            ring::release_detached_cqe(*slot_ptr, completion_index);
-                        else
-                            ring::publish_detached_cqe(*slot_ptr, completion_index,
-                                                       result.value());
-                    }
-                    else {
-                        // A parked completion is published by the parked-op
-                        // machinery, which owns its own pending record.
+
+                    ring::ring_guard publish_guard(slot_ptr->lock);
+
+                    if (state->abandoned.load(astia::memory_order::acquire))
+                        return;
+
+                    if (result.kind() == aio_result::state::complete && !posted)
+                        ring::publish_detached_cqe(*slot_ptr, completion_index,
+                                                   result.value());
+                    else
                         ring::release_detached_cqe(*slot_ptr, completion_index);
-                    }
 
                     slot_ptr->detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
                 }
@@ -202,7 +280,10 @@ namespace astia::io::aio::runner {
             });
 
         if (!driver.started) {
-            // launch runs under the ring lock, so the rollback needs no guard.
+            abandon_continuation(slot, *state);
+
+            ring::ring_guard guard(slot.lock);
+
             unlink(slot, state.get());
             ring::release_detached_cqe(slot, completion_index);
             slot.detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
