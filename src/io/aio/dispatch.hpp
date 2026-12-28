@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/api/syscalls.h>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/optional.hpp>
 
 #include "ring.hpp"
@@ -46,6 +47,7 @@ namespace astia::io::aio::dispatch {
     struct pinned_io {
         mm::shptr<fs::open_file> handle;
         mm::iovec                entries;
+        mm::kernel_mapping       mappings[mm::iovec::max_segments];
         fs::buffer               buffers[mm::iovec::max_segments]{};
         u32                      buffered = 0;
         usz                      bytes    = 0;

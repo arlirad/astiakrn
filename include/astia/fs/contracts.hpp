@@ -9,16 +9,20 @@
 namespace astia::fs {
     /// One kernel-visible buffer in an async vector operation.
     struct buffer {
-        void* data   = nullptr;
-        usz   length = 0;
+        void* data             = nullptr;
+        usz   length           = 0;
+        u64   physical         = 0;
+        bool  has_physical_dma = false;
     };
 
     /// One buffer of a scatter operation: unlike `buffer`, each entry
     /// carries its own device offset.
     struct buffer_at {
-        void* data   = nullptr;
-        usz   length = 0;
-        u64   offset = 0;
+        void* data             = nullptr;
+        usz   length           = 0;
+        u64   offset           = 0;
+        u64   physical         = 0;
+        bool  has_physical_dma = false;
     };
 
     /// Optional data-direction contracts.  A file that can be read derives

@@ -95,6 +95,45 @@ namespace astia::mm::heap::detail {
         }
     }
 
+    bool large_allocator::grow(u8* base, usz bytes) {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        if (_base == nullptr || _head == nullptr || base != _base + _bytes)
+            return false;
+
+        if (bytes < sizeof(block) + alignment)
+            return false;
+
+        block* last = _head;
+
+        while (last->next != nullptr) {
+            last = last->next;
+        }
+
+        auto* b = reinterpret_cast<block*>(base);
+
+        b->size      = bytes - sizeof(block);
+        b->prev      = last;
+        b->next      = nullptr;
+        b->magic     = block_magic;
+        b->free      = true;
+        free_next(b) = nullptr;
+        free_prev(b) = nullptr;
+
+        last->next = b;
+        _bytes += bytes;
+
+        const window w{_base, _bytes};
+
+        if (!w.valid())
+            return false;
+
+        coalesce(guard, w, b);
+        free_insert(last->free ? last : b);
+
+        return true;
+    }
+
     /// Carve `need` bytes off `b` when the leftover could stand on its own
     /// (header + at least 16 payload bytes). `b` must already have been
     /// validated by the caller; subtraction keeps the arithmetic overflow-free.

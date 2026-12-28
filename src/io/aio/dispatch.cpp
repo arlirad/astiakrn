@@ -9,6 +9,7 @@
 #include <astia/io.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/mm/share.hpp>
 
@@ -788,12 +789,28 @@ namespace astia::io::aio::dispatch {
             while (!out.entries.done()) {
                 void* window = out.entries.window();
 
-                usz chunk = out.entries.chunk();
+                usz chunk    = out.entries.chunk();
+                u64 physical = out.entries.physical();
 
-                if (window == nullptr || chunk == 0)
+                const bool has_physical = physical != mm::allocator::invalid_frame;
+
+                if ((window == nullptr && !has_physical) || chunk == 0)
                     break;
 
-                out.buffers[out.buffered++] = {window, chunk};
+                if (out.buffered >= mm::iovec::max_segments)
+                    return error_t::einval;
+
+                if (has_physical && !out.mappings[out.buffered].map(physical, chunk))
+                    return error_t::enomem;
+
+                if (has_physical)
+                    window = out.mappings[out.buffered].mapped_address();
+
+                if (window == nullptr)
+                    return error_t::enomem;
+
+                out.buffers[out.buffered++] = {window, chunk, has_physical ? physical : 0,
+                                               has_physical};
 
                 out.entries.advance(chunk);
             }

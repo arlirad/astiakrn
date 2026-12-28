@@ -25,10 +25,15 @@ namespace astia::dev {
         // not a parked one: /dev/null uses zero to report EOF.  Async
         // devices (notably tty) override submit() and explicitly leave the
         // request incomplete when they need an interrupt-driven resume.
-        const long result =
-            request.direction() == io::direction::input
-                ? read(request.buffer(), request.length(), request.offset())
-                : write(request.buffer(), request.length(), request.offset());
+        mm::kernel_mapping mapping;
+        void*              buffer = nullptr;
+
+        if (!request.map_buffer(mapping, buffer))
+            return -ENOMEM;
+
+        const long result = request.direction() == io::direction::input
+                                ? read(buffer, request.length(), request.offset())
+                                : write(buffer, request.length(), request.offset());
         if (result == 0)
             request.complete(true);
 

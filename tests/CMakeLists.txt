@@ -139,6 +139,7 @@ add_library(astia_test_support STATIC
         support/cpu_relax_host.cpp
         support/interrupts_host.cpp
         support/platform_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         # arch layout constants referenced by inline kernel headers (e.g.
@@ -148,6 +149,9 @@ add_library(astia_test_support STATIC
 )
 set_source_files_properties(support/main.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-threadsafe-statics")
+set_source_files_properties(
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
+        PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
 set_source_files_properties(
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-sanitize=vptr")
@@ -1155,6 +1159,7 @@ astia_add_arena_test(astia_sigaltstack_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -1238,6 +1243,7 @@ astia_add_arena_test(astia_unix_stat_binding_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
@@ -2340,6 +2346,7 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2398,6 +2405,7 @@ astia_add_arena_test(astia_i686_page_map_test
 )
 # The fork-based death tests must fail, not hang, if a child deadlocks.
 set_tests_properties(astia_i686_page_map_test PROPERTIES TIMEOUT 120)
+target_link_libraries(astia_page_map_test PRIVATE Threads::Threads)
 # Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_page_map_bench
         page_map_bench.cpp
@@ -2447,6 +2455,7 @@ astia_add_arena_test(astia_process_mmap_test
         support/resume_queue_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2480,6 +2489,7 @@ astia_add_arena_test(astia_process_credentials_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2500,6 +2510,7 @@ astia_add_arena_test(astia_process_rlimit_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2622,6 +2633,7 @@ astia_add_arena_test(astia_phys_region_test
         phys_region_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
@@ -2634,6 +2646,7 @@ astia_add_arena_test(astia_phys_region_test
 astia_add_arena_test(astia_pinned_buffer_test
         pinned_buffer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp

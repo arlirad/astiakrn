@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
@@ -18,10 +19,22 @@ namespace astia::mm::heap {
     namespace {
         core::spinlock _lock{};
 
-        u8*      _base     = nullptr;
-        usz      _bytes    = 0;
-        map_fn   _mapper   = nullptr;
-        unmap_fn _unmapper = nullptr;
+        // Serialises growth of the window.  Never held together with _lock:
+        // grow() runs from alloc(), which does not hold it.
+        core::spinlock _grow_lock{};
+
+        u8*        _base     = nullptr;
+        usz        _bytes    = 0;
+        map_fn     _mapper   = nullptr;
+        unmap_fn   _unmapper = nullptr;
+        prepare_fn _prepare  = nullptr;
+
+        /// End of the prepared + mapped window.  Grows in 2 MiB chunks up to
+        /// `_base + _bytes`; published with release so an IRQ installer sees
+        /// tables before it sees the range.
+        astia::atomic<u64> _window_end{0};
+
+        constexpr u64 grow_chunk = 2 * 1024 * 1024;
 
         // Published to interrupt context: acquire on the reader side pairs
         // with the release stores below, so an IRQ never sees a partially
@@ -67,9 +80,61 @@ namespace astia::mm::heap {
 
             return false;
         }
+
+        /// Extend the window by whole 2 MiB chunks: prepare the tables, take
+        /// the frames (leaf installs only), then hand the range to the large
+        /// allocator.  Only callable from thread context: interrupt context
+        /// must fail with ENOMEM instead of building tables.
+        bool grow(usz need) {
+            if (_prepare == nullptr || arch::cpu::in_interrupt())
+                return false;
+
+            arch::interrupt_spinlock_guard guard(_grow_lock);
+
+            const u64 end = _window_end.load(astia::memory_order::acquire);
+            const u64 cap = reinterpret_cast<u64>(_base) + _bytes;
+
+            if (end >= cap)
+                return false;
+
+            const u64 wanted =
+                align_up(need + sizeof(detail::block) + detail::alignment, grow_chunk);
+
+            u64 chunk = grow_chunk;
+
+            while (chunk < wanted && chunk <= (cap - end) / 2) {
+                chunk *= 2;
+            }
+
+            if (chunk > cap - end)
+                chunk = cap - end;
+
+            chunk &= ~(grow_chunk - 1);
+            if (chunk == 0)
+                return false;
+
+            if (!_prepare(reinterpret_cast<u64>(_base),
+                          (end + chunk - reinterpret_cast<u64>(_base)) / page_bytes))
+                return false;
+
+            for (u64 off = 0; off < chunk; off += page_bytes) {
+                const u64 frame = kernel_frames().alloc(1, frame_flags::zeroed);
+
+                if (frame == allocator::invalid_frame || !_mapper(end + off, frame))
+                    return false;
+            }
+
+            if (!_large.grow(reinterpret_cast<u8*>(end), chunk))
+                return false;
+
+            _window_end.store(end + chunk, astia::memory_order::release);
+
+            return true;
+        }
     } // namespace
 
-    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap) {
+    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap,
+                   prepare_fn prepare) {
         arch::interrupt_spinlock_guard guard(_lock);
 
         if (_initializing.load(astia::memory_order::acquire))
@@ -83,6 +148,9 @@ namespace astia::mm::heap {
         _bytes    = bytes;
         _mapper   = map;
         _unmapper = unmap;
+        _prepare  = prepare;
+
+        _window_end.store(0, astia::memory_order::relaxed);
 
         _large.reset();
         _slabs.reset();
@@ -113,22 +181,14 @@ namespace astia::mm::heap {
 
         const usz bytes = _bytes;
 
-        const map_fn   mapper   = _mapper;
-        const unmap_fn unmapper = _unmapper;
+        const map_fn     mapper   = _mapper;
+        const unmap_fn   unmapper = _unmapper;
+        const prepare_fn prepare  = _prepare;
 
         guard.unlock();
 
-        const bool mapped = map_backing(base, bytes, mapper, unmapper);
-
-        arch::interrupt_spinlock_guard publish(_lock);
-
-        _initializing.store(false, astia::memory_order::relaxed);
-
-        if (!mapped)
-            return false;
-
-        // Tiny heaps (several host tests) get the whole window back for large
-        // blocks; the slab arena only pays off once there is room for it.
+        // The VA split is pure arithmetic; compute it before mapping so the
+        // lazy path knows which leaves it still has to back.
         usz arena_bytes = 0;
 
         if (bytes >= 512_kib) {
@@ -145,19 +205,53 @@ namespace astia::mm::heap {
 
         u8* large_start = base;
 
+        bool have_arena = false;
+
         if (arena_bytes >= detail::slab_bytes &&
             reinterpret_cast<usz>(slab_base) + arena_bytes <=
                 reinterpret_cast<usz>(base) + bytes) {
-            _slabs.initialize(slab_base, arena_bytes);
-
+            have_arena  = true;
             large_start = slab_base + arena_bytes;
         }
+
+        // Start with one 2 MiB large chunk; the rest of the window grows on
+        // demand through grow().
+        u64 window_end = reinterpret_cast<u64>(base) + bytes;
+
+        bool mapped = true;
+
+        if (prepare != nullptr) {
+            window_end = reinterpret_cast<u64>(large_start) + grow_chunk;
+
+            if (window_end > reinterpret_cast<u64>(base) + bytes)
+                window_end = reinterpret_cast<u64>(base) + bytes;
+
+            mapped = prepare(reinterpret_cast<u64>(base),
+                             (window_end - reinterpret_cast<u64>(base)) / page_bytes);
+            if (mapped)
+                mapped = map_backing(large_start,
+                                     window_end - reinterpret_cast<u64>(large_start),
+                                     mapper, unmapper);
+        }
         else {
-            _slabs.initialize(nullptr, 0);
+            mapped = map_backing(base, bytes, mapper, unmapper);
         }
 
-        _large.initialize(large_start, reinterpret_cast<usz>(base) + bytes -
-                                           reinterpret_cast<usz>(large_start));
+        arch::interrupt_spinlock_guard publish(_lock);
+
+        _initializing.store(false, astia::memory_order::relaxed);
+
+        if (!mapped)
+            return false;
+
+        if (have_arena)
+            _slabs.initialize(slab_base, arena_bytes,
+                              prepare != nullptr ? mapper : nullptr);
+        else
+            _slabs.initialize(nullptr, 0);
+
+        _large.initialize(large_start, window_end - reinterpret_cast<u64>(large_start));
+        _window_end.store(window_end, astia::memory_order::release);
 
         _ready.store(true, astia::memory_order::release);
 
@@ -214,7 +308,12 @@ namespace astia::mm::heap {
                 return value;
         }
 
-        return _large.alloc(bytes);
+        optional<u8*> result = _large.alloc(bytes);
+
+        if (!result && grow(bytes))
+            result = _large.alloc(bytes);
+
+        return result;
     }
 
     optional<u8*> alloc_zeroed(usz bytes) {

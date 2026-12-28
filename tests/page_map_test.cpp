@@ -5,6 +5,10 @@
 #include "arena.hpp"
 #include "test.hpp"
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 namespace {
     using astia::arch::page_flags;
     using astia::arch::page_map;
@@ -635,4 +639,133 @@ ASTIA_TEST(page_map_foreign_map_write_uses_its_own_tables) {
     ASTIA_CHECK(b.map_4k(0x600000, phys, rw));
     ASTIA_CHECK(b.translate(0x600000) == phys);
     ASTIA_CHECK(a.translate(0x600000) == page_map::invalid);
+}
+
+ASTIA_TEST(page_map_prepare_window_pins_leaf_installs) {
+    cpu_model_guard model;
+    auto            map = make_map();
+
+    constexpr astia::vaddr_t base  = 0x20000000;
+    constexpr astia::usz     pages = 1024; // 4 MiB
+
+    ASTIA_CHECK(map.prepare_window(base, pages));
+
+    const astia::usz after_prepare = astia::mm::kernel_frames().available_frames();
+
+    for (astia::usz i = 0; i < pages; ++i) {
+        const astia::u64 phys = astia_test::arena_base + (i % 512) * 4096;
+
+        ASTIA_CHECK(map.install_leaf(base + i * 4096, phys, rw) ==
+                    page_map::leaf_install::installed);
+    }
+
+    // Leaf installs never allocate: the whole hierarchy was prepared.
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == after_prepare);
+
+    for (astia::usz i = 0; i < pages; ++i) {
+        const astia::u64 phys = astia_test::arena_base + (i % 512) * 4096;
+
+        ASTIA_CHECK(map.translate(base + i * 4096) == phys);
+    }
+
+    ASTIA_CHECK(map.install_leaf(base, astia_test::arena_base, rw) ==
+                page_map::leaf_install::already_present);
+    ASTIA_CHECK(map.install_leaf(base + pages * 4096, astia_test::arena_base, rw) ==
+                page_map::leaf_install::no_table);
+    ASTIA_CHECK(map.install_leaf(base + 1, astia_test::arena_base, rw) ==
+                page_map::leaf_install::bad_address);
+
+    // The window's tables are pinned for the map's lifetime.
+    ASTIA_CHECK(!map.unmap(base));
+    ASTIA_CHECK(map.translate(base) == astia_test::arena_base);
+}
+
+ASTIA_TEST(page_map_prepare_kernel_window_reaches_children) {
+    cpu_model_guard model;
+    auto            parent = make_map();
+
+    constexpr astia::usz pages = 4;
+
+    ASTIA_CHECK(parent.prepare_window(kvirt(0), pages));
+
+    auto child = make_map(&parent);
+
+    const astia::u64 phys = astia_test::arena_base + 0x400000;
+
+    ASTIA_CHECK(parent.install_leaf(kvirt(0), phys, rw) ==
+                page_map::leaf_install::installed);
+    // Kernel-half tables are shared through the PML4 entry the child copied.
+    ASTIA_CHECK(child.translate(kvirt(0)) == phys);
+}
+
+ASTIA_TEST(page_map_window_installs_are_thread_safe) {
+    cpu_model_guard model;
+    auto            map = make_map();
+
+    constexpr unsigned threads = 4;
+
+    constexpr astia::usz     per_thread = 256;
+    constexpr astia::vaddr_t base       = 0x30000000;
+
+    ASTIA_CHECK(map.prepare_window(base, threads * per_thread));
+
+    std::atomic<unsigned>    failures{0};
+    std::vector<std::thread> workers;
+
+    workers.reserve(threads);
+
+    for (unsigned t = 0; t < threads; ++t) {
+        workers.emplace_back([&, t] {
+            for (astia::usz i = 0; i < per_thread; ++i) {
+                const astia::usz index = t * per_thread + i;
+                const astia::u64 phys  = astia_test::arena_base + (index % 512) * 4096;
+
+                if (map.install_leaf(base + index * 4096, phys, rw) !=
+                    page_map::leaf_install::installed)
+                    ++failures;
+            }
+        });
+    }
+
+    for (auto& worker : workers) {
+        worker.join();
+    }
+
+    ASTIA_CHECK(failures.load() == 0);
+
+    for (astia::usz index = 0; index < threads * per_thread; ++index) {
+        const astia::u64 phys = astia_test::arena_base + (index % 512) * 4096;
+
+        ASTIA_CHECK(map.translate(base + index * 4096) == phys);
+    }
+}
+
+ASTIA_TEST(page_map_prepared_window_grows) {
+    cpu_model_guard model;
+    auto            map = make_map();
+
+    constexpr astia::vaddr_t base = 0x40000000;
+
+    ASTIA_CHECK(map.prepare_window(base, 512)); // 2 MiB
+
+    ASTIA_CHECK(map.install_leaf(base, astia_test::arena_base, rw) ==
+                page_map::leaf_install::installed);
+
+    const astia::usz before = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(map.prepare_window(base, 1024)); // grow to 4 MiB
+
+    // The new chunk needed one more PT.
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() < before);
+
+    const astia::u64 phys = astia_test::arena_base + 4096;
+
+    ASTIA_CHECK(map.install_leaf(base + 512 * 4096, phys, rw) ==
+                page_map::leaf_install::installed);
+    ASTIA_CHECK(map.translate(base) == astia_test::arena_base);
+    ASTIA_CHECK(map.translate(base + 512 * 4096) == phys);
+    ASTIA_CHECK(!map.unmap(base + 512 * 4096));
+
+    // A window can grow from its base, not move away from it.
+    ASTIA_CHECK(!map.prepare_window(base + 4096, 1024));
 }

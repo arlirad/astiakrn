@@ -4,6 +4,7 @@
 #include <astia/common.hpp>
 #include <astia/core/cancellation.hpp>
 #include <astia/core/completion.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/uptr.hpp>
 
 #if defined(__SANITIZE_THREAD__)
@@ -185,6 +186,41 @@ namespace astia::io {
 
         u64 offset() const {
             return _offset;
+        }
+
+        bool has_physical() const {
+            return _has_physical;
+        }
+
+        u64 physical() const {
+            return _physical;
+        }
+
+        void physical(u64 value) {
+            _physical     = value;
+            _has_physical = true;
+        }
+
+        /// Borrow a kernel address for this request only.  A physical request
+        /// gets a fresh mapping owned by `mapping`; callers must keep that
+        /// object alive only for the synchronous operation that uses `value`.
+        /// The mapping must be released before the request parks.
+        bool map_buffer(mm::kernel_mapping& mapping, void*& value) const {
+            if (_buffer != nullptr || !_has_physical) {
+                value = _buffer;
+
+                return value != nullptr || _length == 0;
+            }
+
+            if (!mapping.map(_physical, _length)) {
+                value = nullptr;
+
+                return false;
+            }
+
+            value = mapping.mapped_address();
+
+            return value != nullptr;
         }
 
         u64 user_data() const {
@@ -371,6 +407,8 @@ namespace astia::io {
             _length                = length;
             _offset                = offset;
             _device.owner          = nullptr;
+            _physical              = 0;
+            _has_physical          = false;
             _call_context          = nullptr;
             _device.offset_applied = false;
             _complete              = false;
@@ -497,10 +535,12 @@ namespace astia::io {
         }
 
         private:
-        void*                _buffer    = nullptr;
-        u32                  _length    = 0;
-        u64                  _offset    = 0;
-        u64                  _user_data = 0;
+        void*                _buffer       = nullptr;
+        u32                  _length       = 0;
+        u64                  _offset       = 0;
+        u64                  _physical     = 0;
+        u64                  _user_data    = 0;
+        bool                 _has_physical = false;
         device_state         _device;
         const void*          _call_context            = nullptr;
         astia::io::direction _direction               = astia::io::direction::input;

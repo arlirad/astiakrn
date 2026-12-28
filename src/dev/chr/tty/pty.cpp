@@ -196,9 +196,15 @@ namespace astia::dev {
     }
 
     long pty::master_submit(io::request& request) {
+        mm::kernel_mapping mapping;
+        void*              buffer = nullptr;
+
+        if (!request.map_buffer(mapping, buffer))
+            return -ENOMEM;
+
         const long result = request.direction() == io::direction::input
-                                ? master_read(request.buffer(), request.length())
-                                : master_write(request.buffer(), request.length());
+                                ? master_read(buffer, request.length())
+                                : master_write(buffer, request.length());
 
         if (result != 0 || request.length() == 0)
             return result;
@@ -292,8 +298,14 @@ namespace astia::dev {
             return -EIO;
 
         if (request.direction() == io::direction::input && !master_open()) {
-            const long result = read_for(request.owner(), request.buffer(),
-                                         request.length(), request.offset());
+            mm::kernel_mapping mapping;
+            void*              buffer = nullptr;
+
+            if (!request.map_buffer(mapping, buffer))
+                return -ENOMEM;
+
+            const long result =
+                read_for(request.owner(), buffer, request.length(), request.offset());
 
             return result == 0 ? -EIO : result;
         }

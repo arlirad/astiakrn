@@ -256,6 +256,11 @@ namespace astia::dev {
         bool eof_pending;
 
         const io::submitter submitter = request.owner();
+        mm::kernel_mapping  mapping;
+        void*               buffer = nullptr;
+
+        if (!request.map_buffer(mapping, buffer))
+            return -ENOMEM;
 
         {
             arch::interrupt_spinlock_guard guard(_state_lock);
@@ -265,8 +270,8 @@ namespace astia::dev {
         }
 
         if (request.direction() == io::direction::output) {
-            const long result = write_for(submitter, request.buffer(), request.length(),
-                                          request.offset());
+            const long result =
+                write_for(submitter, buffer, request.length(), request.offset());
 
             if (result == 0 && request.length() != 0 && request.nonblock())
                 return -EAGAIN;
@@ -278,19 +283,18 @@ namespace astia::dev {
         // zero.  Consume it here so the generic async engine does not
         // interpret zero as another "park" result.
         if ((current.c_lflag & ICANON) != 0 && eof_pending) {
-            (void) read_for(submitter, request.buffer(), request.length(),
-                            request.offset());
+            (void) read_for(submitter, buffer, request.length(), request.offset());
             request.complete(true);
 
             return 0;
         }
 
         const bool timeout_read = request.timeout_expired();
-        const long count        = timeout_read
-                                      ? read_available(request.buffer(), request.length(),
-                                                       request.offset(), true, submitter)
-                                      : read_for(submitter, request.buffer(), request.length(),
-                                                 request.offset());
+        const long count =
+            timeout_read
+                ? read_available(buffer, request.length(), request.offset(), true,
+                                 submitter)
+                : read_for(submitter, buffer, request.length(), request.offset());
         if (count < 0)
             return count;
 

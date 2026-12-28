@@ -12,17 +12,10 @@
 // closes the TOCTOU the syscall boundary warns about ("it is TOCTOU against a
 // concurrent munmap from another thread of the same process; blocking
 // syscalls must therefore keep no user pointer across the block"), and what
-// lets a device move bytes or program DMA without racing the page tables:
-// the addresses it is given stay mapped and stay backed until unpin().
+// lets a device use the pinned physical frames without racing the page tables.
 //
-// v1 pins a range inside a *single* phys_region.  That covers the case that
-// matters without needing scatter/gather: a region is a contiguous frame run
-// and the kernel direct map is linear, so the whole pinned range is one
-// contiguous kernel window — direct() — which a device can be handed instead
-// of the user's address.  The window is page-granular, like the pin itself:
-// direct() names the first pinned page, and a range that started mid-page is
-// reached by adding that offset, which the operation's own description of
-// the buffer — not the pin — carries.
+// v1 pins a range inside a *single* phys_region.  The physical address is kept
+// independently for devices that program DMA themselves.
 //
 // The pin holds two references on the region, and it needs both.  The
 // mapping coverage keeps every frame out of the allocator; the allocation
@@ -72,10 +65,6 @@ namespace astia::mm {
         usz pages() const {
             return _count;
         }
-
-        /// Kernel address of page `index` — what a device should be handed.
-        /// nullptr for an index outside [0, pages()).
-        void* direct(usz index = 0) const;
 
         /// Physical address of page `index`, for a device that programs its
         /// own DMA.  A lazy page is materialized zero-filled on first use,

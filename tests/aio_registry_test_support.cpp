@@ -5,6 +5,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/error.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/optional.hpp>
@@ -1093,7 +1094,14 @@ namespace astia::mm {
 
         const pinned_segment& segment = _segments[_index];
 
+        if (segment.frames.valid())
+            return nullptr;
+
         return segment.base + segment.offset + _offset;
+    }
+
+    u64 iovec::physical() {
+        return allocator::invalid_frame;
     }
 
     usz iovec::chunk() const {

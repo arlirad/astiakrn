@@ -87,10 +87,6 @@ namespace astia::mm {
         }
     }
 
-    void* pinned_buffer::direct(usz index) const {
-        return has_page(index) ? _region->page_direct(_first + index) : nullptr;
-    }
-
     bool pinned_buffer::contiguous() const {
         if (_region == nullptr || _count < 2)
             return true;
@@ -131,6 +127,8 @@ namespace astia::mm {
         if (!_region->ensure_page(page, true))
             return allocator::invalid_frame;
 
-        return _region->page_base(page);
+        frame = _region->page_base(page);
+
+        return frame;
     }
 } // namespace astia::mm

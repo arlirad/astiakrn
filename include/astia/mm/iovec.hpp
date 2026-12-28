@@ -12,9 +12,9 @@
 // them.  A readv() or writev() asks it once per entry, and the entries have
 // nothing to do with each other: different mappings, different backing
 // regions, split at different points.  Resolving them independently is not a
-// convenience, it is the whole point: the "one contiguous kernel window" a
-// device is handed only holds *within* an entry, so the operation is a walk
-// over a list of entries and never a single window.
+// convenience, it is the whole point: the physical DMA chunk is contiguous
+// only within an entry, so the operation is a walk over a list of entries and
+// never a single range.
 //
 // The walk is a cursor — (index, offset, remaining) — and the cursor is the
 // state that has to survive a park.  aretev's iovecman keeps exactly that
@@ -104,9 +104,8 @@ namespace astia::mm {
         usz  remaining() const;
         bool done() const; // nothing left to move
 
-        /// Kernel address of the next byte, or nullptr when done.  Direct
-        /// mapped, so it stays valid when the operation resumes in IRQ
-        /// context.
+        /// Kernel address of the next byte for a kernel entry, or nullptr for
+        /// pinned user pages and when done.  DMA callers should use physical().
         void* window() const;
 
         /// Physical address of the next byte, for a device that programs its

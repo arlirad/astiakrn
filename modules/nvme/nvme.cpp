@@ -90,6 +90,7 @@ namespace {
         astia::u32          generation          = 0;
         astia::io::request* request             = nullptr;
         long                result              = 0;
+        bool                direct_dma          = false;
         dma                 bounce;
     };
 
@@ -486,17 +487,6 @@ namespace {
             if (!found.canceled && found.request != nullptr && !found.completed) {
                 long result =
                     status == 0 ? static_cast<long>(found.request->length()) : -5;
-
-                if (status == 0 &&
-                    found.request->direction() == astia::io::direction::input) {
-                    auto* destination =
-                        static_cast<unsigned char*>(found.request->buffer());
-                    auto* source = static_cast<const unsigned char*>(found.bounce.data());
-
-                    for (unsigned i = 0; i < found.request->length(); ++i) {
-                        destination[i] = source[i];
-                    }
-                }
 
                 finish_async(found, result);
             }
@@ -945,7 +935,12 @@ namespace {
                 request.direction() != astia::io::direction::output)
                 return -22;
 
-            if (!valid_transfer(value, request.buffer(), request.length(),
+            void* validation_buffer =
+                request.buffer() != nullptr || !request.has_physical()
+                    ? request.buffer()
+                    : reinterpret_cast<void*>(1);
+
+            if (!valid_transfer(value, validation_buffer, request.length(),
                                 request.offset()))
                 return -22;
 
@@ -954,9 +949,6 @@ namespace {
                     continue;
 
                 pending = {};
-
-                if (!pending.bounce.allocate(nvme_protocol::page_count(request.length())))
-                    return -12;
 
                 pending.used          = true;
                 pending.request       = &request;
@@ -968,9 +960,36 @@ namespace {
 
                 pending.cid = allocate_cid();
 
+                command command_value{};
+
                 const bool write = request.direction() == astia::io::direction::output;
-                if (write) {
-                    auto* source = static_cast<const unsigned char*>(request.buffer());
+                const bool direct =
+                    request.has_physical() &&
+                    nvme_protocol::set_prp(command_value, request.physical(),
+                                           request.length());
+
+                pending.direct_dma = direct;
+
+                if (!direct && !pending.bounce.allocate(
+                                   nvme_protocol::page_count(request.length()))) {
+                    pending = {};
+
+                    return -12;
+                }
+
+                if (!direct && write) {
+                    astia::mm::kernel_mapping mapping;
+                    void*                     source_buffer = nullptr;
+
+                    if (!request.map_buffer(mapping, source_buffer)) {
+                        pending.bounce.release();
+
+                        pending = {};
+
+                        return -12;
+                    }
+
+                    auto* source = static_cast<const unsigned char*>(source_buffer);
                     auto* target = static_cast<unsigned char*>(pending.bounce.data());
 
                     for (unsigned i = 0; i < request.length(); ++i) {
@@ -978,14 +997,12 @@ namespace {
                     }
                 }
 
-                command command_value{};
-
                 command_value.dword[0] = (write ? io_write : io_read) |
                                          (static_cast<unsigned>(pending.cid) << 16);
                 command_value.dword[1] = value.id;
 
-                if (!set_prp(command_value, pending.bounce.physical(),
-                             request.length())) {
+                if (!direct && !set_prp(command_value, pending.bounce.physical(),
+                                        request.length())) {
                     pending.bounce.release();
 
                     pending = {};
@@ -1094,6 +1111,24 @@ namespace {
                     continue;
 
                 result = pending.result;
+
+                if (result >= 0 && !pending.direct_dma &&
+                    request.direction() == astia::io::direction::input) {
+                    astia::mm::kernel_mapping mapping;
+                    void*                     destination = nullptr;
+
+                    if (!request.map_buffer(mapping, destination)) {
+                        result = -12;
+                    }
+                    else {
+                        auto* source =
+                            static_cast<const unsigned char*>(pending.bounce.data());
+
+                        for (unsigned i = 0; i < request.length(); ++i) {
+                            static_cast<unsigned char*>(destination)[i] = source[i];
+                        }
+                    }
+                }
 
                 if (pending.quarantined)
                     pending.request = nullptr;

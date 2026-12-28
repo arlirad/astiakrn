@@ -12,8 +12,12 @@ namespace astia::mm::heap::detail {
     /// critical section.
     class slab_allocator {
         public:
+        /// Maps one slab page when the arena is not backed up front.  Null
+        /// means the arena was mapped during heap init.
+        using page_mapper = bool (*)(u64 virt, u64 phys);
+
         void reset();
-        void initialize(u8* base, usz bytes);
+        void initialize(u8* base, usz bytes, page_mapper mapper = nullptr);
 
         bool contains(const void* ptr) const {
             const usz base = _base.load(astia::memory_order::acquire);
@@ -47,6 +51,7 @@ namespace astia::mm::heap::detail {
         atomic<u32> _generation{0};
         atomic<usz> _base{0};
         atomic<usz> _end{0};
+        page_mapper _mapper = nullptr;
         atomic<usz> _cursor{0};
     };
 

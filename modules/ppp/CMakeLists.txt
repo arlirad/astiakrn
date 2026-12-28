@@ -154,6 +154,7 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/tty_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/tty.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/file.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp

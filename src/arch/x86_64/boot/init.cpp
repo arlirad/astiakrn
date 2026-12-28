@@ -55,9 +55,16 @@ namespace astia::arch {
 
         /// Page-mapper handed to mm::heap, so heap growth can create
         /// virtual->physical mappings without mm ever seeing a page_map.
+        /// The window is prepared first, so this is a leaf-only install: no
+        /// lock and no TLB shootdown, safe from interrupt context.
         bool map_heap_page(u64 virt, u64 phys) {
-            return kernel_map_storage().map_4k(
-                virt, phys, page_flags::present | page_flags::writable);
+            return kernel_map_storage().install_leaf(
+                       virt, phys, page_flags::present | page_flags::writable) ==
+                   page_map::leaf_install::installed;
+        }
+
+        bool prepare_heap_window(u64 virt, usz pages) {
+            return kernel_map_storage().prepare_window(virt, pages);
         }
 
         void* direct_access(u64 physical) {
@@ -253,7 +260,8 @@ namespace astia::arch::x86_64 {
         const u64 heap_base = image_base + align_up(phys_end, mm::page_size);
 
         mm::heap::configure(reinterpret_cast<void*>(heap_base), mm::heap::region_bytes,
-                            map_heap_page, mm::heap::unmap_kernel_page);
+                            map_heap_page, mm::heap::unmap_kernel_page,
+                            prepare_heap_window);
 
         kernel_map_storage() = static_cast<page_map&&>(map);
         kernel_map_live      = true;

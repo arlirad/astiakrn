@@ -18,17 +18,23 @@ namespace astia::mm::heap {
     /// leaked, which the boot treats as fatal anyway.
     using unmap_fn = void (*)(u64 virt);
 
+    /// Make [virt, virt + pages * page) addressable without backing it:
+    /// build the page-table hierarchy so a later map_fn() is only a leaf
+    /// update.  nullptr keeps the old behaviour, where map_fn() maps on
+    /// demand and init() backs the whole region up front.
+    using prepare_fn = bool (*)(u64 virt, usz pages);
+
     /// The heap's virtual window size; the arch paging step publishes the
     /// window address (image window, right after the kernel image).
     ///
-    /// The window is backed by frames during init(), so this is also the
-    /// boot-time physical cost.  It has to hold what used to live in BSS:
-    /// sixteen AIO ring slots (~14.8 MiB), the RCU domain (~1.5 MiB) and the
-    /// per-CPU resume queues, plus ordinary allocations.  The writable
-    /// overlay's node table grows with package installs; it reaches 8 MiB
-    /// for the gcc package, so 40 MiB covers that and the file metadata
-    /// without taking memory the SMP boot tests need.
-    inline constexpr bytes_t region_bytes = 32_mib;
+    /// This is a virtual cap, not a boot-time physical cost: with a
+    /// prepare_fn the page tables and frames are taken on demand as the
+    /// window grows, so an unused Gibibyte costs nothing.  The heap still
+    /// has to be able to hold what used to live in BSS: sixteen AIO ring
+    /// slots (~14.8 MiB), the RCU domain (~1.5 MiB) and the per-CPU resume
+    /// queues, plus ordinary allocations and the writable overlay's node
+    /// table (8 MiB for the gcc package).
+    inline constexpr bytes_t region_bytes = 1_gib;
 
     /// Backing-page size used while wiring up the region.
     inline constexpr usz page_bytes = page_size;
@@ -36,7 +42,8 @@ namespace astia::mm::heap {
     /// Register the region. The arch paging step calls this before init();
     /// init() then backs `base` page by page through `map`, taking the
     /// frames from the kernel frame allocator.
-    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap = nullptr);
+    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap = nullptr,
+                   prepare_fn prepare = nullptr);
 
     /// Boot-time rollback hook for ports whose heap window is backed by
     /// kernel_page_map(): unmap the page and release its frame.  It runs

@@ -5,10 +5,12 @@ set(ASTIA_VIRTIO_BLK_UNIT ${CMAKE_CURRENT_BINARY_DIR}/virtio_blk_unit)
 astia_add_host_unit(
         OUTPUT ${ASTIA_VIRTIO_BLK_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_blk_unit.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/shptr.hpp
@@ -27,12 +29,14 @@ set(ASTIA_VIRTIO_BLK_TEARDOWN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/virtio_blk_teardo
 astia_add_host_unit(
         OUTPUT ${ASTIA_VIRTIO_BLK_TEARDOWN_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_teardown_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk_protocol.hpp
@@ -50,12 +54,14 @@ set(ASTIA_VIRTIO_BLK_START_UNIT ${CMAKE_CURRENT_BINARY_DIR}/virtio_blk_start_uni
 astia_add_host_unit(
         OUTPUT ${ASTIA_VIRTIO_BLK_START_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_start_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk.cpp
@@ -76,12 +82,14 @@ set(ASTIA_VIRTIO_BLK_ASYNC_ERROR_UNIT ${CMAKE_CURRENT_BINARY_DIR}/virtio_blk_asy
 astia_add_host_unit(
         OUTPUT ${ASTIA_VIRTIO_BLK_ASYNC_ERROR_UNIT}
         COMPILE_OPTIONS
+                -DASTIA_HOST_TEST=1
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_async_error_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk_protocol.hpp

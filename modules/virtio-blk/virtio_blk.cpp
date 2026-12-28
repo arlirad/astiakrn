@@ -808,6 +808,7 @@ namespace {
             bool                completed     = false;
             bool                hardware_done = false;
             bool                quarantined   = false;
+            bool                direct_dma    = false;
         } pending{}, sync{};
 
         // A pending slot owns one DMA buffer and one descriptor chain.  It is
@@ -881,7 +882,8 @@ namespace {
 
         bool enqueue(dma& request, unsigned head, unsigned data_offset,
                      unsigned data_length, bool write, unsigned status_offset,
-                     unsigned type, uint64_t offset) {
+                     unsigned type, uint64_t offset,
+                     uint64_t data_physical = UINT64_MAX) {
             auto* bytes  = static_cast<unsigned char*>(request.data());
             auto* header = reinterpret_cast<uint32_t*>(bytes);
 
@@ -897,8 +899,12 @@ namespace {
                                            static_cast<uint16_t>(head + 1)};
 
             if (data_length != 0) {
+                const uint64_t physical = data_physical == UINT64_MAX
+                                              ? request.physical() + data_offset
+                                              : data_physical;
+
                 descriptors[head + 1] =
-                    descriptor{request.physical() + data_offset, data_length,
+                    descriptor{physical, data_length,
                                static_cast<uint16_t>(descriptor_next |
                                                      (write ? 0 : descriptor_write)),
                                static_cast<uint16_t>(head + 2)};
@@ -1220,12 +1226,28 @@ namespace {
             pending.active        = true;
             pending.hardware_done = false;
 
-            if (write)
+            pending.direct_dma = io.has_physical();
+
+            if (write && !pending.direct_dma) {
+                astia::mm::kernel_mapping mapping;
+                void*                     source_buffer = nullptr;
+
+                if (!io.map_buffer(mapping, source_buffer)) {
+                    pending.request.release();
+                    _requestqueue.release_descriptors(head, count);
+
+                    pending = {};
+
+                    return -12;
+                }
+
                 copy_bytes(static_cast<unsigned char*>(pending.request.data()) + 64,
-                           io.buffer(), io.length());
+                           source_buffer, io.length());
+            }
 
             if (!enqueue(pending.request, head, 64, io.length(), write, status_offset,
-                         write ? _requestout : _requestin, io.offset())) {
+                         write ? _requestout : _requestin, io.offset(),
+                         pending.direct_dma ? io.physical() : UINT64_MAX)) {
                 pending.request.release();
                 _requestqueue.release_descriptors(head, count);
 
@@ -1326,7 +1348,24 @@ namespace {
                 return complete_with_error(status_result);
 
             if (!pending.write) {
-                copy_bytes(pending.io->buffer(), bytes + 64, pending.length);
+                if (pending.direct_dma) {
+                    pending.result        = static_cast<long>(pending.length);
+                    pending.completed     = true;
+                    pending.hardware_done = true;
+
+                    if (pending.io->device().owner != nullptr)
+                        pending.io->wake();
+
+                    return 0;
+                }
+
+                astia::mm::kernel_mapping mapping;
+                void*                     destination = nullptr;
+
+                if (!pending.io->map_buffer(mapping, destination))
+                    return complete_with_error(-12);
+
+                copy_bytes(destination, bytes + 64, pending.length);
 
                 pending.result        = static_cast<long>(pending.length);
                 pending.completed     = true;
