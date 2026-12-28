@@ -107,3 +107,25 @@ ASTIA_TEST(gfx_surface_blit_copies_a_rectangle) {
     ASTIA_CHECK(
         !destination.value.blit(source.value, rect{0, 0, 2, 2}, rect{1, 0, 2, 2}));
 }
+
+ASTIA_TEST(gfx_device_default_gpu_ops_are_unavailable) {
+    fake_device device;
+
+    const astia::gfx::gpu_adapter_info info = device.gpu_identity();
+
+    ASTIA_CHECK(info.driver == nullptr);
+
+    astia::u64 value = 0;
+
+    ASTIA_CHECK(!device.gpu_query_param(0, value));
+    ASTIA_CHECK(!device.sync_surface(1, astia::gfx::gpu_sync_direction::host_to_device));
+    ASTIA_CHECK(device.create_gpu_context({}) == 0);
+
+    astia::u32 fence = 0;
+
+    ASTIA_CHECK(!device.submit_gpu({}, fence));
+    ASTIA_CHECK(!device.gpu_fence_signaled(1));
+
+    device.destroy_gpu_fence(1);
+    device.destroy_gpu_context(1);
+}
