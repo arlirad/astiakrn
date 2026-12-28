@@ -1353,7 +1353,7 @@ namespace {
                     pending.completed     = true;
                     pending.hardware_done = true;
 
-                    if (pending.io->device_state() != nullptr)
+                    if (pending.io->device().owner != nullptr)
                         pending.io->wake();
 
                     return 0;
