@@ -21,6 +21,7 @@ set(ASTIA_PORT_ENDIAN big)
 set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
+astia_port_expose_host_c_includes()
 
 # toolchain-port-common requires ld.lld for the architectures it serves and
 # initializes the link flags for the Clang driver.  SPARC overrides both: the
