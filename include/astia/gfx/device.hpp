@@ -90,9 +90,44 @@ namespace astia::gfx {
         usz         params_size = 0;
     };
 
+    enum class gpu_object_memory : u32 {
+        guest      = 1,
+        host       = 2,
+        host_guest = 3,
+    };
+
+    enum class gpu_object_flag : u32 {
+        none         = 0,
+        mappable     = 1u << 0,
+        shareable    = 1u << 1,
+        cross_device = 1u << 2,
+    };
+
+    constexpr gpu_object_flag operator|(gpu_object_flag a, gpu_object_flag b) {
+        return static_cast<gpu_object_flag>(static_cast<u32>(a) | static_cast<u32>(b));
+    }
+
+    /// Description of a GPU-visible object.  Guest-backed objects own frames
+    /// that can be mapped and shared; host objects live in device memory.
+    struct gpu_object_desc {
+        u64               size    = 0;
+        gpu_object_memory memory  = gpu_object_memory::guest;
+        u32               flags   = 0;
+        u32               context = 0;
+        u64               blob_id = 0;
+    };
+
+    struct gpu_object_info {
+        u32 handle      = 0;
+        u32 resource_id = 0;
+        u64 size        = 0;
+        u8  uuid[16]{};
+    };
+
     struct gpu_submit {
         u32         context       = 0;
         u32         flags         = 0;
+        u32         ring_idx      = 0;
         const void* commands      = nullptr;
         usz         command_bytes = 0;
     };
@@ -374,6 +409,28 @@ namespace astia::gfx {
             (void) direction;
 
             return false;
+        }
+
+        /// Allocate a GPU-visible object.  Returns false when the backend
+        /// cannot represent the requested memory type or is out of space.
+        virtual bool create_gpu_object(const gpu_object_desc& desc,
+                                       gpu_object_info&       info) {
+            (void) desc;
+            (void) info;
+
+            return false;
+        }
+
+        virtual void destroy_gpu_object(u32 handle) {
+            (void) handle;
+        }
+
+        /// Backing frames of a guest-backed GPU object.  Borrowed: the caller
+        /// takes its own reference while it lives.
+        virtual mm::phys_region* gpu_object_region(u32 handle) {
+            (void) handle;
+
+            return nullptr;
         }
 
         /// Create a GPU command context.  Returns 0 when the device has no
