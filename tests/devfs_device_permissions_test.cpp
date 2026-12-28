@@ -51,6 +51,36 @@ namespace {
     test_block_device explicit_device{"testblk-explicit"};
 
     astia::dev::device_file default_file{&default_device};
+    astia::u32              per_open_created   = 0;
+    astia::u32              per_open_destroyed = 0;
+
+    class per_open_file final : public astia::fs::file {
+        public:
+        explicit per_open_file(astia::u32 flags = 0) : _flags(flags) {}
+
+        ~per_open_file() override {
+            if (_flags != 0xFFFFu)
+                ++per_open_destroyed;
+        }
+
+        astia::mm::shptr<astia::fs::file> open_instance(astia::u32 flags) override {
+            auto instance = astia::mm::share<per_open_file>(flags);
+
+            if (instance)
+                ++per_open_created;
+
+            return instance;
+        }
+
+        astia::u32 flags() const {
+            return _flags;
+        }
+
+        private:
+        astia::u32 _flags = 0;
+    };
+
+    per_open_file           per_open_prototype{0xFFFFu};
     astia::dev::device_file explicit_file{&explicit_device,
                                           astia::fs::file_permissions{0640},
                                           astia::uid_t{7}, astia::gid_t{8}};
@@ -583,4 +613,48 @@ ASTIA_TEST(devfs_lists_registered_device_directories) {
                                                sizeof child, &type, &inode) == -ENOTDIR);
     ASTIA_CHECK(astia::fs::read_directory_sync(nested_node_path, 0, child, sizeof child,
                                                &type, &inode) == -ENOTDIR);
+}
+
+ASTIA_TEST(devfs_uses_per_open_file_instances) {
+    initialize_runtime();
+    register_devices();
+    set_caller(0, 0);
+
+    const auto handle =
+        register_device("peropen", &per_open_prototype, astia::fs::file_type::character,
+                        astia::fs::file_permissions{0600});
+
+    per_open_created   = 0;
+    per_open_destroyed = 0;
+
+    auto first  = astia::fs::open("/dev/peropen", ASTIA_AIO_O_RDONLY);
+    auto second = astia::fs::open("/dev/peropen", ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(first && second);
+    ASTIA_CHECK(first->parent().get() != &per_open_prototype);
+    ASTIA_CHECK(first->parent().get() != second->parent().get());
+    ASTIA_CHECK(per_open_created == 2);
+
+    auto* first_instance  = static_cast<per_open_file*>(first->parent().get());
+    auto* second_instance = static_cast<per_open_file*>(second->parent().get());
+
+    ASTIA_CHECK(first_instance->flags() == ASTIA_AIO_O_RDONLY);
+    ASTIA_CHECK(second_instance->flags() == ASTIA_AIO_O_RDWR);
+
+    auto shared = astia::mm::share<astia::fs::open_file>(*first);
+
+    ASTIA_CHECK(shared && shared->parent().get() == first->parent().get());
+
+    first = {};
+
+    ASTIA_CHECK(per_open_destroyed == 0);
+
+    shared = {};
+
+    ASTIA_CHECK(per_open_destroyed == 1);
+
+    second = {};
+
+    ASTIA_CHECK(per_open_destroyed == 2);
+    ASTIA_CHECK(astia::fs::unregister_device_node(handle) == 0);
 }

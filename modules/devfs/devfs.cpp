@@ -240,6 +240,9 @@ namespace astia::fs::filesystems {
             return {};
         }
 
+        if (mm::shptr<file> instance = target->open_instance(flags))
+            target = static_cast<mm::shptr<file>&&>(instance);
+
         auto result = mm::share<open_file>(target, flags);
         if (!result) {
             if (error != nullptr)
