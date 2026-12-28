@@ -13,8 +13,8 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                dup_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            proc::process*           current = proc::current_process();
-            mm::shptr<fs::open_file> source  = file_for(view.fd());
+            proc::process*           current = owner_of(slot);
+            mm::shptr<fs::open_file> source  = file_for(current, view.fd());
 
             if (current == nullptr || !source)
                 co_return -EBADF;

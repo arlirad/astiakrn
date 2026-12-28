@@ -61,7 +61,7 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              chown_view                        view,
                                              core::cltoken token) noexcept {
-            auto* current = proc::current_process();
+            auto* current = owner_of(slot);
 
             const bool owner_unchanged = is_unchanged(view.owner());
             const bool group_unchanged = is_unchanged(static_cast<u64>(view.group()));

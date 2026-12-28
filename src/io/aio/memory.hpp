@@ -128,6 +128,11 @@ namespace astia::io::aio::memory {
         return copy_in_string(destination, span<u8>::string(source.address()));
     }
 
+    inline bool copy_in_string(proc::process* owner, span<char> destination,
+                               user_ptr<char> source) {
+        return copy_in_string(owner, destination, span<u8>::string(source.address()));
+    }
+
     inline bool copy_out_for(proc::process* owner, span<u8> destination,
                              const void* source) {
         const auto& adapter = user_memory();

@@ -13,7 +13,7 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                close_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            proc::process* current = proc::current_process();
+            proc::process* current = owner_of(slot);
             auto           mapped  = mapper<fd_t>::from(view.fd());
 
             if (current == nullptr || !mapped.has_value)

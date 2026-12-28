@@ -16,6 +16,7 @@ namespace astia::io::aio::operations {
     using ::astia::io::aio::dispatch::directory_listable_sync;
     using ::astia::io::aio::dispatch::file_for;
     using ::astia::io::aio::dispatch::file_size_limit_for;
+    using ::astia::io::aio::dispatch::owner_of;
     using ::astia::io::aio::dispatch::owner_or_writable;
     using ::astia::io::aio::dispatch::owner_or_writable_sync;
     using ::astia::io::aio::dispatch::parent_searchable;
@@ -31,14 +32,14 @@ namespace astia::io::aio::operations {
     /// Copy a caller string into fixed kernel storage.  A missing terminator
     /// is only ENAMETOOLONG when the bounded source range is actually mapped;
     /// otherwise the failure is a bad pointer.
-    inline long copy_user_string(char* destination, usz capacity,
+    inline long copy_user_string(proc::process* owner, char* destination, usz capacity,
                                  memory::user_ptr<char> source) {
         const span<char> buffer(destination, capacity);
 
-        if (memory::copy_in_string(buffer, source))
+        if (memory::copy_in_string(owner, buffer, source))
             return 0;
 
-        return source.validate(capacity) ? -ENAMETOOLONG : -EFAULT;
+        return source.validate_for(owner, capacity) ? -ENAMETOOLONG : -EFAULT;
     }
 
     /// Copy the caller's path and resolve it in one coroutine: the 4 KiB
@@ -50,7 +51,7 @@ namespace astia::io::aio::operations {
                                                  bool follow_final, core::cltoken token) {
         char path[fs::path_max];
 
-        const long copy_rc = copy_user_string(path, sizeof path, user_path);
+        const long copy_rc = copy_user_string(current, path, sizeof path, user_path);
         if (copy_rc < 0)
             co_return copy_rc;
 
@@ -62,8 +63,9 @@ namespace astia::io::aio::operations {
 
     /// Read a symlink and copy it to the caller.  Same reason as above: the
     /// path-sized target buffer must not stay in the handler's frame.
-    inline core::task<long> copy_symlink_to_user(const char* path, u64 user_buffer,
-                                                 u32 user_capacity, core::cltoken token) {
+    inline core::task<long> copy_symlink_to_user(proc::process* owner, const char* path,
+                                                 u64 user_buffer, u32 user_capacity,
+                                                 core::cltoken token) {
         char      target[fs::path_max]{};
         const u32 capacity = user_capacity < sizeof target
                                  ? user_capacity
@@ -78,8 +80,8 @@ namespace astia::io::aio::operations {
             co_return length;
 
         if (length != 0 &&
-            !memory::copy_out(span<u8>::bytes(user_buffer, static_cast<usz>(length)),
-                              target))
+            !memory::copy_out_for(
+                owner, span<u8>::bytes(user_buffer, static_cast<usz>(length)), target))
             co_return -EFAULT;
 
         co_return length;

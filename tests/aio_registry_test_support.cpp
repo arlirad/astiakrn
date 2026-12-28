@@ -50,6 +50,7 @@ namespace astia::io::aio::test_support {
         file_mode            node_mode{file_type::regular, fs::default_file_permissions};
         bool                 memory_allowed         = true;
         bool                 memory_writable        = true;
+        proc::process*       expected_memory_owner  = nullptr;
         const void*          copy_out_fault_address = nullptr;
         usz                  copy_out_fault_length  = 0;
         chown_record         last_chown_path_record;
@@ -295,6 +296,10 @@ namespace astia::io::aio::test_support {
             return memory_allowed && (!range.null() || range.empty());
         }
 
+        bool owner_matches(proc::process* owner) {
+            return expected_memory_owner == nullptr || owner == expected_memory_owner;
+        }
+
         bool copy_out_faults(span<u8> destination) {
             if (copy_out_fault_address == nullptr || copy_out_fault_length == 0)
                 return false;
@@ -310,21 +315,21 @@ namespace astia::io::aio::test_support {
             return fd >= 0 && static_cast<u32>(fd) < proc::max_process_fds;
         }
 
-        bool user_span_ok(proc::process*, span<u8> range) {
-            return inside_range(range);
+        bool user_span_ok(proc::process* owner, span<u8> range) {
+            return owner_matches(owner) && inside_range(range);
         }
 
-        bool user_span_writable_ok(proc::process*, span<u8> range) {
-            return memory_writable && inside_range(range);
+        bool user_span_writable_ok(proc::process* owner, span<u8> range) {
+            return owner_matches(owner) && memory_writable && inside_range(range);
         }
 
         bool kernel_span_ok(span<u8>) {
             return true;
         }
 
-        long pin_user_span(proc::process*, span<u8> range, ::astia::io::direction,
+        long pin_user_span(proc::process* owner, span<u8> range, ::astia::io::direction,
                            mm::iovec& out, bool) {
-            if (!inside_range(range))
+            if (!owner_matches(owner) || !inside_range(range))
                 return -EFAULT;
 
             if (range.empty())
@@ -333,8 +338,9 @@ namespace astia::io::aio::test_support {
             return out.append_kernel(range.data(), range.length()) ? 0 : -ENOMEM;
         }
 
-        bool copy_in(proc::process*, void* destination, span<u8> source) {
-            if (!inside_range(source) || destination == nullptr || source.empty())
+        bool copy_in(proc::process* owner, void* destination, span<u8> source) {
+            if (!owner_matches(owner) || !inside_range(source) ||
+                destination == nullptr || source.empty())
                 return false;
 
             __builtin_memcpy(destination, source.data(), source.length());
@@ -342,9 +348,10 @@ namespace astia::io::aio::test_support {
             return true;
         }
 
-        bool copy_in_string(proc::process*, span<char> destination, span<u8> source) {
-            if (!inside_range(source) || destination.null() || destination.empty() ||
-                source.null())
+        bool copy_in_string(proc::process* owner, span<char> destination,
+                            span<u8> source) {
+            if (!owner_matches(owner) || !inside_range(source) || destination.null() ||
+                destination.empty() || source.null())
                 return false;
 
             const usz limit  = source.empty() ? destination.length() : source.length();
@@ -364,9 +371,9 @@ namespace astia::io::aio::test_support {
             return false;
         }
 
-        bool copy_out(proc::process*, span<u8> destination, const void* source) {
-            if (!inside_range(destination) || source == nullptr ||
-                copy_out_faults(destination))
+        bool copy_out(proc::process* owner, span<u8> destination, const void* source) {
+            if (!owner_matches(owner) || !inside_range(destination) ||
+                source == nullptr || copy_out_faults(destination))
                 return false;
 
             if (destination.empty())
@@ -480,6 +487,7 @@ namespace astia::io::aio::test_support {
         generation_value       = 0;
         directory_entry_inode  = 0;
         defer_resumes_value    = false;
+        expected_memory_owner  = nullptr;
         current                = nullptr;
 
         for (auto& entry : deferred_resumes) {
@@ -571,6 +579,19 @@ namespace astia::io::aio::test_support {
 
     void clear_current_process() {
         current = nullptr;
+    }
+
+    void bind_slot_owner(ring::ring_slot& slot) {
+        if (current != nullptr)
+            slot.owner = mm::shptr<proc::process>::borrowed(current);
+    }
+
+    void expect_memory_owner_from_current() {
+        detail::expected_memory_owner = detail::current;
+    }
+
+    void clear_expected_memory_owner() {
+        detail::expected_memory_owner = nullptr;
     }
 
     i32 install_descriptor(const mm::shptr<open_file>& file, u32 flags) {

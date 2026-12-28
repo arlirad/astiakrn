@@ -13,16 +13,16 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              recvfrom_view                     view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            mm::shptr<fs::open_file> handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
             const auto address =
-                memory::user_ptr<astia_sockaddr>(view.offset()).validate();
-
-            auto* current = proc::current_process();
-            if (!current)
-                co_return -ESRCH;
+                memory::user_ptr<astia_sockaddr>(view.offset()).validate_for(current);
 
             if (!memory::user_span_writable_ok_for(
                     current, span<u8>::bytes(view.address(), view.length())) ||

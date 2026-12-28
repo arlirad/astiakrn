@@ -29,6 +29,10 @@ namespace astia::io::aio::operations {
                                              core::cltoken token) noexcept {
             const bool by_handle = (view.flags() & ASTIA_AIO_READDIR_FD) != 0;
 
+            auto* const owner = owner_of(slot);
+            if (owner == nullptr)
+                co_return -ESRCH;
+
             char resolved[fs::path_max];
 
             fs::file_type type = fs::directory_unknown;
@@ -41,7 +45,7 @@ namespace astia::io::aio::operations {
             long rc;
 
             if (by_handle) {
-                handle = file_for(view.dirfd());
+                handle = file_for(owner, view.dirfd());
                 if (!handle)
                     co_return -EBADF;
 
@@ -54,12 +58,8 @@ namespace astia::io::aio::operations {
                 index = view.index();
             }
             else {
-                auto* current = proc::current_process();
-                if (current == nullptr)
-                    co_return -ESRCH;
-
                 const auto resolved_rc = co_await resolve_user_path_at(
-                    current, AT_FDCWD, memory::user_ptr<char>(view.index()), resolved,
+                    owner, AT_FDCWD, memory::user_ptr<char>(view.index()), resolved,
                     sizeof resolved, true, token);
                 if (!resolved_rc)
                     co_return -EIO;
@@ -67,7 +67,7 @@ namespace astia::io::aio::operations {
                 if (resolved_rc.value < 0)
                     co_return static_cast<i32>(resolved_rc.value);
 
-                auto listable = co_await directory_listable(current, resolved);
+                auto listable = co_await directory_listable(owner, resolved);
 
                 if (!listable || !listable.value)
                     co_return -EACCES;
@@ -79,8 +79,8 @@ namespace astia::io::aio::operations {
                 if (!by_handle || view.length() < sizeof(astia_dirent))
                     co_return -EINVAL;
 
-                if (!memory::user_span_writable_ok(
-                        span<u8>::bytes(view.out(), view.length())))
+                if (!memory::user_span_writable_ok_for(
+                        owner, span<u8>::bytes(view.out(), view.length())))
                     co_return -EFAULT;
 
                 const u32 capacity = view.length() / sizeof(astia_dirent);
@@ -123,8 +123,8 @@ namespace astia::io::aio::operations {
                     const u64 destination =
                         view.out() + static_cast<u64>(written) * sizeof(astia_dirent);
 
-                    if (!memory::copy_out(span<u8>::bytes(destination, sizeof entry),
-                                          &entry))
+                    if (!memory::copy_out_for(
+                            owner, span<u8>::bytes(destination, sizeof entry), &entry))
                         co_return written != 0 ? static_cast<i32>(written) : -EFAULT;
 
                     ++written;
@@ -134,7 +134,8 @@ namespace astia::io::aio::operations {
                 co_return static_cast<i32>(written);
             }
 
-            const auto out = memory::user_ptr<astia_dirent>(view.out()).validate();
+            const auto out =
+                memory::user_ptr<astia_dirent>(view.out()).validate_for(owner);
             if (!out)
                 co_return -EFAULT;
 
@@ -164,7 +165,7 @@ namespace astia::io::aio::operations {
                 result.namelen = length;
             }
 
-            if (!memory::copy_out(out.value.bytes(), &result))
+            if (!memory::copy_out_for(owner, out.value.bytes(), &result))
                 co_return -EFAULT;
 
             co_return static_cast<i32>(rc);

@@ -22,14 +22,13 @@ namespace astia::io::aio::operations {
             if (view.length() != 2 * sizeof(i32))
                 co_return -EINVAL;
 
-            if (!memory::user_span_writable_ok_for(
-                    proc::current_process(),
-                    span<u8>::bytes(view.address(), view.length())))
-                co_return -EFAULT;
-
-            proc::process* current = proc::current_process();
-            if (!current)
+            auto* current = owner_of(slot);
+            if (current == nullptr)
                 co_return -ESRCH;
+
+            if (!memory::user_span_writable_ok_for(
+                    current, span<u8>::bytes(view.address(), view.length())))
+                co_return -EFAULT;
 
             mm::shptr<fs::open_file> a, b;
 
@@ -50,7 +49,8 @@ namespace astia::io::aio::operations {
 
             i32 fds[2] = {first.value.value, second.value.value};
 
-            if (!memory::copy_out(span<u8>::bytes(view.address(), view.length()), fds)) {
+            if (!memory::copy_out_for(
+                    current, span<u8>::bytes(view.address(), view.length()), fds)) {
                 current->clear_descriptor(fd_t{first.value.value});
                 current->clear_descriptor(fd_t{second.value.value});
 

@@ -24,9 +24,13 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              mkfifo_view                       view,
                                              core::cltoken token) noexcept {
+            auto* const current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
             char path[fs::path_max];
 
-            long copy_rc = copy_user_string(path, sizeof path, view.path());
+            long copy_rc = copy_user_string(current, path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
@@ -39,10 +43,6 @@ namespace astia::io::aio::operations {
             while (length > 1 && path[length - 1] == '/') {
                 path[--length] = '\0';
             }
-
-            auto* current = proc::current_process();
-            if (current == nullptr)
-                co_return -ESRCH;
 
             char resolved[fs::path_max];
 

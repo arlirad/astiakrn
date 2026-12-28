@@ -23,6 +23,12 @@ namespace astia::io::aio::dispatch {
 
     mm::shptr<fs::open_file> file_for(proc::process* current, i32 fd);
     mm::shptr<fs::open_file> file_for(i32 fd);
+    /// The process that submitted the SQE.  A handler coroutine may resume in
+    /// another thread's context (a completion drained by a scheduler yield or a
+    /// foreign ready-queue pass), so owner-scoped work must use the slot, not
+    /// proc::current_process().  Fixture slots without an owner fall back to
+    /// the running process so host tests need not bind one.
+    proc::process*   owner_of(const ring::ring_slot& slot);
     long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,
                          char* out, usz capacity, bool follow_final = true);
     core::task<long> resolve_at(proc::process* current, i32 raw_dirfd, const char* path,

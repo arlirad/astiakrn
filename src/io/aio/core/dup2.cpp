@@ -17,7 +17,7 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                dup2_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            proc::process* current = proc::current_process();
+            proc::process* current = owner_of(slot);
             auto           old_fd  = mapper<fd_t>::from(view.fd());
             auto           new_fd  = mapper<fd_t>::from(static_cast<i64>(view.newfd()));
 

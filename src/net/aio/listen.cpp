@@ -10,7 +10,11 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                listen_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            auto handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 

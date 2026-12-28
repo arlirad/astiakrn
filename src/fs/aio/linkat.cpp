@@ -31,6 +31,10 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              linkat_view                       view,
                                              core::cltoken token) noexcept {
+            auto* const current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
             char old_path[fs::path_max], new_path[fs::path_max];
 
             if ((view.link_flags() & ~static_cast<u32>(AT_SYMLINK_FOLLOW)) != 0)
@@ -39,18 +43,14 @@ namespace astia::io::aio::operations {
             const bool follow_old = (view.link_flags() & AT_SYMLINK_FOLLOW) != 0;
 
             long old_copy_rc =
-                copy_user_string(old_path, sizeof old_path, view.oldpath());
+                copy_user_string(current, old_path, sizeof old_path, view.oldpath());
             if (old_copy_rc < 0)
                 co_return static_cast<i32>(old_copy_rc);
 
             long new_copy_rc =
-                copy_user_string(new_path, sizeof new_path, view.newpath());
+                copy_user_string(current, new_path, sizeof new_path, view.newpath());
             if (new_copy_rc < 0)
                 co_return static_cast<i32>(new_copy_rc);
-
-            auto* current = proc::current_process();
-            if (current == nullptr)
-                co_return -ESRCH;
 
             char old_resolved[fs::path_max], new_resolved[fs::path_max];
 

@@ -14,7 +14,11 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              sendmsg_view                      view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            mm::shptr<fs::open_file> handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
@@ -23,17 +27,17 @@ namespace astia::io::aio::operations {
 
             span<u8> data = span<u8>::bytes(view.address(), view.length());
 
-            if (!memory::user_span_ok_for(data))
+            if (!memory::user_span_ok_for(current, data))
                 co_return -EFAULT;
 
             const auto header_ptr =
-                memory::user_ptr<astia_msghdr>(view.offset()).validate();
+                memory::user_ptr<astia_msghdr>(view.offset()).validate_for(current);
             if (!header_ptr)
                 co_return -EFAULT;
 
             astia_msghdr header{};
 
-            if (!memory::copy_in(&header, header_ptr.value.bytes()))
+            if (!memory::copy_in(current, &header, header_ptr.value.bytes()))
                 co_return -EFAULT;
 
             auto* dgram  = dgram_for(handle);
@@ -48,23 +52,19 @@ namespace astia::io::aio::operations {
 
             if (destination != 0) {
                 const auto name =
-                    memory::user_ptr<astia_sockaddr>(destination).validate();
+                    memory::user_ptr<astia_sockaddr>(destination).validate_for(current);
                 if (!name)
                     co_return -EFAULT;
 
-                if (!memory::copy_in(&destination_address, name.value.bytes()))
+                if (!memory::copy_in(current, &destination_address, name.value.bytes()))
                     co_return -EFAULT;
 
                 if (destination_address.family == AF_UNIX) {
                     char socket_path[fs::path_max]{};
-                    long path_rc = resolve_unix_path(destination_address, socket_path,
-                                                     sizeof socket_path);
+                    long path_rc = resolve_unix_path(current, destination_address,
+                                                     socket_path, sizeof socket_path);
                     if (path_rc < 0)
                         co_return static_cast<i32>(path_rc);
-
-                    auto* current = proc::current_process();
-                    if (current == nullptr)
-                        co_return -ESRCH;
 
                     if (!socket_node_writable(current, socket_path))
                         co_return -EACCES;
@@ -82,12 +82,12 @@ namespace astia::io::aio::operations {
                 span<u8> user_control =
                     span<u8>(static_cast<u8*>(header.control), header.controllen);
 
-                if (!memory::user_span_ok_for(user_control))
+                if (!memory::user_span_ok_for(current, user_control))
                     co_return -EFAULT;
 
                 u8 control_bytes[fs::unix_control_max_bytes]{};
 
-                if (!memory::copy_in(control_bytes, user_control))
+                if (!memory::copy_in(current, control_bytes, user_control))
                     co_return -EFAULT;
 
                 const u16 family = dgram != nullptr ? dgram->family() : stream->family();
@@ -96,16 +96,10 @@ namespace astia::io::aio::operations {
 
                 long parsed = -EOPNOTSUPP;
 
-                if (family == AF_UNIX) {
-                    auto* current = proc::current_process();
-                    if (!current)
-                        co_return -ESRCH;
-
+                if (family == AF_UNIX)
                     parsed = fs::parse_unix_control(*current, bytes, control);
-                }
-                else if (family == AF_INET) {
+                else if (family == AF_INET)
                     parsed = fs::parse_ip_control(bytes, ip);
-                }
 
                 if (parsed < 0)
                     co_return static_cast<i32>(parsed);
@@ -120,7 +114,7 @@ namespace astia::io::aio::operations {
 
             span<u8> kernel(storage.value, view.length());
 
-            if (view.length() != 0 && !memory::copy_in(kernel.data(), data)) {
+            if (view.length() != 0 && !memory::copy_in(current, kernel.data(), data)) {
                 mm::heap::free(storage.value);
 
                 co_return -EFAULT;

@@ -56,7 +56,7 @@ namespace astia::io::aio::operations {
             // completion drained by a foreign ready-queue poll), where
             // current_process() is null: the owner must come from the slot,
             // never from the resuming thread.
-            auto* current = slot.owner.get();
+            auto* current = owner_of(slot);
             if (current == nullptr)
                 co_return -ESRCH;
 
@@ -69,7 +69,7 @@ namespace astia::io::aio::operations {
                 co_return -EOPNOTSUPP;
 
             const auto address =
-                memory::user_ptr<astia_sockaddr>(view.address()).validate();
+                memory::user_ptr<astia_sockaddr>(view.address()).validate_for(current);
 
             if (view.address() != 0) {
                 if (!address ||

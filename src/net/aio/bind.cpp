@@ -10,30 +10,31 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                bind_view view, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(view.fd());
+            auto* current = owner_of(slot);
+            if (current == nullptr)
+                co_return -ESRCH;
+
+            auto handle = file_for(current, view.fd());
             if (!handle)
                 co_return -EBADF;
 
             const auto address =
-                memory::user_ptr<astia_sockaddr>(view.address()).validate();
+                memory::user_ptr<astia_sockaddr>(view.address()).validate_for(current);
             if (!address)
                 co_return -EFAULT;
 
             astia_sockaddr a{};
 
-            if (!memory::copy_in(&a, address.value.bytes()))
+            if (!memory::copy_in(current, &a, address.value.bytes()))
                 co_return -EFAULT;
 
             char socket_path[fs::path_max]{};
 
             if (a.family == AF_UNIX) {
-                long path_rc = resolve_unix_path(a, socket_path, sizeof socket_path);
+                long path_rc =
+                    resolve_unix_path(current, a, socket_path, sizeof socket_path);
                 if (path_rc < 0)
                     co_return static_cast<i32>(path_rc);
-
-                auto* current = proc::current_process();
-                if (current == nullptr)
-                    co_return -ESRCH;
 
                 const long permission = unix_bind_permission(current, socket_path);
                 if (permission < 0)
