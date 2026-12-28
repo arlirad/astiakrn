@@ -67,6 +67,115 @@ namespace {
         return capture.result(0);
     }
 
+    i32 submit_ioctl(i32 fd, u64 request, void* arg, u32 length) {
+        using namespace aio::test_support;
+
+        cq_capture           capture;
+        aio::ring::ring_slot slot{};
+        astia_sqe            sqe = sqe_for(OP_IOCTL, fd);
+
+        sqe.offset  = request;
+        sqe.address = reinterpret_cast<u64>(arg);
+        sqe.length  = length;
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EIO;
+
+        return capture.result(0);
+    }
+
+    constexpr u64 module_ioctl_request         = 0xCAFE6400u;
+    constexpr u64 module_ioctl_default_request = 0xCAFE6401u;
+    constexpr u64 module_ioctl_unknown         = 0xCAFEBEEFu;
+
+    struct module_ioctl_payload {
+        u32 input;
+        u32 output;
+        u64 input_pointer;
+        u64 output_pointer;
+    };
+
+    class module_ioctl_file final : public astia::fs::file, public astia::fs::ioctlable {
+        public:
+        astia::optional<astia::fs::ioctlable&> as_ioctlable() override {
+            return *this;
+        }
+
+        astia::core::task<astia::i64> ioctl(astia::u64, void*, astia::usz,
+                                            astia::core::cltoken) override {
+            co_return -ENOSYS;
+        }
+
+        bool ioctl_layout(astia::u64               request,
+                          astia::fs::ioctl_layout& layout) const override {
+            if (request != module_ioctl_request)
+                return false;
+
+            layout.size   = sizeof(module_ioctl_payload);
+            layout.input  = true;
+            layout.output = true;
+
+            return true;
+        }
+
+        astia::core::task<astia::i64>
+        ioctl_with_user(astia::u64 request, void* argp, astia::usz size,
+                        astia::fs::ioctl_user_access& access,
+                        astia::core::cltoken) override {
+            if (request != module_ioctl_request || size != sizeof(module_ioctl_payload))
+                co_return -EINVAL;
+
+            auto* payload = static_cast<module_ioctl_payload*>(argp);
+
+            astia::u32 nested = 0;
+            if (!access.copy_in(payload->input_pointer, &nested, sizeof nested))
+                co_return -EFAULT;
+
+            payload->output = payload->input + nested;
+
+            const astia::u32 reply = payload->output + 1;
+            if (!access.copy_out(payload->output_pointer, &reply, sizeof reply))
+                co_return -EFAULT;
+
+            co_return 0;
+        }
+    };
+
+    class module_default_ioctl_file final : public astia::fs::file,
+                                            public astia::fs::ioctlable {
+        public:
+        astia::optional<astia::fs::ioctlable&> as_ioctlable() override {
+            return *this;
+        }
+
+        astia::core::task<astia::i64> ioctl(astia::u64 request, void* argp,
+                                            astia::usz size,
+                                            astia::core::cltoken) override {
+            if (request == module_ioctl_default_request &&
+                size == sizeof(module_ioctl_payload)) {
+                auto* payload = static_cast<module_ioctl_payload*>(argp);
+
+                payload->output = payload->input + 100;
+
+                co_return 77;
+            }
+
+            co_return -ENOSYS;
+        }
+
+        bool ioctl_layout(astia::u64               request,
+                          astia::fs::ioctl_layout& layout) const override {
+            if (request != module_ioctl_default_request)
+                return false;
+
+            layout.size   = sizeof(module_ioctl_payload);
+            layout.input  = true;
+            layout.output = true;
+
+            return true;
+        }
+    };
+
     i32 submit_data(u32 op, i32 fd, void* buffer, u32 length) {
         using namespace aio::test_support;
 
@@ -3707,4 +3816,62 @@ ASTIA_TEST(aio_parent_permission_handles_long_paths) {
         aio::dispatch::parent_writable_sync(astia::proc::current_process(), path));
     ASTIA_CHECK(
         aio::dispatch::parent_searchable_sync(astia::proc::current_process(), path));
+}
+
+ASTIA_TEST(aio_filesystem_ioctl_describes_driver_requests) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* node = new module_ioctl_file;
+
+    const i32 fd = install_descriptor(
+        mm::share<fs::open_file>(mm::shptr<fs::file>(node), ASTIA_AIO_O_RDWR));
+
+    ASTIA_CHECK(fd >= 0);
+
+    astia::u32 nested_input  = 7;
+    astia::u32 nested_output = 0;
+
+    module_ioctl_payload payload{};
+
+    payload.input          = 5;
+    payload.output         = 0;
+    payload.input_pointer  = reinterpret_cast<astia::u64>(&nested_input);
+    payload.output_pointer = reinterpret_cast<astia::u64>(&nested_output);
+
+    ASTIA_CHECK(submit_ioctl(fd, module_ioctl_request, &payload, sizeof payload) == 0);
+    ASTIA_CHECK(payload.output == 12);
+    ASTIA_CHECK(nested_output == 13);
+
+    auto* default_node = new module_default_ioctl_file;
+
+    const i32 default_fd = install_descriptor(
+        mm::share<fs::open_file>(mm::shptr<fs::file>(default_node), ASTIA_AIO_O_RDWR));
+
+    ASTIA_CHECK(default_fd >= 0);
+
+    module_ioctl_payload default_payload{};
+
+    default_payload.input = 9;
+
+    ASTIA_CHECK(submit_ioctl(default_fd, module_ioctl_default_request, &default_payload,
+                             sizeof default_payload) == 77);
+    ASTIA_CHECK(default_payload.output == 109);
+
+    module_ioctl_payload bad_size = payload;
+
+    ASTIA_CHECK(submit_ioctl(fd, module_ioctl_request, &bad_size, sizeof bad_size - 1) ==
+                -EFAULT);
+    ASTIA_CHECK(submit_ioctl(fd, module_ioctl_unknown, &payload, sizeof payload) ==
+                -ENOTTY);
+
+    payload.input_pointer = 0;
+
+    ASTIA_CHECK(submit_ioctl(fd, module_ioctl_request, &payload, sizeof payload) ==
+                -EFAULT);
+
+    clear_descriptor(fd);
+    clear_descriptor(default_fd);
 }

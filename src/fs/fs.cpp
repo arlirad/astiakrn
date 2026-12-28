@@ -3258,6 +3258,30 @@ namespace astia::fs {
         return result ? static_cast<long>(result.value) : error_errno(result.error);
     }
 
+    bool open_file::ioctl_layout(u64 request, struct ioctl_layout& layout) const {
+        if (!_parent)
+            return false;
+
+        auto contract = _parent->as_ioctlable();
+
+        return contract ? contract->ioctl_layout(request, layout) : false;
+    }
+
+    long open_file::ioctl_with_user(u64 request, void* argp, usz size,
+                                    ioctl_user_access& access, core::cltoken token) {
+        if (!_parent)
+            return -EBADF;
+
+        auto contract = _parent->as_ioctlable();
+        if (!contract)
+            return -ENOTTY;
+
+        auto result = detail::await_now(
+            contract->ioctl_with_user(request, argp, size, access, token));
+
+        return result ? static_cast<long>(result.value) : error_errno(result.error);
+    }
+
     long open_file::acquire_controlling_terminal(i32 group) {
         if (!_parent)
             return -EBADF;
