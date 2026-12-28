@@ -73,6 +73,11 @@ int main() {
         }
 
         check(total == 0, "tx checksum balances");
+
+        options.queue = tx_queue::voice;
+
+        build_tx_descriptor(descriptor, 100, options);
+        check(get_le32(descriptor + 4) == 0x00050702u, "tx voice queue");
     }
 
     // TX: payload length saturates the 16-bit field.
@@ -84,10 +89,23 @@ int main() {
         check((get_le32(descriptor) & 0xffffu) == 0x2345u, "tx length masked");
     }
 
+    // TX: the checksum is word 14; word 15 remains part of the XOR.
+    {
+        u8 descriptor[tx_descriptor_bytes]{};
+
+        descriptor[28] = 0x34;
+        descriptor[29] = 0x12;
+        descriptor[30] = 0x78;
+        descriptor[31] = 0x56;
+
+        check(astia::rtl8188cu::tx_descriptor_checksum(descriptor) == 0x5678u,
+              "tx checksum field word");
+    }
+
     // RX: fields decode and the payload skips descriptor, driver info and
     // shift.
     {
-        u8 buffer[rx_descriptor_bytes + 16 + 2 + 10]{};
+        u8 buffer[rx_descriptor_bytes + 16 + 2 + 12]{};
 
         const u32 dword0 = 10u | (1u << 14) | // length, crc error
                            (2u << 16) |       // driver info units
@@ -98,7 +116,7 @@ int main() {
         put_le32(buffer + 0, dword0);
         put_le32(buffer + 12, 0x4bu); // rate 0x0b, ht
 
-        for (unsigned index = 0; index < 10; ++index) {
+        for (unsigned index = 0; index < 12; ++index) {
             buffer[rx_descriptor_bytes + 18 + index] = static_cast<u8>('a' + index);
         }
 

@@ -20,7 +20,7 @@ namespace astia::rtl8188cu {
         best_effort = 0x00,
         background  = 0x02,
         video       = 0x05,
-        voice       = 0x06,
+        voice       = 0x07,
         beacon      = 0x10,
         high        = 0x11,
         management  = 0x12,
@@ -66,9 +66,7 @@ namespace astia::rtl8188cu {
     bool parse_rx_descriptor(span<const u8> descriptor, rx_descriptor& out);
 
     /// The received frame inside a packet-sized RX buffer: skips the
-    /// descriptor, driver info and alignment shift.  The buffer length comes
-    /// from the USB transfer (a short packet ends it), so the descriptor's
-    /// frame length is reported separately rather than used for trimming -
-    /// the same split the vendor driver makes.
+    /// descriptor, driver info and alignment shift, then limits the payload
+    /// to the frame length reported by the descriptor.
     span<const u8> rx_payload(span<const u8> buffer, const rx_descriptor& info);
 } // namespace astia::rtl8188cu

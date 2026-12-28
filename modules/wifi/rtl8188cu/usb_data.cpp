@@ -85,7 +85,7 @@ namespace astia::rtl8188cu {
         for (usz word = 0; word < 16; ++word) {
             u16 value = get_le16(descriptor + word * 2);
 
-            if (word == 15)
+            if (word == 14)
                 value = 0;
 
             checksum ^= value;
@@ -128,6 +128,9 @@ namespace astia::rtl8188cu {
         if (start >= buffer.size())
             return {};
 
-        return span<const u8>(buffer.data() + start, buffer.size() - start);
+        const usz available = buffer.size() - start;
+        const usz length    = info.length < available ? info.length : available;
+
+        return span<const u8>(buffer.data() + start, length);
     }
 } // namespace astia::rtl8188cu
