@@ -28,6 +28,8 @@ namespace astia::arch::armv7::mmu {
             descriptor_b | descriptor_ap_full | descriptor_s | descriptor_xn;
 
         alignas(table_alignment) u32 level1_table[table_entries]{};
+        u32 direct_map_begin = 0;
+        u32 direct_map_end   = 0;
 
         [[nodiscard]] u32 section_descriptor(u32 base, u32 attributes) {
             return (base & ~(section_size - 1)) | attributes | descriptor_section |
@@ -142,6 +144,16 @@ namespace astia::arch::armv7::mmu {
 
     u32* identity_root() {
         return level1_table;
+    }
+
+    void configure_direct_map(u32 base, u32 limit) {
+        direct_map_begin = base;
+        direct_map_end   = limit >= base ? limit : base;
+    }
+
+    bool direct_map_contains(u64 physical, u64 size) {
+        return size == 0 || (physical >= direct_map_begin && physical < direct_map_end &&
+                             size <= static_cast<u64>(direct_map_end) - physical);
     }
 
     u32 read_sctlr() {

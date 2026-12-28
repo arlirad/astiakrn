@@ -279,8 +279,16 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
             static_cast<astia::u32>(astia::plat::sun4i::ram_base)) ||
         !astia::arch::armv7::mmu::map_normal_range(
             static_cast<astia::u32>(astia::plat::sun4i::ram_base),
-            static_cast<astia::u32>(info.ram_limit)) ||
-        !astia::arch::armv7::mmu::enable()) {
+            static_cast<astia::u32>(info.ram_limit))) {
+        console.write_line("mmu: error");
+        halt();
+    }
+
+    astia::arch::armv7::mmu::configure_direct_map(
+        static_cast<astia::u32>(astia::plat::sun4i::ram_base),
+        static_cast<astia::u32>(info.ram_limit));
+
+    if (!astia::arch::armv7::mmu::enable()) {
         console.write_line("mmu: error");
         halt();
     }
