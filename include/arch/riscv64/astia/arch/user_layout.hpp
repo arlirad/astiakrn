@@ -20,16 +20,17 @@ namespace astia::arch::riscv64 {
     struct user_layout_policy {
         inline static constexpr u32 virtual_address_bits = 39;
 
-        inline static constexpr u64 image_base         = 0xFFFFFFC000000000ull;
-        inline static constexpr u64 address_limit      = 0xFFFFFFC080000000ull;
-        inline static constexpr u64 mmap_top           = 0xFFFFFFC030000000ull;
-        inline static constexpr u64 stack_top          = 0xFFFFFFC060000000ull;
-        inline static constexpr u64 tls_base           = 0xFFFFFFC040000000ull;
-        inline static constexpr u64 process_tls_first  = 0xFFFFFFC010000000ull;
-        inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0xFFFFFFC070000000ull;
-        inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
-        inline static constexpr u64 tls_tcb_headroom   = 256;
+        inline static constexpr u64 image_base            = 0xFFFFFFC000000000ull;
+        inline static constexpr u64 address_limit         = 0xFFFFFFC080000000ull;
+        inline static constexpr u64 mmap_top              = 0xFFFFFFC030000000ull;
+        inline static constexpr u64 stack_top             = 0xFFFFFFC060000000ull;
+        inline static constexpr u64 tls_base              = 0xFFFFFFC040000000ull;
+        inline static constexpr u64 process_tls_first     = 0xFFFFFFC020000000ull;
+        inline static constexpr u64 process_tls_stride    = 0x00015000ull;
+        inline static constexpr u64 ring_base             = 0xFFFFFFC070000000ull;
+        inline static constexpr u64 ring_slot_span        = 0x000000010000ull;
+        inline static constexpr u64 tls_tcb_headroom      = 256;
+        inline static constexpr u64 tls_arena_lower_bound = image_base;
 
         static constexpr bool is_canonical(u64 address) {
             constexpr u64 low_mask = (u64{1} << virtual_address_bits) - 1;

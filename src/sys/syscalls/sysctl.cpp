@@ -117,7 +117,7 @@ namespace astia::sys::syscalls {
 
                 const auto destination = value.validate(needed);
 
-                if (!destination || !copy_out(destination.value.bytes(), staging))
+                if (!destination || !copy_out(destination.value.bytes(needed), staging))
                     return -EFAULT;
 
                 const u64 done = needed;
@@ -145,7 +145,7 @@ namespace astia::sys::syscalls {
 
             char staging[sysvars::string_capacity_max]{};
 
-            if (!copy_in(staging, source.value.bytes()))
+            if (!copy_in(staging, source.value.bytes(static_cast<usz>(requested))))
                 return -EFAULT;
 
             if (entry.value.type == sysvars::kind::string) {

@@ -11,16 +11,17 @@ namespace astia::arch::aarch64 {
 
         // Above the identity-mapped kernel image (0x4040_0000 on virt) so a
         // static userspace BSS cannot land on kernel pages.
-        inline static constexpr u64 image_base         = 0x0000000050000000ull;
-        inline static constexpr u64 address_limit      = 0x0000800000000000ull;
-        inline static constexpr u64 mmap_top           = 0x00007fffe0000000ull;
-        inline static constexpr u64 stack_top          = 0x00007ffffff000ull;
-        inline static constexpr u64 tls_base           = 0x00007ffff0000000ull;
-        inline static constexpr u64 process_tls_first  = 0x00007fffef000000ull;
-        inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0x0000700000000000ull;
-        inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
-        inline static constexpr u64 tls_tcb_headroom   = 256;
+        inline static constexpr u64 image_base            = 0x0000000050000000ull;
+        inline static constexpr u64 address_limit         = 0x0000800000000000ull;
+        inline static constexpr u64 mmap_top              = 0x00007fffe0000000ull;
+        inline static constexpr u64 stack_top             = 0x00007ffffff000ull;
+        inline static constexpr u64 tls_base              = 0x00007ffff0000000ull;
+        inline static constexpr u64 process_tls_first     = 0x00007fffef000000ull;
+        inline static constexpr u64 process_tls_stride    = 0x00100000ull;
+        inline static constexpr u64 ring_base             = 0x0000700000000000ull;
+        inline static constexpr u64 ring_slot_span        = 0x000000010000ull;
+        inline static constexpr u64 tls_tcb_headroom      = 256;
+        inline static constexpr u64 tls_arena_lower_bound = stack_top;
 
         // Exception entry switches to the kernel stack, so user stack pages
         // can stay demand-paged and grow through a repaired write fault.

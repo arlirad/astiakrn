@@ -30,15 +30,15 @@ namespace astia::arch {
         // Host tests have no programmable comparator.
     }
 
-    void cpu::interrupts() {
+    __attribute__((weak)) void cpu::interrupts() {
         interrupts_enabled = true;
     }
 
-    void cpu::nointerrupts() {
+    __attribute__((weak)) void cpu::nointerrupts() {
         interrupts_enabled = false;
     }
 
-    bool cpu::check_interrupts() {
+    __attribute__((weak)) bool cpu::check_interrupts() {
         return interrupts_enabled;
     }
 

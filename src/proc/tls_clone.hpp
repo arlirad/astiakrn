@@ -38,12 +38,12 @@ namespace astia::proc {
         usz            byte_offset = 0;
     };
 
-    /// Locate `tls_tcb` in `source`.  The clone path selects the source VMA by
-    /// the byte below the thread pointer, so a pointer at the VMA's start or
-    /// at/after its end has no page to clone.
+    /// Locate `tls_tcb` in `source`.  The thread pointer may point at the
+    /// first byte of the VMA, so page zero is a valid result; the end is
+    /// exclusive.
     inline bool locate_tls_thread_pointer(const mmap_region& source, u64 tls_tcb,
                                           tls_thread_pointer& out) {
-        if (tls_tcb <= source.base || tls_tcb > source.end())
+        if (tls_tcb < source.base || tls_tcb >= source.end())
             return false;
 
         const u64 delta = tls_tcb - source.base;

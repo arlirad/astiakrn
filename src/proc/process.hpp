@@ -60,6 +60,8 @@ namespace astia::proc {
     /// owns thread references and open-file descriptions; threads keep
     /// a non-owning backlink to their process.
     class process {
+        friend bool astia_test_internal_tls_clone_installs_reserved_slot();
+
         public:
         inline static constexpr u32 max_supplementary_groups = 16;
 
@@ -796,7 +798,8 @@ namespace astia::proc {
         void discard_image();
         void rollback_tls_failure(void* image, mm::address_space& map);
         void reset_signal_stacks_for_exec();
-        bool clone_tls_for_thread(tid_t id, u64& fs_base, u64& mapping_base,
+        bool ensure_thread_capacity(u32 capacity);
+        bool clone_tls_for_thread(u32 slot, u64& fs_base, u64& mapping_base,
                                   usz& mapping_pages);
         void replace_image(process& staging);
         /// Reserve an address, install PTEs without _mmap_lock, then publish
@@ -807,7 +810,8 @@ namespace astia::proc {
                              const mm::shptr<fs::open_file>& file, u64 file_offset,
                              u64& base_out, usz region_page = 0, bool shared = false,
                              bool stack = false, u64 fixed_base = 0, bool cow = false,
-                             bool beyond_eof = false, u64 floor = 0);
+                             bool beyond_eof = false, u64 floor = 0,
+                             bool internal_reserved = false);
 
         bool grow_stack(mmap_region* vma, u64 addr, bool write);
         bool materialize_lazy_page(mmap_region* vma, u64 virt, usz backing_page,
@@ -850,9 +854,10 @@ namespace astia::proc {
         u64                    _alarm_interval = 0;
         mutable core::spinlock _alarm_lock{};
 
-        mm::shptr<thread> _threads[max_threads_per_process];
-        u32               _thread_count = 0;
-        using child_list                = rcu::vector<mm::shptr<process>, 4>;
+        mm::shptr<thread>* _threads         = nullptr;
+        u32                _thread_capacity = 0;
+        u32                _thread_count    = 0;
+        using child_list                    = rcu::vector<mm::shptr<process>, 4>;
         child_list _children;
         /// AIO rings owned by this process, linked through ring_slot.  The
         /// AIO subsystem owns the list and guards it with its own lock.

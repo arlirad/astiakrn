@@ -56,8 +56,8 @@ namespace {
         ASTIA_CHECK(policy::mmap_top == 0xFFFFFFC030000000ull);
         ASTIA_CHECK(policy::tls_base == 0xFFFFFFC040000000ull);
         ASTIA_CHECK(policy::stack_top == 0xFFFFFFC060000000ull);
-        ASTIA_CHECK(policy::process_tls_first == 0xFFFFFFC010000000ull);
-        ASTIA_CHECK(policy::process_tls_stride == 0x00100000ull);
+        ASTIA_CHECK(policy::process_tls_first == 0xFFFFFFC020000000ull);
+        ASTIA_CHECK(policy::process_tls_stride == 0x00015000ull);
         ASTIA_CHECK(policy::ring_base == 0xFFFFFFC070000000ull);
         ASTIA_CHECK(policy::ring_slot_span == 0x00010000ull);
     }

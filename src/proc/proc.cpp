@@ -14,6 +14,7 @@
 #include "../sys/aio.hpp"
 #include "../sys/user_mem.hpp"
 #include "events.hpp"
+#include "limits.hpp"
 #include "scheduler.hpp"
 #include "signal_permission.hpp"
 #include "terminal_name.hpp"
@@ -101,7 +102,10 @@ namespace astia::proc {
         const u64 limit = value->child_process_limit();
 
         if (!registry->insert_if(raw_id(value->pid()), 0, value, [&] {
-                return limit == ~u64{0} || registry->size() < limit;
+                const u64 configured = process_admission_limit();
+                const u64 effective  = limit < configured ? limit : configured;
+
+                return registry->size() < effective;
             }))
             return false;
 

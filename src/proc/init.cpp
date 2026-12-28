@@ -6,6 +6,7 @@
 using logs = astia::log::context<"proc">;
 #include <astia/shutdown.hpp>
 
+#include "limits.hpp"
 #include "proc.hpp"
 #include "scheduler.hpp"
 #include "shutdown_executor.hpp"
@@ -54,6 +55,14 @@ namespace astia::proc {
         if (!hostname_cell().write("astia") ||
             !sysvars::register_string("proc.hostname", &hostname_cell(), 0644)) {
             logs::error("hostname registration failed");
+
+            astia::log::flush();
+
+            co_return astia::error_t::eio;
+        }
+
+        if (!register_process_limit_sysvars()) {
+            logs::error("process limit sysvar registration failed");
 
             astia::log::flush();
 
