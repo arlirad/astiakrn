@@ -476,8 +476,9 @@ def render_index(modules: list) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--modules", type=Path, required=True,
-                        help="directory holding <module>/module.yaml trees")
+    parser.add_argument("--modules", type=Path, action="append", required=True,
+                        help="directory holding <module>/module.yaml trees "
+                             "(repeatable)")
     parser.add_argument("--output", type=Path,
                         help="write the generated index here")
     parser.add_argument("--check", action="store_true",
@@ -486,7 +487,9 @@ def main(argv=None) -> int:
     arguments = parser.parse_args(argv)
 
     try:
-        modules = load_modules(arguments.modules)
+        modules = []
+        for directory in arguments.modules:
+            modules.extend(load_modules(directory))
     except ManifestError as error:
         print(f"devd manifest: {error}", file=sys.stderr)
 

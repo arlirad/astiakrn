@@ -2,7 +2,6 @@
 #include <astia/log.hpp>
 #include <astia/module.hpp>
 
-#include "../intel8265/driver.hpp"
 #include "hwsim.hpp"
 #include "netlink.hpp"
 #include "rtl8188cu/driver.hpp"
@@ -34,14 +33,6 @@ astia::core::task<void> module_main() {
     }
 
     mark("netlink registered");
-
-    if (!astia::intel8265::init()) {
-        logs::error("intel8265 registration failed");
-
-        co_return astia::error_t::eio;
-    }
-
-    mark("intel8265 registered");
 
     if (!co_await astia::rtl8188cu::init()) {
         logs::error("rtl8188cu registration failed");

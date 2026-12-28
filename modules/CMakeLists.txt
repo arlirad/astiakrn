@@ -31,11 +31,32 @@ endif()
 # at runtime; devd itself never parses YAML.
 file(GLOB _astia_module_manifests CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/*/module.yaml)
+set(_astia_module_dirs ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Modules living in their own repositories contribute their manifests from
+# the checkout's parent directory (devd_manifest scans <dir>/*/module.yaml).
+if(ASTIAMOD_INTEL8265_DIR)
+    # Stage the checkout's manifest under its module name so the index
+    # sees intel8265/module.yaml regardless of the repository name.
+    set(_astiamod_manifest_root ${CMAKE_BINARY_DIR}/modules/manifests)
+    file(MAKE_DIRECTORY ${_astiamod_manifest_root}/intel8265)
+    configure_file(${ASTIAMOD_INTEL8265_DIR}/module.yaml
+            ${_astiamod_manifest_root}/intel8265/module.yaml COPYONLY)
+    list(APPEND _astia_module_manifests ${ASTIAMOD_INTEL8265_DIR}/module.yaml)
+    list(APPEND _astia_module_dirs ${_astiamod_manifest_root})
+endif()
+
+set(_astia_module_dir_args)
+
+foreach(_astia_module_dir IN LISTS _astia_module_dirs)
+    list(APPEND _astia_module_dir_args --modules ${_astia_module_dir})
+endforeach()
+
 add_custom_command(
         OUTPUT ${CMAKE_BINARY_DIR}/modules/devd.index
         COMMAND ${Python3_EXECUTABLE}
                 ${ASTIA_KERNEL_SOURCE_DIR}/tools/devd_manifest.py
-                --modules ${CMAKE_CURRENT_SOURCE_DIR}
+                ${_astia_module_dir_args}
                 --output ${CMAKE_BINARY_DIR}/modules/devd.index
         DEPENDS ${_astia_module_manifests}
                 ${ASTIA_KERNEL_SOURCE_DIR}/tools/devd_manifest.py
@@ -59,7 +80,15 @@ add_subdirectory(eth)
 add_subdirectory(e1000e)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
-add_subdirectory(intel8265)
+# The Intel 8265 Wi-Fi driver lives in its own repository
+# (astiamod-intel8265).  Point ASTIAMOD_INTEL8265_DIR at a checkout to
+# build it into the wifi module; a sibling checkout is picked up
+# automatically.
+if(ASTIAMOD_INTEL8265_DIR)
+    add_subdirectory(${ASTIAMOD_INTEL8265_DIR} intel8265)
+elseif(EXISTS ${CMAKE_SOURCE_DIR}/../astiamod-intel8265/CMakeLists.txt)
+    add_subdirectory(${CMAKE_SOURCE_DIR}/../astiamod-intel8265 intel8265)
+endif()
 add_subdirectory(wifi)
 
 if(ASTIA_BUILD_TESTS)
@@ -85,13 +114,6 @@ if(ASTIA_BUILD_TESTS)
             rtl8188cu_phy_init_unit_target
             rtl8188cu_efuse_unit_target
             rtl8188cu_usb_data_unit_target
-            intel8265_unit_target
-            intel8265_transport_unit_target
-            intel8265_firmware_loader_unit_target
-            intel8265_rx_unit_target
-            intel8265_tx_unit_target
-            intel8265_alive_unit_target
-            intel8265_mvm_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
@@ -136,6 +158,17 @@ if(ASTIA_BUILD_TESTS)
             ppp_device_unit_target
             ppp_tty_unit_target
             ppp_module)
+
+    if(TARGET intel8265_unit_target)
+        add_dependencies(astia_module_test_binaries
+                intel8265_unit_target
+                intel8265_transport_unit_target
+                intel8265_firmware_loader_unit_target
+                intel8265_rx_unit_target
+                intel8265_tx_unit_target
+                intel8265_alive_unit_target
+                intel8265_mvm_unit_target)
+    endif()
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")
