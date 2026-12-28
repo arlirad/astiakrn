@@ -1613,8 +1613,7 @@ namespace {
 
         make_echo_request(echo);
 
-        auto sent =
-            socket.sendto(span<const u8>(echo + 20, datagram_size - 20), target);
+        auto sent = socket.sendto(span<const u8>(echo + 20, datagram_size - 20), target);
 
         while (!sent.done()) {
             assert(sent.resume());
@@ -1627,8 +1626,7 @@ namespace {
         // Both the loopback echo request and the ICMP reply reach the raw
         // endpoint; each enqueue must wake a poll waiter parked on it.
         assert(astia::fs::notify_ready_calls == 2);
-        assert(astia::fs::notify_ready_target ==
-               static_cast<astia::fs::file*>(&socket));
+        assert(astia::fs::notify_ready_target == static_cast<astia::fs::file*>(&socket));
 
         u8 receive[1500]{};
 
