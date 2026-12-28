@@ -50,6 +50,30 @@ namespace astia::gfx {
         device_to_host = 1,
     };
 
+    /// Capability queries understood by `gpu_query_param`.  Boolean
+    /// capabilities report 1/0; numeric values are documented per entry.
+    /// Unknown queries return false.
+    enum class gpu_param : u32 {
+        command_engine      = 1,
+        three_d             = 2,
+        capset_query_fix    = 3,
+        resource_blob       = 4,
+        host_visible        = 5,
+        cross_device        = 6,
+        context_init        = 7,
+        explicit_debug_name = 8,
+        supported_capsets   = 9, // bitmask of supported capset ids
+        blob_alignment      = 10,
+        resource_uuid       = 11,
+        edid                = 12,
+    };
+
+    struct gpu_capset_info {
+        u32 id          = 0;
+        u32 max_version = 0;
+        u32 max_size    = 0;
+    };
+
     /// GPU backend identity exposed to the DRM compatibility front end.
     /// `driver` is null for a display-only device with no command engine.
     struct gpu_adapter_info {
@@ -310,11 +334,34 @@ namespace astia::gfx {
             return {};
         }
 
-        /// Backend-specific `GET_PARAM` query.  Returns false when the
-        /// parameter is unknown or unsupported.
-        virtual bool gpu_query_param(u32 param, u64& value) const {
+        /// Capability query.  Returns false when the parameter is unknown or
+        /// unsupported.
+        virtual bool gpu_query_param(gpu_param param, u64& value) const {
             (void) param;
             (void) value;
+
+            return false;
+        }
+
+        /// Enumerate the backend's capability sets by index.  Returns false
+        /// past the last set.
+        virtual bool gpu_query_capset_info(u32 index, gpu_capset_info& info) const {
+            (void) index;
+            (void) info;
+
+            return false;
+        }
+
+        /// Fetch a capability set blob.  Copies up to `capacity` bytes to
+        /// `data` and stores the copied byte count in `size`.  Returns false
+        /// for an unknown id/version or unsupported backend.
+        virtual bool gpu_query_capset(u32 id, u32 version, void* data, usz capacity,
+                                      usz& size) {
+            (void) id;
+            (void) version;
+            (void) data;
+            (void) capacity;
+            (void) size;
 
             return false;
         }
