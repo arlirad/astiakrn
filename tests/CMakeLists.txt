@@ -1475,6 +1475,8 @@ target_include_directories(astia_driver_manager_test PRIVATE ${ASTIA_KERNEL_SOUR
 
 astia_add_host_test(astia_di_test di_test.cpp)
 
+astia_add_host_test(astia_evt_mediator_test evt_mediator_test.cpp)
+
 astia_add_host_test(astia_hw_node_test
         hw_node_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp)
