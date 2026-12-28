@@ -4,6 +4,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/common.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/mmio.hpp>
 #include <astia/hw/pci.hpp>
@@ -16,24 +17,25 @@ namespace astia::hw {
     namespace {
         using logs = astia::log::context<"hw">::child<"mmio">;
 
-        core::spinlock        mmio_lock;
-        mmio_window_allocator generic_window;
+        core::spinlock mmio_lock;
 
         /// The window allocator, configured from the arch layout on first use.
         /// Callers hold `mmio_lock`.
         mmio_window_allocator& window_locked() {
-            if (!generic_window.configured()) {
+            mmio_window_allocator& window = generic_mmio_window();
+
+            if (!window.configured()) {
                 const arch::mmio_window_bounds bounds = arch::mmio_window();
 
-                generic_window.configure(bounds.base, bounds.limit);
+                window.configure(bounds.base, bounds.limit);
             }
 
-            return generic_window;
+            return window;
         }
     } // namespace
 
     mmio_window_allocator& generic_mmio_window() {
-        return generic_window;
+        return *di::current().resolve<mmio_window_allocator>();
     }
 
     mmio_mapping::~mmio_mapping() {

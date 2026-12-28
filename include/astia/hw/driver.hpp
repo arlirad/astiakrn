@@ -3,7 +3,6 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
-#include <astia/di/inject.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/device.hpp>
 #include <astia/mm/shptr.hpp>

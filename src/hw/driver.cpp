@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/dev/driver.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/hw/device_event.hpp>
 
@@ -1045,9 +1046,7 @@ namespace astia::hw {
     }
 
     driver_registry& drivers() {
-        static driver_registry value;
-
-        return value;
+        return *di::current().resolve<driver_registry>();
     }
 
     bool register_device_event_listener(device_event_listener listener) {

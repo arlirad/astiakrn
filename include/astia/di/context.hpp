@@ -4,6 +4,11 @@
 #include <astia/di/failure.hpp>
 #include <astia/di/scope.hpp>
 #include <astia/evt/mediator.hpp>
+#include <astia/hw/bus.hpp>
+#include <astia/hw/driver.hpp>
+#include <astia/hw/mmio_window.hpp>
+#include <astia/hw/pci.hpp>
+#include <astia/hw/platform.hpp>
 
 #include <type_traits>
 
@@ -17,6 +22,9 @@ namespace astia::di {
 
     using kernel_context_base =
         context_base<singleton<astia::dev::blk::cache>, singleton<evt::mediator>,
+                     singleton<hw::bus_topology>, singleton<hw::driver_registry>,
+                     singleton<hw::pci_registry>, singleton<hw::platform_registry>,
+                     singleton<hw::mmio_window_allocator>,
                      deferred<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.
