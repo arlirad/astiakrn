@@ -62,7 +62,11 @@ namespace astia::fs {
     using device_node_quiesce = long (*)(void* context, u64 generation);
 
     /// Canonical names are relative to the consuming filesystem root: no
-    /// leading slash, empty components, "." or ".." components.
+    /// leading slash, empty components, "." or ".." components.  A directory
+    /// entry carries type file_type::directory and no node file; the
+    /// consuming filesystem materialises it and listing its children is
+    /// driven by the canonical prefix of other registrations.  Every other
+    /// type requires a node file.
     struct device_node_descriptor {
         u32              version = device_node_descriptor_version;
         const char*      name    = nullptr;
@@ -126,7 +130,8 @@ namespace astia::fs {
     /// activated this is a bounded pending registration and returns success;
     /// duplicate canonical names or aliases return -EEXIST, node exhaustion
     /// returns -ENFILE, name-table exhaustion returns -ENOSPC, and malformed
-    /// descriptors return -EINVAL.
+    /// descriptors return -EINVAL.  A directory registration requires an
+    /// empty node; a non-directory registration requires a node file.
     long register_device_node(const device_node_descriptor& descriptor,
                               device_node_handle&           handle);
 
@@ -148,6 +153,7 @@ namespace astia::fs {
 
     /// Open a published node.  The returned lease is attached to open_file by
     /// the consuming filesystem so the registry can account for open handles.
+    /// Directory entries have no node file and reject open with -EISDIR.
     /// When `info` is given it describes the entry whose node is bound, so the
     /// caller can check permissions on the exact object it opened.
     long open_device_node(const char* canonical, mm::shptr<file>& node,
