@@ -532,6 +532,14 @@ namespace astia::rcu {
 
                 const u32 parity = static_cast<u32>(version & 1u);
 
+                // The pin window must not be preempted: a thread stopped
+                // between fetch_add and fetch_sub keeps the old parity
+                // pinned, and the next writer spins forever in publish().
+                // Masking interrupts keeps the pin duration bounded even
+                // when this is called from a preemptible syscall path.
+
+                arch::interrupt_guard gate;
+
                 (void) _pins[parity].fetch_add(1, memory_order::seq_cst);
 
                 if (_version.load(memory_order::seq_cst) == version) {
@@ -542,6 +550,7 @@ namespace astia::rcu {
                 }
 
                 (void) _pins[parity].fetch_sub(1, memory_order::release);
+                gate.unlock();
 
                 arch::cpu::relax();
             }
