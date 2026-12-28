@@ -35,32 +35,89 @@ file(GLOB _astia_module_manifests CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/*/module.yaml)
 set(_astia_module_dirs ${CMAKE_CURRENT_SOURCE_DIR})
 
-# Modules living in their own repositories contribute their manifests from
-# the checkout's parent directory (devd_manifest scans <dir>/*/module.yaml).
-if(ASTIAMOD_INTEL8265_DIR)
-    # Stage the checkout's manifest under its module name so the index
-    # sees intel8265/module.yaml regardless of the repository name.
-    set(_astiamod_manifest_root ${CMAKE_BINARY_DIR}/modules/manifests)
-    file(MAKE_DIRECTORY ${_astiamod_manifest_root}/intel8265)
-    configure_file(${ASTIAMOD_INTEL8265_DIR}/intel8265/module.yaml
-            ${_astiamod_manifest_root}/intel8265/module.yaml COPYONLY)
-    list(APPEND _astia_module_manifests
-            ${ASTIAMOD_INTEL8265_DIR}/intel8265/module.yaml)
-    list(APPEND _astia_module_dirs ${_astiamod_manifest_root})
+# External module repositories carry one or more module directories, each
+# with its own module.yaml and CMakeLists.txt (<repo>/<module>/...).  Checkouts
+# may be listed in ASTIA_EXTERNAL_MODULE_REPOS, passed through an
+# ASTIAMOD_<name>_DIR cache variable, or sit beside the kernel checkout as
+# ../astiamod-* siblings; every discovered module is staged into the devd
+# manifest index and built as a loadable module.
+set(_astia_external_module_repos ${ASTIA_EXTERNAL_MODULE_REPOS})
+
+get_cmake_property(_astia_cmake_variables VARIABLES)
+foreach(_astia_variable IN LISTS _astia_cmake_variables)
+    if(_astia_variable MATCHES "^ASTIAMOD_.*_DIR$")
+        if(NOT "${${_astia_variable}}" STREQUAL "")
+            list(APPEND _astia_external_module_repos "${${_astia_variable}}")
+        endif()
+    endif()
+endforeach()
+
+file(GLOB _astia_sibling_module_repos LIST_DIRECTORIES true
+        "${CMAKE_SOURCE_DIR}/../astiamod-*")
+list(APPEND _astia_external_module_repos ${_astia_sibling_module_repos})
+
+set(_astia_external_repo_paths)
+foreach(_astia_repo IN LISTS _astia_external_module_repos)
+    if(NOT IS_DIRECTORY "${_astia_repo}")
+        message(WARNING
+                "Astia: external module repository not found: ${_astia_repo}")
+        continue()
+    endif()
+    get_filename_component(_astia_repo_abs "${_astia_repo}" ABSOLUTE)
+    list(APPEND _astia_external_repo_paths "${_astia_repo_abs}")
+endforeach()
+list(REMOVE_DUPLICATES _astia_external_repo_paths)
+list(SORT _astia_external_repo_paths)
+
+set(_astia_external_module_dirs)
+foreach(_astia_repo IN LISTS _astia_external_repo_paths)
+    file(GLOB _astia_repo_manifests "${_astia_repo}/*/module.yaml")
+    foreach(_astia_manifest IN LISTS _astia_repo_manifests)
+        get_filename_component(_astia_module_dir "${_astia_manifest}" DIRECTORY)
+        if(EXISTS "${_astia_module_dir}/CMakeLists.txt")
+            list(APPEND _astia_external_module_dirs "${_astia_module_dir}")
+        endif()
+    endforeach()
+endforeach()
+list(REMOVE_DUPLICATES _astia_external_module_dirs)
+list(SORT _astia_external_module_dirs)
+
+set(_astia_external_manifest_root ${CMAKE_BINARY_DIR}/modules/manifests)
+file(REMOVE_RECURSE "${_astia_external_manifest_root}")
+if(_astia_external_module_dirs)
+    file(MAKE_DIRECTORY "${_astia_external_manifest_root}")
+    list(APPEND _astia_module_dirs "${_astia_external_manifest_root}")
 endif()
 
-if(ASTIAMOD_LINUXDRM_DIR)
-    # The DRM front end keeps its manifest beside its module directory
-    # (astiamod-linuxdrm/linuxdrm/module.yaml).  Stage it under the module
-    # name so devd_manifest sees linuxdrm/module.yaml.
-    set(_astiamod_manifest_root ${CMAKE_BINARY_DIR}/modules/manifests)
-    file(MAKE_DIRECTORY ${_astiamod_manifest_root}/linuxdrm)
-    configure_file(${ASTIAMOD_LINUXDRM_DIR}/linuxdrm/module.yaml
-            ${_astiamod_manifest_root}/linuxdrm/module.yaml COPYONLY)
-    list(APPEND _astia_module_manifests
-            ${ASTIAMOD_LINUXDRM_DIR}/linuxdrm/module.yaml)
-    list(APPEND _astia_module_dirs ${_astiamod_manifest_root})
-endif()
+set(_astia_external_module_bin_dirs)
+set(_astia_external_module_names)
+foreach(_astia_module_dir IN LISTS _astia_external_module_dirs)
+    get_filename_component(_astia_module "${_astia_module_dir}" NAME)
+    set(_astia_module_manifest "${_astia_module_dir}/module.yaml")
+
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_astia_module}")
+        message(FATAL_ERROR
+                "Astia: external module '${_astia_module}' collides with an in-tree module")
+    endif()
+    list(FIND _astia_external_module_names "${_astia_module}" _astia_duplicate)
+    if(NOT _astia_duplicate EQUAL -1)
+        message(FATAL_ERROR
+                "Astia: duplicate external module '${_astia_module}'")
+    endif()
+    list(APPEND _astia_external_module_names "${_astia_module}")
+
+    file(MAKE_DIRECTORY
+            "${_astia_external_manifest_root}/${_astia_module}")
+    configure_file("${_astia_module_manifest}"
+            "${_astia_external_manifest_root}/${_astia_module}/module.yaml"
+            COPYONLY)
+    list(APPEND _astia_module_manifests "${_astia_module_manifest}")
+
+    set(_astia_module_bin_dir
+            "${CMAKE_CURRENT_BINARY_DIR}/${_astia_module}")
+    add_subdirectory("${_astia_module_dir}" "${_astia_module_bin_dir}")
+    list(APPEND _astia_external_module_bin_dirs "${_astia_module_bin_dir}")
+endforeach()
 
 set(_astia_module_dir_args)
 
@@ -96,24 +153,34 @@ add_subdirectory(eth)
 add_subdirectory(e1000e)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
-# The Intel 8265 Wi-Fi driver lives in its own repository
-# (astiamod-intel8265).  Point ASTIAMOD_INTEL8265_DIR at a checkout to
-# build it into the wifi module; a sibling checkout is picked up
-# automatically.
-if(ASTIAMOD_INTEL8265_DIR)
-    add_subdirectory(${ASTIAMOD_INTEL8265_DIR} intel8265)
-elseif(EXISTS ${CMAKE_SOURCE_DIR}/../astiamod-intel8265/CMakeLists.txt)
-    add_subdirectory(${CMAKE_SOURCE_DIR}/../astiamod-intel8265 intel8265)
-endif()
-# The DRM uAPI front end lives in its own repository (astiamod-linuxdrm).
-# Point ASTIAMOD_LINUXDRM_DIR at a checkout to build linuxdrm.km into the
-# image; a sibling checkout is picked up automatically.
-if(ASTIAMOD_LINUXDRM_DIR)
-    add_subdirectory(${ASTIAMOD_LINUXDRM_DIR}/linuxdrm linuxdrm)
-elseif(EXISTS ${CMAKE_SOURCE_DIR}/../astiamod-linuxdrm/linuxdrm/CMakeLists.txt)
-    add_subdirectory(${CMAKE_SOURCE_DIR}/../astiamod-linuxdrm/linuxdrm linuxdrm)
-endif()
 add_subdirectory(wifi)
+
+function(_astia_collect_directory_targets directory out_var)
+    set(_astia_pending "${directory}")
+    set(_astia_targets)
+    while(_astia_pending)
+        list(POP_FRONT _astia_pending _astia_dir)
+        get_property(_astia_dir_targets DIRECTORY "${_astia_dir}"
+                PROPERTY BUILDSYSTEM_TARGETS)
+        if(_astia_dir_targets)
+            foreach(_astia_target IN LISTS _astia_dir_targets)
+                # include(CTest) in an external module adds dashboard targets
+                # (Experimental*, Nightly*, Continuous*) whose scripts are not
+                # meant to be built as test binaries.
+                if(_astia_target MATCHES "^(Experimental|Nightly|Continuous)([A-Z]|$)")
+                    continue()
+                endif()
+                list(APPEND _astia_targets "${_astia_target}")
+            endforeach()
+        endif()
+        get_property(_astia_subdirs DIRECTORY "${_astia_dir}"
+                PROPERTY SUBDIRECTORIES)
+        if(_astia_subdirs)
+            list(APPEND _astia_pending ${_astia_subdirs})
+        endif()
+    endwhile()
+    set(${out_var} "${_astia_targets}" PARENT_SCOPE)
+endfunction()
 
 if(ASTIA_BUILD_TESTS)
     add_custom_target(astia_module_test_binaries)
@@ -183,20 +250,14 @@ if(ASTIA_BUILD_TESTS)
             ppp_tty_unit_target
             ppp_module)
 
-    if(TARGET intel8265_unit_target)
-        add_dependencies(astia_module_test_binaries
-                intel8265_unit_target
-                intel8265_transport_unit_target
-                intel8265_firmware_loader_unit_target
-                intel8265_rx_unit_target
-                intel8265_tx_unit_target
-                intel8265_alive_unit_target
-                intel8265_mvm_unit_target)
-    endif()
-
-    if(TARGET linuxdrm_unit_target)
-        add_dependencies(astia_module_test_binaries linuxdrm_unit_target)
-    endif()
+    foreach(_astia_module_bin_dir IN LISTS _astia_external_module_bin_dirs)
+        _astia_collect_directory_targets("${_astia_module_bin_dir}"
+                _astia_external_targets)
+        if(_astia_external_targets)
+            add_dependencies(astia_module_test_binaries
+                    ${_astia_external_targets})
+        endif()
+    endforeach()
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")

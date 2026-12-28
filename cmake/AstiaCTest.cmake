@@ -1,3 +1,8 @@
+if(DEFINED ASTIA_CTEST_CMAKE_INCLUDED)
+    return()
+endif()
+set(ASTIA_CTEST_CMAKE_INCLUDED TRUE)
+
 function(astia_count_registered_tests out_var directory)
     set(_astia_pending "${directory}")
     set(_astia_count 0)

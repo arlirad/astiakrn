@@ -1,3 +1,8 @@
+if(DEFINED ASTIA_COMPILE_CMAKE_INCLUDED)
+    return()
+endif()
+set(ASTIA_COMPILE_CMAKE_INCLUDED TRUE)
+
 function(_astia_add_compile_command output)
     cmake_parse_arguments(A "" "DEPFILE;COMMENT" "COMMAND;DEPENDS" ${ARGN})
     if(NOT A_DEPFILE)
