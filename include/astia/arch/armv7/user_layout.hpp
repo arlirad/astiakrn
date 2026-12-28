@@ -12,7 +12,7 @@
 // build time through ASTIA_ARMV7_KERNEL_WINDOW_BASE. Platform overrides must
 // leave enough user address space for the default TLS slot count.
 #if !defined(ASTIA_ARMV7_KERNEL_WINDOW_BASE)
-#define ASTIA_ARMV7_KERNEL_WINDOW_BASE 0x83000000
+#define ASTIA_ARMV7_KERNEL_WINDOW_BASE 0x08000000
 #endif
 
 namespace astia::arch::armv7 {
@@ -30,28 +30,19 @@ namespace astia::arch::armv7 {
         /// ordered and inside address_limit when a platform lowers it. The
         /// process TLS stride is the minimum geometry; cloned mappings use
         /// their actual rounded size.
-#if defined(ASTIA_ARMV7_SUN4I)
         inline static constexpr u64 stack_top             = kernel_window_base / 8;
-        inline static constexpr u64 mmap_top              = 0x20000000ull;
-        inline static constexpr u64 process_tls_first     = 0x37000000ull;
-        inline static constexpr u64 tls_base              = 0x38000000ull;
-        inline static constexpr u64 ring_base             = 0x3a000000ull;
+        inline static constexpr u64 process_tls_first     = kernel_window_base / 2;
+        inline static constexpr u64 mmap_top              = kernel_window_base * 5 / 8;
+        inline static constexpr u64 tls_base              = kernel_window_base * 11 / 16;
+        inline static constexpr u64 ring_base             = kernel_window_base * 3 / 4;
         inline static constexpr u64 tls_arena_lower_bound = stack_top;
-#else
-        inline static constexpr u64 stack_top             = 0x18000000ull;
-        inline static constexpr u64 mmap_top              = 0x7b000000ull;
-        inline static constexpr u64 process_tls_first     = 0x7a000000ull;
-        inline static constexpr u64 tls_base              = 0x7c000000ull;
-        inline static constexpr u64 ring_base             = 0x7d000000ull;
-        inline static constexpr u64 tls_arena_lower_bound = 0x50000000ull;
         inline static constexpr u64 shared_pcie_base      = 0x30000000ull;
         inline static constexpr u64 shared_pcie_end       = 0x40000000ull;
         inline static constexpr u64 shared_ram_base       = 0x40000000ull;
         inline static constexpr u64 shared_ram_end        = 0x80000000ull;
-#endif
-        inline static constexpr u64 process_tls_stride = 0x00015000ull;
-        inline static constexpr u64 ring_slot_span     = 0x00010000ull;
-        inline static constexpr u64 tls_tcb_headroom   = 256;
+        inline static constexpr u64 process_tls_stride    = 0x00015000ull;
+        inline static constexpr u64 ring_slot_span        = 0x00010000ull;
+        inline static constexpr u64 tls_tcb_headroom      = 256;
 
         /// AIO ring slots the window is spaced for: one directly mapped
         /// slot per ring.
@@ -61,17 +52,13 @@ namespace astia::arch::armv7 {
         static_assert(kernel_window_base != 0 && (kernel_window_base & 0xfffffull) == 0,
                       "the ARMv7 kernel window base is a 1 MiB section slot");
         static_assert(process_tls_stride != 0, "the TLS stride must be nonzero");
-#if defined(ASTIA_ARMV7_SUN4I)
-        static_assert(image_base < stack_top && stack_top < mmap_top &&
-                          mmap_top < process_tls_first && process_tls_first < tls_base &&
-                          tls_base < ring_base,
-                      "the ARMv7 Sun4i user regions must stay ordered");
-#else
         static_assert(image_base < stack_top && stack_top < process_tls_first &&
                           process_tls_first < mmap_top && mmap_top < tls_base &&
                           tls_base < ring_base,
-                      "the ARMv7 virt user regions must stay ordered");
-#endif
+                      "the ARMv7 user regions must stay ordered");
+        static_assert(ring_base + static_cast<u64>(max_ring_slots) * ring_slot_span <=
+                          address_limit,
+                      "the AIO ring window must not overlap the kernel window");
 
         /// With a 32-bit address space every representable address is
         /// canonical.

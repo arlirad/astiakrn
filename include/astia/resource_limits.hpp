@@ -19,8 +19,12 @@ namespace astia::resource_limits {
         inline constexpr u32 process_count = 1024;
         /// Default and hard ceiling for RLIMIT_NPROC.  The registry itself is
         /// dynamic; this is a policy limit, not a fixed array size.
-        inline constexpr u32 process_rlimit       = 4096;
-        inline constexpr u32 threads_per_process  = 4096;
+        inline constexpr u32 process_rlimit = 4096;
+#if defined(__arm__)
+        inline constexpr u32 threads_per_process = 64;
+#else
+        inline constexpr u32 threads_per_process = 4096;
+#endif
         inline constexpr u32 process_waiters      = 4;
         inline constexpr u32 supplementary_groups = 16;
         /// execve/spawnve vectors: entry count and per-string limit, plus the
