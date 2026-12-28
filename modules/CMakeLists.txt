@@ -48,6 +48,19 @@ if(ASTIAMOD_INTEL8265_DIR)
     list(APPEND _astia_module_dirs ${_astiamod_manifest_root})
 endif()
 
+if(ASTIAMOD_LINUXDRM_DIR)
+    # The DRM front end keeps its manifest beside its module directory
+    # (astiamod-linuxdrm/linuxdrm/module.yaml).  Stage it under the module
+    # name so devd_manifest sees linuxdrm/module.yaml.
+    set(_astiamod_manifest_root ${CMAKE_BINARY_DIR}/modules/manifests)
+    file(MAKE_DIRECTORY ${_astiamod_manifest_root}/linuxdrm)
+    configure_file(${ASTIAMOD_LINUXDRM_DIR}/linuxdrm/module.yaml
+            ${_astiamod_manifest_root}/linuxdrm/module.yaml COPYONLY)
+    list(APPEND _astia_module_manifests
+            ${ASTIAMOD_LINUXDRM_DIR}/linuxdrm/module.yaml)
+    list(APPEND _astia_module_dirs ${_astiamod_manifest_root})
+endif()
+
 set(_astia_module_dir_args)
 
 foreach(_astia_module_dir IN LISTS _astia_module_dirs)
@@ -90,6 +103,14 @@ if(ASTIAMOD_INTEL8265_DIR)
     add_subdirectory(${ASTIAMOD_INTEL8265_DIR} intel8265)
 elseif(EXISTS ${CMAKE_SOURCE_DIR}/../astiamod-intel8265/CMakeLists.txt)
     add_subdirectory(${CMAKE_SOURCE_DIR}/../astiamod-intel8265 intel8265)
+endif()
+# The DRM uAPI front end lives in its own repository (astiamod-linuxdrm).
+# Point ASTIAMOD_LINUXDRM_DIR at a checkout to build linuxdrm.km into the
+# image; a sibling checkout is picked up automatically.
+if(ASTIAMOD_LINUXDRM_DIR)
+    add_subdirectory(${ASTIAMOD_LINUXDRM_DIR}/linuxdrm linuxdrm)
+elseif(EXISTS ${CMAKE_SOURCE_DIR}/../astiamod-linuxdrm/linuxdrm/CMakeLists.txt)
+    add_subdirectory(${CMAKE_SOURCE_DIR}/../astiamod-linuxdrm/linuxdrm linuxdrm)
 endif()
 add_subdirectory(wifi)
 
@@ -170,6 +191,10 @@ if(ASTIA_BUILD_TESTS)
                 intel8265_tx_unit_target
                 intel8265_alive_unit_target
                 intel8265_mvm_unit_target)
+    endif()
+
+    if(TARGET linuxdrm_unit_target)
+        add_dependencies(astia_module_test_binaries linuxdrm_unit_target)
     endif()
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
