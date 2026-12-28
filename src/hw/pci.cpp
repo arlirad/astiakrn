@@ -2,6 +2,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/endian.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
@@ -1196,18 +1197,7 @@ namespace astia::hw {
     }
 
     pci_registry& pci_devices() {
-        static pci_registry value;
-
-        return value;
-    }
-
-    bus& pci_bus() {
-        static bus value{"pci", bus_kind::pci};
-
-        if (value.parent() == nullptr)
-            (void) core_bus().add_child(value);
-
-        return value;
+        return *di::current().resolve<pci_registry>();
     }
 
     core::task<u32> pci_enumerate(pci_filter_fn filter) {

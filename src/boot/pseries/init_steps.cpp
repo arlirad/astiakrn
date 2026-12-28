@@ -350,10 +350,10 @@ namespace astia::boot::pseries::early {
     /// configuration identity and probed BARs.  The ppc64 boot log then
     /// proves that RTAS configuration access reached the devices and that
     /// BARs are readable, without depending on a driver probe.
-    core::task<void> step_pci_report(init::context&) {
+    core::task<void> step_pci_report(init::context& ctx) {
         astia::plat::pseries::console output{0};
 
-        astia::hw::pci_registry& registry = astia::hw::pci_devices();
+        astia::hw::pci_registry& registry = *ctx.resolve<astia::hw::pci_registry>();
         const boot_info&         platform = platform_information();
 
         const boot_info::pci_node* phb =

@@ -34,4 +34,25 @@ namespace astia::hw {
     /// children (directly or through a controller device).
     bus& core_bus();
 
+    /// The kernel's system buses, owned by the DI context.
+    struct bus_topology {
+        bus core{"core", bus_kind::core};
+        bus pci{"pci", bus_kind::pci};
+        bus platform{"platform", bus_kind::platform};
+
+        bus& pci_bus() {
+            if (pci.parent() == nullptr)
+                (void) core.add_child(pci);
+
+            return pci;
+        }
+
+        bus& platform_bus() {
+            if (platform.parent() == nullptr)
+                (void) core.add_child(platform);
+
+            return platform;
+        }
+    };
+
 } // namespace astia::hw

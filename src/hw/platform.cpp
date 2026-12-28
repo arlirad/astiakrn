@@ -1,4 +1,5 @@
 #include <astia/boot/fdt.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/platform.hpp>
 
@@ -438,18 +439,7 @@ namespace astia::hw {
     }
 
     platform_registry& platform_devices() {
-        static platform_registry value;
-
-        return value;
-    }
-
-    bus& platform_bus() {
-        static bus value{"platform", bus_kind::platform};
-
-        if (value.parent() == nullptr)
-            (void) core_bus().add_child(value);
-
-        return value;
+        return *di::current().resolve<platform_registry>();
     }
 
     core::task<bool> platform_add(const platform_device& value) {

@@ -78,6 +78,22 @@ ASTIA_TEST(di_deferred_provision_and_reference_access) {
                 scoped.resolve<astia::evt::mediator>());
 }
 
+ASTIA_TEST(di_hardware_services_are_context_owned) {
+    astia::di::context first{};
+    astia::di::context second{};
+
+    ASTIA_CHECK(first.resolve<astia::hw::bus_topology>() !=
+                second.resolve<astia::hw::bus_topology>());
+    ASTIA_CHECK(first.resolve<astia::hw::driver_registry>() !=
+                second.resolve<astia::hw::driver_registry>());
+    ASTIA_CHECK(first.resolve<astia::hw::pci_registry>() !=
+                second.resolve<astia::hw::pci_registry>());
+    ASTIA_CHECK(first.resolve<astia::hw::platform_registry>() !=
+                second.resolve<astia::hw::platform_registry>());
+    ASTIA_CHECK(first.resolve<astia::hw::mmio_window_allocator>() !=
+                second.resolve<astia::hw::mmio_window_allocator>());
+}
+
 ASTIA_TEST(di_failure_handler_installation) {
     astia::di::install_failure_handler(failure_callback);
     ASTIA_CHECK(astia::di::on_failure == failure_callback);

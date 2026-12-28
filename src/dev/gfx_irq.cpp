@@ -22,12 +22,12 @@ namespace astia::dev {
             gfx::device& _hardware;
         };
 
-        core::task<void> step_gfx_irq(init::context&) {
+        core::task<void> step_gfx_irq(init::context& ctx) {
             gfx::device* hardware = gfx::primary();
             if (hardware == nullptr)
                 co_return error_t::enone;
 
-            hw::pci_registry& registry = hw::pci_devices();
+            hw::pci_registry& registry = *ctx.resolve<hw::pci_registry>();
 
             for (u32 index = 0; index < hw::pci_registry::max_devices; ++index) {
                 hw::pci_device* device = registry.at(index);

@@ -301,15 +301,17 @@ namespace astia::boot::mips::malta {
     /// (0:a.2) always exists on Malta.  QEMU's Malta swizzle sends slot 10 to
     /// PIRQ D, and the PIIX4 route registers read back as A/B=11, C/D=10, so
     /// the line is ISA IRQ 10.
-    astia::core::task<void> step_intx_route(astia::init::context&) {
+    astia::core::task<void> step_intx_route(astia::init::context& ctx) {
         astia::u8  line    = 0;
         astia::u32 intid   = 0;
         astia::u32 trigger = 0;
 
         bool resolved = false;
 
-        for (astia::u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
-            const astia::hw::pci_device* device = astia::hw::pci_devices().at(index);
+        astia::hw::pci_registry& registry = *ctx.resolve<astia::hw::pci_registry>();
+
+        for (astia::u32 index = 0; index < registry.count(); ++index) {
+            const astia::hw::pci_device* device = registry.at(index);
 
             if (device->interrupt_pin == 0 || device->device != 10 ||
                 device->function != 2)
