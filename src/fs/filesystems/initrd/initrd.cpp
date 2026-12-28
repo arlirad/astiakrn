@@ -5,6 +5,8 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
+#include "../../state.hpp"
+
 namespace astia::fs::filesystems {
     namespace {
         class initrd_file final : public file, public readable, public writable {
@@ -680,8 +682,6 @@ namespace astia::fs::filesystems {
     }
 
     initrd_filesystem& initrd_type() {
-        static initrd_filesystem type;
-
-        return type;
+        return detail::lazy_instance(detail::state().initrd_filesystem_instance);
     }
 } // namespace astia::fs::filesystems

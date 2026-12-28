@@ -5,36 +5,27 @@
 #include <astia/rcu/vector.hpp>
 
 #include "socketer_internal.hpp"
+#include "state.hpp"
 
 namespace astia::fs {
     namespace {
-        struct socketer_slot {
-            u16                 family{};
-            u32                 type{};
-            mm::shptr<socketer> value{};
-        };
+        using socketer_slot   = socketer_state::slot;
+        using socketer_vector = socketer_state::vector;
 
-        using socketer_vector = rcu::vector<socketer_slot>;
+        socketer_state& socketer_service() {
+            return detail::state().socketer;
+        }
 
-        /// Single-threaded first use (astiakrn#479): -fno-threadsafe-statics
-        /// leaves this function-local static without an initialization
-        /// guard.  find_socketer() reads it without the publisher lock, which
-        /// is only safe because prime_socketer_registry() touches it during
-        /// boot-time fs init, before another thread can run.
+        /// Single-threaded first use (astiakrn#479): primed by
+        /// prime_socketer_registry() from fs::init().
         socketer_vector& socketer_registry() {
-            static socketer_vector value;
-
-            return value;
+            return socketer_service().entries;
         }
 
         /// Writers only: serializes the check-then-push/erase sequence; the
-        /// vector itself is copy-on-write for readers.  Single-threaded first
-        /// use (astiakrn#479): primed by prime_socketer_registry() from
-        /// fs::init() before another thread can race the unguarded static.
+        /// vector itself is copy-on-write for readers.
         core::spinlock& socketer_publisher_lock() {
-            static core::spinlock value;
-
-            return value;
+            return socketer_service().publisher_lock;
         }
 
         const socketer_slot* find_id(const socketer_vector::reader& view, u16 family,
@@ -53,8 +44,7 @@ namespace astia::fs {
     } // namespace
 
     void prime_socketer_registry() {
-        (void) socketer_registry();
-        (void) socketer_publisher_lock();
+        (void) socketer_service();
     }
 
     bool register_socketer(socketer& value) {

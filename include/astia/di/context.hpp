@@ -25,22 +25,25 @@ namespace astia::net {
     struct protocol_state;
 }
 
+namespace astia::fs {
+    struct fs_state;
+}
+
 namespace astia::di {
     struct context;
     extern context* active_context;
 
-    using kernel_context_base =
-        context_base<singleton<astia::dev::blk::cache>, singleton<evt::mediator>,
-                     singleton<hw::bus_topology>, singleton<hw::driver_registry>,
-                     singleton<hw::pci_registry>, singleton<hw::platform_registry>,
-                     singleton<hw::mmio_window_allocator>,
-                     singleton<astia::net::registry>,
-                     owned<singleton<astia::net::link_state>>,
-                     owned<singleton<astia::net::protocol_state>>,
-                     owned<singleton<astia::net::neighbour_state>>,
-                     owned<singleton<astia::net::address_helper_state>>,
-                     owned<singleton<astia::net::driver_state>>,
-                     owned<singleton<astia::dev::blk::partitioner>>>;
+    using kernel_context_base = context_base<
+        singleton<astia::dev::blk::cache>, singleton<evt::mediator>,
+        singleton<hw::bus_topology>, singleton<hw::driver_registry>,
+        singleton<hw::pci_registry>, singleton<hw::platform_registry>,
+        singleton<hw::mmio_window_allocator>, singleton<astia::net::registry>,
+        owned<singleton<astia::net::link_state>>,
+        owned<singleton<astia::net::protocol_state>>,
+        owned<singleton<astia::net::neighbour_state>>,
+        owned<singleton<astia::net::address_helper_state>>,
+        owned<singleton<astia::net::driver_state>>, owned<singleton<astia::fs::fs_state>>,
+        owned<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.
     struct context : kernel_context_base {

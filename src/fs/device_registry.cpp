@@ -7,44 +7,21 @@
 #include <astia/mm/share.hpp>
 #include <astia/strings.hpp>
 
+#include "state.hpp"
+
 namespace astia::fs {
     namespace {
-        struct name_entry {
-            bool used       = false;
-            u32  slot       = ~u32{0};
-            u64  generation = 0;
-            char name[max_device_node_name]{};
-        };
-
-        struct node_entry {
-            bool                 used       = false;
-            u64                  generation = 0;
-            device_node_state    state      = device_node_state::active;
-            mm::shptr<file>      node{};
-            file_type            type = file_type::unknown;
-            file_permissions     permissions{};
-            uid_t                uid          = {};
-            gid_t                gid          = {};
-            u32                  capabilities = 0;
-            device_node_lifetime lifetime{};
-            device_node_quiesce  quiesce             = nullptr;
-            void*                quiesce_context     = nullptr;
-            u32                  open_count          = 0;
-            bool                 unregister_inflight = false;
-            char                 name[max_device_node_name]{};
-        };
-
+        using name_entry = device_registry_state::name_entry;
+        using node_entry = device_registry_state::node_entry;
         using node_table = node_entry[max_device_nodes];
 
-        node_table& device_nodes() {
-            static node_table value;
-
-            return value;
+        device_registry_state& registry_service() {
+            return detail::state().device_registry;
         }
 
-        name_entry     names[max_device_names];
-        core::spinlock registry_lock;
-        u8             ready_flag;
+        node_table& device_nodes() {
+            return registry_service().nodes;
+        }
 
         u32 length_of(const char* value) {
             u32 length = 0;
@@ -150,7 +127,8 @@ namespace astia::fs {
 
         u32 find_name_locked(const char* value) {
             for (u32 i = 0; i < max_device_names; ++i) {
-                if (names[i].used && string_equal(names[i].name, value))
+                if (registry_service().names[i].used &&
+                    string_equal(registry_service().names[i].name, value))
                     return i;
             }
 
@@ -210,15 +188,15 @@ namespace astia::fs {
             u64 generation = 0;
 
             {
-                core::spinlock_guard guard(registry_lock);
+                core::spinlock_guard guard(registry_service().lock);
 
                 const u32 index = find_name_locked(canonical);
 
                 if (index == max_device_names)
                     return -ENOENT;
 
-                slot       = names[index].slot;
-                generation = names[index].generation;
+                slot       = registry_service().names[index].slot;
+                generation = registry_service().names[index].generation;
 
                 if (expected != nullptr &&
                     !(device_node_handle{slot, generation} == *expected))
@@ -248,7 +226,7 @@ namespace astia::fs {
                 mm::shptr<file>      released;
 
                 {
-                    core::spinlock_guard guard(registry_lock);
+                    core::spinlock_guard guard(registry_service().lock);
 
                     node_entry* entry = find_node_locked(slot, generation);
 
@@ -289,7 +267,7 @@ namespace astia::fs {
         device_node_lifetime lifetime{};
 
         {
-            core::spinlock_guard guard(registry_lock);
+            core::spinlock_guard guard(registry_service().lock);
 
             if (slot_ >= max_device_nodes)
                 return;
@@ -372,7 +350,7 @@ namespace astia::fs {
         long result = -ENFILE;
 
         {
-            core::spinlock_guard guard(registry_lock);
+            core::spinlock_guard guard(registry_service().lock);
 
             u32 free_node = max_device_nodes;
 
@@ -388,7 +366,7 @@ namespace astia::fs {
                 u32 free_names = 0;
 
                 for (u32 i = 0; i < max_device_names; ++i) {
-                    if (!names[i].used)
+                    if (!registry_service().names[i].used)
                         ++free_names;
                 }
 
@@ -430,14 +408,16 @@ namespace astia::fs {
 
                         for (u32 i = 0; i < requested_count; ++i) {
                             for (u32 slot = 0; slot < max_device_names; ++slot) {
-                                if (names[slot].used)
+                                if (registry_service().names[slot].used)
                                     continue;
 
-                                names[slot].used       = true;
-                                names[slot].slot       = free_node;
-                                names[slot].generation = entry.generation;
+                                registry_service().names[slot].used = true;
+                                registry_service().names[slot].slot = free_node;
+                                registry_service().names[slot].generation =
+                                    entry.generation;
 
-                                copy_name(names[slot].name, requested[i]);
+                                copy_name(registry_service().names[slot].name,
+                                          requested[i]);
 
                                 break;
                             }
@@ -466,7 +446,7 @@ namespace astia::fs {
         u64 generation = 0;
 
         {
-            core::spinlock_guard guard(registry_lock);
+            core::spinlock_guard guard(registry_service().lock);
 
             node_entry* entry = find_node_locked(handle.slot, handle.generation);
 
@@ -489,7 +469,7 @@ namespace astia::fs {
         if (quiesce != nullptr) {
             const long result = quiesce(quiesce_context, generation);
             if (result < 0) {
-                core::spinlock_guard guard(registry_lock);
+                core::spinlock_guard guard(registry_service().lock);
 
                 node_entry* entry = find_node_locked(handle.slot, handle.generation);
 
@@ -504,7 +484,7 @@ namespace astia::fs {
         device_node_lifetime lifetime{};
 
         {
-            core::spinlock_guard guard(registry_lock);
+            core::spinlock_guard guard(registry_service().lock);
 
             node_entry* entry = find_node_locked(handle.slot, handle.generation);
 
@@ -512,12 +492,13 @@ namespace astia::fs {
                 return -ENOENT;
 
             for (u32 i = 0; i < max_device_names; ++i) {
-                if (names[i].used && names[i].slot == handle.slot &&
-                    names[i].generation == handle.generation) {
-                    names[i].used       = false;
-                    names[i].slot       = ~u32{0};
-                    names[i].generation = 0;
-                    names[i].name[0]    = '\0';
+                if (registry_service().names[i].used &&
+                    registry_service().names[i].slot == handle.slot &&
+                    registry_service().names[i].generation == handle.generation) {
+                    registry_service().names[i].used       = false;
+                    registry_service().names[i].slot       = ~u32{0};
+                    registry_service().names[i].generation = 0;
+                    registry_service().names[i].name[0]    = '\0';
                 }
             }
 
@@ -556,21 +537,23 @@ namespace astia::fs {
         if (!device_namespace_ready())
             return -ENODEV;
 
-        core::spinlock_guard guard(registry_lock);
+        core::spinlock_guard guard(registry_service().lock);
 
         const u32 index = find_name_locked(canonical);
 
         if (index == max_device_names)
             return -ENOENT;
 
-        node_entry* entry = find_node_locked(names[index].slot, names[index].generation);
+        node_entry* entry = find_node_locked(registry_service().names[index].slot,
+                                             registry_service().names[index].generation);
         if (entry == nullptr)
             return -ENOENT;
 
         if (entry->state != device_node_state::active)
             return -EBUSY;
 
-        fill_info_locked(*entry, names[index].slot, names[index].generation, info);
+        fill_info_locked(*entry, registry_service().names[index].slot,
+                         registry_service().names[index].generation, info);
 
         return 0;
     }
@@ -581,15 +564,16 @@ namespace astia::fs {
         if (!device_namespace_ready())
             return -ENODEV;
 
-        core::spinlock_guard guard(registry_lock);
+        core::spinlock_guard guard(registry_service().lock);
 
         u64 ordinal = 0;
 
         for (u32 i = 0; i < max_device_names; ++i) {
-            if (!names[i].used)
+            if (!registry_service().names[i].used)
                 continue;
 
-            node_entry* entry = find_node_locked(names[i].slot, names[i].generation);
+            node_entry* entry = find_node_locked(registry_service().names[i].slot,
+                                                 registry_service().names[i].generation);
 
             if (entry == nullptr || entry->state != device_node_state::active)
                 continue;
@@ -597,11 +581,12 @@ namespace astia::fs {
             if (ordinal++ != index)
                 continue;
 
-            fill_info_locked(*entry, names[i].slot, names[i].generation, info);
+            fill_info_locked(*entry, registry_service().names[i].slot,
+                             registry_service().names[i].generation, info);
 
             // fill_info_locked() records the canonical node name; an alias
             // has to be listed under the name the caller can open.
-            if (!copy_name(info.name, names[i].name))
+            if (!copy_name(info.name, registry_service().names[i].name))
                 return -EINVAL;
 
             return 1;
@@ -623,16 +608,18 @@ namespace astia::fs {
     }
 
     bool device_namespace_ready() {
-        return astia::atomic_ref<u8>(ready_flag).load(astia::memory_order::acquire) != 0;
+        return astia::atomic_ref<u8>(registry_service().ready_flag)
+                   .load(astia::memory_order::acquire) != 0;
     }
 
     long activate_device_namespace() {
-        core::spinlock_guard guard(registry_lock);
+        core::spinlock_guard guard(registry_service().lock);
 
-        if (ready_flag != 0)
+        if (registry_service().ready_flag != 0)
             return -EEXIST;
 
-        astia::atomic_ref<u8>(ready_flag).store(u8{1}, astia::memory_order::release);
+        astia::atomic_ref<u8>(registry_service().ready_flag)
+            .store(u8{1}, astia::memory_order::release);
 
         return 0;
     }
@@ -644,7 +631,7 @@ namespace astia::fs {
             mm::shptr<file> released[max_device_nodes];
 
             {
-                core::spinlock_guard guard(registry_lock);
+                core::spinlock_guard guard(registry_service().lock);
 
                 for (u32 i = 0; i < max_device_nodes; ++i) {
                     if (!device_nodes()[i].used)
@@ -659,10 +646,10 @@ namespace astia::fs {
                 }
 
                 for (u32 i = 0; i < max_device_names; ++i) {
-                    names[i] = name_entry{};
+                    registry_service().names[i] = name_entry{};
                 }
 
-                astia::atomic_ref<u8>(ready_flag)
+                astia::atomic_ref<u8>(registry_service().ready_flag)
                     .store(u8{0}, astia::memory_order::release);
             }
         }

@@ -4,6 +4,7 @@
 #include <astia/api/errno.h>
 #include <astia/strings.hpp>
 
+#include "../../state.hpp"
 #include "../tmpfs/tmpfs.hpp"
 
 namespace astia::fs::filesystems {
@@ -1116,8 +1117,6 @@ namespace astia::fs::filesystems {
     }
 
     overlay_filesystem& overlay_type() {
-        static overlay_filesystem type;
-
-        return type;
+        return detail::lazy_instance(detail::state().overlay_filesystem_instance);
     }
 } // namespace astia::fs::filesystems

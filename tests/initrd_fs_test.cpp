@@ -55,6 +55,11 @@ namespace {
 
             if (!astia::mm::heap::init())
                 std::abort();
+
+            // The context-owned filesystem state is allocated lazily, just as
+            // fs::init() does in the kernel; make sure it exists before tests
+            // deliberately exhaust the heap.
+            (void) astia::fs::filesystems::initrd_type();
         }
     } runtime_bootstrap_instance;
 } // namespace
