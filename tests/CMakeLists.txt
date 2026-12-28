@@ -1027,6 +1027,7 @@ target_compile_options(astia_futex_test PRIVATE
 target_link_options(astia_futex_test PRIVATE -Wl,--gc-sections)
 astia_add_test_label(astia_futex_test "deterministic;ipc")
 astia_add_host_test(astia_mapping_test mapping_test.cpp)
+astia_add_host_test(astia_kernel_mapping_test kernel_mapping_test.cpp)
 astia_add_host_test(astia_mmap_chunk_test mmap_chunk_test.cpp)
 astia_add_host_test(astia_user_layout_test user_layout_test.cpp)
 astia_add_host_test(astia_common_test common_test.cpp)

@@ -1,5 +1,13 @@
 #include <astia/mm/kernel_mapping.hpp>
 
+namespace astia::mm {
+    namespace {
+        constexpr bool valid_page_count(usz pages) {
+            return pages != 0 && static_cast<u64>(pages) <= (~u64{0}) / page_size;
+        }
+    }
+}
+
 #ifndef ASTIA_HOST_TEST
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
@@ -139,7 +147,7 @@ namespace astia::mm {
     bool kernel_mapping::reserve(usz pages) {
         release();
 
-        if (pages == 0 || pages > (~u64{0} / page_size))
+        if (!valid_page_count(pages))
             return false;
 
         const u64 bytes = static_cast<u64>(pages) * page_size;
@@ -316,13 +324,15 @@ namespace astia::mm {
     }
 
     bool kernel_mapping::reserve(usz pages) {
-        _pages     = pages;
-        _mapped    = 0;
-        _base      = pages == 0 ? 0 : 1;
-        _offset    = 0;
-        _installed = nullptr;
+        release();
 
-        return pages != 0;
+        if (!valid_page_count(pages))
+            return false;
+
+        _pages = pages;
+        _base  = 1;
+
+        return true;
     }
 
     bool kernel_mapping::install(usz index, paddr_t) {
