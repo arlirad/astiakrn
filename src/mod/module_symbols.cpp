@@ -1,5 +1,7 @@
 #include "module_symbols.hpp"
 
+#include <astia/core/spinlock.hpp>
+
 namespace astia::mod {
     namespace {
         constexpr usz symbol_max = 256;
@@ -28,10 +30,11 @@ namespace astia::mod {
             u32       count = 0;
         };
 
-        entry         entries[symbol_max];
-        usz           entry_count = 0;
-        import_record imports[import_max];
-        usz           import_count = 0;
+        entry          entries[symbol_max];
+        usz            entry_count = 0;
+        import_record  imports[import_max];
+        usz            import_count = 0;
+        core::spinlock symbols_lock;
 
         u16 read_u16(const u8* p) {
             return static_cast<u16>(p[0]) | (static_cast<u16>(p[1]) << 8);
@@ -183,6 +186,8 @@ namespace astia::mod {
         if (!owner.valid())
             return;
 
+        core::spinlock_guard guard(symbols_lock);
+
         walk_symbols(
             image,
             [&](u16 shndx, u64 value, const char* name) {
@@ -233,6 +238,8 @@ namespace astia::mod {
     }
 
     void remove_module_symbols(module_id owner) {
+        core::spinlock_guard guard(symbols_lock);
+
         for (usz i = 0; i < entry_count;) {
             if (!(entries[i].owner == owner)) {
                 ++i;
@@ -260,12 +267,16 @@ namespace astia::mod {
         if (name == nullptr)
             return 0;
 
+        core::spinlock_guard guard(symbols_lock);
+
         const entry* found = find_export(name);
 
         return found != nullptr ? found->address : 0;
     }
 
     bool module_symbols_in_use(module_id owner) {
+        core::spinlock_guard guard(symbols_lock);
+
         for (usz i = 0; i < import_count; ++i) {
             if (imports[i].provider == owner)
                 return true;
@@ -275,6 +286,8 @@ namespace astia::mod {
     }
 
     void reset_module_symbols() {
+        core::spinlock_guard guard(symbols_lock);
+
         entry_count  = 0;
         import_count = 0;
     }
