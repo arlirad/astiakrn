@@ -115,6 +115,18 @@ namespace astia::fs {
         virtual void duplicate(u32 flags);
         virtual void close(u32 flags);
 
+        /// Return a fresh file object for one open of this node, or an empty
+        /// pointer to share the registered node object itself.  devfs binds
+        /// the returned object as the open_file parent and attaches the node
+        /// lease to it, so the instance lives exactly as long as the open
+        /// file descriptions that share it.  A per-open backend must keep
+        /// the underlying device state alive for the instance's lifetime.
+        virtual mm::shptr<file> open_instance(u32 flags) {
+            (void) flags;
+
+            return {};
+        }
+
         /// Coroutine metadata mutators (appended after the legacy sync
         /// slots).  A storage backend parks the inode update; the default
         /// keeps memory-backed files on their synchronous implementation.
