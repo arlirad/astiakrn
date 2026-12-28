@@ -2,12 +2,13 @@
 #include <astia/mm/share.hpp>
 
 #include "../../../sys/aio.hpp"
+#include "../../state.hpp"
 #include "pty.hpp"
 
 namespace astia::dev {
-    namespace {
-        constexpr u32 max_ptys = 16;
+    constexpr u32 max_ptys = 16;
 
+    namespace {
         bool parse_index(const char* path, u32* index) {
             if (path != nullptr && path[0] == '/')
                 ++path;
@@ -223,43 +224,48 @@ namespace astia::dev {
             u32                  refs_        = 1;
             fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
+    } // namespace
 
-        struct pty_slot {
-            bool                      reserved = false;
-            mm::shptr<pty>            instance;
-            mm::shptr<pty_slave_file> slave_file;
+    struct pty_state {
+        struct slot {
+            bool                reserved = false;
+            mm::shptr<pty>      instance;
+            mm::shptr<fs::file> slave_file;
         };
 
-        using pty_slot_table = pty_slot[max_ptys];
+        slot           entries[max_ptys]{};
+        core::spinlock lock;
+    };
 
-        pty_slot_table& pty_slots() {
-            static pty_slot_table value;
-
-            return value;
+    namespace {
+        pty_state& pty_slots() {
+            return detail::field(detail::state().pty);
         }
-
-        core::spinlock slots_lock;
-    }
+    } // namespace
 
     void pty_release_slot(u32 index, pty* instance) {
-        core::spinlock_guard guard(slots_lock);
+        pty_state& state = pty_slots();
 
-        if (index < max_ptys && pty_slots()[index].instance.get() == instance) {
-            pty_slots()[index].slave_file = {};
-            pty_slots()[index].instance   = {};
+        core::spinlock_guard guard(state.lock);
+
+        if (index < max_ptys && state.entries[index].instance.get() == instance) {
+            state.entries[index].slave_file = {};
+            state.entries[index].instance   = {};
         }
     }
 
     mm::shptr<fs::open_file> pty_open_master(u32 flags) {
+        pty_state& state = pty_slots();
+
         u32 index = max_ptys;
 
         {
-            core::spinlock_guard guard(slots_lock);
+            core::spinlock_guard guard(state.lock);
 
             for (u32 i = 0; i < max_ptys; ++i) {
-                if (!pty_slots()[i].reserved && !pty_slots()[i].instance) {
-                    pty_slots()[i].reserved = true;
-                    index                   = i;
+                if (!state.entries[i].reserved && !state.entries[i].instance) {
+                    state.entries[i].reserved = true;
+                    index                     = i;
 
                     break;
                 }
@@ -274,19 +280,19 @@ namespace astia::dev {
             instance ? mm::share<pty_slave_file>(instance) : mm::shptr<pty_slave_file>{};
 
         if (!instance || !slave_file) {
-            core::spinlock_guard guard(slots_lock);
+            core::spinlock_guard guard(state.lock);
 
-            pty_slots()[index].reserved = false;
+            state.entries[index].reserved = false;
 
             return {};
         }
 
         {
-            core::spinlock_guard guard(slots_lock);
+            core::spinlock_guard guard(state.lock);
 
-            pty_slots()[index].instance   = instance;
-            pty_slots()[index].slave_file = slave_file;
-            pty_slots()[index].reserved   = false;
+            state.entries[index].instance   = instance;
+            state.entries[index].slave_file = slave_file;
+            state.entries[index].reserved   = false;
         }
 
         instance->bind_slave(slave_file.get());
@@ -313,14 +319,16 @@ namespace astia::dev {
         if (!parse_index(path, &index) || index >= max_ptys)
             return {};
 
-        mm::shptr<pty>            instance;
-        mm::shptr<pty_slave_file> slave_file;
+        pty_state& state = pty_slots();
+
+        mm::shptr<pty>      instance;
+        mm::shptr<fs::file> slave_file;
 
         {
-            core::spinlock_guard guard(slots_lock);
+            core::spinlock_guard guard(state.lock);
 
-            instance   = pty_slots()[index].instance;
-            slave_file = pty_slots()[index].slave_file;
+            instance   = state.entries[index].instance;
+            slave_file = state.entries[index].slave_file;
         }
 
         if (!instance || !slave_file || !instance->open_slave())
@@ -343,9 +351,11 @@ namespace astia::dev {
         if (!parse_index(path, &index) || index >= max_ptys)
             return false;
 
-        core::spinlock_guard guard(slots_lock);
+        pty_state& state = pty_slots();
 
-        return static_cast<bool>(pty_slots()[index].instance);
+        core::spinlock_guard guard(state.lock);
+
+        return static_cast<bool>(state.entries[index].instance);
     }
 
     bool pty_node_is_directory(const char* path) {
@@ -360,14 +370,16 @@ namespace astia::dev {
         if (name == nullptr || capacity < 2)
             return false;
 
+        pty_state& state = pty_slots();
+
         u32 selected = max_ptys;
         u64 ordinal  = 0;
 
         {
-            core::spinlock_guard guard(slots_lock);
+            core::spinlock_guard guard(state.lock);
 
             for (u32 i = 0; i < max_ptys; ++i) {
-                if (!pty_slots()[i].instance)
+                if (!state.entries[i].instance)
                     continue;
 
                 if (ordinal++ != index)

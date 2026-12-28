@@ -5,29 +5,14 @@
 #include <astia/dev/tty_input.hpp>
 #include <astia/input/device.hpp>
 
+#include "../dev/state.hpp"
 #include "event_publisher.hpp"
 #include "keymap.hpp"
 #include "repeat.hpp"
 
 namespace astia::input {
-    namespace {
-        constexpr u32 max_devices = 4;
-        constexpr u32 no_terminal = ~u32{0};
-
-        /// Ctrl+Alt+F1..F12 switches virtual terminals; F1 is ttv0.
-        bool terminal_hotkey(key code, u32& index) {
-            if (code < key::f1 || code > key::f12)
-                return false;
-
-            const u32 candidate = static_cast<u32>(code) - static_cast<u32>(key::f1);
-
-            if (candidate >= astia::dev::tty_terminal_count())
-                return false;
-
-            index = candidate;
-
-            return true;
-        }
+    struct input_device_state {
+        static constexpr u32 max_devices = 4;
 
         enum class slot_state : u8 {
             free,
@@ -49,17 +34,44 @@ namespace astia::input {
 
         // A VT switch refused by the display handoff is retried on the next
         // key event instead of being dropped.  Guarded by registry_lock.
-        u32 pending_terminal = no_terminal;
+        u32 pending_terminal = ~u32{0};
 
         // Installed by the userspace event device (or a host test).
         event_publisher   publisher_hook         = nullptr;
         pointer_publisher pointer_publisher_hook = nullptr;
+    };
 
-        device_state* find_active(device_handle handle) {
+    namespace {
+        using device_state = input_device_state::device_state;
+        using slot_state   = input_device_state::slot_state;
+
+        constexpr u32 max_devices = input_device_state::max_devices;
+        constexpr u32 no_terminal = ~u32{0};
+
+        /// Ctrl+Alt+F1..F12 switches virtual terminals; F1 is ttv0.
+        bool terminal_hotkey(key code, u32& index) {
+            if (code < key::f1 || code > key::f12)
+                return false;
+
+            const u32 candidate = static_cast<u32>(code) - static_cast<u32>(key::f1);
+
+            if (candidate >= astia::dev::tty_terminal_count())
+                return false;
+
+            index = candidate;
+
+            return true;
+        }
+
+        input_device_state& input_devices() {
+            return astia::dev::detail::field(astia::dev::detail::state().input_devices);
+        }
+
+        device_state* find_active(input_device_state& state, device_handle handle) {
             if (!handle.valid() || handle.slot >= max_devices)
                 return nullptr;
 
-            device_state& device = devices[handle.slot];
+            device_state& device = state.devices[handle.slot];
 
             if (device.lifecycle != slot_state::active ||
                 device.generation != handle.generation)
@@ -105,11 +117,12 @@ namespace astia::input {
 
         void repeat_entry(void* owner) {
             auto& device = *static_cast<device_state*>(owner);
+            auto& state  = input_devices();
 
             byte_sequence output{};
 
             {
-                arch::interrupt_spinlock_guard guard(registry_lock);
+                arch::interrupt_spinlock_guard guard(state.registry_lock);
 
                 device.timer_armed = false;
 
@@ -143,18 +156,20 @@ namespace astia::input {
     } // namespace
 
     void set_event_publisher(event_publisher publisher) {
-        publisher_hook = publisher;
+        input_devices().publisher_hook = publisher;
     }
 
     void set_pointer_publisher(pointer_publisher publisher) {
-        pointer_publisher_hook = publisher;
+        input_devices().pointer_publisher_hook = publisher;
     }
 
     device_handle open_device() {
-        arch::interrupt_spinlock_guard guard(registry_lock);
+        auto& state = input_devices();
+
+        arch::interrupt_spinlock_guard guard(state.registry_lock);
 
         for (u32 slot = 0; slot < max_devices; ++slot) {
-            device_state& device = devices[slot];
+            device_state& device = state.devices[slot];
 
             if (device.lifecycle != slot_state::free)
                 continue;
@@ -177,10 +192,11 @@ namespace astia::input {
         if (!handle.valid() || handle.slot >= max_devices)
             return;
 
-        device_state& device = devices[handle.slot];
+        auto&         state  = input_devices();
+        device_state& device = state.devices[handle.slot];
 
         {
-            arch::interrupt_spinlock_guard guard(registry_lock);
+            arch::interrupt_spinlock_guard guard(state.registry_lock);
 
             if (device.lifecycle != slot_state::active ||
                 device.generation != handle.generation)
@@ -194,7 +210,7 @@ namespace astia::input {
         // Outside the registry lock: a running callback may be waiting for it.
         (void) core::detail::quiesce_timer(&device);
 
-        arch::interrupt_spinlock_guard guard(registry_lock);
+        arch::interrupt_spinlock_guard guard(state.registry_lock);
 
         if (device.lifecycle != slot_state::closing ||
             device.generation != handle.generation)
@@ -212,6 +228,8 @@ namespace astia::input {
         if (!event.valid())
             return false;
 
+        auto& state = input_devices();
+
         byte_sequence output{};
 
         u32 switch_to = no_terminal;
@@ -225,15 +243,15 @@ namespace astia::input {
         modifiers published_mods{};
 
         {
-            arch::interrupt_spinlock_guard guard(registry_lock);
+            arch::interrupt_spinlock_guard guard(state.registry_lock);
 
-            device_state* device = find_active(handle);
+            device_state* device = find_active(state, handle);
 
             if (device == nullptr)
                 return false;
 
-            retry            = pending_terminal;
-            pending_terminal = no_terminal;
+            retry                  = state.pending_terminal;
+            state.pending_terminal = no_terminal;
 
             const usz index = static_cast<usz>(event.code);
 
@@ -287,21 +305,21 @@ namespace astia::input {
             }
         }
 
-        if (publish && publisher_hook != nullptr)
-            publisher_hook(published_key, published_pressed, published_mods);
+        if (publish && state.publisher_hook != nullptr)
+            state.publisher_hook(published_key, published_pressed, published_mods);
 
         if (retry != no_terminal && !astia::dev::tty_switch_terminal(retry)) {
-            arch::interrupt_spinlock_guard guard(registry_lock);
+            arch::interrupt_spinlock_guard guard(state.registry_lock);
 
-            pending_terminal = retry;
+            state.pending_terminal = retry;
         }
 
         if (switch_to != no_terminal) {
             const bool switched = astia::dev::tty_switch_terminal(switch_to);
 
-            arch::interrupt_spinlock_guard guard(registry_lock);
+            arch::interrupt_spinlock_guard guard(state.registry_lock);
 
-            pending_terminal = switched ? no_terminal : switch_to;
+            state.pending_terminal = switched ? no_terminal : switch_to;
 
             return true;
         }
@@ -310,15 +328,17 @@ namespace astia::input {
     }
 
     bool submit(device_handle handle, pointer_event event) {
+        auto& state = input_devices();
+
         pointer_publisher publish = nullptr;
 
         {
-            arch::interrupt_spinlock_guard guard(registry_lock);
+            arch::interrupt_spinlock_guard guard(state.registry_lock);
 
-            if (find_active(handle) == nullptr)
+            if (find_active(state, handle) == nullptr)
                 return false;
 
-            publish = pointer_publisher_hook;
+            publish = state.pointer_publisher_hook;
         }
 
         if (publish != nullptr)
@@ -328,9 +348,11 @@ namespace astia::input {
     }
 
     void reset_device(device_handle handle) {
-        arch::interrupt_spinlock_guard guard(registry_lock);
+        auto& state = input_devices();
 
-        device_state* device = find_active(handle);
+        arch::interrupt_spinlock_guard guard(state.registry_lock);
+
+        device_state* device = find_active(state, handle);
 
         if (device == nullptr)
             return;
