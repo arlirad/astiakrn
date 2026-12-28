@@ -16,18 +16,7 @@ using logs = astia::log::context<"core">;
 #include "proc/scheduler.hpp"
 #include "sys/syscall.hpp"
 
-void* operator new(astia::usz size, void* where) noexcept;
-
 namespace {
-    // The dependency context is a boot-lifetime singleton; keep it out of
-    // the kmain coroutine frame, which must fit the pool's frame slot.
-    alignas(astia::init::context) astia::u8
-        boot_context_storage[sizeof(astia::init::context)]{};
-
-    astia::init::context& boot_context() {
-        return *::new (static_cast<void*>(boot_context_storage)) astia::init::context{};
-    }
-
     [[noreturn]] void launch_failed(const char* path, astia::error_t error) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);
@@ -139,7 +128,13 @@ namespace {
 } // namespace
 
 extern "C" void kmain_entry(void* start_info) {
-    (void) astia::proc::run_boot(kmain(start_info, boot_context()));
+    const astia::i64 boot_error =
+        astia::proc::run_boot(kmain(start_info, astia::init::boot_context()));
+
     astia::arch::cpu::nointerrupts();
+
+    if (boot_error != 0)
+        astia::core::kpanic("boot failed error=%ld", static_cast<long>(boot_error));
+
     astia::core::kpanic("init terminated");
 }

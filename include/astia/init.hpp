@@ -30,6 +30,10 @@ namespace astia::init {
         const boot::boot_info* info = nullptr;
     };
 
+    /// Boot-lifetime dependency and init context.  Stored outside the boot
+    /// coroutine frame so the frame stays within its fixed task slot.
+    context& boot_context();
+
     core::task<void> run_steps(const step* first, const step* last, context& ctx);
     core::task<void> run(context& ctx);
 

@@ -2,7 +2,15 @@
 #include <astia/log.hpp>
 #include <astia/resource_limits.hpp>
 
+void* operator new(astia::usz size, void* where) noexcept;
+
 namespace astia::init {
+    context& boot_context() {
+        alignas(context) static u8 storage[sizeof(context)]{};
+
+        return *::new (static_cast<void*>(storage)) context{};
+    }
+
     namespace {
 #ifndef ASTIA_HOST_TEST
         /// This module's log source.

@@ -10,10 +10,8 @@
 #include "proc.hpp"
 
 namespace {
-    astia::core::task<void> kmain(void* start_info) {
+    astia::core::task<void> kmain(void* start_info, astia::init::context& ctx) {
         astia::log::info("version=%s", ASTIA_VERSION_STRING);
-
-        astia::init::context ctx{};
 
         ctx.start_info = start_info;
 
@@ -55,7 +53,13 @@ namespace {
 } // namespace
 
 extern "C" void kmain_entry(void* start_info) {
-    (void) astia::proc::run_boot(kmain(start_info));
+    const astia::i64 boot_error =
+        astia::proc::run_boot(kmain(start_info, astia::init::boot_context()));
+
     astia::arch::cpu::nointerrupts();
+
+    if (boot_error != 0)
+        astia::core::kpanic("acpi boot failed error=%ld", static_cast<long>(boot_error));
+
     astia::core::kpanic("acpi shutdown kernel halted");
 }
