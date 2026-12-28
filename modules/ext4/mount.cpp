@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/strings.hpp>
@@ -2246,7 +2247,7 @@ namespace astia::ext4 {
             bool      mapped   = false;
 
             {
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 mapped = extent::map(_volume, node, logical, physical);
             }
@@ -2297,7 +2298,7 @@ namespace astia::ext4 {
             co_return static_cast<i64>(-EISDIR);
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             if (refuses_verity_write(node))
                 co_return static_cast<i64>(-EPERM);
@@ -2324,7 +2325,7 @@ namespace astia::ext4 {
             long rc = 0;
 
             {
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 rc = deinline(node);
             }
@@ -2359,7 +2360,7 @@ namespace astia::ext4 {
             bool      present  = false;
 
             {
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 u64 existing = 0;
 
@@ -2440,7 +2441,7 @@ namespace astia::ext4 {
         bool persisted = true;
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             const u64 end = offset + written;
 
@@ -2643,7 +2644,7 @@ namespace astia::ext4 {
         if (node.number == 0)
             return false;
 
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return reload_inode(node);
     }
@@ -2659,7 +2660,7 @@ namespace astia::ext4 {
         if (number == 0)
             return 0;
 
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         inode_record node;
 
@@ -2735,7 +2736,7 @@ namespace astia::ext4 {
     }
 
     void mount::release_inode_reference(u32 inode) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         if (_journal.crashed())
             return;
@@ -2766,14 +2767,14 @@ namespace astia::ext4 {
 
     long mount::read_file(const inode_record& node, void* buffer, u32 length,
                           u64 offset) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return do_read_file(node, buffer, length, offset);
     }
 
     long mount::write_file(inode_record& node, const void* buffer, u32 length,
                            u64 offset) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         const long result = finish(do_write_file(node, buffer, length, offset));
 
@@ -2784,7 +2785,7 @@ namespace astia::ext4 {
     }
 
     long mount::truncate_file(inode_record& node, u64 size) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         const long result = finish(do_truncate_file(node, size));
 
@@ -2884,19 +2885,19 @@ namespace astia::ext4 {
     }
 
     long mount::chmod_node(inode_record& node, fs::file_permissions permissions) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return finish(do_chmod_node(node, permissions));
     }
 
     long mount::chown_node(inode_record& node, uid_t uid, gid_t gid) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return finish(do_chown_node(node, uid, gid));
     }
 
     long mount::touch_node(inode_record& node, const fs::file_timestamps& times) {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return finish(do_touch_node(node, times));
     }
@@ -3285,7 +3286,7 @@ namespace astia::ext4 {
     }
 
     fs::file_mode mount::node_mode(const char* path) const {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         inode_record node;
 
@@ -3293,7 +3294,7 @@ namespace astia::ext4 {
     }
 
     u64 mount::node_inode(const char* path) const {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         inode_record node;
 
@@ -3392,7 +3393,7 @@ namespace astia::ext4 {
         if (buffer == nullptr || capacity == 0)
             return -EINVAL;
 
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         if (inode == 2) {
             if (capacity < 2)
@@ -3516,7 +3517,7 @@ namespace astia::ext4 {
     }
 
     uid_t mount::node_uid(const char* path) const {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         inode_record node;
 
@@ -3524,7 +3525,7 @@ namespace astia::ext4 {
     }
 
     gid_t mount::node_gid(const char* path) const {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         inode_record node;
 
@@ -3551,7 +3552,7 @@ namespace astia::ext4 {
     fs::file_timestamps mount::node_timestamps(const char* path) const {
         fs::file_timestamps result;
 
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         inode_record node;
 
@@ -4489,7 +4490,7 @@ namespace astia::ext4 {
         bool referenced = false;
 
         {
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             referenced = open_count_for(node.number) != 0;
         }
@@ -4597,7 +4598,7 @@ namespace astia::ext4 {
     }
 
     bool mount::sync() {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         if (_volume.failed()) {
             logs::error("journal checkpoint previously failed; sync refused");
