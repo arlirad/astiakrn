@@ -1,7 +1,9 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/endian.hpp>
 #include <astia/core/name.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device_file.hpp>
@@ -40,6 +42,7 @@ namespace {
 
     constexpr unsigned queue_limit        = 8;
     constexpr unsigned timeout_spins      = 4000000;
+    constexpr unsigned sync_timeout_spins = 200000000;
     constexpr unsigned pci_vendor_virtio  = 0x1af4;
     constexpr unsigned pci_device_blk     = 0x1042;
     constexpr unsigned virtio_capability  = 0x09;
@@ -338,6 +341,7 @@ namespace {
         bool                   dma_enabled          = false;
         bar_set                bars{};
         queue                  _requestqueue{};
+        astia::core::spinlock  _io_lock{};
 
         bool region_valid(const capability_region& region, unsigned required) const {
             if (!region.present || region.bar >= 6 ||
@@ -511,6 +515,38 @@ namespace {
             return false;
         }
 
+        bool program_queue() {
+            common.write<uint16_t>(0x16, 0);
+
+            _requestqueue.clear();
+            common.write<uint16_t>(0x18, static_cast<uint16_t>(_requestqueue.size));
+            common.write<uint16_t>(0x1a, 0xffff);
+            common.write<uint64_t>(0x20, _requestqueue.memory.physical() +
+                                             _requestqueue.descriptor_offset);
+            common.write<uint64_t>(0x28, _requestqueue.memory.physical() +
+                                             _requestqueue.available_offset);
+            common.write<uint64_t>(0x30, _requestqueue.memory.physical() +
+                                             _requestqueue.used_offset);
+
+            _requestqueue.notify_offset = common.read<uint16_t>(0x1e);
+
+            const uint64_t notify_offset =
+                static_cast<uint64_t>(_requestqueue.notify_offset) * notify_multiplier;
+
+            if (notify_offset > notify_cap.length ||
+                notify_offset + 2 > notify_cap.length)
+                return false;
+
+            common.write<uint16_t>(0x1c, 1);
+
+            if (common.read<uint16_t>(0x1c) != 1)
+                return false;
+
+            _requestqueue.enabled = true;
+
+            return true;
+        }
+
         bool configure_queue() {
             common.write<uint16_t>(0x16, 0);
 
@@ -539,37 +575,11 @@ namespace {
             if (!_requestqueue.memory.allocate(1))
                 return false;
 
-            _requestqueue.clear();
-            common.write<uint16_t>(0x18, static_cast<uint16_t>(size));
-            common.write<uint16_t>(0x1a, 0xffff);
-            common.write<uint64_t>(0x20, _requestqueue.memory.physical() +
-                                             _requestqueue.descriptor_offset);
-            common.write<uint64_t>(0x28, _requestqueue.memory.physical() +
-                                             _requestqueue.available_offset);
-            common.write<uint64_t>(0x30, _requestqueue.memory.physical() +
-                                             _requestqueue.used_offset);
-
-            _requestqueue.notify_offset = common.read<uint16_t>(0x1e);
-
-            const uint64_t notify_offset =
-                static_cast<uint64_t>(_requestqueue.notify_offset) * notify_multiplier;
-
-            if (notify_offset > notify_cap.length ||
-                notify_offset + 2 > notify_cap.length) {
+            if (!program_queue()) {
                 _requestqueue.memory.release();
 
                 return false;
             }
-
-            common.write<uint16_t>(0x1c, 1);
-
-            if (common.read<uint16_t>(0x1c) != 1) {
-                _requestqueue.memory.release();
-
-                return false;
-            }
-
-            _requestqueue.enabled = true;
 
             return true;
         }
@@ -766,27 +776,41 @@ namespace {
                 (void) isr.read<uint8_t>(0);
         }
 
-        bool reset_queue_after_timeout() {
-            if (!ring_reset)
+        /// Wake the file that owns the parked request's queue.  A partition
+        /// request parks on the partition's device file, not the whole-disk
+        /// file the driver registered.
+        void wake_pending_request() {
+            if (pending.active && pending.io != nullptr)
+                pending.io->wake();
+        }
+
+        bool reinitialize_after_reset() {
+            if (!started || !common.mapped() || !notify.mapped() ||
+                !device_config.mapped())
                 return false;
 
-            if (!disable_queue())
+            if (!reset_device()) {
+                _requestqueue.enabled = false;
+
+                return false;
+            }
+
+            _requestqueue.enabled = false;
+
+            set_status(status_acknowledge | status_driver);
+
+            if (!negotiate_features() || !read_configuration() || !program_queue())
                 return false;
 
-            _requestqueue.clear();
-            common.write<uint16_t>(0x18, static_cast<uint16_t>(_requestqueue.size));
-            common.write<uint64_t>(0x20, _requestqueue.memory.physical() +
-                                             _requestqueue.descriptor_offset);
-            common.write<uint64_t>(0x28, _requestqueue.memory.physical() +
-                                             _requestqueue.available_offset);
-            common.write<uint64_t>(0x30, _requestqueue.memory.physical() +
-                                             _requestqueue.used_offset);
-            common.write<uint16_t>(0x1c, 1);
+            set_status(status_acknowledge | status_driver | status_features_ok |
+                       status_driver_ok);
 
-            if (common.read<uint16_t>(0x1c) != 1)
+            if ((common.read<uint8_t>(0x14) & status_driver_ok) == 0)
                 return false;
 
-            _requestqueue.enabled = true;
+            started   = true;
+            failed    = false;
+            quiescing = false;
 
             return true;
         }
@@ -856,7 +880,7 @@ namespace {
         bool unexpected_completion = false;
 
         bool confirm_device_stopped() {
-            const bool reset_confirmed = reset_queue_after_timeout();
+            const bool reset_confirmed = reinitialize_after_reset();
             if (!reset_confirmed)
                 failed = true;
 
@@ -1078,6 +1102,10 @@ namespace {
         }
 
         long timeout_sync() {
+            vblk_logs::warning("sync timeout head=%u write=%u len=%u used_idx=%u",
+                               sync.head, sync.write ? 1u : 0u, sync.length,
+                               static_cast<unsigned>(_requestqueue.used_index));
+
             const bool reset_confirmed = confirm_device_stopped();
 
             sync.hardware_done = can_reclaim_request(false, reset_confirmed);
@@ -1086,6 +1114,10 @@ namespace {
         }
 
         long desync_sync() {
+            vblk_logs::warning("sync desync head=%u write=%u len=%u used_idx=%u",
+                               sync.head, sync.write ? 1u : 0u, sync.length,
+                               static_cast<unsigned>(_requestqueue.used_index));
+
             unexpected_completion = false;
 
             const bool reset_confirmed = confirm_device_stopped();
@@ -1098,7 +1130,7 @@ namespace {
         long wait_sync(dma& request, void* buffer) {
             bool observed = false;
 
-            for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+            for (unsigned spin = 0; spin < sync_timeout_spins; ++spin) {
                 memory_barrier();
                 reap_used();
 
@@ -1119,8 +1151,10 @@ namespace {
 
             sync.hardware_done = can_reclaim_request(true, false);
 
-            const bool length_ok = astia_virtio_blk::completion_length_ok(
-                sync.write ? _requestout : _requestin, sync.length, sync.used_length);
+            const bool length_ok =
+                sync.flush ||
+                astia_virtio_blk::completion_length_ok(
+                    sync.write ? _requestout : _requestin, sync.length, sync.used_length);
             if (!length_ok)
                 return -5;
 
@@ -1165,6 +1199,9 @@ namespace {
 
             if (result < 0 || !write)
                 return result;
+
+            if (!flush_supported)
+                return static_cast<long>(length);
 
             const long flush_result = flush();
 
@@ -1458,10 +1495,14 @@ namespace {
         }
 
         long read(void* buffer, unsigned length, uint64_t offset) {
+            astia::arch::interrupt_spinlock_guard guard(_io_lock);
+
             return transfer(buffer, length, offset, false);
         }
 
         long write(const void* buffer, unsigned length, uint64_t offset) {
+            astia::arch::interrupt_spinlock_guard guard(_io_lock);
+
             return transfer(buffer, length, offset, true);
         }
     };
@@ -1488,19 +1529,11 @@ namespace {
             const long valid = validate_request(request);
             if (valid != 0)
                 return valid;
-            if (request.device().owner == this)
-                return _owner.resume_async(request);
-
             if (request.device().owner != nullptr)
                 return -16;
-            request.device().owner = this;
-            const int result       = _owner.submit_async(request);
-            if (result < 0) {
-                request.device().owner = nullptr;
-
-                return result;
-            }
-            return 0;
+            if (request.direction() == astia::io::direction::output)
+                return _owner.write(request.buffer(), request.length(), request.offset());
+            return _owner.read(request.buffer(), request.length(), request.offset());
         }
 
         protected:
@@ -1530,13 +1563,7 @@ namespace {
         /// released object.
         void irq() override {
             device.acknowledge_irq();
-
-            astia::fs::file* file = _file.get();
-
-            // The source may be the timer-backed one, so stay cheap when
-            // nothing is waiting: no queue wake for an idle device.
-            if (file != nullptr && !file->pending().empty())
-                astia::sys::io_device_ready_context(file);
+            device.wake_pending_request();
         }
 
         bool match_pci(const astia::hw::pci_device& value) const {
