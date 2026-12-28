@@ -78,9 +78,4 @@ namespace astia::hw {
         mapping_kind kind_         = mapping_kind::none;
     };
 
-    /// The process-wide virtual-range allocator behind `mmio_mapping::map`.
-    /// The kernel accesses it under the MMIO lock; other callers serialise
-    /// their own access. It is configured from `arch::mmio_window()` on the
-    /// first generic mapping, or explicitly through `configure()`.
-    mmio_window_allocator& generic_mmio_window();
 } // namespace astia::hw

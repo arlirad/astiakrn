@@ -30,10 +30,6 @@ namespace astia::hw {
         bus_kind _kind;
     };
 
-    /// Root of the hardware topology.  PCI, USB and platform buses are its
-    /// children (directly or through a controller device).
-    bus& core_bus();
-
     /// The kernel's system buses, owned by the DI context.
     struct bus_topology {
         bus core{"core", bus_kind::core};

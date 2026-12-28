@@ -1,5 +1,4 @@
 add_library(hw STATIC
-        bus.cpp
         driver.cpp
         driver_sync.cpp
         mmio.cpp

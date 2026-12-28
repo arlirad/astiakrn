@@ -22,7 +22,8 @@ namespace astia::hw {
         /// The window allocator, configured from the arch layout on first use.
         /// Callers hold `mmio_lock`.
         mmio_window_allocator& window_locked() {
-            mmio_window_allocator& window = generic_mmio_window();
+            mmio_window_allocator& window =
+                *di::current().resolve<mmio_window_allocator>();
 
             if (!window.configured()) {
                 const arch::mmio_window_bounds bounds = arch::mmio_window();
@@ -37,10 +38,6 @@ namespace astia::hw {
             return window;
         }
     } // namespace
-
-    mmio_window_allocator& generic_mmio_window() {
-        return *di::current().resolve<mmio_window_allocator>();
-    }
 
     mmio_mapping::~mmio_mapping() {
         release();

@@ -9,6 +9,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/usb.hpp>
 #include <astia/input/device.hpp>
@@ -44,7 +45,7 @@ namespace astia::usb {
             value = new (storage) hw::bus{"usb", hw::bus_kind::usb};
 
             if (value->parent() == nullptr)
-                (void) hw::core_bus().add_child(*value);
+                (void) di::current().resolve<hw::bus_topology>()->core.add_child(*value);
         }
 
         return *value;
@@ -2792,9 +2793,13 @@ namespace astia::usb::xhci {
 
                 astia::mm::shptr<astia::hw::device_info> candidate(function_node_);
 
-                const astia::i64 bound = astia::hw::drivers().bind_device_sync(
-                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
-                    active_function_);
+                const astia::i64 bound =
+                    astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->bind_device_sync(
+                            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(
+                                candidate),
+                            active_function_);
 
                 if (bound != 0)
                     xhci_logs::info("class bind failed: %d", static_cast<int>(bound));
@@ -2804,7 +2809,9 @@ namespace astia::usb::xhci {
 
             void detach_function() {
                 if (active_function_.valid()) {
-                    (void) astia::hw::drivers().unbind_sync(active_function_);
+                    (void) astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->unbind_sync(active_function_);
 
                     active_function_ = {};
                 }
@@ -3750,7 +3757,9 @@ namespace astia::usb::xhci {
 
                     co_return -ENODEV;
                 }
-                auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+                auto* stable =
+                    astia::di::current().resolve<astia::hw::pci_registry>()->find(
+                        pci->device().bdf);
                 if (stable == nullptr || controller_instance.start(stable) != 0) {
                     xhci_logs::info("start failed");
 
@@ -3800,9 +3809,11 @@ namespace {
     astia::i64 register_class_driver(astia::hw::driver& value) {
         astia::hw::driver_handle function_handle{};
 
-        return astia::hw::drivers().register_driver(
-            value, function_handle, astia::hw::kernel_owner,
-            astia::hw::driver_resource_dma | astia::hw::driver_resource_async);
+        return astia::di::current()
+            .resolve<astia::hw::driver_registry>()
+            ->register_driver(value, function_handle, astia::hw::kernel_owner,
+                              astia::hw::driver_resource_dma |
+                                  astia::hw::driver_resource_async);
     }
 } // namespace
 
@@ -3833,10 +3844,11 @@ astia::core::task<void> module_main() {
         co_return astia::error_t::eio;
     }
 
-    const int result = astia::hw::drivers().register_driver(
-        astia::usb::xhci::driver, handle, astia::hw::kernel_owner,
-        astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
-            astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
+    const int result =
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            astia::usb::xhci::driver, handle, astia::hw::kernel_owner,
+            astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
+                astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
 

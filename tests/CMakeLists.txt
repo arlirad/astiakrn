@@ -135,6 +135,7 @@ set(ASTIA_ARENA_TEST_LAUNCHER ${ASTIA_SETARCH} -R)
 
 add_library(astia_test_support STATIC
         support/main.cpp
+        support/di_host.cpp
         support/arena.cpp
         support/cpu_relax_host.cpp
         support/interrupts_host.cpp
@@ -619,6 +620,7 @@ add_executable(astia_armv7_irq_test
         armv7_irq_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7/generic_support.cpp
         support/main.cpp
+        support/di_host.cpp
         support/cpu_relax_host.cpp
         support/freestanding_new.cpp
 )
@@ -1436,7 +1438,6 @@ astia_add_host_test(astia_pci_mmio_region_test pci_mmio_region_test.cpp)
 
 astia_add_host_test(astia_pci_core_test
         pci_core_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_ecam.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
@@ -1447,7 +1448,6 @@ target_include_directories(astia_pci_core_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR
 
 astia_add_host_test(astia_pci_test
         pci_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_ecam.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
@@ -1483,12 +1483,10 @@ astia_add_host_test(astia_di_test di_test.cpp)
 astia_add_host_test(astia_evt_mediator_test evt_mediator_test.cpp)
 
 astia_add_host_test(astia_hw_node_test
-        hw_node_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp)
+        hw_node_test.cpp)
 
 astia_add_host_test(astia_platform_bus_test
         platform_bus_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/platform.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp

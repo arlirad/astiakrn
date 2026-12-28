@@ -205,11 +205,6 @@ namespace astia::hw {
         mm::shptr<pci_device_info> devices_[max_devices]{};
     };
 
-    pci_registry& pci_devices();
-
-    /// The PCI bus node ("pci"), a child of the core bus.
-    bus& pci_bus();
-
     using pci_filter_fn = bool (*)(const pci_device&);
 
     /// One host-bridge memory window BARs may be assigned from. `limit` is

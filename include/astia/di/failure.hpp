@@ -3,7 +3,7 @@
 namespace astia::di {
     using failure_handler = void (*)(const char*);
 
-    inline failure_handler on_failure = nullptr;
+    extern failure_handler on_failure;
 
     inline void install_failure_handler(failure_handler handler) noexcept {
         on_failure = handler;

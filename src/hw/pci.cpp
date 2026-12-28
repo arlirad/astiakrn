@@ -1196,14 +1196,10 @@ namespace astia::hw {
         return info != nullptr ? &info->device() : nullptr;
     }
 
-    pci_registry& pci_devices() {
-        return *di::current().resolve<pci_registry>();
-    }
-
     core::task<u32> pci_enumerate(pci_filter_fn filter) {
-        (void) pci_bus();
-        (void) co_await drivers().unbind_all();
-        pci_devices().clear();
+        (void) di::current().resolve<bus_topology>()->pci_bus();
+        (void) co_await di::current().resolve<driver_registry>()->unbind_all();
+        di::current().resolve<pci_registry>()->clear();
 
         u32 found = 0;
 
@@ -1247,14 +1243,15 @@ namespace astia::hw {
                         continue;
 
                     mm::shptr<pci_device_info> added =
-                        pci_devices().add_shared(described);
+                        di::current().resolve<pci_registry>()->add_shared(described);
                     if (!added) {
                         release_device_resources(described.bdf);
 
                         co_return found;
                     }
 
-                    (void) pci_bus().add_child(added);
+                    (void) di::current().resolve<bus_topology>()->pci_bus().add_child(
+                        added);
 
                     ++found;
 
@@ -1266,7 +1263,7 @@ namespace astia::hw {
 
                     hw::device_handle handle{};
 
-                    (void) co_await drivers().bind_device(
+                    (void) co_await di::current().resolve<driver_registry>()->bind_device(
                         static_cast<mm::shptr<hw::device_info>&&>(candidate), handle);
                 }
             }
@@ -1482,8 +1479,10 @@ namespace astia::hw {
 
         astia::arch::interrupt_spinlock_guard guard(pci_state_lock);
 
-        for (u32 i = 0; i < pci_devices().count(); ++i) {
-            const pci_device* device = pci_devices().at(i);
+        pci_registry& registry = *di::current().resolve<pci_registry>();
+
+        for (u32 i = 0; i < registry.count(); ++i) {
+            const pci_device* device = registry.at(i);
 
             for (u8 bar = 0; device != nullptr && bar < device->bar_count &&
                              bar < resource_limits::abi::pci_bar_count;

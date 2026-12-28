@@ -6,6 +6,7 @@
 #include <astia/arch/pci_config.hpp>
 #include <astia/dev/driver.hpp>
 #include <astia/dev/mmio.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/mmio_window.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
@@ -77,17 +78,19 @@ namespace {
         fake_window_base      = default_mmio_window_base;
         fake_window_limit     = default_mmio_window_limit;
 
-        astia::hw::generic_mmio_window().configure(fake_window_base, fake_window_limit);
+        astia::di::current().resolve<astia::hw::mmio_window_allocator>()->configure(
+            fake_window_base, fake_window_limit);
     }
 
     void use_mmio_window(astia::u64 pages) {
         fake_window_limit = fake_window_base + pages * astia::mm::page_size;
 
-        astia::hw::generic_mmio_window().configure(fake_window_base, fake_window_limit);
+        astia::di::current().resolve<astia::hw::mmio_window_allocator>()->configure(
+            fake_window_base, fake_window_limit);
     }
 
     astia::hw::mmio_window_allocator& window() {
-        return astia::hw::generic_mmio_window();
+        return *astia::di::current().resolve<astia::hw::mmio_window_allocator>();
     }
 
     bool fake_overlap(astia::u64 first, astia::u64 last, astia::u64 other_first,
@@ -209,7 +212,7 @@ namespace {
     void reset_host_bridge() {
         host_bridge = {};
 
-        astia::hw::pci_devices().clear();
+        astia::di::current().resolve<astia::hw::pci_registry>()->clear();
         astia::hw::pci_reset_bar_windows();
         astia::hw::pci_reset_config_backend();
     }
@@ -607,9 +610,10 @@ namespace astia::log::detail {
 ASTIA_TEST(pci_enumeration_discovers_bar_geometry) {
     astia::hw::driver_handle capture_handle{};
 
-    ASTIA_CHECK(astia::hw::drivers().register_driver(
-                    capture, capture_handle, astia::hw::kernel_owner,
-                    astia::hw::driver_resource_mmio) == 0);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+            capture, capture_handle, astia::hw::kernel_owner,
+            astia::hw::driver_resource_mmio) == 0);
 
     astia::u32 enumerated = 0;
 
@@ -1177,7 +1181,8 @@ ASTIA_TEST(pci_assigns_memory_bar_from_window) {
     ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
     ASTIA_CHECK(enumerate_host_bridge(1));
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1226,7 +1231,8 @@ ASTIA_TEST(pci_assigns_64bit_bar_pair_and_skips_upper_slot) {
     ASTIA_CHECK(astia::hw::pci_add_bar_window({0x200000000ull, 0x200010000ull, true}));
     ASTIA_CHECK(enumerate_host_bridge(1));
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1260,7 +1266,8 @@ ASTIA_TEST(pci_without_window_leaves_bars_unassigned) {
 
     ASTIA_CHECK(enumerate_host_bridge(1));
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1286,7 +1293,8 @@ ASTIA_TEST(pci_window_too_small_leaves_device_clean) {
     ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10001000, false}));
     ASTIA_CHECK(enumerate_host_bridge(1));
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1322,7 +1330,8 @@ ASTIA_TEST(pci_multi_bar_failure_rolls_back_programmed_bars) {
     ASTIA_CHECK(first.bars[2].value == 0);
     ASTIA_CHECK((first.command & 0x2u) == 0);
 
-    const astia::hw::pci_device* failed = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* failed =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(failed != nullptr);
 
@@ -1355,7 +1364,8 @@ ASTIA_TEST(pci_firmware_bar_is_preserved_and_reserved_idempotently) {
     ASTIA_CHECK(function.bars[0].value == 0x80000000);
     ASTIA_CHECK((function.command & 0x2u) != 0);
 
-    astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1388,7 +1398,7 @@ ASTIA_TEST(pci_firmware_bar_conflict_fails_device_cleanly) {
     // The second device cannot reserve the range the first already owns and
     // is not registered at all.
     ASTIA_CHECK(enumerate_host_bridge(1));
-    ASTIA_CHECK(astia::hw::pci_devices().count() == 1);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::pci_registry>()->count() == 1);
 
     // The first device owns the firmware range.
     ASTIA_CHECK(first.bars[0].value == 0x80000000);
@@ -1416,7 +1426,8 @@ ASTIA_TEST(pci_32bit_bar_needs_a_32bit_window) {
     ASTIA_CHECK(function.bars[0].value == 0);
     ASTIA_CHECK((function.command & 0x2u) == 0);
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1439,7 +1450,8 @@ ASTIA_TEST(pci_64bit_bar_falls_back_to_32bit_window) {
     ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
     ASTIA_CHECK(enumerate_host_bridge(1));
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
 
@@ -1474,7 +1486,8 @@ ASTIA_TEST(pci_unaligned_window_aligns_and_exhausts) {
     ASTIA_CHECK(second.bars[0].value == 0);
     ASTIA_CHECK((second.command & 0x2u) == 0);
 
-    const astia::hw::pci_device* exhausted = astia::hw::pci_devices().at(1);
+    const astia::hw::pci_device* exhausted =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(1);
 
     ASTIA_CHECK(exhausted != nullptr);
 
@@ -1759,7 +1772,8 @@ ASTIA_TEST(pci_extended_capability_chain_with_bad_pointer_keeps_device) {
     ASTIA_CHECK(astia_test::run_task(astia::hw::pci_enumerate(), enumerated));
     ASTIA_CHECK(enumerated == 1);
 
-    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+    const astia::hw::pci_device* device =
+        astia::di::current().resolve<astia::hw::pci_registry>()->at(0);
 
     ASTIA_CHECK(device != nullptr);
     ASTIA_CHECK(device->extended_count == 2);

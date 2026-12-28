@@ -1,5 +1,6 @@
 #include <astia/core/task.hpp>
 #include <astia/dev/blk/blkdev.hpp>
+#include <astia/di/context.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/io.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -64,7 +65,7 @@ namespace {
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
-    co_return astia::hw::drivers().register_driver(
+    co_return astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
         driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_device_file | astia::hw::driver_resource_async) == 0
         ? astia::error_t::enone

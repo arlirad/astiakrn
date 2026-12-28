@@ -11,6 +11,7 @@
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/polled_irq.hpp>
+#include <astia/di/context.hpp>
 #include <astia/fs/device_node.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
@@ -1833,7 +1834,9 @@ namespace astia::usb::uhci {
             // ---- USB function publication and class binding ----
             void detach_function() {
                 if (active_function_.valid()) {
-                    (void) astia::hw::drivers().unbind_sync(active_function_);
+                    (void) astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->unbind_sync(active_function_);
 
                     active_function_ = {};
                 }
@@ -1909,9 +1912,13 @@ namespace astia::usb::uhci {
                 // process, so the thread-context adapter cannot be used
                 // (-ESRCH).  The class driver's start path is synchronous,
                 // so drive the binding coroutine here directly.
-                auto operation = astia::hw::drivers().bind_device(
-                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
-                    active_function_);
+                auto operation =
+                    astia::di::current()
+                        .resolve<astia::hw::driver_registry>()
+                        ->bind_device(
+                            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(
+                                candidate),
+                            active_function_);
 
                 unsigned spins = 0;
 
@@ -2384,7 +2391,9 @@ namespace astia::usb::uhci {
                 if (pci == nullptr)
                     co_return -19;
 
-                auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
+                auto* stable =
+                    astia::di::current().resolve<astia::hw::pci_registry>()->find(
+                        pci->device().bdf);
                 if (stable == nullptr)
                     co_return -19;
 
@@ -2451,8 +2460,9 @@ namespace astia::usb::uhci {
     int register_driver() {
         astia::hw::driver_handle handle{};
 
-        const astia::i64 result = astia::hw::drivers().register_driver(
-            driver, handle, astia::hw::kernel_owner, astia::hw::driver_resource_dma);
+        const astia::i64 result =
+            astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
+                driver, handle, astia::hw::kernel_owner, astia::hw::driver_resource_dma);
 
         uhci_logs::info("driver registration result=%d", static_cast<int>(result));
 

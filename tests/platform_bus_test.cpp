@@ -1,3 +1,4 @@
+#include <astia/di/context.hpp>
 #include <astia/hw/platform.hpp>
 
 #include "support/task_host.hpp"
@@ -232,23 +233,35 @@ ASTIA_TEST(platform_enumerates_fdt_devices) {
 
     ASTIA_CHECK(run_enumerate(blob, blob_capacity, count));
     ASTIA_CHECK(count == 2);
-    ASTIA_CHECK(astia::hw::platform_devices().count() == 2);
-    ASTIA_CHECK(astia::hw::platform_bus().child_count() == 2);
-    ASTIA_CHECK(astia::hw::platform_bus().kind() == astia::hw::bus_kind::platform);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::platform_registry>()->count() ==
+                2);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::bus_topology>()
+                    ->platform_bus()
+                    .child_count() == 2);
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::bus_topology>()->platform_bus().kind() ==
+        astia::hw::bus_kind::platform);
 
     const astia::hw::platform_device_info* first =
-        astia::hw::platform_devices().at_info(0);
+        astia::di::current().resolve<astia::hw::platform_registry>()->at_info(0);
 
     ASTIA_CHECK(first != nullptr);
-    ASTIA_CHECK(astia::hw::platform_bus().child(0) == first);
-    ASTIA_CHECK(first->parent() == &astia::hw::platform_bus());
+    ASTIA_CHECK(
+        astia::di::current().resolve<astia::hw::bus_topology>()->platform_bus().child(
+            0) == first);
+    ASTIA_CHECK(first->parent() ==
+                &astia::di::current().resolve<astia::hw::bus_topology>()->platform_bus());
     ASTIA_CHECK(first->bus() == astia::hw::bus_kind::platform);
     ASTIA_CHECK(first->compatible_is("allwinner,sun4i-a10-ehci"));
     ASTIA_CHECK(astia::hw::platform_device_info::get(*first) == first);
 
-    ASTIA_CHECK(astia::hw::platform_devices().at_info(1) != nullptr);
-    ASTIA_CHECK(astia::hw::platform_device_info::get(
-                    *astia::hw::platform_devices().at_info(1)) != first);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::platform_registry>()->at_info(
+                    1) != nullptr);
+    ASTIA_CHECK(
+        astia::hw::platform_device_info::get(
+            *astia::di::current().resolve<astia::hw::platform_registry>()->at_info(1)) !=
+        first);
 
     // Path and node name come from the tree, reg from the inherited cells.
     ASTIA_CHECK(text_equals(first->path(), "/soc/usb@1c14000"));
@@ -261,7 +274,7 @@ ASTIA_TEST(platform_enumerates_fdt_devices) {
     ASTIA_CHECK(first->range(1).base == 0);
 
     const astia::hw::platform_device_info* second =
-        astia::hw::platform_devices().at_info(1);
+        astia::di::current().resolve<astia::hw::platform_registry>()->at_info(1);
 
     ASTIA_CHECK(second->range(0).base == 0x01c1c000);
     ASTIA_CHECK(second->interrupt() == 40);
@@ -287,7 +300,7 @@ ASTIA_TEST(platform_assumes_intc_without_interrupt_parent) {
     ASTIA_CHECK(count == 1);
 
     const astia::hw::platform_device_info* device =
-        astia::hw::platform_devices().at_info(0);
+        astia::di::current().resolve<astia::hw::platform_registry>()->at_info(0);
 
     ASTIA_CHECK(device != nullptr);
     ASTIA_CHECK(device->has_interrupt());
@@ -326,7 +339,7 @@ ASTIA_TEST(platform_ignores_foreign_interrupt_parent) {
     ASTIA_CHECK(count == 1);
 
     const astia::hw::platform_device_info* device =
-        astia::hw::platform_devices().at_info(0);
+        astia::di::current().resolve<astia::hw::platform_registry>()->at_info(0);
 
     ASTIA_CHECK(device != nullptr);
     ASTIA_CHECK(!device->has_interrupt());
@@ -351,10 +364,17 @@ ASTIA_TEST(platform_null_fdt_clears_devices) {
 
     ASTIA_CHECK(run_enumerate(blob, blob_capacity, count));
     ASTIA_CHECK(count == 1);
-    ASTIA_CHECK(astia::hw::platform_bus().child_count() == 1);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::bus_topology>()
+                    ->platform_bus()
+                    .child_count() == 1);
 
     ASTIA_CHECK(run_enumerate(nullptr, 0, count));
     ASTIA_CHECK(count == 0);
-    ASTIA_CHECK(astia::hw::platform_devices().count() == 0);
-    ASTIA_CHECK(astia::hw::platform_bus().child_count() == 0);
+    ASTIA_CHECK(astia::di::current().resolve<astia::hw::platform_registry>()->count() ==
+                0);
+    ASTIA_CHECK(astia::di::current()
+                    .resolve<astia::hw::bus_topology>()
+                    ->platform_bus()
+                    .child_count() == 0);
 }

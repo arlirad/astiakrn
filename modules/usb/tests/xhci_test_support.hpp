@@ -1,3 +1,4 @@
+#include <astia/di/context.hpp>
 #include <astia/hw/usb.hpp>
 #pragma once
 
@@ -74,6 +75,12 @@ namespace xhci_test {
         store32(0x18, 0x1000);
         store32(cap_length + 4, 1);
         store32(cap_length + 8, 1);
+    }
+
+    inline void install_di_context() {
+        static astia::di::context context{};
+
+        astia::di::install(context);
     }
 
     inline void reset_allocator() {
@@ -309,18 +316,6 @@ namespace astia::hw {
         return nullptr;
     }
 
-    pci_registry& pci_devices() {
-        static pci_registry registry;
-
-        return registry;
-    }
-
-    bus& core_bus() {
-        static bus value{"core", bus_kind::core};
-
-        return value;
-    }
-
     mm::shptr<usb_device> make_usb_device(const char*, u32) {
         return {};
     }
@@ -333,12 +328,6 @@ namespace astia::hw {
         static const int marker = 0;
 
         return &marker;
-    }
-
-    driver_registry& drivers() {
-        static driver_registry value;
-
-        return value;
     }
 
     i64 driver_registry::bind_device_sync(mm::shptr<device_info>, device_handle& out) {

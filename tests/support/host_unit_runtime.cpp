@@ -1,5 +1,6 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/core/resume_queue.hpp>
+#include <astia/di/failure.hpp>
 
 #include <coroutine>
 
@@ -7,6 +8,13 @@
 // they include pull inline spinlock/interrupt/completion code.  Provide weak
 // fallbacks so those units link; tests with their own strong host stubs keep
 // overriding them.
+namespace astia::di {
+    struct context;
+
+    __attribute__((weak)) context*        active_context = nullptr;
+    __attribute__((weak)) failure_handler on_failure     = nullptr;
+} // namespace astia::di
+
 namespace astia::arch {
     namespace {
         thread_local bool interrupts_open    = true;

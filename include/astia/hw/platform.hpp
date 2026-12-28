@@ -97,11 +97,6 @@ namespace astia::hw {
         mm::shptr<platform_device_info> devices_[max_devices]{};
     };
 
-    platform_registry& platform_devices();
-
-    /// The platform bus node ("platform"), a child of the core bus.
-    bus& platform_bus();
-
     /// Create one platform device, attach it to the platform bus and try to
     /// bind a driver to it.  The board-table fallback uses this when the
     /// firmware handed over no device tree.

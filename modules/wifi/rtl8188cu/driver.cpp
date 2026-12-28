@@ -2,6 +2,7 @@
 
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/di/context.hpp>
 #include <astia/error.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -465,7 +466,8 @@ namespace astia::rtl8188cu {
 
         astia::hw::driver_handle handle{};
 
-        co_return astia::hw::drivers().register_driver(instance, handle,
-                                                       astia::hw::kernel_owner) == 0;
+        co_return astia::di::current()
+                .resolve<astia::hw::driver_registry>()
+                ->register_driver(instance, handle, astia::hw::kernel_owner) == 0;
     }
 } // namespace astia::rtl8188cu

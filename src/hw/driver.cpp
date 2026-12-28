@@ -1045,10 +1045,6 @@ namespace astia::hw {
         co_return true;
     }
 
-    driver_registry& drivers() {
-        return *di::current().resolve<driver_registry>();
-    }
-
     bool register_device_event_listener(device_event_listener listener) {
         if (listener == nullptr)
             return false;
