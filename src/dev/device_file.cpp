@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/mapping.hpp>
@@ -50,7 +51,7 @@ namespace astia::dev {
     }
 
     bool device_file::quiescent() const {
-        core::spinlock_guard guard(pending_lock_);
+        arch::interrupt_spinlock_guard guard(pending_lock_);
 
         return astia::atomic_ref<bool>(detached_).load(astia::memory_order::acquire) &&
                astia::atomic_ref<u32>(pending_count_)
@@ -64,7 +65,7 @@ namespace astia::dev {
         void*              callback_context = nullptr;
 
         {
-            core::spinlock_guard guard(pending_lock_);
+            arch::interrupt_spinlock_guard guard(pending_lock_);
 
             quiescence_handler_    = handler;
             quiescence_context_    = context;
@@ -94,7 +95,7 @@ namespace astia::dev {
         u64 generation = 0;
 
         {
-            core::spinlock_guard guard(pending_lock_);
+            arch::interrupt_spinlock_guard guard(pending_lock_);
 
             if (!astia::atomic_ref<bool>(detached_).load(astia::memory_order::acquire) ||
                 astia::atomic_ref<u32>(pending_count_)
@@ -119,7 +120,7 @@ namespace astia::dev {
         u32 count = 0;
 
         {
-            core::spinlock_guard guard(pending_lock_);
+            arch::interrupt_spinlock_guard guard(pending_lock_);
 
             astia::atomic_ref<bool>(detached_).store(true, astia::memory_order::release);
 
@@ -149,7 +150,7 @@ namespace astia::dev {
     }
 
     bool device_file::tracked_request(const io::request& request) const {
-        core::spinlock_guard guard(pending_lock_);
+        arch::interrupt_spinlock_guard guard(pending_lock_);
 
         const u32 count =
             astia::atomic_ref<u32>(pending_count_).load(astia::memory_order::acquire);
@@ -163,7 +164,7 @@ namespace astia::dev {
     }
 
     bool device_file::track_request(io::request& request) const {
-        core::spinlock_guard guard(pending_lock_);
+        arch::interrupt_spinlock_guard guard(pending_lock_);
 
         if (astia::atomic_ref<bool>(detached_).load(astia::memory_order::acquire))
             return false;
@@ -192,7 +193,7 @@ namespace astia::dev {
 
     void device_file::untrack_request(io::request& request) const {
         {
-            core::spinlock_guard guard(pending_lock_);
+            arch::interrupt_spinlock_guard guard(pending_lock_);
 
             const u32 count =
                 astia::atomic_ref<u32>(pending_count_).load(astia::memory_order::acquire);
@@ -228,7 +229,7 @@ namespace astia::dev {
     }
 
     u32 device_file::pending_requests() const {
-        core::spinlock_guard guard(pending_lock_);
+        arch::interrupt_spinlock_guard guard(pending_lock_);
 
         return astia::atomic_ref<u32>(pending_count_).load(astia::memory_order::acquire);
     }
