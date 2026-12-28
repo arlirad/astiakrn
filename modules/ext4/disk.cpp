@@ -1895,8 +1895,8 @@ namespace astia::ext4 {
             const usz amount = remaining < span ? remaining : span;
             u8        scratch[4096];
 
-            if (!co_await read_sector_async(aligned, static_cast<u32>(sector), scratch,
-                                            token))
+            if (!task_ok(co_await read_sector_async(aligned, static_cast<u32>(sector),
+                                                    scratch, token)))
                 co_return false;
 
             for (usz i = 0; i < amount; ++i) {
@@ -2084,8 +2084,8 @@ namespace astia::ext4 {
 
             u8 scratch[4096];
 
-            if (!co_await read_sector_async(aligned, static_cast<u32>(sector), scratch,
-                                            token)) {
+            if (!task_ok(co_await read_sector_async(aligned, static_cast<u32>(sector),
+                                                    scratch, token))) {
                 _failed = true;
 
                 co_return false;

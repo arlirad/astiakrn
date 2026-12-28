@@ -925,7 +925,7 @@ namespace astia::ext4 {
         for (u32 i = 0; i < groups; ++i) {
             const u32 group = (first + i) % groups;
 
-            if (co_await alloc_block_in_group_async(group, block, token)) {
+            if (task_ok(co_await alloc_block_in_group_async(group, block, token))) {
                 note_group(false, group);
 
                 co_return true;
