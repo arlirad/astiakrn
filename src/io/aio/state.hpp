@@ -70,6 +70,7 @@ namespace astia::io::aio {
         atomic<u32>     parked_total{0};
         atomic<u32>     reclaim_pending{0};
         alignas(8) atomic<u64> armed_ring_bitmap{0};
+        alignas(8) atomic<u64> parked_ring_bitmap{0};
         u64 next_request_generation = 1;
 
         aio_state() {

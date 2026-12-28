@@ -335,10 +335,16 @@ namespace astia::io::aio {
         if (detail::state().parked_total.load(astia::memory_order::acquire) == 0)
             return;
 
-        for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-            // One pool lookup per ring, not per parked slot: taking the global
-            // pool lock for every (ring, slot) pair made an empty submit walk
-            // 1024 lock acquisitions before doing any work.
+        u64 rings = ring::parked_ring_bitmap();
+
+        while (rings != 0) {
+            const u32 i = static_cast<u32>(__builtin_ctzll(rings));
+
+            rings &= rings - 1;
+
+            // One pool lookup per ring with parked operations, not per parked
+            // slot: unused rings and unused park slots are skipped by the
+            // per-ring bitmaps.
             ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
@@ -349,7 +355,13 @@ namespace astia::io::aio {
 
             pool_guard.release_lock();
 
-            for (u32 p = 0; p < parked_operation_slots; ++p) {
+            u64 parked = ring::parked_mask(slot);
+
+            while (parked != 0) {
+                const u32 p = static_cast<u32>(__builtin_ctzll(parked));
+
+                parked &= parked - 1;
+
                 bool complete = false;
                 bool resume   = false;
 
