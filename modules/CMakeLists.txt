@@ -7,7 +7,9 @@ endif()
 set(ASTIA_ARCH_INCLUDE_DIR
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH})
 
-include(${CMAKE_SOURCE_DIR}/cmake/AstiaCompile.cmake)
+if(NOT COMMAND astia_add_compile_command)
+    include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCompile.cmake)
+endif()
 include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
 # Target-only codegen switches shared by the loadable modules.  The x86_64
