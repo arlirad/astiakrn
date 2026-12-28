@@ -36,6 +36,7 @@ PORT_QEMU_ARGS=(
     -cpu MIPS64R2-generic
     -m "$PORT_QEMU_MEMORY"
     -display none
+    -vga none
     -monitor none
     -serial null
     -serial null
