@@ -208,14 +208,6 @@ namespace astia::usb::uhci {
                 owner_ = value;
             }
 
-            void set_context(astia::core::context& value) {
-                context_ = &value;
-            }
-
-            astia::core::context* context() const {
-                return context_;
-            }
-
             astia::hw::pci_bdf address() const {
                 return bdf_;
             }
@@ -2173,7 +2165,6 @@ namespace astia::usb::uhci {
             bool                     storage_in_toggle_    = false;
             bool                     storage_out_toggle_   = false;
             astia::hw::owner_id      owner_{};
-            astia::core::context*    context_ = nullptr;
             astia::core::spinlock    transfer_lock_{};
 
             struct port_record {
@@ -2278,14 +2269,6 @@ namespace astia::usb::uhci {
 
                 return false;
             }
-
-            if (instance.context() == nullptr) {
-                (void) astia::fs::unregister_device_node(handle);
-
-                return false;
-            }
-
-            block->bind_context(*instance.context());
 
             if (!block->notify_published(path + 5, owner)) {
                 uhci_logs::error("block partition publish failed %s", path);
@@ -2415,7 +2398,6 @@ namespace astia::usb::uhci {
                 // The hotplug worker registers storage later, in this owner's
                 // name.
                 instance->set_owner(owner());
-                instance->set_context(*context());
 
                 if (!instance->start(*stable)) {
                     uhci_logs::info("start failed");

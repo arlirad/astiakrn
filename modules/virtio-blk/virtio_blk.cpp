@@ -1554,7 +1554,6 @@ namespace {
 
                 co_return -ENODEV;
             }
-            block->bind_context(*context());
             astia::mm::shptr<astia::dev::device> block_owner = block;
             auto file = astia::dev::make_device_file(block_owner, owner());
             if (!file) {

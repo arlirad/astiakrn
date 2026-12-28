@@ -1473,6 +1473,8 @@ astia_add_host_test(astia_driver_manager_test
         support/resume_queue_host.cpp)
 target_include_directories(astia_driver_manager_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
 
+astia_add_host_test(astia_di_test di_test.cpp)
+
 astia_add_host_test(astia_hw_node_test
         hw_node_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp)

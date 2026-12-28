@@ -1,10 +1,8 @@
 #pragma once
 
+#include <astia/dev/blk/cache.hpp>
 #include <astia/dev/device.hpp>
-
-namespace astia::core {
-    struct context;
-}
+#include <astia/di/inject.hpp>
 
 namespace astia::dev::blk {
     inline constexpr u64 ioctl_blk_scan = 0x125F;
@@ -23,11 +21,11 @@ namespace astia::dev::blk {
     /// underneath moves whole blocks.  The byte-range merging lives in the
     /// shared cache (cache.hpp): every device, and every open of
     /// it, sees one coherent cache with one capacity limit.
-    class blkdev : public device {
+    class blkdev : public device, public di::inject {
         public:
-        constexpr blkdev(const char* name, u64 size_bytes, u32 block_size)
-            : device(name, dv_sync | dv_block), size_bytes_(size_bytes),
-              block_size_(block_size) {}
+        blkdev(const char* name, u64 size_bytes, u32 block_size)
+            : device(name, dv_sync | dv_block), _size_bytes(size_bytes),
+              _block_size(block_size) {}
 
         ~blkdev() override;
 
@@ -39,11 +37,11 @@ namespace astia::dev::blk {
         long flush() override;
 
         u64 size_bytes() const {
-            return size_bytes_;
+            return _size_bytes;
         }
 
         u32 block_size() const {
-            return block_size_;
+            return _block_size;
         }
 
         /// Where an offset really lives: the device that performs the I/O
@@ -57,12 +55,6 @@ namespace astia::dev::blk {
         /// cached block is never reinterpreted under a new geometry.
         void configure_geometry(u64 size_bytes, u32 block_size);
 
-        void bind_context(core::context& context);
-
-        core::context* context() const {
-            return context_;
-        }
-
         bool notify_partscan();
         bool notify_published(const char* name, hw::owner_id owner);
         void notify_reconfigured(u64 old_size, u32 old_block, u64 new_size,
@@ -70,11 +62,15 @@ namespace astia::dev::blk {
         void notify_withdrawn(const char* name);
 
         bool has_partitions() const {
-            return has_partitions_;
+            return _has_partitions;
+        }
+
+        cache& cache_service() {
+            return *resolve<cache>();
         }
 
         void set_partition_presence(bool present) {
-            has_partitions_ = present;
+            _has_partitions = present;
         }
 
         protected:
@@ -102,7 +98,7 @@ namespace astia::dev::blk {
         /// A window device forwards to a parent that already caches; it must
         /// not cache twice.
         void enable_cache(bool value) {
-            cache_enabled_ = value;
+            _cache_enabled = value;
         }
 
         private:
@@ -111,11 +107,10 @@ namespace astia::dev::blk {
         long validate_bounds(const void* buffer, u32 length, u64 offset) const;
         long validate(const void* buffer, u32 length, u64 offset) const;
 
-        bool cache_enabled_ = true;
+        bool _cache_enabled = true;
 
-        u64            size_bytes_;
-        u32            block_size_;
-        core::context* context_        = nullptr;
-        bool           has_partitions_ = false;
+        u64  _size_bytes;
+        u32  _block_size;
+        bool _has_partitions = false;
     };
 } // namespace astia::dev::blk

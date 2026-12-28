@@ -256,3 +256,16 @@ namespace astia::init {
     }
 #endif
 } // namespace astia::init
+
+namespace astia::di {
+    core::task<void> step_di(init::context& context) {
+        static evt::mediator mediator{};
+
+        context.provide(mediator);
+        install(context);
+
+        co_return error_t::enone;
+    }
+} // namespace astia::di
+
+ASTIA_INIT_STEP(early, di, astia::di::step_di)

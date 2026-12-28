@@ -32,12 +32,7 @@ namespace astia::dev::blk {
             }
         }
 
-        constinit cache shared_cache;
     } // namespace
-
-    cache& cache::shared() {
-        return shared_cache;
-    }
 
     namespace {
         core::task<i64> submit_block_read(fs::file& target, u64 base, void* buffer,
@@ -97,7 +92,7 @@ namespace astia::dev::blk {
             return device.read_blocks(buffer, length, offset);
         }
 
-        if (!device.cache_enabled_)
+        if (!device._cache_enabled)
             return -EINVAL;
 
         return transfer(device, buffer, length, offset, false);
@@ -123,7 +118,7 @@ namespace astia::dev::blk {
             return device.write_blocks(buffer, length, offset);
         }
 
-        if (!device.cache_enabled_)
+        if (!device._cache_enabled)
             return -EINVAL;
 
         return transfer(device, const_cast<void*>(buffer), length, offset, true);
@@ -152,7 +147,7 @@ namespace astia::dev::blk {
     long cache::serve(blkdev& device, io::request& request) {
         // The cache's own block I/O must not re-enter it: the entry it is
         // loading or writing back is busy and would spin forever.
-        if (request.uncached() || !device.cache_enabled_)
+        if (request.uncached() || !device._cache_enabled)
             return 0;
 
         const u32 block_size = device.block_size();
