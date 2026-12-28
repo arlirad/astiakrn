@@ -42,9 +42,10 @@ if(ASTIAMOD_INTEL8265_DIR)
     # sees intel8265/module.yaml regardless of the repository name.
     set(_astiamod_manifest_root ${CMAKE_BINARY_DIR}/modules/manifests)
     file(MAKE_DIRECTORY ${_astiamod_manifest_root}/intel8265)
-    configure_file(${ASTIAMOD_INTEL8265_DIR}/module.yaml
+    configure_file(${ASTIAMOD_INTEL8265_DIR}/intel8265/module.yaml
             ${_astiamod_manifest_root}/intel8265/module.yaml COPYONLY)
-    list(APPEND _astia_module_manifests ${ASTIAMOD_INTEL8265_DIR}/module.yaml)
+    list(APPEND _astia_module_manifests
+            ${ASTIAMOD_INTEL8265_DIR}/intel8265/module.yaml)
     list(APPEND _astia_module_dirs ${_astiamod_manifest_root})
 endif()
 
