@@ -44,12 +44,8 @@ namespace {
         return false;
     }
 
-    astia::init::context context_for(astia::boot::boot_info& info) {
-        astia::init::context ctx{};
-
+    void context_for(astia::init::context& ctx, astia::boot::boot_info& info) {
         ctx.info = &info;
-
-        return ctx;
     }
 } // namespace
 
@@ -81,7 +77,9 @@ namespace {
 ASTIA_TEST(frames_step_fails_with_allocator_reason_on_empty_map) {
     astia::boot::boot_info info{};
 
-    auto ctx = context_for(info);
+    astia::init::context ctx{};
+
+    context_for(ctx, info);
 
     reset_capture();
 
@@ -99,7 +97,9 @@ ASTIA_TEST(frames_step_fails_when_no_span_holds_the_metadata) {
     // for the whole extent far larger than the only span that could hold it.
     info.memory.add(0xffffffffffffe000ull, allocator::frame_size, memory_type::usable);
 
-    auto ctx = context_for(info);
+    astia::init::context ctx{};
+
+    context_for(ctx, info);
 
     reset_capture();
 
@@ -116,7 +116,9 @@ ASTIA_TEST(frames_step_fails_on_wrapping_boot_range) {
     info.initrd.paddr = 0xfffffffffffff000ull;
     info.initrd.size  = 0x2000;
 
-    auto ctx = context_for(info);
+    astia::init::context ctx{};
+
+    context_for(ctx, info);
 
     reset_capture();
 
@@ -132,7 +134,9 @@ ASTIA_TEST(frames_step_boots_with_usable_memory) {
 
     info.memory.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
 
-    auto ctx = context_for(info);
+    astia::init::context ctx{};
+
+    context_for(ctx, info);
 
     reset_capture();
 
@@ -320,7 +324,9 @@ ASTIA_TEST(frames_step_excludes_memory_reserved_regions) {
 
     info.memory.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
 
-    auto ctx = context_for(info);
+    astia::init::context ctx{};
+
+    context_for(ctx, info);
 
     ASTIA_CHECK(run_step(astia::mm::step_frames(ctx)));
 
@@ -347,7 +353,9 @@ ASTIA_TEST(frames_step_reports_dropped_regions_and_boots) {
     info.memory.add(astia_test::arena_end + allocator::frame_size + 0x100, 0x100,
                     memory_type::usable);
 
-    auto ctx = context_for(info);
+    astia::init::context ctx{};
+
+    context_for(ctx, info);
 
     reset_capture();
 

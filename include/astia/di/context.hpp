@@ -16,8 +16,7 @@ namespace astia::di {
     inline context* active_context = nullptr;
 
     using kernel_context_base =
-        context_base<singleton<astia::dev::blk::cache>,
-                     deferred<singleton<evt::mediator>>,
+        context_base<singleton<astia::dev::blk::cache>, singleton<evt::mediator>,
                      deferred<singleton<astia::dev::blk::partitioner>>>;
 
     /// Kernel-wide dependency bundle for a kernel entry point.

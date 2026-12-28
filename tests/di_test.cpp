@@ -62,24 +62,20 @@ ASTIA_TEST(di_deferred_provision_and_reference_access) {
     ASTIA_CHECK(context.get<external_service>() == &external);
     ASTIA_CHECK(context.resolve<external_service>() == &external);
 
-    astia::di::context   runtime{};
-    astia::evt::mediator mediator{};
+    astia::di::context runtime{};
 
-    runtime.provide(mediator);
     astia::di::install(runtime);
 
     injected_consumer consumer{};
 
-    ASTIA_CHECK(&consumer.mediator_value() == &mediator);
+    ASTIA_CHECK(&consumer.mediator_value() == runtime.resolve<astia::evt::mediator>());
 
-    astia::di::context   scoped{};
-    astia::evt::mediator scoped_mediator{};
-
-    scoped.provide(scoped_mediator);
+    astia::di::context scoped{};
 
     injected_consumer scoped_consumer{scoped};
 
-    ASTIA_CHECK(&scoped_consumer.mediator_value() == &scoped_mediator);
+    ASTIA_CHECK(&scoped_consumer.mediator_value() ==
+                scoped.resolve<astia::evt::mediator>());
 }
 
 ASTIA_TEST(di_failure_handler_installation) {

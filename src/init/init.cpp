@@ -259,9 +259,6 @@ namespace astia::init {
 
 namespace astia::di {
     core::task<void> step_di(init::context& context) {
-        static evt::mediator mediator{};
-
-        context.provide(mediator);
         install(context);
 
         co_return error_t::enone;

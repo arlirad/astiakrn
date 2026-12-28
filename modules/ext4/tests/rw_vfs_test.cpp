@@ -11,6 +11,7 @@ using astia::operator""_kib;
 
 #include "arena.hpp"
 #include "devfs.hpp"
+#include "di_context.hpp"
 #include "ext4.hpp"
 
 #include <cstdio>
@@ -612,6 +613,8 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
+    astia_test::install_di_context();
+
     const char* input  = argc > 1 ? argv[1] : std::getenv("EXT4_RW_IMAGE");
     const char* output = argc > 2 ? argv[2] : std::getenv("EXT4_RW_OUTPUT");
     const char* mode   = argc > 3 ? argv[3] : std::getenv("EXT4_RW_MODE");
