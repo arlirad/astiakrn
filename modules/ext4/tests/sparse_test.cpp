@@ -10,6 +10,7 @@ using astia::operator""_mib;
 
 #include "arena.hpp"
 #include "devfs.hpp"
+#include "di_context.hpp"
 #include "ext4.hpp"
 #include "space.hpp"
 #include <sys/stat.h>
@@ -494,6 +495,8 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
+    astia_test::install_di_context();
+
     const char* image = argc > 1 ? argv[1] : nullptr;
     const char* mode  = argc > 2 ? argv[2] : nullptr;
 
