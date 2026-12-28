@@ -16,7 +16,18 @@ using logs = astia::log::context<"core">;
 #include "proc/scheduler.hpp"
 #include "sys/syscall.hpp"
 
+void* operator new(astia::usz size, void* where) noexcept;
+
 namespace {
+    // The dependency context is a boot-lifetime singleton; keep it out of
+    // the kmain coroutine frame, which must fit the pool's frame slot.
+    alignas(astia::init::context) astia::u8
+        boot_context_storage[sizeof(astia::init::context)]{};
+
+    astia::init::context& boot_context() {
+        return *::new (static_cast<void*>(boot_context_storage)) astia::init::context{};
+    }
+
     [[noreturn]] void launch_failed(const char* path, astia::error_t error) {
         astia::arch::cpu::nointerrupts();
         logs::error("unable to launch init path=%s", path);
@@ -31,15 +42,13 @@ namespace {
     /// The whole kernel boot flow, from early init through init's reap.
     /// Early init runs synchronously before the first co_await; the first
     /// suspension only happens once the scheduler is up.
-    astia::core::task<void> kmain(void* start_info) {
+    astia::core::task<void> kmain(void* start_info, astia::init::context& ctx) {
         logs::info("version=%s", ASTIA_VERSION_STRING);
         logs::info("kmain seed start_info=%p", start_info);
 
         astia::dev::set_framebuffer_console(true);
 
         astia::di::install_failure_handler(di_failed);
-
-        astia::init::context ctx{};
 
         ctx.start_info = start_info;
 
@@ -130,7 +139,7 @@ namespace {
 } // namespace
 
 extern "C" void kmain_entry(void* start_info) {
-    (void) astia::proc::run_boot(kmain(start_info));
+    (void) astia::proc::run_boot(kmain(start_info, boot_context()));
     astia::arch::cpu::nointerrupts();
     astia::core::kpanic("init terminated");
 }
