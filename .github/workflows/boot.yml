@@ -92,3 +92,45 @@ jobs:
       - name: Report compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+  sparc-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BINUTILS_VERSION: "2.47"
+      ASTIA_SPARC_BINUTILS: ${{ runner.temp }}/binutils-sparc-elf
+      ASTIA_SPARC_KERNEL_BUILD: ${{ runner.temp }}/build-sparc-sun4m
+    steps:
+      - name: Check out this kernel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore SPARC binutils
+        id: sparc-binutils-cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ runner.temp }}/binutils-sparc-elf
+          key: ${{ runner.os }}-binutils-sparc-elf-2.47-v1
+
+      - name: Install SPARC boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            bison build-essential clang-18 cmake curl flex g++ ninja-build \
+            qemu-system-sparc texinfo xz-utils
+
+      - name: Build SPARC binutils
+        if: steps.sparc-binutils-cache.outputs.cache-hit != 'true'
+        run: .github/scripts/build-sparc-binutils.sh "$ASTIA_SPARC_BINUTILS"
+
+      - name: Expose the pinned LLVM tools and SPARC binutils
+        run: |
+          test -x "$ASTIA_SPARC_BINUTILS/bin/sparc-elf-as"
+          test -x "$ASTIA_SPARC_BINUTILS/bin/sparc-elf-ld"
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+          echo "$ASTIA_SPARC_BINUTILS/bin" >> "$GITHUB_PATH"
+
+      - name: Run the SPARC sun4m boot smoke test
+        run: scripts/run-sparc-sun4m-smoke.sh

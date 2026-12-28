@@ -32,28 +32,26 @@ machine that ran it.
 | ppc64-pseries | `run-ppc64-pseries`, `-init`, `-pci`, `-spawn` | yes | none | none |
 | riscv32-virt | `run-riscv32-virt` | yes | none | none |
 | riscv64-virt | `run-riscv-virt` | yes | none | none |
-| sparc-sun4m | `run-sparc-sun4m` | no | none | none |
+| sparc-sun4m | `run-sparc-sun4m` | yes | `run-sparc-sun4m` | none |
 | sparc64-sun4u | `run-sparc64-virt` | no | none | none |
 
 ## Gaps
 
-1. **Only x86_64 is ever booted in CI.** Every other port has at least one
-   local smoke script (12 ports, 23 scripts) but no CI boot. Local green does
-   not mean CI green for any of them.
-2. **sparc and sparc64 are not even built in CI.** `ci.yml` carries a
-   `TODO(sparc)` explaining that those ports need GNU binutils instead of
-   clang's integrated assembler and lld. #377 tracks adding the SPARC
-   (sun4m) build and boot job.
+1. **Only x86_64 and SPARC sun4m are booted in CI.** Every other port has at
+   least one local smoke script (11 ports, 22 scripts) but no CI boot. Local
+   green does not mean CI green for any of them.
+2. **sparc64 is not built in CI.** SPARC sun4m now has a cached GNU binutils
+   build and a build and boot job; sparc64 still needs its own binutils setup.
 3. **The sun4i platform variant is not built.** The armv7 matrix entry targets
    `PLATFORM=virt`; `armv7-sun4i` (and its two smoke scripts) has no CI.
 4. **x86_64 boot coverage in CI is a single test.** Locally, 27 QEMU boot
    tests are registered (ACPI, GRUB, SMP, initrd containers, module
    syscalls, ...); `boot.yml` runs only `astia_initrd_boot`, so a regression
    in any of the other 26 is CI-invisible.
-5. **CI-only path:** `boot.yml` boots inside a full integration tree
-   (`astia/toolchain/init-submodules.sh` + kernel overlay), which a bare
-   kernel checkout cannot reproduce. That path needs the integration tree;
-   conversely nothing in CI covers the bare-kernel path.
+5. **The x86_64 CI boot path** runs inside a full integration tree
+   (`astia/toolchain/init-submodules.sh` + kernel overlay), while the SPARC
+   job covers the bare-kernel smoke path. The other ports still have no CI
+   runtime coverage.
 
 ## Drift found while reading the scripts
 
@@ -76,8 +74,8 @@ machine that ran it.
 1. Add a boot job to CI for at least one port per architecture already in the
    build matrix, using the same `ctest` targets the smoke scripts drive. Start
    with i686, aarch64 and riscv64 (cheap TCG images, existing scripts).
-2. Wire sparc/sparc64 into the matrix once the binutils step exists (#377),
-   then give them a boot job too.
+2. Wire sparc64 into the matrix once its binutils step exists, then give it a
+   boot job too.
 3. Either add `armv7-sun4i` to the matrix or state in the port docs that its
    smoke scripts are developer-only.
 4. Grow the x86_64 CI boot set beyond `astia_initrd_boot` - at minimum the
@@ -85,6 +83,3 @@ machine that ran it.
 5. Extend the shared recipe check: a configure-time assertion that every
    `cmake/toolchain-*.cmake` port has a `port-qemu.conf` entry, and move the
    three per-script timeout overrides into the recipe with comments.
-
-The workflow changes cannot be made from an agent session (the OAuth token
-lacks the workflow scope); this document is the hand-off for the CI owner.

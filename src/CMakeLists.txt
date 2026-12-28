@@ -12,13 +12,20 @@ function(astia_configure_kernel target)
             ${ASTIA_KERNEL_SOURCE_DIR}/src/test
     )
     target_link_libraries(${target} PRIVATE ${_astia_kernel_libs})
+    if (ARCH STREQUAL "sparc")
+        # The SPARC toolchain invokes GNU ld directly because LLD has no SPARC
+        # backend.  Do not pass this search path through the compiler driver.
+        set(_astia_symbol_search_path -L${ASTIA_KERNEL_SYMBOLS_DIR})
+    else ()
+        # The attached -Wl form keeps CMake from deduplicating the repeated
+        # -L flag into one "-L a b".
+        set(_astia_symbol_search_path -Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR})
+    endif ()
     target_link_options(${target} PRIVATE
             # -L must precede -T: ld resolves an INCLUDE in the script when
             # it opens it, so the search path has to be known by then.  The
-            # attached -Wl form keeps CMake from deduplicating the repeated
-            # -L flag into one "-L a b".
             -L ${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker
-            -Wl,-L${ASTIA_KERNEL_SYMBOLS_DIR}
+            ${_astia_symbol_search_path}
             -T ${ASTIA_LINKER_SCRIPT}
     )
 endfunction()
