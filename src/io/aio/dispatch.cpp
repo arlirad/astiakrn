@@ -28,13 +28,12 @@ namespace astia::io::aio::dispatch {
     using namespace ring;
 
     namespace detail {
-        u64 next_request_generation = 1;
-
         u64 issue_request_generation() {
-            const u64 result = next_request_generation;
+            u64& next = ::astia::io::aio::detail::state().next_request_generation;
 
-            next_request_generation =
-                next_request_generation == ~u64{0} ? 1 : next_request_generation + 1;
+            const u64 result = next;
+
+            next = next == ~u64{0} ? 1 : next + 1;
 
             return result;
         }
@@ -756,7 +755,8 @@ namespace astia::io::aio::dispatch {
                 }
             }
 
-            if (ring::parked_total.load(memory_order::acquire) == 0)
+            if (::astia::io::aio::detail::state().parked_total.load(
+                    memory_order::acquire) == 0)
                 return;
 
             for (u32 i = 0; i < parked_operation_slots; ++i) {
