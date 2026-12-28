@@ -19,7 +19,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
 # LLVM's SPARC assembler rejects the sun4u %clear_softint register operand.
 # Use GNU as for assembly while keeping Clang for C and C++ compilation.
-string(APPEND CMAKE_ASM_FLAGS_INIT " -fno-integrated-as")
+string(APPEND CMAKE_ASM_FLAGS_INIT " -fno-integrated-as -Wa,-Av9b")
 
 # The kernel uses a small freestanding subset of the C++ standard library
 # (<type_traits>, <concepts>, <coroutine>, <cstddef>, <new>).  There is no
