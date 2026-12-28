@@ -1128,6 +1128,72 @@ namespace astia::gfx {
                 return _virtio_gpu.capset(id, version, data, capacity, size);
             }
 
+            bool create_gpu_object(const gpu_object_desc& desc,
+                                   gpu_object_info&       info) override {
+                if (!_virtio_gpu.present())
+                    return false;
+
+                return _virtio_gpu.create_object(desc, info);
+            }
+
+            void destroy_gpu_object(u32 handle) override {
+                if (!_virtio_gpu.present())
+                    return;
+
+                _virtio_gpu.destroy_object(handle);
+            }
+
+            mm::phys_region* gpu_object_region(u32 handle) override {
+                if (!_virtio_gpu.present())
+                    return nullptr;
+
+                return _virtio_gpu.object_region(handle);
+            }
+
+            u32 create_gpu_context(const gpu_context_desc& desc) override {
+                if (!_virtio_gpu.present())
+                    return 0;
+
+                return _virtio_gpu.create_context(desc);
+            }
+
+            void destroy_gpu_context(u32 context) override {
+                if (!_virtio_gpu.present())
+                    return;
+
+                _virtio_gpu.destroy_context(context);
+            }
+
+            bool submit_gpu(const gpu_submit& submit, u32& fence) override {
+                if (!_virtio_gpu.present())
+                    return false;
+
+                return _virtio_gpu.submit(submit, fence);
+            }
+
+            bool gpu_fence_signaled(u32 fence) const override {
+                if (!_virtio_gpu.present())
+                    return false;
+
+                return _virtio_gpu.fence_signaled(fence);
+            }
+
+            core::task<bool> wait_gpu_fence(u32 fence, core::cltoken token) override {
+                (void) token;
+
+                if (!_virtio_gpu.present())
+                    co_return false;
+
+                co_return _virtio_gpu.fence_signaled(fence);
+            }
+
+            void destroy_gpu_fence(u32 fence) override {
+                if (!_virtio_gpu.present())
+                    return;
+
+                _virtio_gpu.destroy_fence(fence);
+            }
+
             bool set_vblank_handler(vblank_handler handler, void* context) override {
                 if (!_qemu_vga)
                     return false;

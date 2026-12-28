@@ -3,6 +3,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/phys_region.hpp>
 
 namespace astia::gfx {
     namespace {
@@ -28,17 +29,27 @@ namespace astia::gfx {
         constexpr u32 feature_blob_align = 5;
         constexpr u32 feature_version_1  = 32;
 
-        // Features this engine knows how to talk to the host about.  Blob,
-        // UUID and context negotiation arrive with those commands.
+        // Features this engine negotiates and implements.
         constexpr u64 supported_features =
-            (u64{1} << feature_virgl) | (u64{1} << feature_version_1);
+            (u64{1} << feature_virgl) | (u64{1} << feature_blob) |
+            (u64{1} << feature_ctx_init) | (u64{1} << feature_version_1);
 
-        constexpr u32 header_bytes         = 24;
-        constexpr u32 cmd_get_display_info = 0x0100;
-        constexpr u32 cmd_get_capset_info  = 0x0108;
-        constexpr u32 cmd_get_capset       = 0x0109;
-        constexpr u32 resp_ok_capset_info  = 0x1102;
-        constexpr u32 resp_ok_capset       = 0x1103;
+        constexpr u32 header_bytes             = 24;
+        constexpr u32 cmd_get_display_info     = 0x0100;
+        constexpr u32 cmd_resource_unref       = 0x0102;
+        constexpr u32 cmd_get_capset_info      = 0x0108;
+        constexpr u32 cmd_get_capset           = 0x0109;
+        constexpr u32 cmd_resource_create_blob = 0x010C;
+        constexpr u32 cmd_ctx_create           = 0x0200;
+        constexpr u32 cmd_ctx_destroy          = 0x0201;
+        constexpr u32 cmd_ctx_attach_resource  = 0x0202;
+        constexpr u32 cmd_ctx_detach_resource  = 0x0203;
+        constexpr u32 cmd_submit_3d            = 0x0207;
+        constexpr u32 resp_ok_nodata           = 0x1100;
+        constexpr u32 resp_ok_capset_info      = 0x1102;
+        constexpr u32 resp_ok_capset           = 0x1103;
+        constexpr u32 flag_fence               = 1u << 0;
+        constexpr u32 flag_info_ring_idx       = 1u << 1;
 
         template <typename T>
         T read_field(const volatile void* base, u32 offset) {
@@ -281,13 +292,18 @@ namespace astia::gfx {
     }
 
     bool virtio_gpu_engine::command(u32 type, const command_header& header,
-                                    const void* payload, u32 payload_bytes,
-                                    void* response, u32 response_capacity,
-                                    u32& response_bytes) {
-        if (!_present || _queue_memory == nullptr || payload_bytes > 0x10000 ||
-            response_capacity < header_bytes || response_capacity > 0x40000)
+                                    const void* part1, u32 part1_bytes, const void* part2,
+                                    u32 part2_bytes, void* response,
+                                    u32 response_capacity, u32& response_bytes) {
+        if (!_present || _queue_memory == nullptr || response_capacity < header_bytes ||
+            response_capacity > 0x40000)
             return false;
 
+        if (part1_bytes > 0x100000 || part2_bytes > 0x100000 ||
+            part1_bytes + part2_bytes > 0x100000)
+            return false;
+
+        const u32 payload_bytes  = part1_bytes + part2_bytes;
         const u32 request_bytes  = header_bytes + payload_bytes;
         const u32 request_pages  = page_round(request_bytes);
         const u32 response_pages = page_round(response_capacity);
@@ -323,8 +339,11 @@ namespace astia::gfx {
         request_memory[22] = 0;
         request_memory[23] = 0;
 
-        if (payload != nullptr && payload_bytes != 0)
-            copy_bytes(request_memory + header_bytes, payload, payload_bytes);
+        if (part1 != nullptr && part1_bytes != 0)
+            copy_bytes(request_memory + header_bytes, part1, part1_bytes);
+
+        if (part2 != nullptr && part2_bytes != 0)
+            copy_bytes(request_memory + header_bytes + part1_bytes, part2, part2_bytes);
 
         const u32 descriptor_offset = 0;
         const u32 available_offset  = static_cast<u32>(_queue_size) * 16;
@@ -358,7 +377,7 @@ namespace astia::gfx {
 
         bool completed = false;
 
-        for (u32 spin = 0; spin < 20000000u; ++spin) {
+        for (u32 spin = 0; spin < 200000000u; ++spin) {
             if (read_field<u16>(const_cast<const u8*>(_queue_memory), used + 2u) ==
                 target) {
                 completed = true;
@@ -393,6 +412,50 @@ namespace astia::gfx {
         astia::mm::kernel_frames().release(request_frame, request_pages);
 
         return true;
+    }
+
+    bool virtio_gpu_engine::command(u32 type, const command_header& header,
+                                    const void* payload, u32 payload_bytes,
+                                    void* response, u32 response_capacity,
+                                    u32& response_bytes) {
+        return command(type, header, payload, payload_bytes, nullptr, 0, response,
+                       response_capacity, response_bytes);
+    }
+
+    bool virtio_gpu_engine::expect_nodata(u32 type, const command_header& header,
+                                          const void* part1, u32 part1_bytes,
+                                          const void* part2, u32 part2_bytes) {
+        u8  response[header_bytes]{};
+        u32 response_bytes = 0;
+
+        if (!command(type, header, part1, part1_bytes, part2, part2_bytes, response,
+                     sizeof response, response_bytes))
+            return false;
+
+        return response_bytes >= header_bytes && read_u32(response, 0) == resp_ok_nodata;
+    }
+
+    u32 virtio_gpu_engine::allocate_resource_id() {
+        for (u32 tries = 0; tries < max_objects * 2; ++tries) {
+            const u32 id = _next_resource_id++;
+            if (id == 0)
+                continue;
+
+            bool in_use = false;
+
+            for (const object_slot& slot : _objects) {
+                if (slot.used && slot.resource_id == id) {
+                    in_use = true;
+
+                    break;
+                }
+            }
+
+            if (!in_use)
+                return id;
+        }
+
+        return 0;
     }
 
     bool virtio_gpu_engine::enumerate_capsets() {
@@ -433,9 +496,329 @@ namespace astia::gfx {
             }
 
             _capsets[_capset_count++] = info;
+
+            logs::info("capset %u: id=%u max_version=%u max_size=%u",
+                       static_cast<unsigned>(index), static_cast<unsigned>(info.id),
+                       static_cast<unsigned>(info.max_version),
+                       static_cast<unsigned>(info.max_size));
         }
 
         return true;
+    }
+
+    bool virtio_gpu_engine::create_object(const gpu_object_desc& desc,
+                                          gpu_object_info&       info) {
+        if (!_present || desc.size == 0 || desc.size > 0xffffffffULL)
+            return false;
+
+        const u32 memory = static_cast<u32>(desc.memory);
+
+        if (memory != static_cast<u32>(gpu_object_memory::guest) &&
+            memory != static_cast<u32>(gpu_object_memory::host) &&
+            memory != static_cast<u32>(gpu_object_memory::host_guest))
+            return false;
+
+        if ((desc.flags & static_cast<u32>(gpu_object_flag::cross_device)) != 0)
+            return false;
+
+        u32 slot_index = max_objects;
+
+        for (u32 index = 0; index < max_objects; ++index) {
+            if (!_objects[index].used) {
+                slot_index = index;
+
+                break;
+            }
+        }
+
+        if (slot_index == max_objects)
+            return false;
+
+        const u32 resource_id = allocate_resource_id();
+        if (resource_id == 0)
+            return false;
+
+        const bool guest = desc.memory != gpu_object_memory::host;
+
+        mm::phys_region* region = nullptr;
+
+        if (guest) {
+            const usz pages =
+                static_cast<usz>((desc.size + mm::phys_region::frame_size - 1) /
+                                 mm::phys_region::frame_size);
+
+            region = mm::phys_region::create(pages, true);
+
+            if (region == nullptr)
+                return false;
+        }
+
+        u8 body[32]{};
+
+        write_u32(body, 0, resource_id);
+        write_u32(body, 4, memory);
+        write_u32(body, 8, desc.flags);
+        write_u32(body, 12, guest ? 1u : 0u);
+        write_u32(body, 16, static_cast<u32>(desc.blob_id));
+        write_u32(body, 20, static_cast<u32>(desc.blob_id >> 32));
+        write_u32(body, 24, static_cast<u32>(desc.size));
+        write_u32(body, 28, static_cast<u32>(desc.size >> 32));
+
+        u8 entry[16]{};
+
+        if (guest) {
+            const u64 base = region->base();
+
+            write_u32(entry, 0, static_cast<u32>(base));
+            write_u32(entry, 4, static_cast<u32>(base >> 32));
+            write_u32(entry, 8, static_cast<u32>(desc.size));
+            write_u32(entry, 12, 0);
+        }
+
+        command_header header{};
+
+        header.ctx_id = desc.context;
+
+        const bool ok = expect_nodata(cmd_resource_create_blob, header, body, sizeof body,
+                                      guest ? entry : nullptr, guest ? sizeof entry : 0);
+
+        if (!ok) {
+            if (region != nullptr)
+                region->release();
+
+            return false;
+        }
+
+        if (desc.context != 0) {
+            u8 attach[8]{};
+
+            write_u32(attach, 0, resource_id);
+
+            command_header attach_header{};
+
+            attach_header.ctx_id = desc.context;
+
+            if (!expect_nodata(cmd_ctx_attach_resource, attach_header, attach,
+                               sizeof attach, nullptr, 0)) {
+                const command_header unref_header{};
+
+                u8 unref[8]{};
+
+                write_u32(unref, 0, resource_id);
+                (void) expect_nodata(cmd_resource_unref, unref_header, unref,
+                                     sizeof unref, nullptr, 0);
+
+                if (region != nullptr)
+                    region->release();
+
+                return false;
+            }
+        }
+
+        object_slot& slot = _objects[slot_index];
+
+        slot.used        = true;
+        slot.handle      = resource_id;
+        slot.resource_id = resource_id;
+        slot.context     = desc.context;
+        slot.region      = region;
+
+        info.handle      = resource_id;
+        info.resource_id = resource_id;
+        info.size        = desc.size;
+
+        return true;
+    }
+
+    void virtio_gpu_engine::destroy_object(u32 handle) {
+        if (handle == 0)
+            return;
+
+        object_slot* found = nullptr;
+
+        for (object_slot& slot : _objects) {
+            if (slot.used && slot.handle == handle) {
+                found = &slot;
+
+                break;
+            }
+        }
+
+        if (found == nullptr)
+            return;
+
+        u8 body[8]{};
+
+        write_u32(body, 0, found->resource_id);
+
+        if (found->context != 0) {
+            command_header detach_header{};
+
+            detach_header.ctx_id = found->context;
+
+            (void) expect_nodata(cmd_ctx_detach_resource, detach_header, body,
+                                 sizeof body, nullptr, 0);
+        }
+
+        const command_header header{};
+
+        (void) expect_nodata(cmd_resource_unref, header, body, sizeof body, nullptr, 0);
+
+        if (found->region != nullptr)
+            found->region->release();
+
+        found->used        = false;
+        found->handle      = 0;
+        found->resource_id = 0;
+        found->context     = 0;
+        found->region      = nullptr;
+    }
+
+    mm::phys_region* virtio_gpu_engine::object_region(u32 handle) {
+        for (object_slot& slot : _objects) {
+            if (slot.used && slot.handle == handle && slot.region != nullptr) {
+                if (slot.region->retain_ref())
+                    return slot.region;
+
+                return nullptr;
+            }
+        }
+
+        return nullptr;
+    }
+
+    u32 virtio_gpu_engine::create_context(const gpu_context_desc& desc) {
+        if (!_present || !supports(feature_virgl))
+            return 0;
+
+        const u32 capset = desc.capset & 0xffu;
+
+        if (capset != 0 && !supports(feature_ctx_init))
+            return 0;
+
+        u32 id = _next_context_id++;
+        if (id == 0)
+            id = _next_context_id++;
+
+        u8 body[72]{};
+
+        const char* name = "linuxdrm";
+
+        u32 nlen = 8;
+
+        if (desc.params != nullptr && desc.params_size != 0) {
+            const auto* source = static_cast<const u8*>(desc.params);
+
+            nlen = static_cast<u32>(desc.params_size < 63 ? desc.params_size : 63);
+
+            for (u32 i = 0; i < nlen; ++i) {
+                body[8 + i] = source[i];
+            }
+        }
+        else {
+            for (u32 i = 0; i < nlen; ++i) {
+                body[8 + i] = static_cast<u8>(name[i]);
+            }
+        }
+
+        write_u32(body, 0, nlen);
+        write_u32(body, 4, capset);
+
+        command_header header{};
+
+        header.ctx_id = id;
+
+        if (!expect_nodata(cmd_ctx_create, header, body, sizeof body, nullptr, 0))
+            return 0;
+
+        return id;
+    }
+
+    void virtio_gpu_engine::destroy_context(u32 context) {
+        if (!_present || context == 0)
+            return;
+
+        command_header header{};
+
+        header.ctx_id = context;
+
+        (void) expect_nodata(cmd_ctx_destroy, header, nullptr, 0, nullptr, 0);
+    }
+
+    bool virtio_gpu_engine::submit(const gpu_submit& request, u32& fence) {
+        if (!_present || !supports(feature_virgl) || request.command_bytes > 0x100000 ||
+            (request.command_bytes != 0 && request.commands == nullptr))
+            return false;
+
+        u64 fence_id = _next_fence_id++;
+        if (fence_id == 0)
+            fence_id = _next_fence_id++;
+
+        u8 body[8]{};
+
+        write_u32(body, 0, static_cast<u32>(request.command_bytes));
+        write_u32(body, 4, 0);
+
+        command_header header{};
+
+        header.flags    = flag_fence;
+        header.fence_id = fence_id;
+        header.ctx_id   = request.context;
+        header.ring_idx = static_cast<u8>(request.ring_idx & 0xffu);
+
+        if (header.ring_idx != 0)
+            header.flags |= flag_info_ring_idx;
+
+        u8  response[header_bytes]{};
+        u32 response_bytes = 0;
+
+        if (!command(cmd_submit_3d, header, body, sizeof body, request.commands,
+                     static_cast<u32>(request.command_bytes), response, sizeof response,
+                     response_bytes) ||
+            response_bytes < header_bytes || read_u32(response, 0) != resp_ok_nodata)
+            return false;
+
+        u32 slot_index = max_fences;
+
+        for (u32 index = 0; index < max_fences; ++index) {
+            if (!_fences[index].used) {
+                slot_index = index;
+
+                break;
+            }
+        }
+
+        if (slot_index == max_fences)
+            return false;
+
+        fence_slot& slot = _fences[slot_index];
+
+        slot.used     = true;
+        slot.signaled = true;
+        slot.id       = fence_id;
+        fence         = slot_index + 1;
+
+        return true;
+    }
+
+    bool virtio_gpu_engine::fence_signaled(u32 fence) const {
+        if (fence == 0 || fence > max_fences)
+            return false;
+
+        const fence_slot& slot = _fences[fence - 1];
+
+        return slot.used && slot.signaled;
+    }
+
+    void virtio_gpu_engine::destroy_fence(u32 fence) {
+        if (fence == 0 || fence > max_fences)
+            return;
+
+        fence_slot& slot = _fences[fence - 1];
+
+        slot.used     = false;
+        slot.signaled = false;
+        slot.id       = 0;
     }
 
     bool virtio_gpu_engine::initialize(hw::pci_bdf address) {
