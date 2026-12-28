@@ -54,6 +54,7 @@ namespace astia::fs {
 
     void notify_ready(file* value) {
         ++notify_ready_calls;
+
         notify_ready_target = value;
     }
 } // namespace astia::fs
