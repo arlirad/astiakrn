@@ -14,9 +14,10 @@
 #include <astia/fs/socket.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/strings.hpp>
 
 #include "../src/fs/filesystem.hpp"
-#include "../src/fs/unix_pathname.hpp"
+#include "../src/fs/node.hpp"
 #include "../src/io/aio/handler.hpp"
 #include "../src/io/aio/ring.hpp"
 #include "../src/ipc/unix_socket.hpp"
@@ -248,7 +249,7 @@ namespace {
     bool binding_present() {
         mm::shptr<fs::file> endpoint;
 
-        return fs::lookup_unix_path(socket_path, endpoint) == 0 && endpoint;
+        return fs::lookup_vfs_socket(socket_path, endpoint) == 0 && endpoint;
     }
 
     bool connect_once() {
@@ -442,5 +443,57 @@ ASTIA_TEST(unix_binding_survives_open_close_of_bound_endpoint) {
 
     listener = {};
 
+    ASTIA_CHECK(fs::unmount_type("/tmp") == 0);
+}
+
+ASTIA_TEST(unix_readdir_merges_backend_and_socket_nodes) {
+    initialize_runtime();
+    initialize_user_memory();
+    install_host_process();
+
+    ASTIA_CHECK(fs::init());
+
+    const char backend_path[] = "/tmp/statx_backend_entry";
+
+    (void) fs::remove_path_sync(backend_path, false);
+
+    auto backend =
+        fs::open_creating_sync(backend_path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
+
+    ASTIA_CHECK(backend);
+
+    auto listener = make_listener();
+
+    ASTIA_CHECK(listener);
+
+    bool saw_backend = false;
+    bool saw_socket  = false;
+
+    for (u64 index = 0; index < 16; ++index) {
+        char name[64]{};
+
+        fs::file_type type = fs::directory_unknown;
+
+        const long rc =
+            fs::read_directory_sync("/tmp", index, name, sizeof name, &type, nullptr);
+        if (rc == 0)
+            break;
+
+        ASTIA_CHECK(rc == 1);
+
+        if (string_equal(name, "statx_backend_entry"))
+            saw_backend = true;
+
+        if (string_equal(name, "statx_socket_binding"))
+            saw_socket = true;
+    }
+
+    ASTIA_CHECK(saw_backend);
+    ASTIA_CHECK(saw_socket);
+
+    listener = {};
+    backend  = {};
+
+    ASTIA_CHECK(fs::remove_path_sync(backend_path, false) == 0);
     ASTIA_CHECK(fs::unmount_type("/tmp") == 0);
 }

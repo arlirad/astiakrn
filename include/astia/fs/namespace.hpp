@@ -106,7 +106,7 @@ namespace astia::fs {
 
     /* `inode` receives the filesystem identity of the returned entry, or 0
        when the mount has no persistent inode identity (an initrd archive or a
-       UNIX pathname record).  The pointer may be null when the caller only
+       synthetic socket node).  The pointer may be null when the caller only
        needs the name and type. */
     long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
                              file_type* type, u64* inode);
@@ -309,37 +309,18 @@ namespace astia::fs {
     core::task<long> remove_path_verified(const char* path, bool directory,
                                           const node_identity& expected,
                                           core::cltoken        token = {});
-    inline constexpr u32 max_unix_paths = 32;
 
-    /// Endpoints whose registry keys a rename moved.  A backend rename can
-    /// still fail after the registry swap, so the caller hands the record
-    /// back to restore_unix_path() to undo exactly those keys.
+    /// Identity of the socket subtree moved before a backend rename.  A
+    /// backend rename can still fail after the node move, so the caller hands
+    /// the record back to vfs_restore_socket() to move that same subtree back.
     struct unix_rename_record {
-        file* endpoints[max_unix_paths]{};
-        u32   count = 0;
+        u32   count      = 0;
+        void* moved_root = nullptr;
     };
 
     mount* retain_mount_for_unix_path(const char* canonical);
     void   release_mount_reference(mount* owner);
-    long   remove_unix_path(const char* canonical, mount* owner, bool directory);
-    /// Move the registry keys at or below `old_path` to `new_path`.
-    /// Returns 1 when a bound socket itself moved (no backend node exists),
-    /// 2 when descendants of a renamed directory moved (the backend rename
-    /// must still run), 0 for no registry change, or a negative errno.
-    long rename_unix_path(const char* old_path, const char* new_path, mount* owner,
-                          unix_rename_record* record = nullptr);
-    void restore_unix_path(const char* new_prefix, const char* old_prefix, mount* owner,
-                           const unix_rename_record& record);
-    file_type unix_node_type(const char* canonical, mount* owner);
-    file_mode unix_node_mode(const char* canonical, mount* owner);
-    uid_t     unix_node_uid(const char* canonical, mount* owner);
-    gid_t     unix_node_gid(const char* canonical, mount* owner);
-    long      unix_chmod_path(const char* canonical, mount* owner,
-                              file_permissions permissions);
-    long      unix_chown_path(const char* canonical, mount* owner, uid_t uid, gid_t gid);
-    long read_unix_directory(const char* directory, mount* owner, u64 index, char* name,
-                             u32 capacity, file_type* type);
-    long open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t euid,
-                            gid_t egid, bool privileged, mm::shptr<open_file>& result);
-    long unlink_shared_memory(const char* path, uid_t euid, bool privileged);
+    long   open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t euid,
+                              gid_t egid, bool privileged, mm::shptr<open_file>& result);
+    long   unlink_shared_memory(const char* path, uid_t euid, bool privileged);
 } // namespace astia::fs
