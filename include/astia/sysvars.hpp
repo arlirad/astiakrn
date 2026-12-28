@@ -112,6 +112,49 @@ namespace astia::sysvars {
     /// Number of registered tunables.
     u32 count();
 
+    /// A lock-free range over immutable snapshots of registered tunables.
+    /// Iterators copy their current page, so dereferenced entries remain valid
+    /// until the iterator is advanced or destroyed.
+    class range {
+        private:
+        static constexpr u32 page_capacity = 16;
+
+        public:
+        class iterator {
+            public:
+            const leaf& operator*() const;
+            iterator&   operator++();
+
+            bool operator==(const iterator& other) const;
+            bool operator!=(const iterator& other) const {
+                return !(*this == other);
+            }
+
+            private:
+            friend class range;
+
+            explicit iterator(bool end);
+            void load_page();
+
+            u64  _cursor = 0;
+            u64  _keys[page_capacity]{};
+            leaf _entries[page_capacity]{};
+            u32  _count = 0;
+            u32  _index = 0;
+            bool _end   = true;
+        };
+
+        iterator begin() const {
+            return iterator(false);
+        }
+
+        iterator end() const {
+            return iterator(true);
+        }
+    };
+
+    range all();
+
     /// Bytes the value occupies on the ABI: 4/8/1 for scalars and the string
     /// length plus terminator for strings.
     u32 value_size(const leaf& entry);

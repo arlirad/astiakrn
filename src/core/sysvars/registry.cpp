@@ -121,6 +121,66 @@ namespace astia::sysvars {
         return entries().size();
     }
 
+    range::iterator::iterator(bool end) : _end(end) {
+        if (!_end)
+            load_page();
+    }
+
+    void range::iterator::load_page() {
+        rcu::tree_entry<u64, leaf> page[page_capacity]{};
+
+        _count = entries().snapshot(
+            _cursor, span<rcu::tree_entry<u64, leaf>>(page, page_capacity));
+        _index = 0;
+
+        for (u32 i = 0; i < _count; ++i) {
+            _keys[i]    = page[i].key;
+            _entries[i] = page[i].value;
+        }
+
+        if (_count == 0)
+            _end = true;
+    }
+
+    const leaf& range::iterator::operator*() const {
+        return _entries[_index];
+    }
+
+    range::iterator& range::iterator::operator++() {
+        if (_end)
+            return *this;
+
+        ++_index;
+
+        if (_index < _count)
+            return *this;
+
+        const u64 last_key = _keys[_count - 1];
+
+        if (last_key == ~u64{0}) {
+            _end = true;
+
+            return *this;
+        }
+
+        _cursor = last_key + 1;
+
+        load_page();
+
+        return *this;
+    }
+
+    bool range::iterator::operator==(const iterator& other) const {
+        if (_end || other._end)
+            return _end == other._end;
+
+        return _cursor == other._cursor && _index == other._index;
+    }
+
+    range all() {
+        return {};
+    }
+
     u32 value_size(const leaf& entry) {
         switch (entry.type) {
         case kind::u32:

@@ -2,6 +2,7 @@
 #include <astia/sysvars.hpp>
 
 #include "test.hpp"
+#include <type_traits>
 
 namespace {
     using astia::atomic;
@@ -214,4 +215,43 @@ ASTIA_TEST(sysvars_mode_is_masked) {
 
     ASTIA_CHECK(entry);
     ASTIA_CHECK(entry.value.mode == 07777);
+}
+
+ASTIA_TEST(sysvars_all_visits_registered_snapshots) {
+    atomic<u32> first{1};
+    atomic<u64> second{2};
+
+    u32  visited      = 0;
+    bool found_first  = false;
+    bool found_second = false;
+
+    ASTIA_CHECK(astia::sysvars::register_u32("test.walk.first", &first));
+    ASTIA_CHECK(astia::sysvars::register_u64("test.walk.second", &second));
+
+    for (const auto& entry : astia::sysvars::all()) {
+        static_assert(std::is_const_v<std::remove_reference_t<decltype(entry)>>);
+
+        ++visited;
+
+        if (entry.path[0] == 't' && entry.path[10] == 'f')
+            found_first = true;
+
+        if (entry.path[0] == 't' && entry.path[10] == 's')
+            found_second = true;
+    }
+
+    ASTIA_CHECK(visited == astia::sysvars::count());
+    ASTIA_CHECK(found_first);
+    ASTIA_CHECK(found_second);
+}
+
+ASTIA_TEST(sysvars_all_repeated_iteration_is_safe) {
+    u32 visited = 0;
+
+    for (const auto& entry : astia::sysvars::all()) {
+        (void) entry;
+        ++visited;
+    }
+
+    ASTIA_CHECK(visited == astia::sysvars::count());
 }
