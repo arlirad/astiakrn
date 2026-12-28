@@ -117,7 +117,15 @@ ASTIA_TEST(gfx_device_default_gpu_ops_are_unavailable) {
 
     astia::u64 value = 0;
 
-    ASTIA_CHECK(!device.gpu_query_param(0, value));
+    ASTIA_CHECK(!device.gpu_query_param(astia::gfx::gpu_param::three_d, value));
+
+    astia::gfx::gpu_capset_info capset{};
+
+    ASTIA_CHECK(!device.gpu_query_capset_info(0, capset));
+
+    astia::usz capset_size = 0;
+
+    ASTIA_CHECK(!device.gpu_query_capset(1, 0, nullptr, 0, capset_size));
     ASTIA_CHECK(!device.sync_surface(1, astia::gfx::gpu_sync_direction::host_to_device));
     ASTIA_CHECK(device.create_gpu_context({}) == 0);
 
