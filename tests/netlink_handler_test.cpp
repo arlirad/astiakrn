@@ -85,6 +85,19 @@ namespace {
         }
     };
 
+    struct selector_rows
+        : astia::net::handler<selector_rows, 0x1236, astia::net::message_kind::dump> {
+        static astia::i32 fill(astia::usz index, astia::span<const astia::u8> request,
+                               astia::span<astia::u8> payload) {
+            if (index != 0 || request.empty() || payload.empty())
+                return 0;
+
+            payload[0] = request[0];
+
+            return 1;
+        }
+    };
+
     struct set_value
         : astia::net::handler<set_value, 0x1235, astia::net::message_kind::request> {
         static astia::i32 mutate(astia::span<const astia::u8> body) {
@@ -251,8 +264,19 @@ ASTIA_TEST(netlink_dump_handler_publishes_only_fill) {
     astia::u8 payload[4]{};
 
     ASTIA_CHECK(dump_rows::descriptor.entry.fill(
-                    1, astia::span<astia::u8>(payload, sizeof payload)) == 1);
+                    1, astia::span<const astia::u8>(),
+                    astia::span<astia::u8>(payload, sizeof payload)) == 1);
     ASTIA_CHECK(payload[1] == 2);
+}
+
+ASTIA_TEST(netlink_dump_handler_receives_request_body) {
+    astia::u8       payload[1]{};
+    const astia::u8 request[] = {0x2a};
+
+    ASTIA_CHECK(selector_rows::descriptor.entry.fill(
+                    0, astia::span<const astia::u8>(request, sizeof request),
+                    astia::span<astia::u8>(payload, sizeof payload)) == 1);
+    ASTIA_CHECK(payload[0] == 0x2a);
 }
 
 ASTIA_TEST(netlink_request_handler_publishes_only_mutate) {

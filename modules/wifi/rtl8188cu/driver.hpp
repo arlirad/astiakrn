@@ -4,12 +4,12 @@
 #include <astia/hw/driver.hpp>
 #include <astia/hw/usb.hpp>
 
-#include "../wifi.hpp"
 #include "chip.hpp"
 #include "efuse.hpp"
 #include "firmware.hpp"
 #include "mac_init.hpp"
 #include "transport.hpp"
+#include "wifi.hpp"
 
 namespace astia::rtl8188cu {
     /// The radio as seen by the Wi-Fi control plane.  Scan, association and

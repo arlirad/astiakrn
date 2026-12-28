@@ -1748,6 +1748,30 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_module_api.km
         COMMENT "Compiling ET_REL module API lifecycle fixture")
 astia_embed_blob(_lifecycle_module_api_fixture_cpp
         ${_fix_dir}/module_lifecycle_module_api.km module_lifecycle_module_api_blob)
+astia_add_compile_command(${_fix_dir}/module_intermodule_provider.km
+        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
+        -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
+        -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
+        -o ${_fix_dir}/module_intermodule_provider.km
+        ${CMAKE_CURRENT_SOURCE_DIR}/module_intermodule_provider_fixture.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_intermodule_provider_fixture.cpp
+        COMMENT "Compiling ET_REL inter-module provider fixture")
+astia_embed_blob(_intermodule_provider_fixture_cpp
+        ${_fix_dir}/module_intermodule_provider.km module_intermodule_provider_blob)
+
+astia_add_compile_command(${_fix_dir}/module_intermodule_consumer.km
+        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
+        -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
+        -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
+        -o ${_fix_dir}/module_intermodule_consumer.km
+        ${CMAKE_CURRENT_SOURCE_DIR}/module_intermodule_consumer_fixture.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_intermodule_consumer_fixture.cpp
+        COMMENT "Compiling ET_REL inter-module consumer fixture")
+astia_embed_blob(_intermodule_consumer_fixture_cpp
+        ${_fix_dir}/module_intermodule_consumer.km module_intermodule_consumer_blob)
+
 
 astia_add_compile_command(${_fix_dir}/module_lifecycle_priority.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
@@ -2146,7 +2170,10 @@ astia_add_host_test(astia_module_lifecycle_test
          ${_lifecycle_reentrant_fixture_cpp}
          ${_lifecycle_module_api_fixture_cpp}
          ${_lifecycle_reloc32_fixture_cpp}
+         ${_intermodule_provider_fixture_cpp}
+         ${_intermodule_consumer_fixture_cpp}
          ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_symbols.cpp
          ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/irq_route.cpp
          ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
          module_cxxabi_host_test.cpp
@@ -2168,6 +2195,7 @@ astia_add_arena_test(astia_module_device_file_test
         module_device_file_test.cpp
         ${_module_device_file_cpp}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_symbols.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/irq_route.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/exports.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
@@ -2197,6 +2225,7 @@ astia_add_host_test(astia_module_syscall_test
         ${_fixture_dyn_cpp}
         ${_fixture_exec_cpp}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_symbols.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/syscalls/modopen.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/syscalls/modls.cpp

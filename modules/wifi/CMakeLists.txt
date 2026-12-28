@@ -8,13 +8,6 @@ set(ASTIA_WIFI_SOURCES
         aes.cpp
         eapol.cpp
         handshake.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/transport.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware_loader.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/alive.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/mvm.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/rx.cpp
-        ${CMAKE_SOURCE_DIR}/modules/intel8265/tx.cpp
         rtl8188cu/chip.cpp
         rtl8188cu/efuse.cpp
         rtl8188cu/firmware.cpp
@@ -27,10 +20,9 @@ set(ASTIA_WIFI_SOURCES
         module_main.cpp)
 
 set(ASTIA_WIFI_LOCAL_HEADERS
-        ${CMAKE_CURRENT_SOURCE_DIR}/wifi.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/wifi.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/hwsim.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/netlink.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../intel8265/driver.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/registers.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/chip.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8188cu/efuse.hpp
@@ -88,16 +80,12 @@ foreach(_astia_wifi_source IN LISTS ASTIA_WIFI_SOURCES)
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
-                    -I${CMAKE_CURRENT_SOURCE_DIR}/../intel8265
+                    -I${CMAKE_CURRENT_SOURCE_DIR}/include
             DEPENDS ${ASTIA_WIFI_ABI_HEADERS}
                     ${ASTIA_WIFI_LOCAL_HEADERS}
             COMMENT "Compiling Wi-Fi module ${_astia_wifi_source}")
     list(APPEND ASTIA_WIFI_OBJECTS ${_astia_wifi_object})
 endforeach()
-
-if(ASTIA_INTEL8265_DRIVER_OBJECT)
-    list(APPEND ASTIA_WIFI_OBJECTS ${ASTIA_INTEL8265_DRIVER_OBJECT})
-endif()
 
 add_custom_command(
         OUTPUT ${ASTIA_WIFI_OBJECT}
@@ -117,6 +105,7 @@ astia_add_host_unit(
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}/include
         COMPILE_OPTIONS -DASTIA_WIFI_HOST_TEST=1
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/wifi_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/netlink_stub.cpp

@@ -5,6 +5,7 @@
 #include <astia/resource_limits.hpp>
 
 #include "../src/mod/module.hpp"
+#include "../src/mod/module_symbols.hpp"
 #include "support/interrupts_host.hpp"
 #include "support/task_host.hpp"
 #include "support/test.hpp"
@@ -47,6 +48,10 @@ extern unsigned char module_lifecycle_reentrant_blob[];
 extern unsigned int  module_lifecycle_reentrant_blob_len;
 extern unsigned char module_lifecycle_module_api_blob[];
 extern unsigned int  module_lifecycle_module_api_blob_len;
+extern unsigned char module_intermodule_provider_blob[];
+extern unsigned int  module_intermodule_provider_blob_len;
+extern unsigned char module_intermodule_consumer_blob[];
+extern unsigned int  module_intermodule_consumer_blob_len;
 extern unsigned char module_lifecycle_reloc32_blob[];
 extern unsigned int  module_lifecycle_reloc32_blob_len;
 
@@ -323,6 +328,12 @@ namespace {
 
         if (std::strcmp(name, "lifecycle_reentrant_outer_handler") == 0)
             return reinterpret_cast<std::uintptr_t>(&lifecycle_reentrant_outer_handler);
+
+        // Symbols exported by already loaded modules resolve like the
+        // production loader's image_resolve does.
+        if (const astia::u64 exported = astia::mod::resolve_module_symbol(name);
+            exported != 0)
+            return exported;
 
         if (std::strcmp(name, "atexit") == 0)
             return reinterpret_cast<std::uintptr_t>(&astia_test_atexit);
@@ -2055,4 +2066,66 @@ ASTIA_TEST(module_lifecycle_destroyed_probe_releases_image_lease) {
     ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
     ASTIA_CHECK(registry_is_empty());
+}
+
+ASTIA_TEST(module_lifecycle_resolves_symbols_between_modules) {
+    loader_state state{};
+
+    const astia::elf::loader::env env = environment(state);
+
+    // Before the provider is loaded, the consumer's import cannot resolve.
+    const astia::mod::loaded_module* early = load_module_sync(
+        blob(module_intermodule_consumer_blob, module_intermodule_consumer_blob_len),
+        env);
+
+    ASTIA_CHECK(early == nullptr);
+
+    const astia::mod::loaded_module* provider = load_module_sync(
+        blob(module_intermodule_provider_blob, module_intermodule_provider_blob_len),
+        env);
+
+    ASTIA_CHECK(provider != nullptr);
+
+    if (provider == nullptr)
+        return;
+
+    const astia::u64 provider_value =
+        astia::mod::resolve_module_symbol("intermodule_value");
+
+    ASTIA_CHECK(provider_value != 0);
+    ASTIA_CHECK(run_loaded_sync(provider) == astia::mod::module_error::ok);
+
+    const astia::mod::loaded_module* consumer = load_module_sync(
+        blob(module_intermodule_consumer_blob, module_intermodule_consumer_blob_len),
+        env);
+
+    ASTIA_CHECK(consumer != nullptr);
+
+    if (consumer == nullptr)
+        return;
+
+    const int* imported = reinterpret_cast<const int*>(provider_value);
+
+    ASTIA_CHECK(imported != nullptr && *imported == 0x5a);
+
+    ASTIA_CHECK(run_loaded_sync(consumer) == astia::mod::module_error::ok);
+
+    const int* result = reinterpret_cast<const int*>(
+        astia::mod::resolve_module_symbol("intermodule_result"));
+
+    ASTIA_CHECK(result != nullptr && *result == 0x5a);
+
+    // The provider is pinned while the consumer imports from it.
+    ASTIA_CHECK(!unload_module_sync(provider));
+
+    // Once the importer is gone the provider unloads and its exports go.
+    ASTIA_CHECK(exit_loaded_sync(consumer));
+    ASTIA_CHECK(unload_module_sync(consumer));
+
+    ASTIA_CHECK(astia::mod::resolve_module_symbol("intermodule_value") != 0);
+
+    ASTIA_CHECK(exit_loaded_sync(provider));
+    ASTIA_CHECK(unload_module_sync(provider));
+
+    ASTIA_CHECK(astia::mod::resolve_module_symbol("intermodule_value") == 0);
 }

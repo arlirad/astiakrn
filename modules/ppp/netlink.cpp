@@ -58,7 +58,9 @@ namespace astia::ppp {
 
         struct status_dump : astia::net::handler<status_dump, ASTIA_NL_PPP_GET,
                                                  astia::net::message_kind::dump> {
-            static i32 fill(usz index, span<u8> payload) {
+            static i32 fill(usz index, span<const u8> request, span<u8> payload) {
+                (void) request;
+
                 return fill_status(index, payload);
             }
         };

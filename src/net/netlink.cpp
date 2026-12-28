@@ -513,11 +513,19 @@ namespace astia::net {
                     const netlink_entry& entry = found.value->entry;
 
                     if (entry.kind == message_kind::dump) {
-                        _dump       = dump_kind::family;
-                        _dump_entry = entry;
-                        _dump_type  = header.type;
-                        _dump_index = 0;
-                        _dump_seq   = header.seq;
+                        if (body_length > netlink_entry::dump_request_max)
+                            return queue_error(header.seq, -EINVAL, header.length);
+
+                        _dump                = dump_kind::family;
+                        _dump_entry          = entry;
+                        _dump_type           = header.type;
+                        _dump_index          = 0;
+                        _dump_seq            = header.seq;
+                        _dump_request_length = body_length;
+
+                        for (usz index = 0; index < body_length; ++index) {
+                            _dump_request[index] = body[index];
+                        }
 
                         return 0;
                     }
@@ -749,8 +757,9 @@ namespace astia::net {
                 else if (_dump == dump_kind::family && _dump_entry.fill != nullptr) {
                     u8 payload[netlink_payload_max];
 
-                    const i32 length =
-                        _dump_entry.fill(_dump_index, span<u8>(payload, sizeof payload));
+                    const i32 length = _dump_entry.fill(
+                        _dump_index, span<const u8>(_dump_request, _dump_request_length),
+                        span<u8>(payload, sizeof payload));
 
                     if (length > 0) {
                         ++_dump_index;
@@ -836,6 +845,8 @@ namespace astia::net {
             netlink_entry _dump_entry{};
             u16           _dump_type  = 0;
             usz           _dump_index = 0;
+            u8            _dump_request[netlink_entry::dump_request_max]{};
+            usz           _dump_request_length = 0;
 
             u32  _groups = 0; ///< Guarded by subscribers_lock.
             bool _listed = false;

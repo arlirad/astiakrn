@@ -30,6 +30,7 @@
 #endif
 
 #include "exports.hpp"
+#include "module_symbols.hpp"
 
 #if defined(__arm__)
 #include "../arch/armv7/module_layout.hpp"
@@ -87,6 +88,24 @@ namespace astia::mod {
         struct load_state {
             void* dso = nullptr;
         };
+
+        /// Records where the ELF loader placed each allocated section, so the
+        /// symbol registry can compute real symbol addresses.
+        inline constexpr usz section_placement_max = 64;
+
+        struct section_placements {
+            module_section_address entries[section_placement_max];
+            usz                    count = 0;
+        };
+
+        void record_section(void* context, u16 shndx, u64 address, u64 /*size*/) {
+            auto* placements = static_cast<section_placements*>(context);
+
+            if (placements == nullptr || placements->count == section_placement_max)
+                return;
+
+            placements->entries[placements->count++] = {shndx, address};
+        }
 
         struct unload_plan {
             usz                   index = 0;
@@ -510,6 +529,10 @@ namespace astia::mod {
         }
 
         void perform_unload(unload_plan& plan) {
+            // The provider is gone: drop its exports and import records.
+            // Unload was refused while anything still imported from it.
+            remove_module_symbols(plan.id);
+
             if (plan.unmap != nullptr && plan.base != nullptr)
                 plan.unmap(plan.context, plan.base, plan.size);
 
@@ -566,6 +589,10 @@ namespace astia::mod {
 
             if (slot.module.active_refs != 0 || slot.module.dependent_count != 0 ||
                 slot.module.callback_inflight != 0)
+                return module_error::busy;
+
+            // Another loaded module still imports symbols from this one.
+            if (module_symbols_in_use(slot.module.id))
                 return module_error::busy;
 
             if (slot.close_owner || slot.close_wait != nullptr)
@@ -766,7 +793,16 @@ namespace astia::mod {
                 context != nullptr)
                 return reinterpret_cast<u64>(static_cast<load_state*>(context)->dso);
 
-            return resolve(name);
+            const u64 kernel = resolve(name);
+
+            if (kernel != 0)
+                return kernel;
+
+            // Second half of the symbol space: exports of loaded modules.
+            if (const u64 exported = resolve_module_symbol(name); exported != 0)
+                return exported;
+
+            return 0;
         }
 
         elf::loader::env production_environment(load_state& state) {
@@ -793,8 +829,11 @@ namespace astia::mod {
             if (format_error != module_error::ok)
                 return format_error;
 
-            if (elf::loader::audit_relocatable(image) !=
-                elf::loader::relocatable_problem::none)
+            elf::loader::relocatable_diagnostic    audit_diagnostic{};
+            const elf::loader::relocatable_problem audit_problem =
+                elf::loader::audit_relocatable(image, &audit_diagnostic);
+
+            if (audit_problem != elf::loader::relocatable_problem::none)
                 return module_error::load_failed;
 
             if (options.dependencies.size() > max_module_dependencies)
@@ -820,8 +859,15 @@ namespace astia::mod {
             }
 
             elf::loader::image loaded{};
+            section_placements placements{};
+            elf::loader::env   local_env = env;
 
-            if (!elf::loader::load(image, env, loaded)) {
+            local_env.section     = record_section;
+            local_env.section_ctx = &placements;
+
+            elf::loader::relocatable_diagnostic load_diagnostic{};
+
+            if (!elf::loader::load(image, local_env, loaded, &load_diagnostic)) {
                 abandon_slot(index, id);
 
                 return module_error::load_failed;
@@ -933,6 +979,13 @@ namespace astia::mod {
                            ? module_error::invalid_argument
                            : dependency_error;
             }
+
+            // Publish the module's exports and record the imports it took,
+            // so later modules can link against it and it cannot unload
+            // while imported.
+            register_module_symbols(
+                id, image,
+                span<const module_section_address>(placements.entries, placements.count));
 
             return module_error::ok;
         }

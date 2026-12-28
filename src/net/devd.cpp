@@ -194,7 +194,9 @@ namespace astia::net {
         struct device_list_handler
             : handler<device_list_handler, ASTIA_NL_DEVD_GET_DEVICES,
                       message_kind::dump> {
-            static i32 fill(usz index, span<u8> payload) {
+            static i32 fill(usz index, span<const u8> request, span<u8> payload) {
+                (void) request;
+
                 arch::interrupt_spinlock_guard guard(records_lock);
 
                 usz seen = 0;

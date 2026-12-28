@@ -116,6 +116,7 @@ add_library(mod STATIC
         exports.cpp
         module.cpp
         module_image.cpp
+        module_symbols.cpp
         irq_route.cpp
         init.cpp
 )

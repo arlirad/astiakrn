@@ -732,9 +732,14 @@ namespace astia::elf::loader {
     }
 
     bool load(span<const u8> bytes, const env& e, image& out) {
+        return load(bytes, e, out, nullptr);
+    }
+
+    bool load(span<const u8> bytes, const env& e, image& out,
+              relocatable_diagnostic* diagnostic) {
         switch (kind_of(bytes)) {
         case kind::relocatable:
-            return load_relocatable(bytes, e, out);
+            return load_relocatable(bytes, e, out, diagnostic);
         case kind::executable:
         case kind::dyn:
             return load_executable(bytes, e, out);

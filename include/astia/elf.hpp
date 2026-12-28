@@ -122,14 +122,21 @@ namespace astia::elf::loader {
     using async_read_to_fn = core::task<i64> (*)(void* ctx, u64 destination, usz length,
                                                  u64 offset);
 
+    /// Reports where one allocated section was placed, so callers that need
+    /// per-symbol runtime addresses (the module symbol registry) can reuse the
+    /// loader's layout instead of duplicating it.
+    using section_fn = void (*)(void* ctx, u16 shndx, u64 address, u64 size);
+
     /// Caller-supplied environment: where memory comes from and how symbols
     /// are resolved.
     struct env {
-        void*      ctx     = nullptr;
-        map_fn     map     = nullptr;
-        unmap_fn   unmap   = nullptr;
-        resolve_fn resolve = nullptr;
-        copy_fn    copy    = nullptr;
+        void*      ctx         = nullptr;
+        map_fn     map         = nullptr;
+        unmap_fn   unmap       = nullptr;
+        resolve_fn resolve     = nullptr;
+        copy_fn    copy        = nullptr;
+        section_fn section     = nullptr;
+        void*      section_ctx = nullptr;
     };
 
     struct async_env {
@@ -258,6 +265,10 @@ namespace astia::elf::loader {
     /// Dispatch to the right loader based on kind_of(). Returns false for
     /// anything that is not a supported ELF image.
     bool load(span<const u8> bytes, const env& e, image& out);
+
+    /// As above; a rejected relocatable image fills `diagnostic`.
+    bool load(span<const u8> bytes, const env& e, image& out,
+              relocatable_diagnostic* diagnostic);
 
     inline bool load(const void* bytes, usz len, const env& e, image& out) {
         return load(span<const u8>(static_cast<const u8*>(bytes), len), e, out);
