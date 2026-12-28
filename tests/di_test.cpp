@@ -17,9 +17,14 @@ namespace {
         int value = 13;
     };
 
+    struct owned_service {
+        int value = 17;
+    };
+
     using test_context = astia::di::context_base<
         astia::di::singleton<singleton_service>, astia::di::transient<transient_service>,
-        astia::di::deferred<astia::di::singleton<external_service>>>;
+        astia::di::deferred<astia::di::singleton<external_service>>,
+        astia::di::owned<astia::di::singleton<owned_service>>>;
 
     void failure_callback(const char*) {}
 
@@ -76,6 +81,21 @@ ASTIA_TEST(di_deferred_provision_and_reference_access) {
 
     ASTIA_CHECK(&scoped_consumer.mediator_value() ==
                 scoped.resolve<astia::evt::mediator>());
+}
+
+ASTIA_TEST(di_owned_service_adopts_shared_pointer) {
+    test_context ctx{};
+
+    ASTIA_CHECK(ctx.get<owned_service>() == nullptr);
+
+    astia::mm::shptr<owned_service> service(new owned_service{});
+
+    ASTIA_CHECK(static_cast<bool>(service));
+
+    ctx.adopt(static_cast<astia::mm::shptr<owned_service>&&>(service));
+
+    ASTIA_CHECK(!service);
+    ASTIA_CHECK(ctx.resolve<owned_service>()->value == 17);
 }
 
 ASTIA_TEST(di_hardware_services_are_context_owned) {

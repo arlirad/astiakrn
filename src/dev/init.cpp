@@ -2,6 +2,7 @@
 #include <astia/dev/uart_platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/share.hpp>
 
 using logs = astia::log::context<"dev">::child<"framebuffer">;
 
@@ -14,9 +15,12 @@ using logs = astia::log::context<"dev">::child<"framebuffer">;
 
 namespace astia::dev {
     static core::task<void> step_partitioner(init::context& ctx) {
-        static blk::partitioner partitions{};
+        auto partitions = mm::share<blk::partitioner>();
 
-        ctx.provide(partitions);
+        if (!partitions)
+            co_return astia::error_t::enomem;
+
+        ctx.adopt(static_cast<mm::shptr<blk::partitioner>&&>(partitions));
 
         co_return astia::error_t::enone;
     }
@@ -79,7 +83,7 @@ namespace astia::dev {
     }
 } // namespace astia::dev
 
-ASTIA_INIT_STEP(devices, partitioner, astia::dev::step_partitioner, "di")
+ASTIA_INIT_STEP(devices, partitioner, astia::dev::step_partitioner, "di", "heap")
 ASTIA_INIT_STEP(early, uart16550, astia::dev::step_uart16550)
 ASTIA_INIT_STEP(devices, uart16550_irq, astia::dev::step_uart16550_irq, "uart16550",
                 "interrupts", "fs")
