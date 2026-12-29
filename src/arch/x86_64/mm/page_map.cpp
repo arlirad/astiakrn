@@ -81,8 +81,8 @@ namespace astia::arch {
         /// Kernel-half translations come from tables shared by every address
         /// space, so they are marked global: a CR3 write must not evict them.
         /// The low half is process-private and stays non-global.
-        u64 with_kernel_global(usz slot, u64 leaf) {
-            return slot >= kernel_slot ? leaf | entry_global : leaf;
+        u64 with_kernel_global(usz slot, u64 leaf, bool local = false) {
+            return slot >= kernel_slot && !local ? leaf | entry_global : leaf;
         }
 
         // The one top-level slot each map keeps for itself: its entry points
@@ -403,10 +403,11 @@ namespace astia::arch {
         /// cached stops being valid: the entry was present before the write,
         /// or a 2 MiB entry covering it was just split. A fresh mapping has
         /// no cached translation to drop.
-        void commit_leaf_change(const page_map& owner, vaddr_t virt, bool was_cached) {
+        void commit_leaf_change(const page_map& owner, vaddr_t virt, bool was_cached,
+                                bool remote = true) {
             page_map::invalidate(virt);
 
-            if (!was_cached)
+            if (!was_cached || !remote)
                 return;
 
 #ifdef ASTIA_HOST_TEST
@@ -630,8 +631,9 @@ namespace astia::arch {
 
         const usz slot = pml4_index(virt);
 
-        bool split  = false;
-        bool cached = false;
+        bool       split  = false;
+        bool       cached = false;
+        const bool local  = has_flag(flags, page_flags::local);
 
         {
             interrupt_spinlock_guard guard(table_lock(slot));
@@ -670,14 +672,14 @@ namespace astia::arch {
 
             const u64 previous = pte;
             const u64 leaf =
-                with_kernel_global(slot, (phys & address_mask) | to_leaf(flags));
+                with_kernel_global(slot, (phys & address_mask) | to_leaf(flags), local);
 
             pte = leaf;
 
             cached = split || ((previous & entry_present) != 0 && previous != leaf);
         }
 
-        commit_leaf_change(*this, virt, cached);
+        commit_leaf_change(*this, virt, cached, !local);
 
         return true;
     }

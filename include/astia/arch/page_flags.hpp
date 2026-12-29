@@ -28,6 +28,9 @@ namespace astia::arch {
         /// it. x86_64 encodes this as the PAT bit with PCD/PWT clear, which
         /// requires IA32_PAT entry 4 to be programmed as WC.
         write_combining = 1ull << 8,
+        /// The mapping is owned by the current physical window lease. The
+        /// backend may keep TLB invalidation local while the lease is held.
+        local = 1ull << 9,
     };
 
     constexpr page_flags operator|(page_flags a, page_flags b) {

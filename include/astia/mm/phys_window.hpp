@@ -26,15 +26,15 @@ namespace astia::mm {
         }
 
         bool map(usz index, paddr_t physical, arch::page_flags flags = default_flags) {
-            return _mapping.remap(index, physical, flags);
+            return _mapping.remap(index, physical, local_flags(flags));
         }
 
         bool map(paddr_t physical, usz bytes, arch::page_flags flags = default_flags) {
-            return _mapping.map(physical, bytes, flags);
+            return _mapping.map(physical, bytes, local_flags(flags));
         }
 
         bool remap(usz index, paddr_t physical, arch::page_flags flags = default_flags) {
-            return _mapping.remap(index, physical, flags);
+            return _mapping.remap(index, physical, local_flags(flags));
         }
 
         void release() {
@@ -62,6 +62,10 @@ namespace astia::mm {
                                                           arch::page_flags::no_execute;
 
         private:
+        static constexpr arch::page_flags local_flags(arch::page_flags flags) {
+            return flags | arch::page_flags::local;
+        }
+
         kernel_mapping _mapping;
     };
 } // namespace astia::mm
