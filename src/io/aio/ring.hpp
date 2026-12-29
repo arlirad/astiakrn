@@ -186,6 +186,7 @@ namespace astia::io::aio::ring {
         bool       kernel_buffers;
         alignas(8) atomic<u64> armed_mask;
         alignas(8) atomic<u64> signal_mask;
+        alignas(8) atomic<u64> parked_mask;
         parked_op      park[parked_slot_count];
         parked_cleanup cleanup;
         alignas(mm::page_size) u8 map[mapping_pages * mm::page_size];
@@ -241,6 +242,9 @@ namespace astia::io::aio::ring {
     long map_ring_for_user(ring_slot& slot, u32 index, proc::process* owner, u64* out);
     void unmap_ring_user(ring_slot& slot, proc::process* owner);
 
+    inline void note_parked(ring_slot& slot, u32 park_index);
+    inline void clear_parked(ring_slot& slot, u32 park_index);
+
     /// Claim a parked-operation slot on `slot` and account it globally, so
     /// the deferred-ready scan can skip rings with nothing parked.  Returns
     /// nullptr when every slot is in flight.  Caller holds the ring lock.
@@ -254,6 +258,7 @@ namespace astia::io::aio::ring {
             slot.park[i].owner      = parked_op::claim::none;
             slot.park[i].slot       = &slot;
 
+            note_parked(slot, i);
             detail::state().parked_total.fetch_add(1, memory_order::release);
 
             return &slot.park[i];
@@ -262,9 +267,13 @@ namespace astia::io::aio::ring {
         return nullptr;
     }
 
-    inline void release_park_slot(ring_slot&, parked_op& op) {
+    inline void release_park_slot(ring_slot& slot, parked_op& op) {
         if (!op.used)
             return;
+
+        const auto offset = static_cast<usz>(&op - slot.park);
+        if (offset < parked_slot_count)
+            clear_parked(slot, static_cast<u32>(offset));
 
         op.clear();
         detail::state().parked_total.fetch_sub(1, memory_order::release);
@@ -337,6 +346,47 @@ namespace astia::io::aio::ring {
         if (previous == bit)
             detail::state().armed_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
                                                         memory_order::acq_rel);
+    }
+
+    /// Rings with at least one occupied park slot.  The deferred-ready scan
+    /// uses this mask so an idle submit skips unused rings instead of walking
+    /// every registry slot on each wakeup.
+    inline u64 parked_ring_bitmap() {
+        return detail::state().parked_ring_bitmap.load(memory_order::acquire);
+    }
+
+    inline u64 parked_mask(const ring_slot& slot) {
+        return const_cast<ring_slot&>(slot).parked_mask.load(memory_order::acquire);
+    }
+
+    inline void note_parked(ring_slot& slot, u32 park_index) {
+        if (park_index >= parked_slot_count)
+            return;
+
+        const u64 previous =
+            slot.parked_mask.fetch_or(u64{1} << park_index, memory_order::acq_rel);
+
+        if (previous == 0)
+            detail::state().parked_ring_bitmap.fetch_or(u64{1} << slot.pool_index,
+                                                        memory_order::acq_rel);
+    }
+
+    inline void clear_parked(ring_slot& slot, u32 park_index) {
+        if (park_index >= parked_slot_count)
+            return;
+
+        const u64 bit      = u64{1} << park_index;
+        const u64 previous = slot.parked_mask.fetch_and(~bit, memory_order::acq_rel);
+
+        if (previous == bit)
+            detail::state().parked_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
+                                                         memory_order::acq_rel);
+    }
+
+    inline void clear_all_parked(ring_slot& slot) {
+        if (slot.parked_mask.exchange(0, memory_order::acq_rel) != 0)
+            detail::state().parked_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
+                                                         memory_order::acq_rel);
     }
 
     void clear_all_armed(ring_slot& slot);

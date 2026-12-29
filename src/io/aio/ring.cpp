@@ -335,6 +335,7 @@ namespace astia::io::aio::ring {
 
             clear_armed(slot, i);
             clear_signalable(slot, i);
+            clear_parked(slot, i);
 
             cleanup.handles[i]    = static_cast<mm::shptr<fs::open_file>&&>(op.handle);
             cleanup.operations[i] = op.operation;
@@ -376,6 +377,7 @@ namespace astia::io::aio::ring {
             detach_parked(slot, cleanup);
             clear_all_armed(slot);
             clear_all_signalable(slot);
+            clear_all_parked(slot);
             __builtin_memset(slot.map, 0, sizeof slot.map);
 
             slot.user_base = 0;
