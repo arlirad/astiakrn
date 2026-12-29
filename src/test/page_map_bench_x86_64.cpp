@@ -14,8 +14,10 @@ namespace astia::test {
 
         constexpr usz              sample_pages = 32;
         constexpr usz              iterations   = 8192;
+        constexpr usz              table_pages  = 512;
         constexpr arch::page_flags rw =
             arch::page_flags::present | arch::page_flags::writable;
+        constexpr u64 address_mask = 0x000FFFFFFFFFF000ull;
 
         volatile u64 sink = 0;
 
@@ -101,6 +103,62 @@ namespace astia::test {
 
             return true;
         }
+
+        u64* direct_pt(const arch::page_map& map, vaddr_t virt) {
+            auto* pml4 =
+                reinterpret_cast<u64*>(astia::arch::direct_map_base + map.root());
+            const u64 pml4e = pml4[(virt >> 39) & 0x1ff];
+            auto*     pdpt  = reinterpret_cast<u64*>(astia::arch::direct_map_base +
+                                                     (pml4e & address_mask));
+            const u64 pdpe  = pdpt[(virt >> 30) & 0x1ff];
+            auto*     pd    = reinterpret_cast<u64*>(astia::arch::direct_map_base +
+                                                     (pdpe & address_mask));
+            const u64 pde   = pd[(virt >> 21) & 0x1ff];
+
+            return reinterpret_cast<u64*>(astia::arch::direct_map_base +
+                                          (pde & address_mask));
+        }
+
+        volatile u64* recursive_pt(vaddr_t virt) {
+            return reinterpret_cast<volatile u64*>(
+                astia::arch::recursive_base | (((virt >> 39) & 0x1ff) << 30) |
+                (((virt >> 30) & 0x1ff) << 21) | (((virt >> 21) & 0x1ff) << 12));
+        }
+
+        u64 direct_table_reads(const arch::page_map& map, vaddr_t virt, usz count) {
+            auto*     table = reinterpret_cast<volatile u64*>(direct_pt(map, virt));
+            u64       value = 0;
+            const u64 start = astia::arch::x86_64::tsc::read();
+
+            for (usz index = 0; index < count; ++index)
+                value ^= table[index];
+
+            const u64 end = astia::arch::x86_64::tsc::read();
+            sink ^= value;
+
+            return elapsed_cycles(start, end);
+        }
+
+        u64 editor_table_reads(arch::page_map& editor, vaddr_t virt, usz count) {
+            auto* kernel = astia::arch::kernel_page_map();
+            u64   value  = 0;
+
+            if (kernel == nullptr)
+                return 0;
+
+            const u64 start = astia::arch::x86_64::tsc::read();
+            editor.activate();
+
+            auto* table = recursive_pt(virt);
+            for (usz index = 0; index < count; ++index)
+                value ^= table[index];
+
+            kernel->activate();
+            const u64 end = astia::arch::x86_64::tsc::read();
+            sink ^= value;
+
+            return elapsed_cycles(start, end);
+        }
     } // namespace
 
     bool run_page_map_bench() {
@@ -152,6 +210,53 @@ namespace astia::test {
                    static_cast<unsigned long long>(temporary_setup_cycles),
                    static_cast<unsigned long long>(sink));
 
+        auto*         kernel         = astia::arch::kernel_page_map();
+        const vaddr_t shared_address = astia::arch::kernel_base + (1ull << 30);
+
+        if (kernel == nullptr || !kernel->map_4k(shared_address, frames[0], rw)) {
+            logs::error("editor map setup failed");
+            temporary.release();
+            stable.release();
+            release_samples(frames);
+
+            return false;
+        }
+
+        {
+            arch::page_map editor = arch::page_map::create(kernel);
+            if (!editor.valid()) {
+                logs::error("editor map setup failed");
+                (void) kernel->unmap(shared_address);
+                temporary.release();
+                stable.release();
+                release_samples(frames);
+
+                return false;
+            }
+
+            const u64 direct_one   = direct_table_reads(*kernel, shared_address, 1);
+            const u64 direct_eight = direct_table_reads(*kernel, shared_address, 8);
+            const u64 direct_64    = direct_table_reads(*kernel, shared_address, 64);
+            const u64 direct_512 =
+                direct_table_reads(*kernel, shared_address, table_pages);
+            const u64 edit_one   = editor_table_reads(editor, shared_address, 1);
+            const u64 edit_eight = editor_table_reads(editor, shared_address, 8);
+            const u64 edit_64    = editor_table_reads(editor, shared_address, 64);
+            const u64 edit_512 = editor_table_reads(editor, shared_address, table_pages);
+
+            logs::info("editor_reads direct={%llu,%llu,%llu,%llu} "
+                       "cr3_recursive={%llu,%llu,%llu,%llu}",
+                       static_cast<unsigned long long>(direct_one),
+                       static_cast<unsigned long long>(direct_eight),
+                       static_cast<unsigned long long>(direct_64),
+                       static_cast<unsigned long long>(direct_512),
+                       static_cast<unsigned long long>(edit_one),
+                       static_cast<unsigned long long>(edit_eight),
+                       static_cast<unsigned long long>(edit_64),
+                       static_cast<unsigned long long>(edit_512));
+        }
+
+        (void) kernel->unmap(shared_address);
         temporary.release();
         stable.release();
         release_samples(frames);
