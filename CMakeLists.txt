@@ -77,6 +77,7 @@ endif()
 
 # Host-side unit tests (built with the system toolchain, run via CTest).
 option(ASTIA_BUILD_TESTS "Build and register host-side unit tests" OFF)
+option(ASTIA_PAGE_MAP_BENCH "Build the x86_64 page-table access benchmark image" OFF)
 
 include(${ASTIA_CMAKE_DIR}/AstiaCTest.cmake)
 

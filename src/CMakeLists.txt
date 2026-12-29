@@ -1098,9 +1098,19 @@ add_executable(astiakrn_test
         test/selftest.cpp
         ${ASTIA_SELFTEST_ARCH_SOURCE}
 )
+if (ASTIA_PAGE_MAP_BENCH AND ARCH STREQUAL "x86_64")
+    target_sources(astiakrn_test PRIVATE test/page_map_bench_x86_64.cpp)
+endif ()
 astia_configure_kernel(astiakrn_test)
-target_compile_definitions(astiakrn_test PRIVATE ASTIA_RUN_SELFTEST=1
-        ASTIA_FRAMEBUFFER_CONSOLE=0)
+target_compile_definitions(astiakrn_test PRIVATE ASTIA_FRAMEBUFFER_CONSOLE=0)
+if (ASTIA_PAGE_MAP_BENCH)
+    target_compile_definitions(astiakrn_test PRIVATE
+            ASTIA_PAGE_MAP_BENCH=1
+            ASTIA_RUN_SELFTEST=0
+            ASTIA_RUN_LIFECYCLE=0)
+else ()
+    target_compile_definitions(astiakrn_test PRIVATE ASTIA_RUN_SELFTEST=1)
+endif ()
 astia_generate_module_symbols(astiakrn_test)
 
 add_executable(astiakrn_runtime
