@@ -114,7 +114,7 @@ namespace astia::ppp {
         {
             core::spinlock_guard guard(_lock);
 
-            if (_running)
+            if (_running || _stopping)
                 return -EALREADY;
 
             _node          = static_cast<mm::shptr<fs::file>&&>(node);
@@ -149,15 +149,31 @@ namespace astia::ppp {
     }
 
     long session::stop(const astia_ppp_down& request) {
-        core::spinlock_guard guard(_lock);
+        core::clsource* cancellation = nullptr;
 
-        if (!_running)
-            return -ENODEV;
+        {
+            core::spinlock_guard guard(_lock);
 
-        if (request.ifname[0] != '\0' && !same_name(request.ifname, _netdev.name()))
-            return -ENODEV;
+            if (!_running)
+                return -ENODEV;
 
-        _source.cancel();
+            if (request.ifname[0] != '\0' && !same_name(request.ifname, _netdev.name()))
+                return -ENODEV;
+
+            if (_stopping)
+                return 0;
+
+            _stopping    = true;
+            cancellation = &_source;
+        }
+
+        (void) cancellation->cancel();
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            _stopping = false;
+        }
 
         return 0;
     }
