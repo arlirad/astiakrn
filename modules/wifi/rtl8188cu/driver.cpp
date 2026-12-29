@@ -65,7 +65,7 @@ namespace {
 
     arch_delay wait_impl;
 
-    constexpr char firmware_path[] = "/firmware/rtl8192cufw.bin";
+    constexpr char firmware_path[] = "/mod/firmware/rtl8192cufw.bin";
     // Four MCU pages plus the 32-byte header.
     constexpr astia::usz firmware_pages = 5;
 } // namespace
