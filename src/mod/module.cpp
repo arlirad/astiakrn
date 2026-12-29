@@ -10,7 +10,6 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/layout.hpp>
-#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
@@ -20,6 +19,7 @@
 #include <astia/di/context.hpp>
 #include <astia/elf.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/module.hpp>
 #include <astia/span.hpp>
@@ -734,10 +734,11 @@ namespace astia::mod {
 #else
                 const u64 virt = phys + offset;
 #endif
-                if (!astia::arch::kernel_page_map()->map(
+                auto space = astia::mm::address_space::kernel();
+                if (!space.map(
                         virt, phys + offset, 1,
-                        astia::arch::page_flags::present |
-                            astia::arch::page_flags::writable)) {
+                        astia::mm::mapping_flags::present |
+                            astia::mm::mapping_flags::writable)) {
                     mm::kernel_frames().release(phys, frames);
 
                     return nullptr;
@@ -888,16 +889,16 @@ namespace astia::mod {
             // map is a separate alias over huge pages and keeps the current
             // writable mapping.
             if (loaded.exec_size != 0) {
-                arch::page_map* map = arch::kernel_page_map();
+                auto map = mm::address_space::kernel();
 
                 const u64 text = reinterpret_cast<u64>(loaded.base) + loaded.exec_offset;
 
-                bool protected_text = map != nullptr && map->valid();
+                bool protected_text = map.valid();
 
                 for (u64 page = 0; protected_text && page < loaded.exec_size;
                      page += mm::page_size) {
                     protected_text =
-                        map->protect(text + page, 1, arch::page_flags::present);
+                        map.protect(text + page, 1, mm::mapping_flags::present);
                 }
 
                 if (!protected_text) {

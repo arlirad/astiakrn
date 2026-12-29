@@ -4,6 +4,7 @@
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 #include "exec/hooks.hpp"
 #include "exec/permission.hpp"
@@ -48,6 +49,7 @@ namespace astia::proc {
             u64  pages  = 0;
             bool used   = false;
             bool mapped = false;
+            mm::kernel_mapping kernel_alias;
         };
 
         struct image_map {
@@ -84,6 +86,7 @@ namespace astia::proc {
                     seg.mapped = false;
                 }
 
+                seg.kernel_alias.release();
                 mm::kernel_frames().release(seg.frames, seg.pages);
 
                 seg.used = false;
@@ -130,6 +133,21 @@ namespace astia::proc {
             if (frames == mm::allocator::invalid_frame)
                 return nullptr;
 
+            auto& segment = image.segs[image.count];
+            segment.virt   = base;
+            segment.frames = frames;
+            segment.pages  = pages;
+            segment.used   = true;
+
+            if (!segment.kernel_alias.map(
+                    frames, pages * elf::loader::page_size,
+                    mm::mapping_flags::present | mm::mapping_flags::writable |
+                        mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+                mm::kernel_frames().release(frames, pages);
+
+                return nullptr;
+            }
+
             for (u64 page = 0; page < pages; ++page) {
                 if (!image.map->map(
                         base + page * elf::loader::page_size,
@@ -137,13 +155,14 @@ namespace astia::proc {
                         mm::mapping_flags::present | mm::mapping_flags::writable |
                             mm::mapping_flags::user | mm::mapping_flags::no_execute)) {
                     unmap_run(*image.map, base, page);
+                    segment.kernel_alias.release();
                     mm::kernel_frames().release(frames, pages);
 
                     return nullptr;
                 }
             }
 
-            image.segs[image.count] = mapped_segment{base, frames, pages, true, true};
+            segment.mapped = true;
 
             ++image.count;
 
@@ -164,8 +183,7 @@ namespace astia::proc {
                         seg.pages * elf::loader::page_size - (address - seg.virt))
                     continue;
 
-                auto* destination =
-                    static_cast<u8*>(mm::kernel_frames().to_virt(seg.frames));
+                auto* destination = static_cast<u8*>(seg.kernel_alias.mapped_address());
 
                 u8* const written = destination + (address - seg.virt);
 
@@ -215,7 +233,7 @@ namespace astia::proc {
                     length > span - (address - seg.virt))
                     continue;
 
-                destination = static_cast<u8*>(mm::kernel_frames().to_virt(seg.frames)) +
+                destination = static_cast<u8*>(image.segs[i].kernel_alias.mapped_address()) +
                               (address - seg.virt);
 
                 return true;
@@ -236,6 +254,7 @@ namespace astia::proc {
 
                     segment.mapped = false;
 
+                    segment.kernel_alias.release();
                     mm::kernel_frames().release(segment.frames, segment.pages);
 
                     segment.used = false;
@@ -708,6 +727,7 @@ namespace astia::proc {
                 return false;
             }
 
+            seg.kernel_alias.release();
             seg.mapped = false;
             seg.used   = false;
         }
