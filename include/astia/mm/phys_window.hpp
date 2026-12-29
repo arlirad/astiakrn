@@ -63,7 +63,11 @@ namespace astia::mm {
 
         private:
         static constexpr arch::page_flags local_flags(arch::page_flags flags) {
-            return flags | arch::page_flags::local;
+            const u64 value = static_cast<u64>(flags);
+
+            return static_cast<arch::page_flags>(
+                (value & ~static_cast<u64>(arch::page_flags::global)) |
+                static_cast<u64>(arch::page_flags::local));
         }
 
         kernel_mapping _mapping;

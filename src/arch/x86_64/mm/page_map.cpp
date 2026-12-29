@@ -82,7 +82,10 @@ namespace astia::arch {
         /// space, so they are marked global: a CR3 write must not evict them.
         /// The low half is process-private and stays non-global.
         u64 with_kernel_global(usz slot, u64 leaf, bool local = false) {
-            return slot >= kernel_slot && !local ? leaf | entry_global : leaf;
+            if (local)
+                return leaf & ~entry_global;
+
+            return slot >= kernel_slot ? leaf | entry_global : leaf;
         }
 
         // The one top-level slot each map keeps for itself: its entry points
