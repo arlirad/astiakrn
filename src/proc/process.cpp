@@ -989,6 +989,9 @@ namespace astia::proc {
         _descriptors.clear_all();
 
         for (u32 i = 0; i < _thread_capacity; ++i) {
+            if (_threads[i] && _threads[i]->global_admitted())
+                release_global_thread();
+
             _threads[i] = {};
 
             _threads[i].~shptr();
@@ -1066,21 +1069,30 @@ namespace astia::proc {
             !ensure_thread_capacity(_thread_count + 1))
             return false;
 
-        const u32 scan_limit = limit < _thread_capacity ? limit : _thread_capacity;
+        u32 free_slot = ~u32{};
 
-        for (u32 i = 0; i < scan_limit; ++i) {
+        for (u32 i = 0; i < _thread_capacity; ++i) {
+            if (i >= limit)
+                break;
+
             if (!_threads[i]) {
-                value->owner_slot(i);
+                free_slot = i;
 
-                _threads[i] = value;
-
-                ++_thread_count;
-
-                return true;
+                break;
             }
         }
 
-        return false;
+        if (free_slot == ~u32{} || !try_admit_global_thread())
+            return false;
+
+        value->owner_slot(free_slot);
+        value->global_admitted(true);
+
+        _threads[free_slot] = value;
+
+        ++_thread_count;
+
+        return true;
     }
 
     mm::shptr<thread> process::thread_at(u32 index) const {
@@ -1655,6 +1667,11 @@ namespace astia::proc {
                 if (_thread_count != 0)
                     --_thread_count;
 
+                if (value->global_admitted()) {
+                    value->global_admitted(false);
+                    release_global_thread();
+                }
+
                 return taken;
             }
         }
@@ -1693,6 +1710,11 @@ namespace astia::proc {
 
                     if (_thread_count != 0)
                         --_thread_count;
+
+                    if (value->global_admitted()) {
+                        value->global_admitted(false);
+                        release_global_thread();
+                    }
 
                     break;
                 }

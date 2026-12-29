@@ -9,7 +9,9 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/sysvars.hpp>
 
+#include "../src/proc/limits.hpp"
 #include "../src/proc/process.hpp"
 #include "../src/proc/thread.hpp"
 #include "support/test.hpp"
@@ -92,6 +94,8 @@ ASTIA_TEST(thread_at_returns_a_live_thread_for_an_occupied_slot) {
     ASTIA_CHECK(snapshot->tid() == 42);
     ASTIA_CHECK(snapshot->owner() == p);
     ASTIA_CHECK(snapshot->state() != thread_state::dead);
+
+    ASTIA_CHECK(p->take_thread(value.get()).get() == value.get());
 }
 
 ASTIA_TEST(thread_at_keeps_the_thread_alive_after_the_slot_is_cleared) {
@@ -236,4 +240,47 @@ ASTIA_TEST(thread_at_survives_concurrent_add_and_remove) {
     for (astia::u32 i = 0; i < observed_slots; ++i) {
         ASTIA_CHECK(!p->thread_at(i));
     }
+}
+
+ASTIA_TEST(global_and_per_process_thread_limits_are_independent) {
+    ASTIA_CHECK(astia::proc::register_process_limit_sysvars());
+
+    const auto global_limit  = astia::sysvars::find("proc.max_threads");
+    const auto process_limit = astia::sysvars::find("proc.max_threads_per_process");
+
+    ASTIA_CHECK(global_limit);
+    ASTIA_CHECK(process_limit);
+    ASTIA_CHECK(astia::sysvars::store(global_limit.value, 4));
+    ASTIA_CHECK(astia::sysvars::store(process_limit.value, 1));
+
+    alignas(process) static unsigned char first_storage[sizeof(process)];
+    alignas(process) static unsigned char second_storage[sizeof(process)];
+    auto*                                 first  = make_process(first_storage);
+    auto*                                 second = make_process(second_storage);
+
+    auto first_value  = make_thread(*first, 500);
+    auto second_value = make_thread(*second, 501);
+    auto first_extra  = make_thread(*first, 502);
+
+    ASTIA_CHECK(first->add_thread(first_value));
+    ASTIA_CHECK(!first->add_thread(first_extra));
+    ASTIA_CHECK(second->add_thread(second_value));
+
+    ASTIA_CHECK(astia::sysvars::store(process_limit.value, 2));
+    ASTIA_CHECK(first->add_thread(first_extra));
+
+    auto second_extra = make_thread(*second, 503);
+
+    ASTIA_CHECK(astia::sysvars::store(global_limit.value, 3));
+    ASTIA_CHECK(!second->add_thread(second_extra));
+    ASTIA_CHECK(astia::sysvars::store(global_limit.value, 4));
+    ASTIA_CHECK(second->add_thread(second_extra));
+
+    ASTIA_CHECK(first->take_thread(first_value.get()).get() == first_value.get());
+    ASTIA_CHECK(first->take_thread(first_extra.get()).get() == first_extra.get());
+    ASTIA_CHECK(second->take_thread(second_value.get()).get() == second_value.get());
+    ASTIA_CHECK(second->take_thread(second_extra.get()).get() == second_extra.get());
+
+    ASTIA_CHECK(astia::sysvars::store(global_limit.value, 4096));
+    ASTIA_CHECK(astia::sysvars::store(process_limit.value, 256));
 }
