@@ -177,7 +177,7 @@ namespace astia::mm {
         if (map == nullptr)
             return false;
 
-        if (!map->map_4k(_base + static_cast<u64>(index) * page_size, physical, flags))
+        if (!map->map(_base + static_cast<u64>(index) * page_size, physical, 1, flags))
             return false;
 
         _installed[index] = 1;
@@ -195,7 +195,7 @@ namespace astia::mm {
         if (map == nullptr)
             return false;
 
-        if (!map->map_4k(_base + static_cast<u64>(index) * page_size, physical, flags))
+        if (!map->map(_base + static_cast<u64>(index) * page_size, physical, 1, flags))
             return false;
 
         if (_installed[index] == 0) {
@@ -227,16 +227,30 @@ namespace astia::mm {
         if (!reserve(pages))
             return false;
 
-        for (usz index = 0; index < pages; ++index) {
-            const u64 delta = static_cast<u64>(index) * page_size;
+        auto* map = arch::kernel_page_map();
+        if (map == nullptr) {
+            release();
 
-            if (page > ~u64{0} - delta || !install(index, page + delta, flags)) {
-                release();
-
-                return false;
-            }
+            return false;
         }
 
+        if (!map->map(_base, page, pages, flags)) {
+            // page_map::map may have installed a prefix before reporting an
+            // allocation failure. Mark every slot so release() tears down any
+            // partial mapping; unmapping an absent slot is harmless.
+            for (usz index = 0; index < pages; ++index)
+                _installed[index] = 1;
+
+            _mapped = pages;
+            release();
+
+            return false;
+        }
+
+        for (usz index = 0; index < pages; ++index)
+            _installed[index] = 1;
+
+        _mapped = pages;
         _offset = offset;
 
         return true;

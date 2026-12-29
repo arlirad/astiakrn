@@ -770,6 +770,114 @@ namespace astia::arch {
         return true;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz pages, page_flags flags) {
+        if (!valid() || pages == 0 || !is_canonical(virt) ||
+            (virt & mm::page_mask) != 0 || (phys & mm::page_mask) != 0)
+            return false;
+
+        if (pages > (~u64{0} - virt) / mm::page_size)
+            return false;
+
+        const u64 last_virt = virt + (static_cast<u64>(pages) - 1) * mm::page_size;
+        if (!is_canonical(last_virt))
+            return false;
+
+        if (pages > (~u64{0} - phys) / mm::page_size)
+            return false;
+
+        const u64 last_phys = phys + (static_cast<u64>(pages) - 1) * mm::page_size;
+        if (!physical_encodable(last_phys))
+            return false;
+
+        const usz first_slot = pml4_index(virt);
+        const usz last_slot  = pml4_index(last_virt);
+        if (first_slot <= recursive_slot && recursive_slot <= last_slot)
+            return false;
+
+        const bool local  = has_flag(flags, page_flags::local);
+        usz        mapped = 0;
+
+        while (mapped < pages) {
+            const vaddr_t current_virt = virt + static_cast<u64>(mapped) * mm::page_size;
+            const paddr_t current_phys = phys + static_cast<u64>(mapped) * mm::page_size;
+            constexpr usz large_pages  = (2ull << 20) / mm::page_size;
+
+            if (has_flag(flags, page_flags::large) && pages - mapped >= large_pages &&
+                (current_virt & ((2ull << 20) - 1)) == 0 &&
+                (current_phys & ((2ull << 20) - 1)) == 0) {
+                if (map_2m(current_virt, current_phys, flags)) {
+                    mapped += large_pages;
+                    continue;
+                }
+            }
+
+            const usz chunk_limit =
+                static_cast<usz>((2ull << 20) - (current_virt & ((2ull << 20) - 1))) /
+                mm::page_size;
+            const usz chunk = pages - mapped < chunk_limit ? pages - mapped : chunk_limit;
+            bool      cached[512]{};
+            bool      split = false;
+
+            {
+                const usz                slot = pml4_index(current_virt);
+                interrupt_spinlock_guard guard(table_lock(slot));
+                u64*                     pml4 = root_table(*this);
+
+                const bool new_kernel_slot =
+                    slot >= kernel_slot && (pml4[slot] & entry_present) == 0;
+                u64* pdpt = ensure_table(*this, current_virt, table_level::pdpt,
+                                         pml4[slot], flags);
+                if (pdpt == nullptr)
+                    return false;
+
+                if (new_kernel_slot)
+                    publish_kernel_entry_locked(slot, pml4[slot]);
+
+                u64* pd = ensure_table(*this, current_virt, table_level::pd,
+                                       pdpt[pdpt_index(current_virt)], flags);
+                if (pd == nullptr)
+                    return false;
+
+                u64& pde = pd[pd_index(current_virt)];
+                if ((pde & (entry_present | entry_huge)) ==
+                    (entry_present | entry_huge)) {
+                    if (!split_2m(*this, current_virt, pde))
+                        return false;
+
+                    split = true;
+                }
+
+                u64* pt = ensure_table(*this, current_virt, table_level::pt, pde, flags);
+                if (pt == nullptr)
+                    return false;
+
+                for (usz index = 0; index < chunk; ++index) {
+                    const u64 previous = pt[pt_index(current_virt) + index];
+                    const u64 leaf     = with_kernel_global(
+                        slot,
+                        (current_phys + static_cast<u64>(index) * mm::page_size) |
+                            to_leaf(flags),
+                        local);
+
+                    pt[pt_index(current_virt) + index] = leaf;
+                    cached[index] =
+                        split || ((previous & entry_present) != 0 && previous != leaf);
+                }
+            }
+
+            for (usz index = 0; index < chunk; ++index) {
+                if (cached[index])
+                    commit_leaf_change(
+                        *this, current_virt + static_cast<u64>(index) * mm::page_size,
+                        true, !local);
+            }
+
+            mapped += chunk;
+        }
+
+        return true;
+    }
+
     bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !is_canonical(virt))
             return false;

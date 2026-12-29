@@ -79,6 +79,11 @@ namespace astia::arch {
         /// Map one 4 KiB page. Splits a 2 MiB page if one is in the way.
         bool map_4k(vaddr_t virt, paddr_t phys, page_flags flags);
 
+        /// Map count base pages (`mm::page_size` bytes each). `large` asks the
+        /// backend to use larger leaf mappings where its hardware and the
+        /// range alignment permit it.
+        bool map(vaddr_t virt, paddr_t phys, usz count, page_flags flags);
+
         /// Map one 2 MiB page. Fails if a 4 KiB table already covers `virt`.
         bool map_2m(vaddr_t virt, paddr_t phys, page_flags flags);
 
@@ -214,4 +219,42 @@ namespace astia::arch {
     paddr_t host_page_map_installed_root();
     void    host_page_map_reset();
 #endif
+
+    namespace detail {
+        /// Portable fallback for the generic map() entry point. Architectures
+        /// with a cheaper range walker may provide their own implementation;
+        /// this path preserves the common large-page hint semantics.
+        template <typename Map>
+        bool map_pages(Map& map, vaddr_t virt, paddr_t phys, usz count,
+                       page_flags flags) {
+            if (count == 0 || count > (~u64{0} - virt) / mm::page_size ||
+                count > (~u64{0} - phys) / mm::page_size)
+                return false;
+
+            constexpr usz large_pages = (2ull << 20) / mm::page_size;
+            usz           offset      = 0;
+
+            while (offset < count) {
+                const vaddr_t current_virt =
+                    virt + static_cast<u64>(offset) * mm::page_size;
+                const paddr_t current_phys =
+                    phys + static_cast<u64>(offset) * mm::page_size;
+
+                if (has_flag(flags, page_flags::large) && count - offset >= large_pages &&
+                    (current_virt & ((2ull << 20) - 1)) == 0 &&
+                    (current_phys & ((2ull << 20) - 1)) == 0 &&
+                    map.map_2m(current_virt, current_phys, flags)) {
+                    offset += large_pages;
+                    continue;
+                }
+
+                if (!map.map_4k(current_virt, current_phys, flags))
+                    return false;
+
+                ++offset;
+            }
+
+            return true;
+        }
+    } // namespace detail
 } // namespace astia::arch

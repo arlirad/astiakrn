@@ -313,6 +313,44 @@ namespace astia::test {
                        static_cast<unsigned long long>(target_edit_512));
         }
 
+        const u64 range_frame =
+            mm::kernel_frames().alloc(table_pages, mm::frame_flags::zeroed);
+        if (range_frame == mm::allocator::invalid_frame) {
+            logs::error("range mapping frame allocation failed");
+            (void) kernel->unmap(shared_address);
+            temporary.release();
+            stable.release();
+            release_samples(frames);
+
+            return false;
+        }
+
+        {
+            constexpr vaddr_t range_address = 0x60000000ull;
+            arch::page_map    range         = arch::page_map::create(kernel);
+            const u64         range_start   = astia::arch::x86_64::tsc::read();
+            const bool        range_ok =
+                range.valid() && range.map(range_address, range_frame, table_pages, rw);
+            const u64 range_cycles =
+                elapsed_cycles(range_start, astia::arch::x86_64::tsc::read());
+
+            if (!range_ok) {
+                logs::error("range mapping failed");
+                mm::kernel_frames().release(range_frame);
+                (void) kernel->unmap(shared_address);
+                temporary.release();
+                stable.release();
+                release_samples(frames);
+
+                return false;
+            }
+
+            logs::info("range_map pages=%llu cycles=%llu",
+                       static_cast<unsigned long long>(table_pages),
+                       static_cast<unsigned long long>(range_cycles));
+        }
+
+        mm::kernel_frames().release(range_frame);
         (void) kernel->unmap(shared_address);
         temporary.release();
         stable.release();
