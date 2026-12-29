@@ -2264,15 +2264,15 @@ namespace astia::ext4 {
                 const u64 byte_offset = physical * static_cast<u64>(block_size);
 
                 if (within == 0 && amount == block_size) {
-                    if (!co_await _volume.read_bytes_async(byte_offset, output, amount,
-                                                           token))
+                    if (!task_ok(co_await _volume.read_bytes_async(byte_offset, output,
+                                                                   amount, token)))
                         co_return static_cast<i64>(-EIO);
                 }
                 else {
                     u8 block[4096]{};
 
-                    if (!co_await _volume.read_bytes_async(byte_offset, block, block_size,
-                                                           token))
+                    if (!task_ok(co_await _volume.read_bytes_async(byte_offset, block,
+                                                                   block_size, token)))
                         co_return static_cast<i64>(-EIO);
 
                     for (u32 i = 0; i < amount; ++i) {
@@ -2376,8 +2376,8 @@ namespace astia::ext4 {
             const u64 byte_offset = physical * static_cast<u64>(block_size);
 
             if (within == 0 && amount == block_size) {
-                if (!co_await _volume.write_bytes_async(byte_offset, input, amount,
-                                                        token)) {
+                if (!task_ok(co_await _volume.write_bytes_async(byte_offset, input,
+                                                                amount, token))) {
                     error = -EIO;
 
                     break;
@@ -2387,8 +2387,8 @@ namespace astia::ext4 {
                 u8 scratch[4096]{};
 
                 if (present) {
-                    if (!co_await _volume.read_bytes_async(byte_offset, scratch,
-                                                           block_size, token)) {
+                    if (!task_ok(co_await _volume.read_bytes_async(byte_offset, scratch,
+                                                                   block_size, token))) {
                         error = -EIO;
 
                         break;
@@ -2399,8 +2399,8 @@ namespace astia::ext4 {
                     scratch[within + i] = input[i];
                 }
 
-                if (!co_await _volume.write_bytes_async(byte_offset, scratch, block_size,
-                                                        token)) {
+                if (!task_ok(co_await _volume.write_bytes_async(byte_offset, scratch,
+                                                                block_size, token))) {
                     error = -EIO;
 
                     break;
