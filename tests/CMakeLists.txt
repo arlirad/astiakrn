@@ -1528,6 +1528,16 @@ astia_add_host_test(astia_netlink_handler_test
 set_tests_properties(astia_netlink_handler_test PROPERTIES TIMEOUT 30)
 astia_add_test_label(astia_netlink_handler_test "net;host;deterministic")
 
+astia_add_host_test(astia_netlink_wake_test
+        netlink_wake_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/route.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/address_helper.cpp)
+target_compile_definitions(astia_netlink_wake_test PRIVATE ASTIA_HOST_TEST=1)
+set_tests_properties(astia_netlink_wake_test PROPERTIES TIMEOUT 30)
+astia_add_test_label(astia_netlink_wake_test "net;host;deterministic")
+
 astia_add_host_test(astia_net_control_test
         net_control_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
