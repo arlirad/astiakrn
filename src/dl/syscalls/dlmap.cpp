@@ -45,8 +45,8 @@ namespace astia::dl::syscalls {
 
             const bool published = detail::copy_info_or_unmap(
                 range.value.bytes(), &info, mapped.value.base,
-                [](span<u8> destination, const void* source) {
-                    return sys::copy_out(destination, source);
+                [process](span<u8> destination, const void* source) {
+                    return sys::copy_out_for(process, destination, source);
                 },
                 [process](u64 base) { return astia::dl::unmap(*process, base) == 0; });
 
