@@ -1,6 +1,6 @@
 #pragma once
 
-#include <astia/arch/page_flags.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/common.hpp>
 
 namespace astia::mm {
@@ -23,20 +23,28 @@ namespace astia::mm {
         bool reserve(usz pages);
         /// Install a previously empty slot.
         bool install(usz index, paddr_t physical,
-                     arch::page_flags flags = arch::page_flags::present |
-                                              arch::page_flags::writable |
-                                              arch::page_flags::global |
-                                              arch::page_flags::no_execute);
+                     mapping_flags flags = mapping_flags::present |
+                                           mapping_flags::writable |
+                                           mapping_flags::global |
+                                           mapping_flags::no_execute);
         /// Replace the physical frame behind an installed or empty slot.
         bool remap(usz index, paddr_t physical,
-                   arch::page_flags flags = arch::page_flags::present |
-                                            arch::page_flags::writable |
-                                            arch::page_flags::no_execute);
+                   mapping_flags flags = mapping_flags::present |
+                                         mapping_flags::writable |
+                                         mapping_flags::no_execute);
+        bool remap_exclusive(usz index, paddr_t physical,
+                            mapping_flags flags = mapping_flags::present |
+                                                  mapping_flags::writable |
+                                                  mapping_flags::no_execute);
         bool map(paddr_t physical, usz bytes,
-                 arch::page_flags flags = arch::page_flags::present |
-                                          arch::page_flags::writable |
-                                          arch::page_flags::global |
-                                          arch::page_flags::no_execute);
+                 mapping_flags flags = mapping_flags::present |
+                                       mapping_flags::writable |
+                                       mapping_flags::global |
+                                       mapping_flags::no_execute);
+        bool map_exclusive(paddr_t physical, usz bytes,
+                          mapping_flags flags = mapping_flags::present |
+                                                mapping_flags::writable |
+                                                mapping_flags::no_execute);
         void release();
 
         void* address(usz index = 0) const;
@@ -53,6 +61,8 @@ namespace astia::mm {
         void swap(kernel_mapping& other) noexcept;
 
         private:
+        bool map_impl(paddr_t physical, usz bytes, mapping_flags flags, bool exclusive);
+
         u64 _base      = 0;
         usz _pages     = 0;
         usz _mapped    = 0;

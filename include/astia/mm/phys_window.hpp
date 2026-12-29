@@ -1,6 +1,5 @@
 #pragma once
 
-#include <astia/arch/page_flags.hpp>
 #include <astia/common.hpp>
 #include <astia/mm/kernel_mapping.hpp>
 
@@ -25,16 +24,16 @@ namespace astia::mm {
             return _mapping.reserve(pages);
         }
 
-        bool map(usz index, paddr_t physical, arch::page_flags flags = default_flags) {
-            return _mapping.remap(index, physical, local_flags(flags));
+        bool map(usz index, paddr_t physical, mapping_flags flags = default_flags) {
+            return _mapping.remap_exclusive(index, physical, flags);
         }
 
-        bool map(paddr_t physical, usz bytes, arch::page_flags flags = default_flags) {
-            return _mapping.map(physical, bytes, local_flags(flags));
+        bool map(paddr_t physical, usz bytes, mapping_flags flags = default_flags) {
+            return _mapping.map_exclusive(physical, bytes, flags);
         }
 
-        bool remap(usz index, paddr_t physical, arch::page_flags flags = default_flags) {
-            return _mapping.remap(index, physical, local_flags(flags));
+        bool remap(usz index, paddr_t physical, mapping_flags flags = default_flags) {
+            return _mapping.remap_exclusive(index, physical, flags);
         }
 
         void release() {
@@ -57,19 +56,11 @@ namespace astia::mm {
             return _mapping.pages();
         }
 
-        static constexpr arch::page_flags default_flags = arch::page_flags::present |
-                                                          arch::page_flags::writable |
-                                                          arch::page_flags::no_execute;
+        static constexpr mapping_flags default_flags = mapping_flags::present |
+                                                       mapping_flags::writable |
+                                                       mapping_flags::no_execute;
 
         private:
-        static constexpr arch::page_flags local_flags(arch::page_flags flags) {
-            const u64 value = static_cast<u64>(flags);
-
-            return static_cast<arch::page_flags>(
-                (value & ~static_cast<u64>(arch::page_flags::global)) |
-                static_cast<u64>(arch::page_flags::local));
-        }
-
         kernel_mapping _mapping;
     };
 } // namespace astia::mm

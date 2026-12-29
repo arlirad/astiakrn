@@ -18,6 +18,8 @@ namespace astia::test {
         constexpr usz              table_pages  = 512;
         constexpr arch::page_flags rw =
             arch::page_flags::present | arch::page_flags::writable;
+        constexpr mm::mapping_flags mapping_rw =
+            mm::mapping_flags::present | mm::mapping_flags::writable;
         constexpr u64 address_mask = 0x000FFFFFFFFFF000ull;
 
         volatile u64 sink = 0;
@@ -90,7 +92,7 @@ namespace astia::test {
             const u64 start = astia::arch::x86_64::tsc::read();
 
             for (usz index = 0; index < iterations; ++index) {
-                if (!mapping.remap(0, frames[index % sample_pages], rw))
+                if (!mapping.remap(0, frames[index % sample_pages], mapping_rw))
                     return false;
 
                 value ^= *address;
@@ -199,7 +201,8 @@ namespace astia::test {
             elapsed_cycles(stable_setup_start, astia::arch::x86_64::tsc::read());
 
         const u64  temporary_setup_start = astia::arch::x86_64::tsc::read();
-        const bool temporary_ok = temporary.reserve(1) && temporary.map(0, frames[0], rw);
+        const bool temporary_ok =
+            temporary.reserve(1) && temporary.map(0, frames[0], mapping_rw);
         const u64  temporary_setup_cycles =
             elapsed_cycles(temporary_setup_start, astia::arch::x86_64::tsc::read());
 
