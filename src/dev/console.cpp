@@ -231,14 +231,18 @@ namespace astia::dev {
     }
 
     bool console_handoff_suspend(bool (*operation)(void* context), void* context) {
-        arch::interrupt_spinlock_guard guard(history_lock);
+        {
+            arch::interrupt_spinlock_guard guard(history_lock);
 
-        if (handoff_active)
-            return false;
+            if (handoff_active)
+                return false;
 
-        handoff_active = true;
+            handoff_active = true;
+        }
 
         if (operation != nullptr && !operation(context)) {
+            arch::interrupt_spinlock_guard guard(history_lock);
+
             handoff_active = false;
 
             return false;
@@ -248,10 +252,10 @@ namespace astia::dev {
     }
 
     void console_handoff_resume(bool (*operation)(void* context), void* context) {
-        arch::interrupt_spinlock_guard guard(history_lock);
-
         if (operation != nullptr)
             (void) operation(context);
+
+        arch::interrupt_spinlock_guard guard(history_lock);
 
         handoff_active = false;
     }
