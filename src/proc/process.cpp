@@ -1066,7 +1066,9 @@ namespace astia::proc {
             !ensure_thread_capacity(_thread_count + 1))
             return false;
 
-        for (u32 i = 0; i < limit; ++i) {
+        const u32 scan_limit = limit < _thread_capacity ? limit : _thread_capacity;
+
+        for (u32 i = 0; i < scan_limit; ++i) {
             if (!_threads[i]) {
                 value->owner_slot(i);
 
