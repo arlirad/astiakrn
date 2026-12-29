@@ -4,7 +4,8 @@
 
 namespace astia::mm {
     dma_buffer::dma_buffer(dma_buffer&& other) noexcept
-        : _physical(other._physical), _address(other._address), _pages(other._pages) {
+        : _mapping(static_cast<kernel_mapping&&>(other._mapping)),
+          _physical(other._physical), _address(other._address), _pages(other._pages) {
         other._physical = 0;
         other._address  = nullptr;
         other._pages    = 0;
@@ -14,6 +15,7 @@ namespace astia::mm {
         if (this != &other) {
             release();
 
+            _mapping        = static_cast<kernel_mapping&&>(other._mapping);
             _physical       = other._physical;
             _address        = other._address;
             _pages          = other._pages;
@@ -43,21 +45,22 @@ namespace astia::mm {
         if (physical == allocator::invalid_frame)
             return false;
 
-        void* address = kernel_frames().to_virt(physical);
-        if (address == nullptr) {
+        if (!_mapping.map(physical, pages * page_size)) {
             kernel_frames().release(physical, pages);
 
             return false;
         }
 
         _physical = physical;
-        _address  = address;
+        _address  = _mapping.mapped_address();
         _pages    = pages;
 
         return true;
     }
 
     void dma_buffer::release() {
+        _mapping.release();
+
         if (_physical != 0 && _address != nullptr && _pages != 0)
             kernel_frames().release(_physical, _pages);
 
@@ -67,6 +70,8 @@ namespace astia::mm {
     }
 
     void dma_buffer::abandon() {
+        _mapping.release();
+
         _physical = 0;
         _address  = nullptr;
         _pages    = 0;

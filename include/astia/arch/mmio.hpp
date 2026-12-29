@@ -1,6 +1,6 @@
 #pragma once
 
-#include <astia/arch/page_map.hpp>
+#include <astia/arch/page_flags.hpp>
 #include <astia/common.hpp>
 
 namespace astia::arch {
