@@ -3,6 +3,7 @@
 #include <astia/error.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 #include "../io/aio/dispatch.hpp"
 #include "module.hpp"
@@ -35,6 +36,15 @@ namespace astia::mod {
                 if (physical == mm::allocator::invalid_frame)
                     return false;
 
+                if (!_mapping.map(
+                        physical, frames * mm::allocator::frame_size,
+                        mm::mapping_flags::present | mm::mapping_flags::writable |
+                            mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+                    mm::kernel_frames().release(physical, frames);
+
+                    return false;
+                }
+
                 _physical = physical;
                 _frames   = frames;
                 _bytes    = bytes;
@@ -43,13 +53,15 @@ namespace astia::mod {
             }
 
             span<u8> view() const {
-                auto* address = static_cast<u8*>(mm::kernel_frames().to_virt(_physical));
+                auto* address = static_cast<u8*>(_mapping.mapped_address());
 
                 return span<u8>(address, _bytes);
             }
 
             private:
             void release() {
+                _mapping.release();
+
                 if (_physical != mm::allocator::invalid_frame)
                     mm::kernel_frames().release(_physical, _frames);
 
@@ -61,6 +73,7 @@ namespace astia::mod {
             u64 _physical = mm::allocator::invalid_frame;
             usz _frames   = 0;
             usz _bytes    = 0;
+            mm::kernel_mapping _mapping;
         };
 
         module_error path_error(long result) {

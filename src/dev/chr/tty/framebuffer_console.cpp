@@ -141,11 +141,19 @@ namespace astia::dev {
         if (frame == mm::allocator::invalid_frame)
             return false;
 
+        if (!_scratch_mapping.map(
+                frame, pages * mm::page_size,
+                mm::mapping_flags::present | mm::mapping_flags::writable |
+                    mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+            mm::kernel_frames().release(frame, pages);
+
+            return false;
+        }
+
         _scratch_frame  = frame;
         _scratch_pages  = pages;
         _scratch_canvas = {};
-        _scratch_canvas.pixels =
-            static_cast<volatile void*>(mm::kernel_frames().to_virt(frame));
+        _scratch_canvas.pixels = static_cast<volatile void*>(_scratch_mapping.mapped_address());
         _scratch_canvas.width  = _info.width;
         _scratch_canvas.height = _info.height;
         _scratch_canvas.pitch  = _info.pitch;
@@ -158,6 +166,7 @@ namespace astia::dev {
         if (_scratch_frame == 0)
             return;
 
+        _scratch_mapping.release();
         mm::kernel_frames().release(_scratch_frame, _scratch_pages);
 
         _scratch_frame  = 0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 #include "decompress.hpp"
 #include "initrd.hpp"
@@ -14,10 +15,9 @@
 // after publication.
 
 namespace astia::initrd {
-    /// Load and publish the boot initrd.  Idempotent: later calls report the
-    /// result of the first attempt.  Raw images stay in place; gzip and zstd
-    /// images are decoded into owned, contiguous frames.
-    bool load_boot_archive(const void* image, usz length);
+    /// Load and publish the boot initrd by physical address. The source
+    /// mapping is retained for the lifetime of raw archive spans.
+    bool load_boot_archive(u64 physical, usz length);
 
     bool boot_archive_ready();
 

@@ -461,9 +461,7 @@ namespace astia::mod {
         const boot::module_info& ramdisk = ctx.info->initrd;
 
         if (ramdisk.paddr != 0 && ramdisk.size != 0) {
-            const void* data = mm::kernel_frames().to_virt(ramdisk.paddr);
-
-            if (!initrd::load_boot_archive(data, static_cast<usz>(ramdisk.size))) {
+            if (!initrd::load_boot_archive(ramdisk.paddr, static_cast<usz>(ramdisk.size))) {
                 initrd_logs::error(
                     "%s container failed: %s",
                     initrd::container_name(initrd::boot_archive_container()),
@@ -507,10 +505,12 @@ namespace astia::mod {
             if (m.paddr == 0 || m.size == 0)
                 continue;
 
-            // Physical memory where the bootloader left it: go through the
-            // direct map so the bytes are addressable regardless of which
-            // address space is active.
-            const void*          data = mm::kernel_frames().to_virt(m.paddr);
+            mm::kernel_mapping mapping;
+            if (!mapping.map(m.paddr, static_cast<usz>(m.size),
+                             mm::mapping_flags::present | mm::mapping_flags::global |
+                                 mm::mapping_flags::no_execute))
+                continue;
+            const void*          data = mapping.mapped_address();
             const span<const u8> image(static_cast<const u8*>(data),
                                        static_cast<usz>(m.size));
 

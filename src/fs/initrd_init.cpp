@@ -36,9 +36,7 @@ namespace astia::fs {
         // storage and every file payload pointer land in the kernel half —
         // readable under any active address space, not just the kernel's own
         // map (a ring-3 spawnve reads the image through this fs).
-        const void* data = mm::kernel_frames().to_virt(ramdisk.paddr);
-
-        if (!initrd::load_boot_archive(data, static_cast<usz>(ramdisk.size))) {
+        if (!initrd::load_boot_archive(ramdisk.paddr, static_cast<usz>(ramdisk.size))) {
             logs::error("%s container failed: %s",
                         initrd::container_name(initrd::boot_archive_container()),
                         initrd::decode_error_name(initrd::boot_archive_error()));

@@ -34,7 +34,7 @@ namespace astia::mm {
     bool dma_buffer::allocate(usz pages, bool zero, u64 physical_limit) {
         release();
 
-        if (pages == 0)
+        if (pages == 0 || pages > ~usz{0} / page_size)
             return false;
 
         const frame_flags flags =
@@ -78,6 +78,8 @@ namespace astia::mm {
     }
 
     void dma_buffer::swap(dma_buffer& other) noexcept {
+        _mapping.swap(other._mapping);
+
         const u64 physical = _physical;
 
         _physical       = other._physical;

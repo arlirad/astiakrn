@@ -8,6 +8,7 @@
 
 using logs = astia::log::context<"gfx">::child<"i915">;
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/phys_region.hpp>
 
 #include "../virtio_gpu.hpp"
@@ -995,8 +996,16 @@ namespace astia::gfx {
                 const usz pages = (bytes + page_bytes - 1) / page_bytes;
                 const u64 frame = mm::kernel_frames().alloc(pages);
 
-                if (frame != mm::allocator::invalid_frame)
-                    _shadow = static_cast<u8*>(mm::kernel_frames().to_virt(frame));
+                if (frame != mm::allocator::invalid_frame &&
+                    _shadow_mapping.map(
+                        frame, pages * page_bytes,
+                        mm::mapping_flags::present | mm::mapping_flags::writable |
+                            mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+                    _shadow = static_cast<u8*>(_shadow_mapping.mapped_address());
+                }
+                else if (frame != mm::allocator::invalid_frame) {
+                    mm::kernel_frames().release(frame, pages);
+                }
 
                 return true;
             }
@@ -1275,6 +1284,7 @@ namespace astia::gfx {
             }
 
             hw::mmio_mapping               _mapping{};
+            mm::kernel_mapping             _shadow_mapping{};
             volatile void*                 _pixels   = nullptr;
             u8*                            _shadow   = nullptr;
             u64                            _physical = 0;
