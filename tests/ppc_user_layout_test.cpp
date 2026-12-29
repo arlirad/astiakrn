@@ -36,9 +36,9 @@ namespace {
 
         // Per-thread TLS slots are placed downward from process_tls_first
         // and must stay above the lower user window.
-        ASTIA_CHECK(policy::process_tls_first -
-                        static_cast<u64>(resource_limits::policy::threads_per_process) *
-                            policy::process_tls_stride >=
+        constexpr u64 tls_slots = 4096;
+
+        ASTIA_CHECK(policy::process_tls_first - tls_slots * policy::process_tls_stride >=
                     policy::tls_arena_lower_bound);
     }
 } // namespace

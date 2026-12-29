@@ -301,11 +301,13 @@ namespace astia::proc {
         mm::shptr<thread>* dead_queue = nullptr;
         u32                dead_count = 0;
 
-        inline constexpr u32 dead_process_capacity = max_processes * 4;
-        alignas(mm::shptr<process>) u8
-            dead_process_storage[sizeof(mm::shptr<process>) * dead_process_capacity];
-        mm::shptr<process>* dead_process_queue = nullptr;
-        u32                 dead_process_count = 0;
+        struct dead_process_node {
+            mm::shptr<process> value;
+            dead_process_node* next = nullptr;
+        };
+
+        dead_process_node* dead_process_head = nullptr;
+        dead_process_node* dead_process_tail = nullptr;
     }
 
     /// Wake a thread that may be parked in an async wait.  The scheduler
@@ -370,42 +372,46 @@ namespace astia::proc {
         if (!value)
             return false;
 
-        arch::interrupt_spinlock_guard guard(dead_thread_lock);
-
-        if (dead_process_queue == nullptr)
-            dead_process_queue =
-                ::new (dead_process_storage) mm::shptr<process>[dead_process_capacity];
-
-        if (dead_process_count == dead_process_capacity)
+        auto storage = mm::heap::alloc(sizeof(dead_process_node));
+        if (!storage)
             return false;
 
-        dead_process_queue[dead_process_count++] = value;
+        auto* node = ::new (static_cast<void*>(storage.value)) dead_process_node;
+
+        node->value = value;
+
+        arch::interrupt_spinlock_guard guard(dead_thread_lock);
+
+        if (dead_process_tail == nullptr)
+            dead_process_head = node;
+        else
+            dead_process_tail->next = node;
+
+        dead_process_tail = node;
 
         return true;
     }
 
     void reap_dead_processes() {
-        if (dead_process_queue == nullptr)
-            return;
-
-        mm::shptr<process> pending[dead_process_capacity];
-
-        u32 count = 0;
+        dead_process_node* pending = nullptr;
 
         {
             arch::interrupt_spinlock_guard guard(dead_thread_lock);
 
-            for (u32 i = 0; i < dead_process_count; ++i) {
-                pending[i] = static_cast<mm::shptr<process>&&>(dead_process_queue[i]);
-                dead_process_queue[i] = {};
-            }
-
-            count              = dead_process_count;
-            dead_process_count = 0;
+            pending           = dead_process_head;
+            dead_process_head = nullptr;
+            dead_process_tail = nullptr;
         }
 
-        for (u32 i = 0; i < count; ++i) {
-            pending[i] = {};
+        while (pending != nullptr) {
+            dead_process_node* next = pending->next;
+
+            pending->value = {};
+
+            pending->~dead_process_node();
+            mm::heap::free(pending);
+
+            pending = next;
         }
     }
 
@@ -995,14 +1001,26 @@ namespace astia::proc {
         if (capacity <= _thread_capacity)
             return true;
 
+        u32 next_capacity = _thread_capacity == 0 ? 8 : _thread_capacity;
+
+        while (next_capacity < capacity) {
+            if (next_capacity > ~u32{} / 2) {
+                next_capacity = capacity;
+
+                break;
+            }
+
+            next_capacity *= 2;
+        }
+
         constexpr u64 max_thread_count =
             static_cast<u64>(~usz{}) / sizeof(mm::shptr<thread>);
 
-        if (static_cast<u64>(capacity) > max_thread_count)
+        if (static_cast<u64>(next_capacity) > max_thread_count)
             return false;
 
         const usz bytes =
-            static_cast<usz>(static_cast<u64>(capacity) * sizeof(mm::shptr<thread>));
+            static_cast<usz>(static_cast<u64>(next_capacity) * sizeof(mm::shptr<thread>));
 
         auto storage = mm::heap::alloc_zeroed(bytes);
         if (!storage)
@@ -1010,7 +1028,7 @@ namespace astia::proc {
 
         auto* next = reinterpret_cast<mm::shptr<thread>*>(storage.value);
 
-        for (u32 i = 0; i < capacity; ++i) {
+        for (u32 i = 0; i < next_capacity; ++i) {
             ::new (&next[i]) mm::shptr<thread>;
         }
 
@@ -1023,7 +1041,7 @@ namespace astia::proc {
         mm::heap::free(_threads);
 
         _threads         = next;
-        _thread_capacity = capacity;
+        _thread_capacity = next_capacity;
 
         return true;
     }
@@ -1044,7 +1062,8 @@ namespace astia::proc {
 
         const u32 limit = thread_admission_limit();
 
-        if (_thread_count >= limit || !ensure_thread_capacity(limit))
+        if (_thread_count == ~u32{} || _thread_count >= limit ||
+            !ensure_thread_capacity(_thread_count + 1))
             return false;
 
         for (u32 i = 0; i < limit; ++i) {
@@ -1514,7 +1533,7 @@ namespace astia::proc {
             (disposition.flags & ASTIA_SA_RESTART) != 0) {
             const signal_mask bit = signal_bit(signal);
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < _thread_capacity; ++i) {
                 const auto value = thread_at(i);
                 if (!value)
                     continue;

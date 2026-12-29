@@ -8,7 +8,7 @@ ASTIA_TEST(process_limit_sysvars_publish_policy_defaults) {
     ASTIA_CHECK(astia::proc::register_process_limit_sysvars());
 
     const auto processes = astia::sysvars::find("proc.max_processes");
-    const auto threads   = astia::sysvars::find("proc.max_threads");
+    const auto threads   = astia::sysvars::find("proc.max_threads_per_process");
 
     ASTIA_CHECK(processes);
     ASTIA_CHECK(threads);
@@ -24,9 +24,9 @@ ASTIA_TEST(process_limit_sysvars_publish_policy_defaults) {
     astia::u64 value = 0;
 
     ASTIA_CHECK(astia::sysvars::load(processes.value, value));
-    ASTIA_CHECK(value == astia::resource_limits::policy::process_count);
+    ASTIA_CHECK(value == 1024);
     ASTIA_CHECK(astia::sysvars::load(threads.value, value));
-    ASTIA_CHECK(value == astia::resource_limits::policy::threads_per_process);
+    ASTIA_CHECK(value == 256);
 
     ASTIA_CHECK(astia::sysvars::store(processes.value, 2048));
     ASTIA_CHECK(astia::proc::process_admission_limit() == 2048);
