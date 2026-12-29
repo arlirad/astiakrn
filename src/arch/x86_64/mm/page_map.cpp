@@ -91,7 +91,7 @@ namespace astia::arch {
         // The one top-level slot each map keeps for itself: its entry points
         // back at the map's own root (recursive mapping; the window it opens
         // is arch::recursive_base). create() writes it after any parent copy,
-        // and map_4k/map_2m/unmap refuse to operate inside the window.
+        // and map/unmap refuse to operate inside the window.
         constexpr usz recursive_slot = 510;
 
         /// True when `table` has no present entry at any level. An empty
@@ -311,7 +311,8 @@ namespace astia::arch {
                 const paddr_t phys = parent->translate(virt);
 
                 if (phys == page_map::invalid ||
-                    !map.map_4k(virt, phys, page_flags::present | page_flags::writable))
+                    !map.map(virt, phys, 1,
+                             page_flags::present | page_flags::writable))
                     return false;
 
                 if (virt == last)
@@ -621,7 +622,7 @@ namespace astia::arch {
         return map;
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !is_canonical(virt))
             return false;
 
@@ -818,7 +819,7 @@ namespace astia::arch {
             if (has_flag(flags, page_flags::large) && pages - mapped >= large_pages &&
                 (current_virt & ((2ull << 20) - 1)) == 0 &&
                 (current_phys & ((2ull << 20) - 1)) == 0) {
-                if (map_2m(current_virt, current_phys, flags)) {
+                if (map_large_page(current_virt, current_phys, flags)) {
                     mapped += large_pages;
 
                     continue;
@@ -895,7 +896,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !is_canonical(virt))
             return false;
 

@@ -139,31 +139,31 @@ ASTIA_TEST(page_map_create_allocates_empty_root) {
     ASTIA_CHECK(pm.translate(0x1000) == page_map::invalid);
 }
 
-ASTIA_TEST(page_map_map_4k_round_trip) {
+ASTIA_TEST(page_map_map_base_page_round_trip) {
     auto                 pm   = make_map();
     const astia::paddr_t phys = astia_test::arena_base + 0x200000;
 
-    ASTIA_CHECK(pm.map_4k(0x400000, phys, rw));
+    ASTIA_CHECK(pm.map(0x400000, phys, 1, rw));
     ASTIA_CHECK(pm.translate(0x400000) == phys);
     ASTIA_CHECK(pm.translate(0x400fff) == phys + 0xfff);
     // The next page is a different slot and stays unmapped.
     ASTIA_CHECK(pm.translate(0x401000) == page_map::invalid);
 }
 
-ASTIA_TEST(page_map_map_2m_round_trip) {
+ASTIA_TEST(page_map_map_large_page_round_trip) {
     auto                 pm   = make_map();
     const astia::paddr_t phys = astia_test::arena_base + 0x400000; // 2 MiB aligned
 
-    ASTIA_CHECK(pm.map_2m(0x200000, phys, rw));
+    ASTIA_CHECK(pm.map(0x200000, phys, 512, (rw) | page_flags::large));
     ASTIA_CHECK(pm.translate(0x200000) == phys);
     ASTIA_CHECK(pm.translate(0x2fffff) == phys + 0xfffff);
 }
 
-ASTIA_TEST(page_map_map_2m_moves_pat_to_bit_12) {
+ASTIA_TEST(page_map_map_large_page_moves_pat_to_bit_12) {
     auto                 pm   = make_map();
     const astia::paddr_t phys = astia_test::arena_base + 0x400000; // 2 MiB aligned
 
-    ASTIA_CHECK(pm.map_2m(0x200000, phys, rw | page_flags::write_combining));
+    ASTIA_CHECK(pm.map(0x200000, phys, 512, (rw | page_flags::write_combining) | page_flags::large));
 
     // Walk PML4 -> PDPT -> PD for 0x200000.  Host tests can dereference the
     // table physical addresses because the arena is identity-mapped.
@@ -188,7 +188,7 @@ ASTIA_TEST(page_map_map_2m_moves_pat_to_bit_12) {
     ASTIA_CHECK((pde & (1ull << 12)) != 0);
 
     // A plain 2 MiB mapping keeps the huge-page PAT bit clear.
-    ASTIA_CHECK(pm.map_2m(0x400000, phys + 0x200000, rw));
+    ASTIA_CHECK(pm.map(0x400000, phys + 0x200000, 512, (rw) | page_flags::large));
 
     const astia::u64 plain = pd[(0x400000ull >> 21) & 0x1ff];
 
@@ -196,17 +196,17 @@ ASTIA_TEST(page_map_map_2m_moves_pat_to_bit_12) {
     ASTIA_CHECK((plain & (1ull << 12)) == 0);
 }
 
-ASTIA_TEST(page_map_map_4k_splits_2m_page) {
+ASTIA_TEST(page_map_map_base_page_splits_large_page) {
     auto             pm        = make_map();
     const astia::u64 base_phys = astia_test::arena_base + 0x200000;
 
-    ASTIA_CHECK(pm.map_2m(0x200000, base_phys, rw));
+    ASTIA_CHECK(pm.map(0x200000, base_phys, 512, (rw) | page_flags::large));
 
     // Punch a single 4 KiB page through the middle of the 2 MiB leaf; the
     // split must keep the surrounding frames mapped one page at a time.
     const astia::u64 page_phys = astia_test::arena_base + 0x600000;
 
-    ASTIA_CHECK(pm.map_4k(0x201000, page_phys, rw));
+    ASTIA_CHECK(pm.map(0x201000, page_phys, 1, rw));
 
     ASTIA_CHECK(pm.translate(0x201000) == page_phys);
     ASTIA_CHECK(pm.translate(0x200000) == base_phys);
@@ -217,7 +217,7 @@ ASTIA_TEST(page_map_map_4k_splits_2m_page) {
 ASTIA_TEST(page_map_unmap_removes_4k) {
     auto pm = make_map();
 
-    ASTIA_CHECK(pm.map_4k(0x500000, astia_test::arena_base + 0x300000, rw));
+    ASTIA_CHECK(pm.map(0x500000, astia_test::arena_base + 0x300000, 1, rw));
     ASTIA_CHECK(pm.unmap(0x500000));
     ASTIA_CHECK(pm.translate(0x500000) == page_map::invalid);
     // Unmapping something that is not there fails.
@@ -231,10 +231,10 @@ ASTIA_TEST(page_map_unmap_releases_empty_tables) {
     const astia::paddr_t phys     = astia_test::arena_base + 0x200000;
     const astia::usz     baseline = astia::mm::kernel_frames().available_frames();
 
-    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(pm.map(virt, phys, 1, rw));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
 
-    ASTIA_CHECK(pm.map_4k(virt + 0x1000, phys + 0x1000, rw));
+    ASTIA_CHECK(pm.map(virt + 0x1000, phys + 0x1000, 1, rw));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
 
     ASTIA_CHECK(pm.unmap(virt));
@@ -244,7 +244,7 @@ ASTIA_TEST(page_map_unmap_releases_empty_tables) {
 
     // A second round proves the frames returned to the allocator can be
     // handed out again, not merely dropped from the map.
-    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(pm.map(virt, phys, 1, rw));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
     ASTIA_CHECK(pm.unmap(virt));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
@@ -259,8 +259,8 @@ ASTIA_TEST(page_map_unmap_keeps_shared_kernel_tables) {
     const astia::paddr_t phys2  = astia_test::arena_base + 0x400000;
     const astia::usz     base   = astia::mm::kernel_frames().available_frames();
 
-    ASTIA_CHECK(parent.map_4k(first, phys1, rw));
-    ASTIA_CHECK(parent.map_4k(second, phys2, rw));
+    ASTIA_CHECK(parent.map(first, phys1, 1, rw));
+    ASTIA_CHECK(parent.map(second, phys2, 1, rw));
 
     {
         auto child = page_map::create(&parent);
@@ -291,7 +291,7 @@ ASTIA_TEST(page_map_protect_changes_flags) {
     const astia::u64 phys    = astia_test::arena_base + 0x310000;
     const auto       user_rw = rw | page_flags::user;
 
-    ASTIA_CHECK(pm.map_4k(virt, phys, user_rw));
+    ASTIA_CHECK(pm.map(virt, phys, 1, user_rw));
     ASTIA_CHECK(pm.user_accessible(virt));
     ASTIA_CHECK(pm.writable(virt));
     ASTIA_CHECK(pm.executable(virt));
@@ -307,13 +307,13 @@ ASTIA_TEST(page_map_protect_changes_flags) {
     ASTIA_CHECK(!pm.protect(0x520000, 1, rw));
 }
 
-ASTIA_TEST(page_map_map_2m_refuses_existing_table) {
+ASTIA_TEST(page_map_map_large_page_refuses_existing_table) {
     auto pm = make_map();
 
-    ASTIA_CHECK(pm.map_4k(0x300000, astia_test::arena_base + 0x300000, rw));
+    ASTIA_CHECK(pm.map(0x300000, astia_test::arena_base + 0x300000, 1, rw));
     // 0x200000..0x400000 already has a page table, so a 2 MiB leaf cannot
     // replace it.
-    ASTIA_CHECK(!pm.map_2m(0x200000, astia_test::arena_base + 0x800000, rw));
+    ASTIA_CHECK(!pm.map(0x200000, astia_test::arena_base + 0x800000, 512, (rw) | page_flags::large));
 }
 
 ASTIA_TEST(page_map_maps_higher_half) {
@@ -321,7 +321,7 @@ ASTIA_TEST(page_map_maps_higher_half) {
     const astia::u64 virt = 0xffffffff80000000ull; // canonical, PML4 slot 511
     const astia::u64 phys = astia_test::arena_base + 0x300000;
 
-    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(pm.map(virt, phys, 1, rw));
     ASTIA_CHECK(pm.translate(virt) == phys);
 }
 
@@ -330,7 +330,7 @@ ASTIA_TEST(page_map_maps_pci_high_window) {
     const astia::u64 virt = 0xfffff00000000000ull; // first page of the PCI window
     const astia::u64 phys = astia_test::arena_base + 0x500000;
 
-    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(pm.map(virt, phys, 1, rw));
     ASTIA_CHECK(pm.translate(virt) == phys);
     ASTIA_CHECK(hardware_translate(pm.root(), virt) == phys);
 
@@ -341,13 +341,13 @@ ASTIA_TEST(page_map_maps_pci_high_window) {
 ASTIA_TEST(page_map_rejects_misaligned_and_non_canonical) {
     auto pm = make_map();
 
-    ASTIA_CHECK(!pm.map_4k(0x1234, astia_test::arena_base + 0x900000, rw));
-    ASTIA_CHECK(!pm.map_4k(0x600000, astia_test::arena_base + 0x1234, rw));
-    ASTIA_CHECK(!pm.map_2m(0x200000, astia_test::arena_base + 0x1000, rw));
+    ASTIA_CHECK(!pm.map(0x1234, astia_test::arena_base + 0x900000, 1, rw));
+    ASTIA_CHECK(!pm.map(0x600000, astia_test::arena_base + 0x1234, 1, rw));
+    ASTIA_CHECK(!pm.map(0x200000, astia_test::arena_base + 0x1000, 512, (rw) | page_flags::large));
 
     const astia::u64 non_canonical = 0x0001000000000000ull;
 
-    ASTIA_CHECK(!pm.map_4k(non_canonical, astia_test::arena_base + 0xa00000, rw));
+    ASTIA_CHECK(!pm.map(non_canonical, astia_test::arena_base + 0xa00000, 1, rw));
     ASTIA_CHECK(pm.translate(non_canonical) == page_map::invalid);
 }
 
@@ -357,19 +357,19 @@ ASTIA_TEST(page_map_rejects_physical_above_address_width) {
     const astia::u64 phys = astia_test::arena_base + 0x230000;
 
     // A mapping made before the rejections must keep resolving as it was.
-    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(pm.map(virt, phys, 1, rw));
 
     const astia::u64 above_width = 1ull << 52;
 
     // 1 << 52 is both 4 KiB and 2 MiB aligned, so only the width check can
     // reject it; masking would have aliased it onto physical 0.
-    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, above_width, rw));
-    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, above_width + 0x1000, rw));
-    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, 1ull << 63, rw));
-    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, ~0ull & ~0xfffull, rw));
-    ASTIA_CHECK(!pm.map_2m(0x200000, above_width, rw));
-    ASTIA_CHECK(!pm.map_2m(0x200000, above_width + 0x200000, rw));
-    ASTIA_CHECK(!pm.map_2m(0x200000, ~0ull & ~0x1fffffull, rw));
+    ASTIA_CHECK(!pm.map(virt + 0x1000, above_width, 1, rw));
+    ASTIA_CHECK(!pm.map(virt + 0x1000, above_width + 0x1000, 1, rw));
+    ASTIA_CHECK(!pm.map(virt + 0x1000, 1ull << 63, 1, rw));
+    ASTIA_CHECK(!pm.map(virt + 0x1000, ~0ull & ~0xfffull, 1, rw));
+    ASTIA_CHECK(!pm.map(0x200000, above_width, 512, (rw) | page_flags::large));
+    ASTIA_CHECK(!pm.map(0x200000, above_width + 0x200000, 512, (rw) | page_flags::large));
+    ASTIA_CHECK(!pm.map(0x200000, ~0ull & ~0x1fffffull, 512, (rw) | page_flags::large));
 
     // The rejected addresses installed nothing at all.
     ASTIA_CHECK(pm.translate(virt + 0x1000) == page_map::invalid);
@@ -389,11 +389,11 @@ ASTIA_TEST(page_map_accepts_max_encodable_physical_address) {
     // Highest 2 MiB frame: its last byte is the last encodable address.
     const astia::u64 max_2m = (1ull << 52) - 0x200000;
 
-    ASTIA_CHECK(pm.map_4k(0x640000, max_aligned, rw));
+    ASTIA_CHECK(pm.map(0x640000, max_aligned, 1, rw));
     ASTIA_CHECK(pm.translate(0x640000) == max_aligned);
-    ASTIA_CHECK(pm.map_4k(0x641000, max_base, rw));
+    ASTIA_CHECK(pm.map(0x641000, max_base, 1, rw));
     ASTIA_CHECK(pm.translate(0x641fff) == max_base + 0xfff);
-    ASTIA_CHECK(pm.map_2m(0x400000, max_2m, rw));
+    ASTIA_CHECK(pm.map(0x400000, max_2m, 512, (rw) | page_flags::large));
     ASTIA_CHECK(pm.translate(0x400000) == max_2m);
     ASTIA_CHECK(pm.translate(0x5fffff) == max_2m + 0x1fffff);
 }
@@ -404,7 +404,7 @@ ASTIA_TEST(page_map_device_flag_is_noop_on_x86_64) {
     const astia::u64 phys  = astia_test::arena_base + 0x410000;
     const auto       flags = rw | page_flags::user | page_flags::device;
 
-    ASTIA_CHECK(pm.map_4k(virt, phys, flags));
+    ASTIA_CHECK(pm.map(virt, phys, 1, flags));
     ASTIA_CHECK(pm.translate(virt) == phys);
     ASTIA_CHECK(pm.writable(virt));
     ASTIA_CHECK(pm.user_accessible(virt));
@@ -422,8 +422,8 @@ ASTIA_TEST(page_map_unmap_removes_4k_over_split) {
     auto             pm        = make_map();
     const astia::u64 base_phys = astia_test::arena_base + 0x200000;
 
-    ASTIA_CHECK(pm.map_2m(0x200000, base_phys, rw));
-    ASTIA_CHECK(pm.map_4k(0x201000, astia_test::arena_base + 0x600000, rw));
+    ASTIA_CHECK(pm.map(0x200000, base_phys, 512, (rw) | page_flags::large));
+    ASTIA_CHECK(pm.map(0x201000, astia_test::arena_base + 0x600000, 1, rw));
     ASTIA_CHECK(pm.unmap(0x201000));
     ASTIA_CHECK(pm.translate(0x201000) == page_map::invalid);
     // Only that one page went away.
@@ -437,7 +437,7 @@ ASTIA_TEST(page_map_child_shares_parent_kernel_half) {
     auto             parent = make_map();
     const astia::u64 phys   = astia_test::arena_base + 0x200000;
 
-    ASTIA_CHECK(parent.map_4k(kvirt(0x400000), phys, rw));
+    ASTIA_CHECK(parent.map(kvirt(0x400000), phys, 1, rw));
 
     auto child = page_map::create(&parent);
 
@@ -452,7 +452,7 @@ ASTIA_TEST(page_map_child_shares_parent_kernel_half) {
 ASTIA_TEST(page_map_without_parent_sees_no_kernel_mappings) {
     auto parent = make_map();
 
-    ASTIA_CHECK(parent.map_4k(kvirt(0x600000), astia_test::arena_base + 0x200000, rw));
+    ASTIA_CHECK(parent.map(kvirt(0x600000), astia_test::arena_base + 0x200000, 1, rw));
 
     auto orphan = make_map(); // no parent: nothing shared
 
@@ -471,7 +471,7 @@ ASTIA_TEST(page_map_parent_fallback_for_late_kernel_maps) {
     const astia::u64 virt = kvirt(0x800000);
     const astia::u64 phys = astia_test::arena_base + 0x300000;
 
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
 
     // ...translate still finds it through the parent.
     ASTIA_CHECK(child.translate(virt) == phys);
@@ -504,7 +504,7 @@ ASTIA_TEST(page_map_late_kernel_slot_reaches_existing_children) {
         ((reinterpret_cast<const astia::u64*>(child.root())[slot]) & (1ull << 0)) == 0);
 
     // Populate a kernel slot that did not exist when the child was created.
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
 
     const astia::u64 parent_entry =
         reinterpret_cast<const astia::u64*>(parent.root())[slot];
@@ -523,7 +523,7 @@ ASTIA_TEST(page_map_child_maps_only_its_own_half) {
     auto             child  = page_map::create(&parent);
     const astia::u64 phys   = astia_test::arena_base + 0x200000;
 
-    ASTIA_CHECK(child.map_4k(0x700000, phys, rw));
+    ASTIA_CHECK(child.map(0x700000, phys, 1, rw));
     ASTIA_CHECK(child.translate(0x700000) == phys);
     // The parent is untouched: child maps only touch the child.
     ASTIA_CHECK(parent.translate(0x700000) == page_map::invalid);
@@ -534,7 +534,7 @@ ASTIA_TEST(page_map_child_maps_only_its_own_half) {
 ASTIA_TEST(page_map_recursive_slot_points_at_own_root) {
     auto parent = make_map();
 
-    ASTIA_CHECK(parent.map_4k(0x400000, astia_test::arena_base + 0x200000, rw));
+    ASTIA_CHECK(parent.map(0x400000, astia_test::arena_base + 0x200000, 1, rw));
 
     auto child = page_map::create(&parent);
 
@@ -557,10 +557,8 @@ ASTIA_TEST(page_map_recursive_window_is_reserved) {
     auto pm = make_map();
 
     // Nothing may be mapped on top of the self-referencing slot...
-    ASTIA_CHECK(!pm.map_4k(astia::arch::recursive_base + 0x1000,
-                           astia_test::arena_base + 0x200000, rw));
-    ASTIA_CHECK(!pm.map_2m(astia::arch::recursive_base + 0x200000,
-                           astia_test::arena_base + 0x400000, rw));
+    ASTIA_CHECK(!pm.map(astia::arch::recursive_base + 0x1000, astia_test::arena_base + 0x200000, 1, rw));
+    ASTIA_CHECK(!pm.map(astia::arch::recursive_base + 0x200000, astia_test::arena_base + 0x400000, 512, (rw) | page_flags::large));
     ASTIA_CHECK(!pm.unmap(recursive_self()));
 
     // ...but the window still translates through the self-entry: the
@@ -574,8 +572,8 @@ ASTIA_TEST(page_map_recursive_window_is_per_cpu) {
     auto            b = make_map();
 
     ASTIA_CHECK(a.root() != b.root());
-    ASTIA_CHECK(a.map_4k(0x400000, astia_test::arena_base + 0x200000, rw));
-    ASTIA_CHECK(b.map_4k(0x400000, astia_test::arena_base + 0x300000, rw));
+    ASTIA_CHECK(a.map(0x400000, astia_test::arena_base + 0x200000, 1, rw));
+    ASTIA_CHECK(b.map(0x400000, astia_test::arena_base + 0x300000, 1, rw));
 
     // CPU 0 runs A while CPU 1 runs B, so the process-global "last activated"
     // map can no longer stand in for the per-CPU root register.
@@ -605,7 +603,7 @@ ASTIA_TEST(page_map_switch_rebinds_recursive_window) {
     astia::arch::host_page_map_run_on_cpu(0);
     a.activate();
 
-    ASTIA_CHECK(a.map_4k(0x500000, a_phys, rw));
+    ASTIA_CHECK(a.map(0x500000, a_phys, 1, rw));
     ASTIA_CHECK(a.translate(0x500000) == a_phys);
 
     // An address-space switch on this CPU rebinds the window: the new root's
@@ -613,7 +611,7 @@ ASTIA_TEST(page_map_switch_rebinds_recursive_window) {
     b.activate();
     ASTIA_CHECK(astia::arch::host_page_map_installed_root() == b.root());
 
-    ASTIA_CHECK(b.map_4k(0x500000, b_phys, rw));
+    ASTIA_CHECK(b.map(0x500000, b_phys, 1, rw));
     ASTIA_CHECK(b.translate(0x500000) == b_phys);
     ASTIA_CHECK(a.translate(0x500000) == a_phys);
     ASTIA_CHECK(b.translate(recursive_self(0x80)) == b.root() + 0x80);
@@ -636,7 +634,7 @@ ASTIA_TEST(page_map_foreign_map_write_uses_its_own_tables) {
     // CPU 0 runs A but some kernel path maps into B (fork/exec staging for
     // an address space that is not current here). The write must land in B's
     // tables, not be routed through CPU 0's A window.
-    ASTIA_CHECK(b.map_4k(0x600000, phys, rw));
+    ASTIA_CHECK(b.map(0x600000, phys, 1, rw));
     ASTIA_CHECK(b.translate(0x600000) == phys);
     ASTIA_CHECK(a.translate(0x600000) == page_map::invalid);
 }

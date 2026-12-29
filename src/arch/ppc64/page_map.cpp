@@ -714,7 +714,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (_root == 0 || htab_bits == 0) {
             last_hash_status = 0xffff0001;
 
@@ -748,13 +748,13 @@ namespace astia::arch {
         return enter_hpte(root, *value, virt, phys, flags);
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if ((virt & 0x1fffff) != 0 || (phys & 0x1fffff) != 0)
             return false;
 
         // The stage inserts 4 KiB HPTEs; a 2 MiB request is 512 of them.
         for (u64 offset = 0; offset < 0x200000; offset += astia::mm::page_size) {
-            if (!map_4k(virt + offset, phys + offset, flags))
+            if (!map_base_page(virt + offset, phys + offset, flags))
                 return false;
         }
 

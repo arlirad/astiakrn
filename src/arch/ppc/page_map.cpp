@@ -10,7 +10,7 @@
 // Two translation databases back this map:
 //   - TLB1: 16 fully-associative entries for large supervisor windows.  The
 //     kernel direct map lives here (installed by the early boot stage), and
-//     map_4k/map_2m still install supervisor mappings here when they cannot
+//     base and large page helpers still install supervisor mappings here when they cannot
 //     be promoted.
 //   - TLB0: 4-way set-associative 4 KiB entries tagged by PID.  Every user
 //     mapping (page_flags::user) is recorded in a software two-level page
@@ -157,7 +157,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         constexpr u64 page_size = 4096;
 
         if ((virt & (page_size - 1)) != 0 || (phys & (page_size - 1)) != 0)
@@ -244,7 +244,7 @@ namespace astia::arch {
         return ppc::tlb::map({virt, phys, page_size, device, true, user, write, exec});
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         constexpr u64 block_size  = 2 * 1024 * 1024;
         constexpr u64 window_size = 4 * 1024 * 1024;
 

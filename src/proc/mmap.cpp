@@ -2088,7 +2088,7 @@ namespace astia::proc {
         }
 
         // #886 guard: a child VMA that shares a page with its neighbour maps
-        // the same virtual page twice, so the second map_4k fails.  The list is
+        // the same virtual page twice, so the second base page map fails.  The list is
         // sorted by base, so adjacent ranges are the only overlap candidates;
         // name both ranges instead of failing with just a virtual address.
         {

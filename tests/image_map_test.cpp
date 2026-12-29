@@ -114,9 +114,9 @@ ASTIA_TEST(kernel_image_direct_map_alias_carries_the_segment_permissions) {
     auto             pm   = make_map();
     const astia::u64 phys = astia_test::arena_base + 0x200000;
 
-    ASTIA_CHECK(pm.map_2m(astia::arch::kernel_base + phys, phys, rw));
+    ASTIA_CHECK(pm.map(astia::arch::kernel_base + phys, phys, 512, (rw) | page_flags::large));
     ASTIA_CHECK(
-        pm.map_2m(astia::arch::kernel_base + phys + 0x200000, phys + 0x200000, rw));
+        pm.map(astia::arch::kernel_base + phys + 0x200000, phys + 0x200000, 512, (rw) | page_flags::large));
 
     const kernel_image_segment segments[] = {
         {phys + 0x1000, 0x1000, kernel_image_text_flags},

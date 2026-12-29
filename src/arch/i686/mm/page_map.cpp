@@ -1033,7 +1033,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !is_canonical(virt))
             return false;
 
@@ -1134,7 +1134,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !is_canonical(virt))
             return false;
 
@@ -1331,7 +1331,7 @@ namespace astia::arch {
             pte = with_kernel_global(slot, (previous & address_mask) | leaf_bits(flags));
 
             // A user PTE under a supervisor upper entry still faults (the CPU
-            // checks U/S at every level): upgrade them exactly like map_4k
+            // checks U/S at every level): upgrade them exactly like a base page
             // does when it adds a page below them.
             if (has_flag(flags, page_flags::user)) {
                 pdpte |= entry_user;
