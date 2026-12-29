@@ -283,6 +283,10 @@ namespace {
             return _live;
         }
 
+        const u8* scanout_pixels() const {
+            return _scanout_pixels;
+        }
+
         u32 mode_width  = test_width;
         u32 mode_height = test_height;
         u32 mode_pitch  = test_pitch;
@@ -455,6 +459,43 @@ namespace {
     void take_master(fixture& f) {
         ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_TAKE_MASTER) == 0);
     }
+
+    class test_mappable_file final : public astia::fs::file, public astia::fs::mappable {
+        public:
+        explicit test_mappable_file(astia::mm::phys_region* region) : _region(region) {}
+
+        ~test_mappable_file() override {
+            if (_region != nullptr)
+                _region->release();
+        }
+
+        astia::optional<astia::fs::mappable&> as_mappable() override {
+            return *this;
+        }
+
+        astia::mm::phys_region* memory_region() override {
+            if (_region == nullptr || !_region->retain_ref())
+                return nullptr;
+
+            return _region;
+        }
+
+        astia::core::task<astia::i64> sync_mapping(astia::mm::phys_region*, astia::u64,
+                                                   astia::u64, astia::u32,
+                                                   astia::core::cltoken) override {
+            co_return 0;
+        }
+
+        long size() const override {
+            return _region == nullptr
+                       ? 0
+                       : static_cast<long>(_region->pages() *
+                                           astia::mm::phys_region::frame_size);
+        }
+
+        private:
+        astia::mm::phys_region* _region = nullptr;
+    };
 
     /// memory_region() hands out a retained reference; a test that only
     /// inspects it must give it back or the frames leak.
@@ -1746,6 +1787,138 @@ ASTIA_TEST(gfx_import_returns_a_handle_for_the_shared_buffer) {
     state.exported = {};
 
     ASTIA_CHECK(f.device.live_surfaces() == 0);
+
+    astia::gfx::set_descriptor_ops({});
+}
+
+ASTIA_TEST(gfx_import_dmabuf_flips_external_pixels) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info scanout = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, scanout) == 0);
+
+    auto* region = astia::mm::phys_region::create(1, true);
+
+    ASTIA_CHECK(region != nullptr);
+
+    auto file = astia::mm::share<test_mappable_file>(region);
+
+    ASTIA_CHECK(file);
+
+    struct bridge {
+        astia::mm::shptr<astia::fs::file> file{};
+    } state;
+
+    state.file = file;
+
+    astia::gfx::descriptor_ops ops{};
+
+    ops.context = &state;
+    ops.resolve = [](void* context, astia::i32 fd) -> astia::mm::shptr<astia::fs::file> {
+        auto* shared = static_cast<bridge*>(context);
+
+        return fd == 77 ? shared->file : astia::mm::shptr<astia::fs::file>{};
+    };
+
+    astia::gfx::set_descriptor_ops(ops);
+
+    auto* pixels = static_cast<u8*>(region->page_direct(0));
+
+    ASTIA_CHECK(pixels != nullptr);
+
+    constexpr u32 offset = 8;
+    constexpr u32 bytes  = test_pitch * test_height;
+
+    for (u32 index = 0; index < bytes; ++index) {
+        pixels[offset + index] = static_cast<u8>(index + 1);
+    }
+
+    gfx_dmabuf_import request{};
+
+    request.fd     = 77;
+    request.offset = offset;
+    request.width  = test_width;
+    request.height = test_height;
+    request.stride = test_pitch;
+    request.format = GFX_FORMAT_XRGB8888;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == 0);
+    ASTIA_CHECK(request.info.handle != 0);
+    ASTIA_CHECK(request.info.width == test_width);
+    ASTIA_CHECK(request.info.height == test_height);
+    ASTIA_CHECK(request.info.pitch == test_pitch);
+    ASTIA_CHECK(request.info.format == GFX_FORMAT_XRGB8888);
+    ASTIA_CHECK(request.info.size == offset + bytes);
+
+    // Imported handles are read-only sources, not scanout targets.
+    ASTIA_CHECK(create_scanout(f, request.info) == -EINVAL);
+
+    ASTIA_CHECK(flip(f, request.info.handle, GFX_FLIP_EVENT) == 0);
+
+    f.display.vblank();
+
+    const u8* scanout_pixels = f.device.scanout_pixels();
+
+    for (u32 index = 0; index < bytes; ++index) {
+        ASTIA_CHECK(scanout_pixels[index] == static_cast<u8>(index + 1));
+    }
+
+    gfx_handle release{};
+
+    release.handle = request.info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    // Invalid geometry, format, flags and non-mappable descriptors.
+    request = {};
+
+    request.fd     = 77;
+    request.width  = test_width;
+    request.height = test_height;
+    request.stride = test_width * 4;
+    request.format = GFX_FORMAT_XRGB8888;
+    request.flags  = 1;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == -EINVAL);
+
+    request.flags  = 0;
+    request.format = GFX_FORMAT_ARGB8888;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == -EINVAL);
+
+    request.format = GFX_FORMAT_XRGB8888;
+    request.stride = test_width * 4 - 4;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == -EINVAL);
+
+    request.stride = test_width * 4;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == 0);
+
+    release.handle = request.info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    // Any mappable descriptor works; the gfx node itself exposes its
+    // current scanout mapping.
+    state.file = astia::mm::shptr<astia::fs::file>::borrowed(f.file.get());
+    request.fd = 77;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == 0);
+
+    release.handle = request.info.handle;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_FREE_BUFFER, release) == 0);
+
+    request.fd = 78;
+
+    ASTIA_CHECK(ioctl(f, GFX_IOCTL_IMPORT_DMABUF, request) == -EBADF);
+
+    state.file = {};
+    file       = {};
 
     astia::gfx::set_descriptor_ops({});
 }

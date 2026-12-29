@@ -7,6 +7,9 @@
 #include <astia/gfx/descriptor.hpp>
 #include <astia/gfx/device.hpp>
 #include <astia/mm/shptr.hpp>
+#ifndef ASTIA_HOST_TEST
+#include <astia/hw/mmio.hpp>
+#endif
 
 // /dev/gfx: the userspace display ABI.  The display is one hardware resource,
 // so ownership (master, scanout, vblank sequence) lives in `display`, while
@@ -28,6 +31,9 @@ namespace astia::gfx {
     class gfx_buffer final {
         public:
         gfx_buffer(device& owner, surface&& memory, u32 usage);
+        gfx_buffer(device& owner, const mm::shptr<fs::file>& backing,
+                   mm::phys_region* region, const surface_info& info, u64 offset,
+                   u32 usage);
         ~gfx_buffer();
 
         device& owner() {
@@ -39,12 +45,27 @@ namespace astia::gfx {
         }
 
         const surface_info& info() const {
-            return _memory.info();
+            return _info;
         }
 
         u32 usage() const {
             return _usage;
         }
+
+        bool external() const {
+            return _external;
+        }
+
+        u64 offset() const {
+            return _offset;
+        }
+
+        /// True when the kernel can read the backing bytes (directly or via
+        /// an MMIO alias) for the software composition fallback.
+        bool readable() const;
+
+        /// Copy `bytes` from the backing region at `offset` into `destination`.
+        bool read_bytes(u64 offset, void* destination, usz bytes) const;
 
         /// Backing frames while the buffer lives, or nullptr when the
         /// device's memory is not frame-backed.
@@ -53,10 +74,17 @@ namespace astia::gfx {
         }
 
         private:
-        device&          _owner;
-        surface          _memory;
-        u32              _usage;
-        mm::phys_region* _region = nullptr;
+        device&             _owner;
+        surface             _memory;
+        mm::shptr<fs::file> _backing;
+        surface_info        _info{};
+        u64                 _offset = 0;
+        u32                 _usage  = 0;
+        mm::phys_region*    _region = nullptr;
+#ifndef ASTIA_HOST_TEST
+        hw::mmio_mapping _external_mapping{};
+#endif
+        bool _external = false;
     };
 
     /// Anonymous file sharing one display buffer.  EXPORT_BUFFER installs it
@@ -204,6 +232,10 @@ namespace astia::gfx {
 
         /// Recreate the scanout when the master's VT is entered again.
         bool unpark();
+
+        /// Copy rows from an external (dmabuf-imported) buffer into a
+        /// software scanout surface.
+        bool copy_external(const gfx_buffer& source, surface& destination, u32 rows);
 
         /// Validate `desc` against the hardware mode, create the scanout and
         /// present `buffer` into it.  The caller owns the locking around it.
@@ -394,6 +426,7 @@ namespace astia::gfx {
         long ioctl_free(void* argp, usz size);
         long ioctl_export(void* argp, usz size);
         long ioctl_import(void* argp, usz size);
+        long ioctl_import_dmabuf(void* argp, usz size);
         long ioctl_create_scanout(void* argp, usz size);
         long ioctl_destroy_scanout();
         long ioctl_page_flip(void* argp, usz size);

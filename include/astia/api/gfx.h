@@ -122,6 +122,23 @@ struct gfx_fd_import {
     struct gfx_buffer_info info; /* out */
 };
 
+/* Import a mappable external buffer (a PRIME/dmabuf descriptor) as a
+   read-only handle.  The kernel keeps the backing file alive with the handle;
+   the handle may be flipped with GFX_IOCTL_PAGE_FLIP when its geometry matches
+   the display, and freed with GFX_IOCTL_FREE_BUFFER.  `offset` is relative to
+   the start of the mapping; `stride` is in bytes. */
+struct gfx_dmabuf_import {
+    int32_t                fd;
+    uint32_t               offset;
+    uint32_t               width;
+    uint32_t               height;
+    uint32_t               stride;
+    uint32_t               format; /* enum gfx_format */
+    uint32_t               flags;  /* must be 0 */
+    uint32_t               reserved;
+    struct gfx_buffer_info info; /* out */
+};
+
 /* ------------------------------------------------------------------ */
 /* scanout and page flips                                              */
 /* ------------------------------------------------------------------ */
@@ -199,6 +216,7 @@ struct gfx_event {
  *   GFX_IOCTL_FREE_BUFFER     gfx_handle        in
  *   GFX_IOCTL_EXPORT_BUFFER   gfx_fd_export     in/out
  *   GFX_IOCTL_IMPORT_BUFFER   gfx_fd_import     in/out
+ *   GFX_IOCTL_IMPORT_DMABUF   gfx_dmabuf_import in/out
  *   GFX_IOCTL_CREATE_SCANOUT  gfx_scanout_desc  in
  *   GFX_IOCTL_DESTROY_SCANOUT none
  *   GFX_IOCTL_PAGE_FLIP       gfx_flip          in/out
@@ -217,6 +235,9 @@ struct gfx_event {
 #define GFX_IOCTL_WAIT_VBLANK 0x6709
 #define GFX_IOCTL_TAKE_MASTER 0x670a
 #define GFX_IOCTL_DROP_MASTER 0x670b
+/* New requests use the Linux _IOWR encoding so libc's generic ioctl
+   passthrough knows the payload size: _IOWR('g', 0x0c, struct gfx_dmabuf_import). */
+#define GFX_IOCTL_IMPORT_DMABUF 0xC040670Cu
 
 #ifdef __cplusplus
 } /* extern "C" */
@@ -242,6 +263,8 @@ GFX_LAYOUT_ASSERT(sizeof(struct gfx_alloc) == 56);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_handle) == 8);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_fd_export) == 16);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_fd_import) == 40);
+GFX_LAYOUT_ASSERT(sizeof(struct gfx_dmabuf_import) == 64);
+GFX_LAYOUT_ASSERT(offsetof(struct gfx_dmabuf_import, info) == 32);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_scanout_desc) == 28);
 GFX_LAYOUT_ASSERT(sizeof(struct gfx_flip) == 32);
 GFX_LAYOUT_ASSERT(offsetof(struct gfx_flip, sequence) == 24);
