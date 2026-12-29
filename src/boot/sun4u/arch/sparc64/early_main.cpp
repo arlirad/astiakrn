@@ -150,6 +150,7 @@ namespace {
         firmware_client_call call{};
 
         const astia::u64 entry = handoff_regs[4];
+
         if (entry == 0 || (entry >> 32) != 0)
             return false;
 
@@ -160,7 +161,9 @@ namespace {
 
         const auto client = reinterpret_cast<firmware_client>(entry);
         const astia::i32 status = client(reinterpret_cast<astia::u64*>(&call));
+
         milliseconds = call.result;
+
         return status == 0;
     }
 
@@ -242,6 +245,7 @@ extern "C" void astia_sparc64_early_main() {
     install_trap_table();
 
     astia::u64 firmware_milliseconds_result = 0;
+
     if (!prove_firmware_delegation(firmware_milliseconds_result))
         fail("firmware delegation proof failed");
 
