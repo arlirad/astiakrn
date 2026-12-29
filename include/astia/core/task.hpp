@@ -133,10 +133,18 @@ namespace astia::core {
             __attribute__((weak));
 #endif
 
-        /// Marks the root task of an explicit task::resume() call while its
-        /// coroutine tree runs, and records which paused tree a synchronous
-        /// I/O pump is currently driving.  A module rebuild picks this up
-        /// automatically; weak references keep older images loadable.
+        inline bool task_resume_tracking_available() {
+#if defined(ASTIA_TASK_TRACKING_IMPL)
+            return true;
+#else
+            return &task_resume_begin != nullptr && &task_resume_end != nullptr;
+#endif
+        }
+
+        /// Marks the exact task link resumed by an explicit task::resume()
+        /// call, and records which paused link a synchronous I/O pump is
+        /// currently driving.  A module rebuild picks this up automatically;
+        /// weak references keep older images loadable.
         struct task_resume_scope {
             task_link*              link;
             std::coroutine_handle<> coroutine;
@@ -144,13 +152,13 @@ namespace astia::core {
 
             task_resume_scope(task_link* value, std::coroutine_handle<> handle)
                 : link(value), coroutine(handle),
-                  tracked(value != nullptr && &task_resume_begin != nullptr) {
+                  tracked(value != nullptr && task_resume_tracking_available()) {
                 if (tracked)
                     task_resume_begin(link);
             }
 
             ~task_resume_scope() {
-                if (tracked && &task_resume_end != nullptr)
+                if (tracked)
                     task_resume_end(link, coroutine_done(coroutine));
             }
         };
