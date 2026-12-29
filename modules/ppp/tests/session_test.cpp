@@ -11,9 +11,16 @@
 #include "../serial.hpp"
 #include "../tty.hpp"
 
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wkeyword-macro"
+#endif
 #define private public
 #include "../session.hpp"
 #undef private
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 
 #include <astia/core/task.hpp>
 #include <astia/crypto/random.hpp>

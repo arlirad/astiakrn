@@ -248,6 +248,7 @@ if(ASTIA_BUILD_TESTS)
             ppp_control_unit_target
             ppp_device_unit_target
             ppp_tty_unit_target
+            ppp_session_unit_target
             ppp_module)
 
     foreach(_astia_module_bin_dir IN LISTS _astia_external_module_bin_dirs)
