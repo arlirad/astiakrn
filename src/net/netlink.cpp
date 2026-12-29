@@ -269,9 +269,10 @@ namespace astia::net {
 
         class netlink_socket;
 
-        // Sockets that asked for at least one event group.  Raw pointers are
-        // safe: the destructor removes itself under the same lock, and a
-        // broadcast holds the lock while it touches a socket.
+        // Sockets that asked for at least one event group.  Entries are raw
+        // pointers: the destructor removes itself under the same lock, and a
+        // broadcast pins each target with a shared reference (snapshot under
+        // the lock) before touching it outside the lock.
         core::spinlock  subscribers_lock;
         netlink_socket* subscribers[subscriber_capacity]{};
 
@@ -370,9 +371,16 @@ namespace astia::net {
                 if (destination.family != static_cast<u32>(address_family::netlink))
                     co_return -EAFNOSUPPORT;
 
-                arch::interrupt_spinlock_guard guard(_lock);
+                long rc = 0;
 
-                const long rc = handle(data);
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    rc = handle(data);
+                }
+
+                if (rc >= 0)
+                    _waiters.wake(POLLIN);
 
                 co_return rc < 0 ? rc : static_cast<i64>(data.size());
             }
@@ -472,17 +480,19 @@ namespace astia::net {
                 return ready;
             }
 
-            /// Append one kernel-pushed message.  The caller holds
-            /// subscribers_lock, which keeps this socket alive.
+            /// Append one kernel-pushed message.  The caller pins this
+            /// socket with a shared reference, which keeps it alive.
             bool enqueue(const queued_reply& value) {
-                arch::interrupt_spinlock_guard guard(_lock);
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
 
-                if (_count == reply_depth)
-                    return false;
+                    if (_count == reply_depth)
+                        return false;
 
-                _queue[_tail] = value;
-                _tail         = (_tail + 1) % reply_depth;
-                _count        = _count + 1;
+                    _queue[_tail] = value;
+                    _tail         = (_tail + 1) % reply_depth;
+                    _count        = _count + 1;
+                }
 
                 _waiters.wake(POLLIN);
 
@@ -855,8 +865,8 @@ namespace astia::net {
 
         /// Serialize one kernel event and fan it out to the sockets that
         /// subscribed to its group.  Interrupt-safe: every lock taken here is
-        /// an interrupt guard and the waiters are woken through the resume
-        /// queue.
+        /// an interrupt guard, the subscriber snapshot pins each target, and
+        /// enqueue/wake run after subscribers_lock is released.
         bool broadcast_event(u16 type, const void* value) {
             const auto found = handlers.find(type);
 
@@ -878,13 +888,28 @@ namespace astia::net {
 
             const u32 group = u32{1} << (found.value->entry.group % netlink_group_count);
 
+            mm::shptr<fs::file> targets[subscriber_capacity]{};
+
+            usz target_count = 0;
+
+            {
+                arch::interrupt_spinlock_guard guard(subscribers_lock);
+
+                for (netlink_socket* socket : subscribers) {
+                    if (socket == nullptr || (socket->groups() & group) == 0)
+                        continue;
+
+                    if (auto pinned = socket->self_reference())
+                        targets[target_count++] = pinned;
+                }
+            }
+
             bool delivered = false;
 
-            arch::interrupt_spinlock_guard guard(subscribers_lock);
+            for (usz index = 0; index < target_count; ++index) {
+                auto* socket = static_cast<netlink_socket*>(targets[index].get());
 
-            for (netlink_socket* socket : subscribers) {
-                if (socket != nullptr && (socket->groups() & group) != 0)
-                    delivered = socket->enqueue(message) || delivered;
+                delivered = socket->enqueue(message) || delivered;
             }
 
             return delivered;
