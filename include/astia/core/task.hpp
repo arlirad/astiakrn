@@ -154,11 +154,12 @@ namespace astia::core {
                 : link(value), coroutine(handle),
                   tracked(value != nullptr && task_resume_tracking_available()) {
                 if (tracked)
-                    task_resume_begin(link);
+                    task_resume_begin(link); // NOLINT(clang-analyzer-core.CallAndMessage)
             }
 
             ~task_resume_scope() {
                 if (tracked)
+                    // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage)
                     task_resume_end(link, coroutine_done(coroutine));
             }
         };
