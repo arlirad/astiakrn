@@ -47,17 +47,38 @@ namespace astia::dev {
     }
 
     void pci_irq::dispatch() {
-        // The lock is IRQ-safe: dispatch runs in interrupt context, while
-        // attach/detach run in process context.  A detach waits here instead
-        // of compacting the array under a running listener.
-        astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+        irqable* snapshot[max_listeners]{};
 
-        if (_closing || !_active.load())
-            return;
+        u32 count = 0;
 
-        for (u32 index = 0; index < _listener_count; ++index) {
-            if (_listeners[index] != nullptr)
-                _listeners[index]->irq();
+        {
+            // Snapshot under the IRQ-safe lock and release it before invoking
+            // arbitrary driver code: a callback may re-enter attach/detach or
+            // wait for IRQ progress without deadlocking on _listeners_lock.
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            if (_closing || !_active.load())
+                return;
+
+            count = _listener_count;
+
+            for (u32 index = 0; index < count; ++index) {
+                snapshot[index] = _listeners[index];
+            }
+
+            ++_dispatch_in_flight;
+        }
+
+        for (u32 index = 0; index < count; ++index) {
+            if (snapshot[index] != nullptr)
+                snapshot[index]->irq();
+        }
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+            if (_dispatch_in_flight != 0)
+                --_dispatch_in_flight;
         }
     }
 
@@ -154,7 +175,10 @@ namespace astia::dev {
         {
             astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-            if (_closing)
+            // A live dispatch snapshot owns raw listener pointers; refusing
+            // here makes the caller retry after the callback drains instead
+            // of freeing a listener still being invoked.
+            if (_closing || _dispatch_in_flight != 0)
                 return false;
 
             u32 index = 0;
@@ -167,7 +191,7 @@ namespace astia::dev {
                 return false;
 
             // Other listeners keep the source; the array is compacted under
-            // the lock dispatch holds while it calls them.
+            // the lock, with no dispatch snapshot in flight to observe it.
             if (_listener_count != 1) {
                 for (u32 next = index + 1; next < _listener_count; ++next) {
                     _listeners[next - 1] = _listeners[next];
@@ -455,7 +479,7 @@ namespace astia::dev {
         {
             astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-            if (_closing)
+            if (_closing || _dispatch_in_flight != 0)
                 return false;
 
             if (_device == &device) {
