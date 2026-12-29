@@ -5,6 +5,7 @@
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/kernel_mapping.hpp>
+#include <astia/mm/phys_window.hpp>
 
 #include "page_map_bench.hpp"
 
@@ -78,20 +79,18 @@ namespace astia::test {
             return elapsed_cycles(start, end);
         }
 
-        bool temporary_remap(mm::kernel_mapping& mapping,
-                             const u64 (&frames)[sample_pages], u64& cycles) {
-            auto* map     = astia::arch::kernel_page_map();
+        bool temporary_remap(mm::phys_window& mapping, const u64 (&frames)[sample_pages],
+                             u64&             cycles) {
             auto* address = static_cast<volatile u64*>(mapping.address());
 
-            if (map == nullptr || address == nullptr)
+            if (address == nullptr)
                 return false;
 
-            u64       value           = 0;
-            const u64 virtual_address = reinterpret_cast<u64>(address);
-            const u64 start           = astia::arch::x86_64::tsc::read();
+            u64       value = 0;
+            const u64 start = astia::arch::x86_64::tsc::read();
 
             for (usz index = 0; index < iterations; ++index) {
-                if (!map->map_4k(virtual_address, frames[index % sample_pages], rw))
+                if (!mapping.remap(0, frames[index % sample_pages], rw))
                     return false;
 
                 value ^= *address;
@@ -192,7 +191,7 @@ namespace astia::test {
         }
 
         mm::kernel_mapping stable{};
-        mm::kernel_mapping temporary{};
+        mm::phys_window    temporary{};
 
         const u64  stable_setup_start = astia::arch::x86_64::tsc::read();
         const bool stable_ok          = stable.map(frames[0], mm::page_size);
@@ -200,7 +199,7 @@ namespace astia::test {
             elapsed_cycles(stable_setup_start, astia::arch::x86_64::tsc::read());
 
         const u64  temporary_setup_start = astia::arch::x86_64::tsc::read();
-        const bool temporary_ok = temporary.reserve(1) && temporary.install(0, frames[0]);
+        const bool temporary_ok = temporary.reserve(1) && temporary.map(0, frames[0], rw);
         const u64  temporary_setup_cycles =
             elapsed_cycles(temporary_setup_start, astia::arch::x86_64::tsc::read());
 

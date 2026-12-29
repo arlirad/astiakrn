@@ -166,7 +166,7 @@ namespace astia::mm {
         return true;
     }
 
-    bool kernel_mapping::install(usz index, paddr_t physical) {
+    bool kernel_mapping::install(usz index, paddr_t physical, arch::page_flags flags) {
         if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
             return false;
 
@@ -177,9 +177,7 @@ namespace astia::mm {
         if (map == nullptr)
             return false;
 
-        if (!map->map_4k(_base + static_cast<u64>(index) * page_size, physical,
-                         arch::page_flags::present | arch::page_flags::writable |
-                             arch::page_flags::global | arch::page_flags::no_execute))
+        if (!map->map_4k(_base + static_cast<u64>(index) * page_size, physical, flags))
             return false;
 
         _installed[index] = 1;
@@ -189,7 +187,26 @@ namespace astia::mm {
         return true;
     }
 
-    bool kernel_mapping::map(paddr_t physical, usz bytes) {
+    bool kernel_mapping::remap(usz index, paddr_t physical, arch::page_flags flags) {
+        if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
+            return false;
+
+        auto* map = arch::kernel_page_map();
+        if (map == nullptr)
+            return false;
+
+        if (!map->map_4k(_base + static_cast<u64>(index) * page_size, physical, flags))
+            return false;
+
+        if (_installed[index] == 0) {
+            _installed[index] = 1;
+            ++_mapped;
+        }
+
+        return true;
+    }
+
+    bool kernel_mapping::map(paddr_t physical, usz bytes, arch::page_flags flags) {
         if (bytes == 0)
             return false;
 
@@ -213,7 +230,7 @@ namespace astia::mm {
         for (usz index = 0; index < pages; ++index) {
             const u64 delta = static_cast<u64>(index) * page_size;
 
-            if (page > ~u64{0} - delta || !install(index, page + delta)) {
+            if (page > ~u64{0} - delta || !install(index, page + delta, flags)) {
                 release();
 
                 return false;
@@ -325,7 +342,7 @@ namespace astia::mm {
         return pages != 0;
     }
 
-    bool kernel_mapping::install(usz index, paddr_t) {
+    bool kernel_mapping::install(usz index, paddr_t, arch::page_flags) {
         if (_base == 0 || index != _mapped || index >= _pages)
             return false;
 
@@ -334,7 +351,11 @@ namespace astia::mm {
         return true;
     }
 
-    bool kernel_mapping::map(paddr_t physical, usz bytes) {
+    bool kernel_mapping::remap(usz index, paddr_t, arch::page_flags) {
+        return _base != 0 && index < _pages;
+    }
+
+    bool kernel_mapping::map(paddr_t physical, usz bytes, arch::page_flags) {
         if (bytes == 0)
             return false;
 
