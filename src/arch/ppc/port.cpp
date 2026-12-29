@@ -519,6 +519,7 @@ namespace astia::arch {
                 return false;
 
             const u64 offset = cursor - mapping.effective;
+
             if (offset >= mapping.size)
                 return false;
 
