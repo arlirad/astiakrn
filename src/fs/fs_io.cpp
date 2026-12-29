@@ -245,17 +245,9 @@ namespace astia::fs {
                         co_return error_t::eagain;
                     }
 
-                    // Do not let a fresh request jump ahead of older work
-                    // already parked on this target: on a single-slot device
-                    // the new request can take the slot and then park behind
-                    // the older one, stalling both.  Treat it as backpressure;
-                    // it parks in ticket order and the readiness path drives
-                    // it later.
-                    const bool queued_behind_older = node->pending().has_older(request);
+                    submitted = node->submit(request);
 
-                    submitted = queued_behind_older ? -EBUSY : node->submit(request);
-
-                    if ((submitted == 0 || queued_behind_older) && !request.complete()) {
+                    if (submitted == 0 && !request.complete()) {
                         request.end_device();
 
                         if (!node->pending().park(request)) {

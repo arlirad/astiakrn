@@ -642,6 +642,10 @@ ASTIA_TEST(request_queue_has_older_is_direction_scoped) {
     ASTIA_CHECK(!target.pending().has_older(operation_b->request()));
     ASTIA_CHECK(target.pending().has_older(operation_c->request()));
 
+    operation_a->request().acknowledge();
+    operation_b->request().acknowledge();
+    operation_c->request().acknowledge();
+
     operation_a->release_owner();
     operation_b->release_owner();
     operation_c->release_owner();
