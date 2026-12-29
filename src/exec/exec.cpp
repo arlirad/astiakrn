@@ -131,9 +131,10 @@ namespace astia::proc {
                 return nullptr;
 
             for (u64 page = 0; page < pages; ++page) {
-                if (!image.map->map_4k(
+                if (!image.map->map(
                         base + page * elf::loader::page_size,
                         frames + page * elf::loader::page_size,
+                        1,
                         mm::mapping_flags::present | mm::mapping_flags::writable |
                             mm::mapping_flags::user | mm::mapping_flags::no_execute)) {
                     unmap_run(*image.map, base, page);
@@ -451,8 +452,7 @@ namespace astia::proc {
             };
 
             for (usz page = arena.reserve_pages; page < arena.total_pages; ++page) {
-                if (!map.map_4k(bottom + page * elf::loader::page_size,
-                                region->page_base(page),
+                if (!map.map(bottom + page * elf::loader::page_size, region->page_base(page), 1,
                                 mm::mapping_flags::present | mm::mapping_flags::writable |
                                     mm::mapping_flags::user))
                     return fail();
@@ -881,8 +881,7 @@ namespace astia::proc {
             };
 
             for (usz page = arena.reserve_pages; page < arena.total_pages; ++page) {
-                if (!map.map_4k(bottom + page * elf::loader::page_size,
-                                region->page_base(page),
+                if (!map.map(bottom + page * elf::loader::page_size, region->page_base(page), 1,
                                 mm::mapping_flags::present | mm::mapping_flags::writable |
                                     mm::mapping_flags::user)) {
                     cleanup();

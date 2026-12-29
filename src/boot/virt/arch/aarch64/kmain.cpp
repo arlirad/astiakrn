@@ -354,7 +354,7 @@ namespace {
             return false;
 
         for (astia::u64 address = base; address < end; address += policy::page_size) {
-            if (!map.map_4k(address, address, flags))
+            if (!map.map(address, address, 1, flags))
                 return false;
         }
 
@@ -374,21 +374,22 @@ namespace {
         astia::u64 address = base;
 
         while (address < end && (address & (policy::block_size_2m - 1)) != 0) {
-            if (!map.map_4k(address, address, ram_flags))
+            if (!map.map(address, address, 1, ram_flags))
                 return false;
 
             address += policy::page_size;
         }
 
         while (end - address >= policy::block_size_2m) {
-            if (!map.map_2m(address, address, ram_flags))
+            if (!map.map(address, address, policy::block_size_2m / astia::mm::page_size,
+                         ram_flags | page_flags::large))
                 return false;
 
             address += policy::block_size_2m;
         }
 
         while (address < end) {
-            if (!map.map_4k(address, address, ram_flags))
+            if (!map.map(address, address, 1, ram_flags))
                 return false;
 
             address += policy::page_size;
@@ -408,21 +409,22 @@ namespace {
         astia::u64 address = start;
 
         while (address < end && (address & (policy::block_size_2m - 1)) != 0) {
-            if (!map.map_4k(address, address, flags))
+            if (!map.map(address, address, 1, flags))
                 return false;
 
             address += policy::page_size;
         }
 
         while (end - address >= policy::block_size_2m) {
-            if (!map.map_2m(address, address, flags))
+            if (!map.map(address, address, policy::block_size_2m / astia::mm::page_size,
+                         flags | page_flags::large))
                 return false;
 
             address += policy::block_size_2m;
         }
 
         while (address < end) {
-            if (!map.map_4k(address, address, flags))
+            if (!map.map(address, address, 1, flags))
                 return false;
 
             address += policy::page_size;

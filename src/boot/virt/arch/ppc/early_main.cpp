@@ -135,8 +135,8 @@ namespace {
         const auto backing_phys = reinterpret_cast<astia::paddr_t>(backing);
 
         // New kernel-half top-level mapping in the parent only.
-        bool ok = parent->map_4k(window, backing_phys,
-                                 page_flags::present | page_flags::writable);
+        bool ok = parent->map(window, backing_phys, 1,
+                              page_flags::present | page_flags::writable);
 
         // Run the hardware access as the child, not as the kernel map.
         child.activate();

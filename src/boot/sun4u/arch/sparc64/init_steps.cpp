@@ -51,8 +51,8 @@ namespace astia::boot::sparc64::sun4u {
         }
 
         bool heap_map(astia::u64 virt, astia::u64 phys) {
-            return astia::arch::kernel_page_map()->map_4k(
-                virt, phys,
+            return astia::arch::kernel_page_map()->map(
+                virt, phys, 1,
                 astia::arch::page_flags::present | astia::arch::page_flags::writable |
                     astia::arch::page_flags::no_execute);
         }
@@ -273,9 +273,9 @@ namespace astia::boot::sparc64::sun4u {
         const auto       guard = reinterpret_cast<astia::vaddr_t>(trap_stack_guard);
         const astia::u64 delta = kernel_virtual_base - 0x400000;
 
-        if (!map->map_4k(guard, guard - delta,
-                         astia::arch::page_flags::present |
-                             astia::arch::page_flags::writable) ||
+        if (!map->map(guard, guard - delta, 1,
+                      astia::arch::page_flags::present |
+                          astia::arch::page_flags::writable) ||
             !map->unmap(guard))
             co_return astia::error_t::eio;
 

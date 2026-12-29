@@ -71,13 +71,13 @@ namespace astia::boot::pseries::early {
             constexpr astia::u64 user_stack = user_code + 0x1000;
             constexpr astia::u64 user_top   = user_code + 0x2000;
 
-            if (!map->map_4k(user_code, reinterpret_cast<astia::u64>(user_code_page),
-                             page_flags::present | page_flags::user))
+            if (!map->map(user_code, reinterpret_cast<astia::u64>(user_code_page), 1,
+                          page_flags::present | page_flags::user))
                 return;
 
-            if (!map->map_4k(user_stack, reinterpret_cast<astia::u64>(user_stack_page),
-                             page_flags::present | page_flags::user |
-                                 page_flags::writable | page_flags::no_execute))
+            if (!map->map(user_stack, reinterpret_cast<astia::u64>(user_stack_page), 1,
+                          page_flags::present | page_flags::user |
+                              page_flags::writable | page_flags::no_execute))
                 return;
 
             user_map.activate();
@@ -108,8 +108,8 @@ namespace astia::boot::pseries::early {
                 output.write_line("");
             }
 
-            const bool mapped_ok = astia::arch::kernel_page_map()->map_4k(
-                virt, phys,
+            const bool mapped_ok = astia::arch::kernel_page_map()->map(
+                virt, phys, 1,
                 astia::arch::page_flags::present | astia::arch::page_flags::writable |
                     astia::arch::page_flags::no_execute);
             if (!mapped_ok) {
@@ -150,8 +150,8 @@ namespace astia::boot::pseries::early {
             astia::arch::page_map child =
                 astia::arch::page_map::create(astia::arch::kernel_page_map());
 
-            const bool mapped = astia::arch::kernel_page_map()->map_4k(
-                probe_ea, reinterpret_cast<astia::u64>(probe_page),
+            const bool mapped = astia::arch::kernel_page_map()->map(
+                probe_ea, reinterpret_cast<astia::u64>(probe_page), 1,
                 astia::arch::page_flags::present | astia::arch::page_flags::writable);
 
             bool reachable = false;

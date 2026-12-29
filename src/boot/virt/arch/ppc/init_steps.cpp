@@ -22,8 +22,8 @@ namespace astia::boot::ppc::virt::early {
             if (virt < heap_base || virt >= heap_base + heap_bytes)
                 return false;
 
-            if (!astia::arch::kernel_page_map()->map_4k(
-                    virt, virt,
+            if (!astia::arch::kernel_page_map()->map(
+                    virt, virt, 1,
                     astia::arch::page_flags::present | astia::arch::page_flags::writable |
                         astia::arch::page_flags::no_execute))
                 return false;

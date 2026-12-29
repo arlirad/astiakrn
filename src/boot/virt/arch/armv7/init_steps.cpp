@@ -27,8 +27,8 @@ namespace astia::boot::armv7::virt::early {
         /// Heap backing pages are kernel allocations: writable, never
         /// executed, mapped through the kernel page map.
         bool heap_map(astia::u64 virt, astia::u64 phys) {
-            return astia::arch::kernel_page_map()->map_4k(
-                virt, phys,
+            return astia::arch::kernel_page_map()->map(
+                virt, phys, 1,
                 astia::arch::page_flags::present | astia::arch::page_flags::writable);
         }
     } // namespace

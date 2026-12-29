@@ -683,8 +683,8 @@ namespace astia::proc {
             const u64 mapped = vma->base + page * page_bytes;
 
             if (_address_space.translate(mapped) == mm::address_space::invalid &&
-                !_address_space.map_4k(mapped, vma->backing->page_base(backing_page),
-                                       page_flags))
+                !_address_space.map(mapped, vma->backing->page_base(backing_page), 1,
+                                    page_flags))
                 return false;
 
             ++vma->mapped_pages;
@@ -714,7 +714,7 @@ namespace astia::proc {
                 : static_cast<map_protection>(static_cast<u32>(vma->prot) &
                                               ~static_cast<u32>(map_protection::write)));
 
-        return _address_space.map_4k(virt, vma->backing->page_base(backing_page), flags);
+        return _address_space.map(virt, vma->backing->page_base(backing_page), 1, flags);
     }
 
     u64 process::map_anonymous(vaddr_t addr, bytes_t len, map_protection prot,
@@ -1952,7 +1952,7 @@ namespace astia::proc {
 
                         if (phys != mm::allocator::invalid_frame &&
                             _address_space.translate(virt) == phys)
-                            (void) _address_space.map_4k(virt, phys, pte_flags(it->prot));
+                            (void) _address_space.map(virt, phys, 1, pte_flags(it->prot));
                     }
 
                     ++state_at;
@@ -2146,7 +2146,7 @@ namespace astia::proc {
                             continue;
                         }
 
-                        if (!map.map_4k(virt, phys, child_flags)) {
+                        if (!map.map(virt, phys, 1, child_flags)) {
                             failed = true;
 
                             break;
@@ -2277,7 +2277,7 @@ namespace astia::proc {
         if (back->uniquely_held(backing_page)) {
             // Sole mapper left among the sharers: the write bit comes
             // straight back, no copy.
-            return _address_space.map_4k(virt, back->page_base(backing_page), flags);
+            return _address_space.map(virt, back->page_base(backing_page), 1, flags);
         }
 
         // Allocate the VMA nodes before changing the PTE.  If either
@@ -2307,7 +2307,7 @@ namespace astia::proc {
             return false; // out of frames: stay fatal
         }
 
-        if (!_address_space.map_4k(virt, copy->base(), flags)) {
+        if (!_address_space.map(virt, copy->base(), 1, flags)) {
             copy->release();
             free_region(right);
             free_region(middle);
@@ -2316,7 +2316,7 @@ namespace astia::proc {
         }
 
         if (!back->unmap_range(backing_page, 1)) {
-            (void) _address_space.map_4k(virt, back->page_base(backing_page), flags);
+            (void) _address_space.map(virt, back->page_base(backing_page), 1, flags);
             copy->release();
             free_region(right);
             free_region(middle);

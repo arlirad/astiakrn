@@ -138,21 +138,22 @@ namespace astia::boot::aarch64::virt::early {
             u64 address = start;
 
             while (address < end && (address & (block_2m - 1)) != 0) {
-                if (!map.map_4k(direct_map_base() + address, address, flags))
+                if (!map.map(direct_map_base() + address, address, 1, flags))
                     return false;
 
                 address += page_size;
             }
 
             while (end - address >= block_2m) {
-                if (!map.map_2m(direct_map_base() + address, address, flags))
+                if (!map.map(direct_map_base() + address, address,
+                             block_2m / mm::page_size, flags | page_flags::large))
                     return false;
 
                 address += block_2m;
             }
 
             while (address < end) {
-                if (!map.map_4k(direct_map_base() + address, address, flags))
+                if (!map.map(direct_map_base() + address, address, 1, flags))
                     return false;
 
                 address += page_size;
@@ -189,21 +190,22 @@ namespace astia::boot::aarch64::virt::early {
             u64 address = start;
 
             while (address < end && (address & (block_2m - 1)) != 0) {
-                if (!map.map_4k(address, address, flags))
+                if (!map.map(address, address, 1, flags))
                     return false;
 
                 address += page_size;
             }
 
             while (end - address >= block_2m) {
-                if (!map.map_2m(address, address, flags))
+                if (!map.map(address, address, block_2m / mm::page_size,
+                             flags | page_flags::large))
                     return false;
 
                 address += block_2m;
             }
 
             while (address < end) {
-                if (!map.map_4k(address, address, flags))
+                if (!map.map(address, address, 1, flags))
                     return false;
 
                 address += page_size;
@@ -226,7 +228,7 @@ namespace astia::boot::aarch64::virt::early {
                 return false;
 
             for (u64 address = start; address < end; address += page_size) {
-                if (!map.map_4k(address, address, flags))
+                if (!map.map(address, address, 1, flags))
                     return false;
             }
 

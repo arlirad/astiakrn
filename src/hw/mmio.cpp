@@ -187,7 +187,7 @@ namespace astia::hw {
         }
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
-            if (!page_map->map_4k(virtual_base + page, base + page, leaf_flags)) {
+            if (!page_map->map(virtual_base + page, base + page, 1, leaf_flags)) {
                 logs::error("MMIO map failed: va=%llx phys=%llx",
                             static_cast<unsigned long long>(virtual_base + page),
                             static_cast<unsigned long long>(base + page));

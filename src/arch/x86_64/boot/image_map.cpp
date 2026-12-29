@@ -26,8 +26,8 @@ namespace astia::arch::x86_64 {
                 return false;
 
             for (u64 offset = 0; offset < segment.size; offset += mapping_page_size) {
-                if (!map.map_4k(virtual_base + segment.physical + offset,
-                                segment.physical + offset, segment.flags))
+                if (!map.map(virtual_base + segment.physical + offset,
+                             segment.physical + offset, 1, segment.flags))
                     return false;
             }
         }

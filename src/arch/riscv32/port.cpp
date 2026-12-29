@@ -614,7 +614,7 @@ namespace astia::arch {
             if (map->translate(address) != page_map::invalid)
                 continue;
 
-            if (!map->map_4k(address, address, device_flags))
+            if (!map->map(address, address, 1, device_flags))
                 return false;
         }
 

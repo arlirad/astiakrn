@@ -131,7 +131,7 @@ namespace astia::arch::x86_64 {
         // the page-table frames themselves (page_map writes tables through
         // this window).
         for (u64 v = 0; v < pci_identity_window_size; v += two_m) {
-            if (!map.map_2m(v, v, rw))
+            if (!map.map(v, v, two_m / mm::page_size, rw | page_flags::large))
                 co_return astia::error_t::eio;
         }
 
@@ -171,7 +171,8 @@ namespace astia::arch::x86_64 {
             const u64 stop  = last < top ? last : top;
 
             for (u64 p = first; p < stop; p += two_m) {
-                if (!map.map_2m(kernel_base + p, p, rw))
+                if (!map.map(kernel_base + p, p, two_m / mm::page_size,
+                             rw | page_flags::large))
                     co_return astia::error_t::eio;
             }
         }
@@ -195,7 +196,7 @@ namespace astia::arch::x86_64 {
                 co_return astia::error_t::eio;
 
             for (u64 p = first; p < end; p += mm::page_size) {
-                if (!map.map_4k(kernel_base + p, p, rw))
+                if (!map.map(kernel_base + p, p, 1, rw))
                     co_return astia::error_t::eio;
             }
         }
@@ -214,7 +215,7 @@ namespace astia::arch::x86_64 {
                 co_return astia::error_t::eio;
 
             for (u64 p = first; p < end; p += mm::page_size) {
-                if (!map.map_4k(kernel_base + p, p, rw | page_flags::cache_disable))
+                if (!map.map(kernel_base + p, p, 1, rw | page_flags::cache_disable))
                     co_return astia::error_t::eio;
             }
         }

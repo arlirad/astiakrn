@@ -106,14 +106,15 @@ namespace {
 
             while (address < end && (address % block_2m) == 0 &&
                    end - address >= block_2m) {
-                if (!map->map_2m(address, address, ram_flags))
+                if (!map->map(address, address, block_2m / astia::mm::page_size,
+                              ram_flags | astia::arch::page_flags::large))
                     return false;
 
                 address += block_2m;
             }
 
             for (; address < end; address += 4096) {
-                if (!map->map_4k(address, address, ram_flags))
+                if (!map->map(address, address, 1, ram_flags))
                     return false;
             }
         }
@@ -122,7 +123,7 @@ namespace {
              address <
              astia::plat::riscv64_virt::uart_base + astia::plat::riscv64_virt::uart_size;
              address += 4096) {
-            if (!map->map_4k(address, address, device_flags))
+            if (!map->map(address, address, 1, device_flags))
                 return false;
         }
 
@@ -133,7 +134,8 @@ namespace {
         const astia::u64 plic_end   = plic_base + plic_size;
 
         for (astia::u64 address = plic_start; address < plic_end; address += block_2m) {
-            if (!map->map_2m(address, address, device_flags))
+            if (!map->map(address, address, block_2m / astia::mm::page_size,
+                          device_flags | astia::arch::page_flags::large))
                 return false;
         }
 
@@ -144,7 +146,8 @@ namespace {
              address < astia::arch::riscv64::virt_layout::pci_ecam_base +
                            astia::arch::riscv64::virt_layout::pci_ecam_size;
              address += block_2m) {
-            if (!map->map_2m(address, address, device_flags))
+            if (!map->map(address, address, block_2m / astia::mm::page_size,
+                          device_flags | astia::arch::page_flags::large))
                 return false;
         }
 
@@ -155,7 +158,8 @@ namespace {
              address < astia::arch::riscv64::virt_layout::pci_mmio_base +
                            astia::arch::riscv64::virt_layout::pci_mmio_size;
              address += block_2m) {
-            if (!map->map_2m(address, address, device_flags))
+            if (!map->map(address, address, block_2m / astia::mm::page_size,
+                          device_flags | astia::arch::page_flags::large))
                 return false;
         }
 

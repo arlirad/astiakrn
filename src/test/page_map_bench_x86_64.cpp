@@ -233,7 +233,7 @@ namespace astia::test {
         auto*         kernel         = astia::arch::kernel_page_map();
         const vaddr_t shared_address = astia::arch::kernel_base + (1ull << 30);
 
-        if (kernel == nullptr || !kernel->map_4k(shared_address, frames[0], rw)) {
+        if (kernel == nullptr || !kernel->map(shared_address, frames[0], 1, rw)) {
             logs::error("editor map setup failed");
             temporary.release();
             stable.release();
@@ -280,7 +280,7 @@ namespace astia::test {
             constexpr vaddr_t target_address = 0x40000000ull;
             arch::page_map    target         = arch::page_map::create(kernel);
 
-            if (!target.valid() || !target.map_4k(target_address, frames[1], rw)) {
+            if (!target.valid() || !target.map(target_address, frames[1], 1, rw)) {
                 logs::error("target edit map setup failed");
                 (void) kernel->unmap(shared_address);
                 temporary.release();

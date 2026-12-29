@@ -133,9 +133,10 @@ namespace astia::arch::x86_64 {
 
         const u64 virt = kernel_base + base;
 
-        if (map == nullptr || !map->map_4k(virt, base,
-                                           page_flags::present | page_flags::writable |
-                                               page_flags::cache_disable))
+        if (map == nullptr ||
+            !map->map(virt, base, 1,
+                      page_flags::present | page_flags::writable |
+                          page_flags::cache_disable))
             return false;
 
         lapic_regs = reinterpret_cast<volatile u32*>(virt);

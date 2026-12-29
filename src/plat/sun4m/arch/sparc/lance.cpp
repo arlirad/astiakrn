@@ -166,11 +166,11 @@ namespace astia::plat::sparc_sun4m::lance {
             for (usz page = 0; page < buffer.pages(); ++page) {
                 const u64 address = buffer.physical() + page * page_size;
 
-                if (!map->map_4k(address, address,
-                                 astia::arch::page_flags::present |
-                                     astia::arch::page_flags::writable |
-                                     astia::arch::page_flags::no_execute |
-                                     astia::arch::page_flags::cache_disable))
+                if (!map->map(address, address, 1,
+                              astia::arch::page_flags::present |
+                                  astia::arch::page_flags::writable |
+                                  astia::arch::page_flags::no_execute |
+                                  astia::arch::page_flags::cache_disable))
                     return false;
             }
 
@@ -632,7 +632,7 @@ namespace astia::plat::sparc_sun4m::lance {
             if (map->translate(address) == address)
                 continue;
 
-            if (!map->map_4k(address, address, flags)) {
+            if (!map->map(address, address, 1, flags)) {
                 logs::error("cannot map %s window at %x", value.name, address);
 
                 return false;
