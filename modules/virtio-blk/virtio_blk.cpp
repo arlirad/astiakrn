@@ -1526,14 +1526,30 @@ namespace {
         }
 
         long submit(astia::io::request& request) override {
+            if (request.device().owner == this)
+                return _owner.resume_async(request);
+
+            if (request.device().owner != nullptr)
+                return -16;
+
+            const long cached = serve_cached(request);
+            if (cached != 0)
+                return cached;
+
             const long valid = validate_request(request);
             if (valid != 0)
                 return valid;
-            if (request.device().owner != nullptr)
-                return -16;
-            if (request.direction() == astia::io::direction::output)
-                return _owner.write(request.buffer(), request.length(), request.offset());
-            return _owner.read(request.buffer(), request.length(), request.offset());
+
+            request.device().owner = this;
+
+            const int result = _owner.submit_async(request);
+            if (result < 0) {
+                request.device().owner = nullptr;
+
+                return result;
+            }
+
+            return 0;
         }
 
         protected:
