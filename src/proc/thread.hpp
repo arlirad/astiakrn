@@ -409,6 +409,14 @@ namespace astia::proc {
             _owner_slot = value;
         }
 
+        bool global_admitted() const {
+            return _global_admitted;
+        }
+
+        void global_admitted(bool value) {
+            _global_admitted = value;
+        }
+
         bool cancellation_pending() const {
             return astia::atomic_ref<u8>(_cancellation_pending)
                        .load(astia::memory_order::acquire) != 0;
@@ -499,6 +507,7 @@ namespace astia::proc {
         void*                   _result                 = nullptr;
         mutable u8              _detached               = 0;
         u32                     _owner_slot             = ~u32{0};
+        bool                    _global_admitted        = false;
         mutable u8              _owns_user_stack        = 0;
         mutable u8              _cancellation_pending   = 0;
         mutable u8              _exit_requested         = 0;

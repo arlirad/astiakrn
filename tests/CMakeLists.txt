@@ -2469,8 +2469,11 @@ astia_add_test_label(astia_process_mmap_test "deterministic;proc")
 
 astia_add_host_test(astia_process_thread_at_test
         process_thread_at_test.cpp
+        process_thread_at_fs_stub.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/limits.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/registry.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/string.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
 )

@@ -15,6 +15,16 @@ namespace astia::proc {
     }
 
     void futex_remove_process(process*) {}
+
+    u32 global_thread_admission_limit() {
+        return 4096;
+    }
+
+    bool try_admit_global_thread() {
+        return true;
+    }
+
+    void release_global_thread() {}
 } // namespace astia::proc
 
 namespace astia::fs {
