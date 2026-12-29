@@ -403,6 +403,79 @@ namespace {
 
         assert(!link->local_address().valid());
     }
+
+    void test_detach_reset_reenters_send() {
+        astia::eth::driver driver;
+        astia::net::netdev device("eth0");
+
+        make_device(device, mac_a);
+        device.add_link_flags(astia::net::link_up);
+
+        auto reference = astia::mm::shptr<astia::net::netdev>::borrowed(&device);
+        auto created   = driver.create(device, reference);
+
+        while (!created.done()) {
+            created.resume();
+        }
+
+        assert(!created.failed());
+        assert(created.value() != nullptr);
+
+        auto link = *created.value();
+
+        struct quiesce_probe {
+            astia::net::link*   link = nullptr;
+            astia::net::address destination{};
+            u8                  payload[1]      = {1};
+            astia::error_t      result          = astia::error_t::enone;
+            bool                reentered       = false;
+            u32                 releases_before = 0;
+        } probe;
+
+        probe.link        = link.get();
+        probe.destination = astia::net::address::from_packet(mac_b, 6);
+
+        device.tx().set_quiesce(
+            [](void* context) {
+                auto& state = *static_cast<quiesce_probe*>(context);
+
+                auto task = state.link->send(
+                    state.destination, astia::net::protocol_id::ipv4,
+                    astia::span<const u8>(state.payload, sizeof state.payload), {});
+
+                while (!task.done()) {
+                    task.resume();
+                }
+
+                state.result    = task.error();
+                state.reentered = true;
+
+                state.releases_before = astia::mm::dma_release_count;
+            },
+            &probe);
+
+        const u32 releases_at_attach = astia::mm::dma_release_count;
+
+        auto queued =
+            link->send(probe.destination, astia::net::protocol_id::ipv4,
+                       astia::span<const u8>(probe.payload, sizeof probe.payload), {});
+
+        while (!queued.done()) {
+            queued.resume();
+        }
+
+        assert(queued.error() == astia::error_t::enone);
+
+        static_cast<astia::eth::link&>(*link).detach();
+
+        device.tx().set_quiesce(nullptr, nullptr);
+
+        assert(probe.reentered);
+        assert(probe.result == astia::error_t::enodev);
+        assert(probe.releases_before == releases_at_attach);
+        assert(astia::mm::dma_release_count == releases_at_attach + 4);
+        assert(!link->local_address().valid());
+    }
 } // namespace
 
 int main() {
@@ -422,6 +495,7 @@ int main() {
     test_concurrent_slot_claim();
     test_reused_slot_generations();
     test_detach_waits_for_inflight_send();
+    test_detach_reset_reenters_send();
 
     return 0;
 }

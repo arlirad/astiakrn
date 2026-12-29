@@ -72,6 +72,39 @@ namespace {
             1, std::memory_order_relaxed);
     }
 
+    struct callback_tracker {
+        astia::net::tx_path<4, 4>* path = nullptr;
+        unsigned                   ids[8]{};
+        int                        statuses[8]{};
+        unsigned                   count           = 0;
+        unsigned                   poll_calls      = 0;
+        unsigned                   nested_reclaims = 0;
+    };
+
+    void reentering_reclaim(void* context, const astia::net::tx_request* request,
+                            int status) {
+        auto& tracker = *static_cast<callback_tracker*>(context);
+
+        ++tracker.poll_calls;
+
+        tracker.nested_reclaims += tracker.path->poll();
+        tracker.ids[tracker.count]      = request->length;
+        tracker.statuses[tracker.count] = status;
+
+        ++tracker.count;
+    }
+
+    astia::net::tx_request make_tx_request(astia::u8& byte, astia::u32 id) {
+        astia::net::tx_request request{};
+
+        request.data    = &byte;
+        request.length  = id;
+        request.cookie  = &byte;
+        request.reclaim = reentering_reclaim;
+
+        return request;
+    }
+
     struct kick_ordering {
         std::mutex              mutex;
         std::condition_variable gate;
@@ -955,6 +988,96 @@ int main() {
         astia::net::tx_request drained{};
 
         assert(!path.dequeue(drained));
+    }
+
+    {
+        // Reclaim callbacks run after the consumer lock is released, in queue
+        // order, and can re-enter the path without deadlocking.
+        callback_tracker cancel_tracker{};
+
+        astia::net::tx_path<4, 4> cancel_path(&cancel_tracker);
+
+        astia::u8 cancel_bytes[4]{};
+
+        cancel_tracker.path = &cancel_path;
+
+        for (astia::u32 id = 1; id <= 3; ++id) {
+            assert(cancel_path.submit(make_tx_request(cancel_bytes[id],
+                                                      static_cast<astia::u8>(id))) == 0);
+        }
+
+        auto cancel_request = make_tx_request(cancel_bytes[2], 2);
+
+        assert(cancel_path.cancel(cancel_request));
+        assert(cancel_tracker.count == 1);
+        assert(cancel_tracker.ids[0] == 2);
+        assert(cancel_tracker.statuses[0] == -ECANCELED);
+        assert(cancel_tracker.poll_calls == 1);
+        assert(cancel_tracker.nested_reclaims == 0);
+
+        astia::net::tx_request retained{};
+
+        assert(cancel_path.dequeue(retained) && retained.length == 1);
+        assert(cancel_path.dequeue(retained) && retained.length == 3);
+        assert(!cancel_path.dequeue(retained));
+        assert(!cancel_path.cancel(cancel_request));
+
+        callback_tracker poll_tracker{};
+
+        astia::net::tx_path<4, 4> poll_path(&poll_tracker);
+
+        astia::u8 poll_bytes[4]{};
+
+        poll_tracker.path = &poll_path;
+
+        assert(poll_path.submit(make_tx_request(poll_bytes[1], 4)) == 0);
+        assert(poll_path.submit(make_tx_request(poll_bytes[2], 5)) == 0);
+
+        astia::net::tx_request poll_first{};
+        astia::net::tx_request poll_second{};
+
+        assert(poll_path.dequeue(poll_first));
+        assert(poll_path.dequeue(poll_second));
+        assert(poll_path.complete(poll_first, 10));
+        assert(poll_path.complete(poll_second, 20));
+        assert(poll_path.poll() == 2);
+        assert(poll_tracker.count == 2);
+        assert(poll_tracker.ids[0] == 4 && poll_tracker.statuses[0] == 10);
+        assert(poll_tracker.ids[1] == 5 && poll_tracker.statuses[1] == 20);
+        assert(poll_tracker.poll_calls == 2);
+        assert(poll_tracker.nested_reclaims == 0);
+
+        callback_tracker reset_tracker{};
+
+        astia::net::tx_path<4, 4> reset_path(&reset_tracker);
+
+        astia::u8 reset_bytes[9]{};
+
+        reset_tracker.path = &reset_path;
+
+        for (astia::u32 id = 6; id <= 8; ++id) {
+            assert(reset_path.submit(make_tx_request(reset_bytes[id],
+                                                     static_cast<astia::u8>(id))) == 0);
+        }
+
+        astia::net::tx_request reset_first{};
+        astia::net::tx_request reset_second{};
+
+        assert(reset_path.dequeue(reset_first));
+        assert(reset_path.dequeue(reset_second));
+        assert(reset_path.complete(reset_first, 30));
+        assert(reset_path.complete(reset_second, 40));
+
+        const astia::u64 reset_generation = reset_path.generation();
+
+        reset_path.reset();
+        assert(reset_path.generation() == reset_generation + 1);
+        assert(reset_tracker.count == 3);
+        assert(reset_tracker.ids[0] == 8 && reset_tracker.statuses[0] == -ECANCELED);
+        assert(reset_tracker.ids[1] == 6 && reset_tracker.statuses[1] == -ECANCELED);
+        assert(reset_tracker.ids[2] == 7 && reset_tracker.statuses[2] == -ECANCELED);
+        assert(reset_tracker.poll_calls == 3);
+        assert(reset_tracker.nested_reclaims == 0);
     }
 
     {

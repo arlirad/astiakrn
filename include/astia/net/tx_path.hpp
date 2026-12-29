@@ -134,29 +134,36 @@ namespace astia::net {
 
             stop_accepting();
 
-            arch::interrupt_spinlock_guard guard(_consumer);
-
-            tx_request pending{};
+            tx_request canceled{};
 
             bool found = false;
 
-            core::bounded_spsc_queue<tx_request, PendingDepth> retained;
+            {
+                arch::interrupt_spinlock_guard guard(_consumer);
 
-            while (_pending.pop(pending)) {
-                if (!found && pending.cookie == request.cookie &&
-                    pending.generation == generation) {
-                    reclaim(pending, -ECANCELED);
+                tx_request pending{};
 
-                    found = true;
+                core::bounded_spsc_queue<tx_request, PendingDepth> retained;
+
+                while (_pending.pop(pending)) {
+                    if (!found && pending.cookie == request.cookie &&
+                        pending.generation == generation) {
+                        canceled = pending;
+
+                        found = true;
+                    }
+                    else {
+                        retained.push(pending);
+                    }
                 }
-                else {
-                    retained.push(pending);
+
+                while (retained.pop(pending)) {
+                    _pending.push(pending);
                 }
             }
 
-            while (retained.pop(pending)) {
-                _pending.push(pending);
-            }
+            if (found)
+                reclaim(canceled, -ECANCELED);
 
             start_accepting();
 
@@ -164,15 +171,22 @@ namespace astia::net {
         }
 
         u32 poll() {
-            arch::interrupt_spinlock_guard guard(_consumer);
+            completion items[CompletionDepth]{};
 
             u32 count = 0;
 
-            completion item{};
+            {
+                arch::interrupt_spinlock_guard guard(_consumer);
 
-            while (_completed.pop(item)) {
-                reclaim(item.request, item.status);
-                ++count;
+                completion item{};
+
+                while (_completed.pop(item)) {
+                    items[count++] = item;
+                }
+            }
+
+            for (u32 i = 0; i < count; ++i) {
+                reclaim(items[i].request, items[i].status);
             }
 
             return count;
@@ -184,25 +198,43 @@ namespace astia::net {
             if (_quiesce != nullptr)
                 _quiesce(_quiesce_context);
 
-            arch::interrupt_spinlock_guard guard(_consumer);
+            tx_request pending[PendingDepth]{};
+            completion completed[CompletionDepth]{};
 
-            tx_request request{};
+            u32 pending_count   = 0;
+            u32 completed_count = 0;
 
-            while (_pending.pop(request)) {
-                reclaim(request, -ECANCELED);
+            {
+                arch::interrupt_spinlock_guard guard(_consumer);
+
+                tx_request request{};
+
+                while (_pending.pop(request)) {
+                    pending[pending_count++] = request;
+                }
+
+                completion item{};
+
+                while (_completed.pop(item)) {
+                    completed[completed_count++] = item;
+                }
+
+                u64 generation =
+                    atomic_ref<u64>(_generation).load(memory_order::relaxed) + 1;
+                if (generation == 0)
+                    generation = 1;
+
+                atomic_ref<u64>(_generation).store(generation, memory_order::release);
             }
 
-            completion item{};
-
-            while (_completed.pop(item)) {
-                reclaim(item.request, -ECANCELED);
+            for (u32 i = 0; i < pending_count; ++i) {
+                reclaim(pending[i], -ECANCELED);
             }
 
-            u64 generation = atomic_ref<u64>(_generation).load(memory_order::relaxed) + 1;
-            if (generation == 0)
-                generation = 1;
+            for (u32 i = 0; i < completed_count; ++i) {
+                reclaim(completed[i].request, -ECANCELED);
+            }
 
-            atomic_ref<u64>(_generation).store(generation, memory_order::release);
             start_accepting();
         }
 
