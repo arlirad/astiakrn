@@ -93,7 +93,19 @@ namespace astia::arch {
         /// never touched.
         bool unmap(vaddr_t virt);
 
-        bool protect_4k(vaddr_t virt, page_flags flags);
+        /// Rewrite permissions on count base pages.
+        bool protect(vaddr_t virt, usz count, page_flags flags) {
+            if (count == 0 ||
+                count - 1 > (~u64{0} - virt) / mm::page_size)
+                return false;
+
+            for (usz offset = 0; offset < count; ++offset) {
+                if (!protect_page(virt + static_cast<u64>(offset) * mm::page_size, flags))
+                    return false;
+            }
+
+            return true;
+        }
 
         /// Outcome of install_leaf().
         enum class leaf_install : u8 {
@@ -169,6 +181,7 @@ namespace astia::arch {
         void publish_kernel_entry(usz slot, u64 entry);
         void publish_kernel_entry_locked(usz slot, u64 entry);
         bool slot_is_shared(usz slot) const;
+        bool protect_page(vaddr_t virt, page_flags flags);
 
         /// Serialises this map's own (user-half) tables.  The kernel half is
         /// shared between maps through the parent/child registry, so it keeps

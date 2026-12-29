@@ -537,7 +537,7 @@ namespace astia::proc {
                 const auto flags = pte_flags(prot);
 
                 for (u64 address = cursor; address < run_end; address += page) {
-                    if (!_address_space.protect_4k(address, flags)) {
+                    if (!_address_space.protect(address, 1, flags)) {
                         if (!registered)
                             region->release();
 

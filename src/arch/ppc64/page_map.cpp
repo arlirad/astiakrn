@@ -784,7 +784,7 @@ namespace astia::arch {
         return status == h_success;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
             return false;
 

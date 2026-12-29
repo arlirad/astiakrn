@@ -158,8 +158,8 @@ ASTIA_TEST(i686_page_map_protect_upgrades_user_pde) {
 
     // Making the page user must upgrade every level too, or ring 3 still
     // faults.
-    ASTIA_CHECK(map.protect_4k(0x10000000, page_flags::present | page_flags::writable |
-                                               page_flags::user));
+    ASTIA_CHECK(map.protect(0x10000000, 1, page_flags::present | page_flags::writable |
+                                           page_flags::user));
     ASTIA_CHECK(map.user_accessible(0x10000000));
 }
 
@@ -271,7 +271,7 @@ ASTIA_TEST(i686_page_map_protect_inside_2m_splits) {
 
     ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, rw));
 
-    ASTIA_CHECK(map.protect_4k(0x40100000, page_flags::present));
+    ASTIA_CHECK(map.protect(0x40100000, 1, page_flags::present));
     ASTIA_CHECK(!map.writable(0x40100000));
     ASTIA_CHECK(map.writable(0x40000000));
     ASTIA_CHECK(map.writable(0x401FF000));
@@ -413,7 +413,7 @@ ASTIA_TEST(i686_page_map_writable_flag) {
     ASTIA_CHECK(map.map_4k(0x00100000, 0x00200000, rw));
     ASTIA_CHECK(map.writable(0x00100000));
 
-    ASTIA_CHECK(map.protect_4k(0x00100000, page_flags::present));
+    ASTIA_CHECK(map.protect(0x00100000, 1, page_flags::present));
     ASTIA_CHECK(!map.writable(0x00100000));
 }
 

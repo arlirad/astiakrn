@@ -897,7 +897,7 @@ namespace astia::mod {
                 for (u64 page = 0; protected_text && page < loaded.exec_size;
                      page += mm::page_size) {
                     protected_text =
-                        map->protect_4k(text + page, arch::page_flags::present);
+                        map->protect(text + page, 1, arch::page_flags::present);
                 }
 
                 if (!protected_text) {

@@ -257,7 +257,7 @@ namespace astia::arch {
         return false;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         map_state*               state = state_of(_root);
         interrupt_spinlock_guard guard(state_lock);
 
