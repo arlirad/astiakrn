@@ -10,13 +10,13 @@ the USB host publishes and registers the radio with the Wi-Fi control plane.
 
 No firmware is vendored in this repository.  The image must provide
 
-    /firmware/rtl8192cufw.bin
+    /mod/firmware/rtl8192cufw.bin
 
-either from linux-firmware's `rtlwifi/rtl8192cfwU*.bin`, or extracted from a
-vendor driver you are licensed to use.  The vendor images for this module are
-embedded in the Android `8192cu` driver; the four arrays (`TSMC`, `UMC A-cut`,
-`UMC B-cut`, `UMC 8723`) are selected at runtime by the chip version read from
-`REG_SYS_CFG`.
+either from linux-firmware's `rtlwifi/rtl8192cufw.bin` (the
+`firmwarertl8188cu` package), or extracted from a vendor driver you are
+licensed to use.  The vendor images for this module are embedded in the Android
+`8192cu` driver; the four arrays (`TSMC`, `UMC A-cut`, `UMC B-cut`, `UMC 8723`)
+are selected at runtime by the chip version read from `REG_SYS_CFG`.
 
 Without the file the module still loads (hwsim and the other radios keep
 working) but this driver logs `firmware missing` and refuses to bind the USB
