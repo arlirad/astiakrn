@@ -16,6 +16,8 @@ namespace astia::gfx {
         constexpr u8  cap_common              = 1;
         constexpr u8  cap_notify              = 2;
         constexpr u8  cap_device              = 4;
+        constexpr u8  cap_shared_memory       = 8;
+        constexpr u8  shm_id_host_visible     = 1;
         constexpr u8  status_acknowledge      = 1;
         constexpr u8  status_driver           = 2;
         constexpr u8  status_driver_ok        = 4;
@@ -45,9 +47,12 @@ namespace astia::gfx {
         constexpr u32 cmd_ctx_attach_resource  = 0x0202;
         constexpr u32 cmd_ctx_detach_resource  = 0x0203;
         constexpr u32 cmd_submit_3d            = 0x0207;
+        constexpr u32 cmd_resource_map_blob    = 0x0208;
+        constexpr u32 cmd_resource_unmap_blob  = 0x0209;
         constexpr u32 resp_ok_nodata           = 0x1100;
         constexpr u32 resp_ok_capset_info      = 0x1102;
         constexpr u32 resp_ok_capset           = 0x1103;
+        constexpr u32 resp_ok_map_info         = 0x1106;
         constexpr u32 flag_fence               = 1u << 0;
         constexpr u32 flag_info_ring_idx       = 1u << 1;
 
@@ -141,9 +146,10 @@ namespace astia::gfx {
             pointer == 0xff)
             return false;
 
-        bool common = false;
-        bool notify = false;
-        bool device = false;
+        bool common  = false;
+        bool notify  = false;
+        bool device  = false;
+        bool hostmem = false;
         bool visited[256]{};
 
         for (u32 step = 0; step < 48 && pointer >= 0x40 && pointer <= 0xfc &&
@@ -163,57 +169,100 @@ namespace astia::gfx {
             if (id == pci_cap_vendor && length >= 16) {
                 u8  type          = 0;
                 u8  bar           = 0;
+                u8  sub_id        = 0;
                 u32 offset        = 0;
                 u32 region_length = 0;
 
                 if (!hw::pci_config_read8(_address, static_cast<u16>(pointer + 3),
                                           type) ||
                     !hw::pci_config_read8(_address, static_cast<u16>(pointer + 4), bar) ||
+                    !hw::pci_config_read8(_address, static_cast<u16>(pointer + 5),
+                                          sub_id) ||
                     !hw::pci_config_read32(_address, static_cast<u16>(pointer + 8),
                                            offset) ||
                     !hw::pci_config_read32(_address, static_cast<u16>(pointer + 12),
                                            region_length))
                     return false;
 
-                region* target = nullptr;
+                if (type == cap_shared_memory) {
+                    if (!hostmem && sub_id == shm_id_host_visible) {
+                        u64 shm_offset = offset;
+                        u64 shm_length = region_length;
 
-                if (type == cap_common && !common) {
-                    target = &_common;
-                    common = true;
-                }
-                else if (type == cap_notify && !notify) {
-                    target = &_notify;
-                    notify = true;
+                        if (length >= 24) {
+                            u32 offset_high = 0;
+                            u32 length_high = 0;
 
-                    if (length >= 20) {
-                        if (!hw::pci_config_read32(_address,
-                                                   static_cast<u16>(pointer + 16),
-                                                   _notify_multiplier))
+                            if (!hw::pci_config_read32(_address,
+                                                       static_cast<u16>(pointer + 16),
+                                                       offset_high) ||
+                                !hw::pci_config_read32(_address,
+                                                       static_cast<u16>(pointer + 20),
+                                                       length_high))
+                                return false;
+
+                            shm_offset |= static_cast<u64>(offset_high) << 32;
+                            shm_length |= static_cast<u64>(length_high) << 32;
+                        }
+
+                        u64 base = 0;
+
+                        if (!read_bar(bar, base) || shm_length == 0 ||
+                            shm_offset > ~u64{0} - shm_length ||
+                            base > ~u64{0} - shm_offset)
                             return false;
+
+                        _hostmem_physical = base + shm_offset;
+                        _hostmem_length   = shm_length;
+                        hostmem           = true;
                     }
                 }
-                else if (type == cap_device && !device) {
-                    target = &_device_cfg;
-                    device = true;
-                }
+                else {
+                    region* target = nullptr;
 
-                if (target != nullptr) {
-                    u64 base = 0;
+                    if (type == cap_common && !common) {
+                        target = &_common;
+                        common = true;
+                    }
+                    else if (type == cap_notify && !notify) {
+                        target = &_notify;
+                        notify = true;
 
-                    if (!read_bar(bar, base) || region_length == 0)
-                        return false;
+                        if (length >= 20) {
+                            if (!hw::pci_config_read32(_address,
+                                                       static_cast<u16>(pointer + 16),
+                                                       _notify_multiplier))
+                                return false;
+                        }
+                    }
+                    else if (type == cap_device && !device) {
+                        target = &_device_cfg;
+                        device = true;
+                    }
 
-                    auto mapped = hw::mmio_mapping::map(base + offset, region_length);
-                    if (!mapped)
-                        return false;
+                    if (target != nullptr) {
+                        u64 base = 0;
 
-                    target->mapping = static_cast<hw::mmio_mapping&&>(mapped.value);
-                    target->length  = region_length;
+                        if (!read_bar(bar, base) || region_length == 0)
+                            return false;
+
+                        auto mapped = hw::mmio_mapping::map(base + offset, region_length);
+                        if (!mapped)
+                            return false;
+
+                        target->mapping = static_cast<hw::mmio_mapping&&>(mapped.value);
+                        target->length  = region_length;
+                    }
                 }
             }
 
             pointer = next;
         }
+
+        if (hostmem)
+            logs::info("host visible window physical=%llx length=%llx",
+                       static_cast<unsigned long long>(_hostmem_physical),
+                       static_cast<unsigned long long>(_hostmem_length));
 
         return common && notify;
     }
@@ -435,6 +484,53 @@ namespace astia::gfx {
         return response_bytes >= header_bytes && read_u32(response, 0) == resp_ok_nodata;
     }
 
+    bool virtio_gpu_engine::allocate_hostmem(u64 size, u64& offset) const {
+        const u64 page = mm::phys_region::frame_size;
+
+        if (size == 0 || _hostmem_length == 0 || size > ~u64{0} - (page - 1))
+            return false;
+
+        const u64 rounded = (size + page - 1) & ~(page - 1);
+
+        if (rounded == 0 || rounded > _hostmem_length)
+            return false;
+
+        u64 candidate = 0;
+
+        while (candidate <= _hostmem_length - rounded) {
+            bool conflict = false;
+            u64  next     = candidate;
+
+            for (const object_slot& slot : _objects) {
+                if (!slot.used || slot.hostmem_size == 0)
+                    continue;
+
+                const u64 begin = slot.hostmem_offset;
+                const u64 end   = begin + slot.hostmem_size;
+
+                if (candidate < end && begin < candidate + rounded) {
+                    conflict = true;
+                    next     = (end + page - 1) & ~(page - 1);
+
+                    break;
+                }
+            }
+
+            if (!conflict) {
+                offset = candidate;
+
+                return true;
+            }
+
+            if (next <= candidate)
+                return false;
+
+            candidate = next;
+        }
+
+        return false;
+    }
+
     u32 virtio_gpu_engine::allocate_resource_id() {
         for (u32 tries = 0; tries < max_objects * 2; ++tries) {
             const u32 id = _next_resource_id++;
@@ -538,11 +634,34 @@ namespace astia::gfx {
         if (resource_id == 0)
             return false;
 
-        const bool guest = desc.memory != gpu_object_memory::host;
+        const bool guest       = desc.memory != gpu_object_memory::host;
+        const bool host_memory = !guest;
+        const bool mappable =
+            (desc.flags & static_cast<u32>(gpu_object_flag::mappable)) != 0;
+
+        u64 hostmem_offset = 0;
+        u64 hostmem_size   = 0;
 
         mm::phys_region* region = nullptr;
 
-        if (guest) {
+        if (host_memory) {
+            if (desc.context == 0 || _hostmem_length == 0 ||
+                !allocate_hostmem(desc.size, hostmem_offset))
+                return false;
+
+            hostmem_size = (desc.size + mm::phys_region::frame_size - 1) &
+                           ~(mm::phys_region::frame_size - 1);
+
+            const usz pages =
+                static_cast<usz>(hostmem_size / mm::phys_region::frame_size);
+
+            region =
+                mm::phys_region::map_external(_hostmem_physical + hostmem_offset, pages);
+
+            if (region == nullptr)
+                return false;
+        }
+        else {
             const usz pages =
                 static_cast<usz>((desc.size + mm::phys_region::frame_size - 1) /
                                  mm::phys_region::frame_size);
@@ -583,10 +702,45 @@ namespace astia::gfx {
                                       guest ? entry : nullptr, guest ? sizeof entry : 0);
 
         if (!ok) {
-            if (region != nullptr)
-                region->release();
+            region->release();
 
             return false;
+        }
+
+        bool hostmem_mapped = false;
+
+        if (host_memory && mappable) {
+            u8 map_body[16]{};
+
+            write_u32(map_body, 0, resource_id);
+            write_u32(map_body, 8, static_cast<u32>(hostmem_offset));
+            write_u32(map_body, 12, static_cast<u32>(hostmem_offset >> 32));
+
+            u8  map_response[header_bytes + 8]{};
+            u32 map_response_bytes = 0;
+
+            const command_header map_header{};
+
+            const bool mapped =
+                command(cmd_resource_map_blob, map_header, map_body, sizeof map_body,
+                        map_response, sizeof map_response, map_response_bytes) &&
+                map_response_bytes >= header_bytes &&
+                read_u32(map_response, 0) == resp_ok_map_info;
+
+            if (!mapped) {
+                const command_header unref_header{};
+
+                u8 unref[8]{};
+
+                write_u32(unref, 0, resource_id);
+                (void) expect_nodata(cmd_resource_unref, unref_header, unref,
+                                     sizeof unref, nullptr, 0);
+                region->release();
+
+                return false;
+            }
+
+            hostmem_mapped = true;
         }
 
         if (desc.context != 0) {
@@ -600,6 +754,12 @@ namespace astia::gfx {
 
             if (!expect_nodata(cmd_ctx_attach_resource, attach_header, attach,
                                sizeof attach, nullptr, 0)) {
+                const command_header unmap_header{};
+
+                if (hostmem_mapped)
+                    (void) expect_nodata(cmd_resource_unmap_blob, unmap_header, body,
+                                         sizeof body, nullptr, 0);
+
                 const command_header unref_header{};
 
                 u8 unref[8]{};
@@ -608,8 +768,7 @@ namespace astia::gfx {
                 (void) expect_nodata(cmd_resource_unref, unref_header, unref,
                                      sizeof unref, nullptr, 0);
 
-                if (region != nullptr)
-                    region->release();
+                region->release();
 
                 return false;
             }
@@ -617,11 +776,14 @@ namespace astia::gfx {
 
         object_slot& slot = _objects[slot_index];
 
-        slot.used        = true;
-        slot.handle      = resource_id;
-        slot.resource_id = resource_id;
-        slot.context     = desc.context;
-        slot.region      = region;
+        slot.used           = true;
+        slot.handle         = resource_id;
+        slot.resource_id    = resource_id;
+        slot.context        = desc.context;
+        slot.region         = region;
+        slot.hostmem_offset = hostmem_offset;
+        slot.hostmem_size   = hostmem_size;
+        slot.hostmem_mapped = hostmem_mapped;
 
         info.handle      = resource_id;
         info.resource_id = resource_id;
@@ -660,6 +822,13 @@ namespace astia::gfx {
                                  sizeof body, nullptr, 0);
         }
 
+        if (found->hostmem_mapped) {
+            const command_header unmap_header{};
+
+            (void) expect_nodata(cmd_resource_unmap_blob, unmap_header, body, sizeof body,
+                                 nullptr, 0);
+        }
+
         const command_header header{};
 
         (void) expect_nodata(cmd_resource_unref, header, body, sizeof body, nullptr, 0);
@@ -667,11 +836,14 @@ namespace astia::gfx {
         if (found->region != nullptr)
             found->region->release();
 
-        found->used        = false;
-        found->handle      = 0;
-        found->resource_id = 0;
-        found->context     = 0;
-        found->region      = nullptr;
+        found->used           = false;
+        found->handle         = 0;
+        found->resource_id    = 0;
+        found->context        = 0;
+        found->region         = nullptr;
+        found->hostmem_offset = 0;
+        found->hostmem_size   = 0;
+        found->hostmem_mapped = false;
     }
 
     mm::phys_region* virtio_gpu_engine::object_region(u32 handle) {
@@ -968,7 +1140,7 @@ namespace astia::gfx {
 
             return true;
         case gpu_param::host_visible:
-            value = 0;
+            value = _hostmem_length != 0 ? 1 : 0;
 
             return true;
         case gpu_param::cross_device:

@@ -63,11 +63,14 @@ namespace astia::gfx {
         };
 
         struct object_slot {
-            bool             used        = false;
-            u32              handle      = 0;
-            u32              resource_id = 0;
-            u32              context     = 0;
-            mm::phys_region* region      = nullptr;
+            bool             used           = false;
+            u32              handle         = 0;
+            u32              resource_id    = 0;
+            u32              context        = 0;
+            mm::phys_region* region         = nullptr;
+            u64              hostmem_offset = 0;
+            u64              hostmem_size   = 0;
+            bool             hostmem_mapped = false;
         };
 
         struct fence_slot {
@@ -89,6 +92,7 @@ namespace astia::gfx {
                      u32& response_bytes);
         bool expect_nodata(u32 type, const command_header& header, const void* part1,
                            u32 part1_bytes, const void* part2, u32 part2_bytes);
+        bool allocate_hostmem(u64 size, u64& offset) const;
         u32  allocate_resource_id();
 
         hw::pci_bdf _address{};
@@ -103,6 +107,8 @@ namespace astia::gfx {
         u32         _num_scanouts      = 0;
         u32         _num_capsets       = 0;
         u32         _blob_alignment    = 0;
+        u64         _hostmem_physical  = 0;
+        u64         _hostmem_length    = 0;
 
         u64  _queue_frame  = 0;
         u8*  _queue_memory = nullptr;

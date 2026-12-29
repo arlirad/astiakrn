@@ -46,6 +46,11 @@ namespace astia::mm {
         /// frame_size` would otherwise resolve later pages to low memory.
         static phys_region* adopt(u64 base, usz page_count);
 
+        /// Wrap a page-aligned run of external (device) physical memory
+        /// such as a PCI host-visible window.  The frames belong to the
+        /// device and are never returned to the kernel frame allocator.
+        static phys_region* map_external(u64 base, usz page_count);
+
         phys_region(const phys_region&)            = delete;
         phys_region& operator=(const phys_region&) = delete;
 
@@ -192,6 +197,7 @@ namespace astia::mm {
         child*                      _children   = nullptr;
         phys_region*                _parent     = nullptr;
         usz                         _parent_page = 0;
+        bool                        _external    = false;
         shptr<phys_region_identity> _identity;
     };
 } // namespace astia::mm
