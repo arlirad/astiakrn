@@ -126,7 +126,8 @@ namespace astia::test {
         }
 
         u64 direct_table_reads(const arch::page_map& map, vaddr_t virt, usz count) {
-            auto*     table = reinterpret_cast<volatile u64*>(direct_pt(map, virt));
+            auto* table = reinterpret_cast<volatile u64*>(direct_pt(map, virt));
+            sink ^= table[0];
             u64       value = 0;
             const u64 start = astia::arch::x86_64::tsc::read();
 
@@ -154,6 +155,26 @@ namespace astia::test {
                 value ^= table[index];
 
             kernel->activate();
+            const u64 end = astia::arch::x86_64::tsc::read();
+            sink ^= value;
+
+            return elapsed_cycles(start, end);
+        }
+
+        u64 locked_target_reads(arch::page_map& target, vaddr_t virt, usz count) {
+            u64       value = 0;
+            const u64 start = astia::arch::x86_64::tsc::read();
+
+            {
+                auto guard = target.edit();
+                if (!guard.valid())
+                    return 0;
+
+                auto* table = recursive_pt(virt);
+                for (usz index = 0; index < count; ++index)
+                    value ^= table[index];
+            }
+
             const u64 end = astia::arch::x86_64::tsc::read();
             sink ^= value;
 
@@ -254,6 +275,43 @@ namespace astia::test {
                        static_cast<unsigned long long>(edit_eight),
                        static_cast<unsigned long long>(edit_64),
                        static_cast<unsigned long long>(edit_512));
+        }
+
+        {
+            constexpr vaddr_t target_address = 0x40000000ull;
+            arch::page_map    target         = arch::page_map::create(kernel);
+
+            if (!target.valid() || !target.map_4k(target_address, frames[1], rw)) {
+                logs::error("target edit map setup failed");
+                (void) kernel->unmap(shared_address);
+                temporary.release();
+                stable.release();
+                release_samples(frames);
+
+                return false;
+            }
+
+            const u64 target_direct_one   = direct_table_reads(target, target_address, 1);
+            const u64 target_direct_eight = direct_table_reads(target, target_address, 8);
+            const u64 target_direct_64 = direct_table_reads(target, target_address, 64);
+            const u64 target_direct_512 =
+                direct_table_reads(target, target_address, table_pages);
+            const u64 target_edit_one   = locked_target_reads(target, target_address, 1);
+            const u64 target_edit_eight = locked_target_reads(target, target_address, 8);
+            const u64 target_edit_64    = locked_target_reads(target, target_address, 64);
+            const u64 target_edit_512 =
+                locked_target_reads(target, target_address, table_pages);
+
+            logs::info("target_root direct={%llu,%llu,%llu,%llu} "
+                       "locked_recursive={%llu,%llu,%llu,%llu}",
+                       static_cast<unsigned long long>(target_direct_one),
+                       static_cast<unsigned long long>(target_direct_eight),
+                       static_cast<unsigned long long>(target_direct_64),
+                       static_cast<unsigned long long>(target_direct_512),
+                       static_cast<unsigned long long>(target_edit_one),
+                       static_cast<unsigned long long>(target_edit_eight),
+                       static_cast<unsigned long long>(target_edit_64),
+                       static_cast<unsigned long long>(target_edit_512));
         }
 
         (void) kernel->unmap(shared_address);

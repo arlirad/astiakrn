@@ -154,6 +154,17 @@ namespace astia::arch {
 #endif
         }
 
+        void install_root(paddr_t root) {
+#ifdef ASTIA_HOST_TEST
+            host_active_roots[host_current_cpu] = root;
+#else
+            paging_ready.store(true, astia::memory_order::relaxed);
+
+            asm volatile("mov %0, %%cr3" : : "r"(root) : "memory");
+            x86_64::smp::note_active_root(root);
+#endif
+        }
+
         // Serialises the parent/child registry against kernel-half slot
         // publication: create() copies the parent's kernel half and links the
         // child under this lock, and a newly populated kernel slot is copied
@@ -717,8 +728,8 @@ namespace astia::arch {
             u64& pde = pd[pd_index(virt)];
 
             const u64 previous = pde;
-            const u64 leaf     = with_kernel_global(slot, (phys & (~0ull << 21)) |
-                                                              to_leaf_2m(flags) | entry_huge);
+            const u64 leaf = with_kernel_global(slot, (phys & (~0ull << 21)) |
+                                                          to_leaf_2m(flags) | entry_huge);
 
             if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
                 return false; // a 4 KiB table already covers this 2 MiB slot.
@@ -1129,7 +1140,7 @@ namespace astia::arch {
         if (host_active_roots[host_current_cpu] == _root)
             return;
 
-        host_active_roots[host_current_cpu] = _root;
+        install_root(_root);
 #else
         // A CR3 write flushes the non-global TLB entries, so a switch between
         // threads of one address space must not do it.  Reading CR3 back is
@@ -1144,11 +1155,39 @@ namespace astia::arch {
         // half-done switch.
         interrupt_guard gate;
 
-        paging_ready.store(true, astia::memory_order::relaxed);
-
-        asm volatile("mov %0, %%cr3" : : "r"(_root) : "memory");
-        x86_64::smp::note_active_root(_root);
+        install_root(_root);
 #endif
+    }
+
+    page_map::edit_guard::edit_guard(page_map& map) {
+        if (!map.valid())
+            return;
+
+        _previous_root = installed_root();
+
+        if (_previous_root == 0)
+            return;
+
+        _lock = &map._lock;
+        _lock->lock();
+        _map = &map;
+
+        if (_previous_root != map.root())
+            install_root(map.root());
+    }
+
+    page_map::edit_guard::~edit_guard() {
+        if (_map == nullptr)
+            return;
+
+        if (_previous_root != _map->root())
+            install_root(_previous_root);
+
+        _lock->unlock();
+    }
+
+    page_map::edit_guard page_map::edit() {
+        return edit_guard(*this);
     }
 
     void page_map::invalidate(vaddr_t virt) {

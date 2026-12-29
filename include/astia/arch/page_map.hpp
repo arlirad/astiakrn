@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
@@ -123,6 +124,33 @@ namespace astia::arch {
 
         /// Install this page map (arch equivalent: load the root register).
         void activate() const;
+
+#if defined(__x86_64__)
+        /// Lock and activate this map for a batch of direct recursive-window
+        /// edits. The guard covers this map's private/user-half tables, whose
+        /// mutations use _lock. The caller must keep the page_map object alive
+        /// while the guard is alive; the previous root is restored on exit.
+        class edit_guard {
+            public:
+            explicit edit_guard(page_map& map);
+            ~edit_guard();
+
+            edit_guard(const edit_guard&)            = delete;
+            edit_guard& operator=(const edit_guard&) = delete;
+
+            bool valid() const {
+                return _map != nullptr;
+            }
+
+            private:
+            page_map*       _map           = nullptr;
+            paddr_t         _previous_root = 0;
+            core::spinlock* _lock          = nullptr;
+            interrupt_guard _gate;
+        };
+
+        edit_guard edit();
+#endif
 
         /// Invalidate any TLB entry for `virt`.
         static void invalidate(vaddr_t virt);
