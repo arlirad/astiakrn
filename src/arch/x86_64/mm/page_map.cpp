@@ -405,9 +405,12 @@ namespace astia::arch {
         /// no cached translation to drop.
         void commit_leaf_change(const page_map& owner, vaddr_t virt, bool was_cached,
                                 bool remote = true) {
+            if (!was_cached)
+                return;
+
             page_map::invalidate(virt);
 
-            if (!was_cached || !remote)
+            if (!remote)
                 return;
 
 #ifdef ASTIA_HOST_TEST
@@ -634,6 +637,54 @@ namespace astia::arch {
         bool       split  = false;
         bool       cached = false;
         const bool local  = has_flag(flags, page_flags::local);
+
+#ifndef ASTIA_HOST_TEST
+        // A hot remap usually targets a hierarchy that already exists.
+        // While this map is active, recursive aliases avoid three direct-map
+        // walks and the table-frame conversions. Missing tables and huge
+        // mappings fall through to the allocating path below.
+        if (paging_ready.load(astia::memory_order::relaxed) &&
+            installed_root() == _root) {
+            bool handled = false;
+
+            {
+                interrupt_spinlock_guard guard(table_lock(slot));
+
+                u64* pml4  = root_table(*this);
+                u64  pml4e = pml4[slot];
+
+                if ((pml4e & entry_present) != 0 && (pml4e & entry_huge) == 0) {
+                    u64* pdpt = reinterpret_cast<u64*>(alias(table_level::pdpt, virt));
+                    u64  pdpe = pdpt[pdpt_index(virt)];
+
+                    if ((pdpe & entry_present) != 0 && (pdpe & entry_huge) == 0) {
+                        u64* pd  = reinterpret_cast<u64*>(alias(table_level::pd, virt));
+                        u64  pde = pd[pd_index(virt)];
+
+                        if ((pde & entry_present) != 0 && (pde & entry_huge) == 0) {
+                            u64* pt =
+                                reinterpret_cast<u64*>(alias(table_level::pt, virt));
+                            u64& pte = pt[pt_index(virt)];
+
+                            const u64 previous = pte;
+                            const u64 leaf     = with_kernel_global(
+                                slot, (phys & address_mask) | to_leaf(flags), local);
+
+                            pte     = leaf;
+                            cached  = previous != leaf;
+                            handled = true;
+                        }
+                    }
+                }
+            }
+
+            if (handled) {
+                commit_leaf_change(*this, virt, cached, !local);
+
+                return true;
+            }
+        }
+#endif
 
         {
             interrupt_spinlock_guard guard(table_lock(slot));
