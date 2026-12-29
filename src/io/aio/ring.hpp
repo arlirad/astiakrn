@@ -126,6 +126,11 @@ namespace astia::io::aio::ring {
         /// Parked slots detached since the last release, so an empty batch
         /// does not walk the whole table.
         u32 pending = 0;
+        /// Waiter-index numbers detached since the last release.  Removal
+        /// takes a waiter bucket lock, so detach only records the numbers
+        /// here and release() unlinks them after the ring lock is dropped.
+        u16 waiter_numbers[parked_slot_count]{};
+        u32 waiter_count = 0;
 
         void release();
     };

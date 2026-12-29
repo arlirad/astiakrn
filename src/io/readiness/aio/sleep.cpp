@@ -68,6 +68,7 @@ namespace astia::io::aio::operations {
 
             if (!p->used || p->generation != generation ||
                 p->owner != parked_op::claim::resume) {
+                guard.unlock();
                 delete operation;
 
                 co_return -EBUSY;
