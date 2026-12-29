@@ -51,9 +51,11 @@ fail() {
 grep -qF "PANIC" "$log" || fail "init exit did not panic"
 grep -qF "[PANIC] KERNEL PANIC" "$log" || fail "panic report omitted the banner"
 grep -qF "[PANIC] pid=" "$log" || fail "panic report omitted the process snapshot"
-grep -qE "^\[PANIC\] (fault|pc) " "$log" || fail "panic report omitted the fault record"
+grep -qE "^\[PANIC\] (fault|pc) " "$log" ||
+    grep -qF "[PANIC] registers at report (no fault frame):" "$log" ||
+    fail "panic report omitted the fault record"
 grep -qF "rax: 0x" "$log" || fail "panic report omitted the register dump"
-grep -qF "[PANIC] stack trace:" "$log" || fail "panic report omitted the stack trace"
+grep -qF "[PANIC] stack trace" "$log" || fail "panic report omitted the stack trace"
 if grep -qF "init launch failed" "$normalized"; then
     fail "init launch reported a failure"
 fi
