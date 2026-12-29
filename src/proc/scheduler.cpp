@@ -103,9 +103,7 @@ namespace astia::proc::scheduler {
         /// Raise the CPU's epoch to the dispatched minimum.  Caller holds
         /// the queue lock.  The epoch only grows, so one long run cannot be
         /// followed by a sleeper carrying credit from before it.
-        void advance_epoch(cpu_state& state) {
-            const u64 minimum = state.queue.minimum_vruntime();
-
+        void advance_epoch(cpu_state& state, u64 minimum) {
             if (minimum > state.epoch)
                 state.epoch = minimum;
         }
@@ -161,10 +159,19 @@ namespace astia::proc::scheduler {
 
             arch::interrupt_spinlock_guard guard(state->lock);
 
+            u64 minimum = state->queue.minimum_vruntime();
+
+            if (previous->sched_class() == scheduling_class::normal) {
+                const u64 value = previous->vruntime();
+
+                if (minimum == 0 || value < minimum)
+                    minimum = value;
+            }
+
             const auto result = state->queue.requeue(previous, queue_policy(previous),
                                                      voluntary, runnable, queue_policy);
 
-            advance_epoch(*state);
+            advance_epoch(*state, minimum);
 
             return result;
         }
@@ -236,9 +243,12 @@ namespace astia::proc::scheduler {
 
             arch::interrupt_spinlock_guard guard(state.lock);
 
+            const u64 minimum = state.queue.minimum_vruntime();
+
             thread* next = state.queue.pick(runnable, queue_policy);
 
-            advance_epoch(state);
+            if (next != nullptr)
+                advance_epoch(state, minimum);
 
             return next;
         }
