@@ -343,9 +343,34 @@ namespace astia::proc::scheduler {
 
         auto* idle = cpus[cpu_index].idle_thread;
 
+        if (idle == nullptr)
+            return false;
+
+        // This saved context is one-shot: the AP never returns to its
+        // bootstrap stack once the idle thread starts.
+        auto* bootstrap = arch::context_create();
+        if (bootstrap == nullptr)
+            return false;
+
         idle->state(thread_state::running);
         proc::set_current_thread(idle);
-        yield();
+
+        if (idle->kernel_stack_top() != 0)
+            arch::cpu::set_kernel_stack(idle->kernel_stack_top());
+
+        // Initialise the deferred AIO state and user-memory adapter here in
+        // thread context before switching stacks.  The timer tick also touches
+        // them, and a first lazy allocation there would have to grow the heap
+        // from interrupt context.
+        sys::io_process_deferred_ready();
+
+        // An AP arrives here on its bootstrap stack; entering the idle thread
+        // through context_switch installs its prepared kernel stack before
+        // yield() can run deferred work on this CPU.  Calling yield() directly
+        // sees next == previous and returns without switching stacks, leaving
+        // the AP idle path (and TSS/syscall stack top) on the small bootstrap
+        // stack.
+        arch::context_switch(bootstrap, idle->context());
 
         return true;
     }
