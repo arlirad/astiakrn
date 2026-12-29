@@ -74,16 +74,22 @@ namespace astia::eth {
         }
 
         // Senders claim, fill and submit a slot under this lock, so no send
-        // can be between those steps while the buffers are released below.
+        // can be between those steps once the link is closed.
         {
             arch::interrupt_spinlock_guard guard(_tx_lock);
 
             _tx_closed = true;
+        }
 
-            // Reclaim queued requests while this module is still mapped;
-            // their callbacks point into link::reclaim.
-            if (auto device = _dev.lock())
-                device->tx().reset();
+        // Reclaim queued requests while this module is still mapped; their
+        // callbacks point into link::reclaim.  Run reset() outside _tx_lock so
+        // callbacks may re-enter link paths without deadlocking; _tx_closed
+        // keeps new sends away from the slot buffers.
+        if (auto device = _dev.lock())
+            device->tx().reset();
+
+        {
+            arch::interrupt_spinlock_guard guard(_tx_lock);
 
             for (tx_slot& slot : _tx) {
                 slot.buffer.release();
