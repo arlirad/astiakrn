@@ -84,6 +84,17 @@ namespace astia::core {
             task_link*              links = nullptr;
         };
 
+        /// Observe coroutine completion through a compiler barrier.  Polling
+        /// loops (fs::block_on, filesystem run_io) complete the task indirectly
+        /// through the service pump they call between done() checks; without
+        /// the barrier the compiler can hoist the frame's resume-slot load out
+        /// of the loop and never observe the final suspend.
+        inline bool coroutine_done(std::coroutine_handle<> handle) noexcept {
+            __asm__ __volatile__("" ::: "memory");
+
+            return handle.done();
+        }
+
 #if defined(ASTIA_TASK_POOL_TEST_HOOK)
         // Test-only observation point for the frame-pool ABA regression test:
         // called after allocate_frame loads the pool head and before it
@@ -316,11 +327,11 @@ namespace astia::core {
         }
 
         bool done() const {
-            return !_coroutine || _coroutine.done();
+            return !_coroutine || detail::coroutine_done(_coroutine);
         }
 
         bool valid() const {
-            return _coroutine && !_coroutine.done();
+            return !done();
         }
 
         error_t error() const {
@@ -344,7 +355,7 @@ namespace astia::core {
 
             auto waiting = _coroutine.promise().link.waiting;
 
-            if (waiting && !waiting.done())
+            if (waiting && !detail::coroutine_done(waiting))
                 waiting.resume();
             else
                 _coroutine.resume();
@@ -377,7 +388,7 @@ namespace astia::core {
             }
 
             bool await_ready() const noexcept {
-                return !coroutine || coroutine.done();
+                return !coroutine || detail::coroutine_done(coroutine);
             }
 
             void await_suspend(std::coroutine_handle<> caller) noexcept {
@@ -497,11 +508,11 @@ namespace astia::core {
         }
 
         bool valid() const {
-            return _coroutine && !_coroutine.done();
+            return !done();
         }
 
         bool done() const {
-            return !_coroutine || _coroutine.done();
+            return !_coroutine || detail::coroutine_done(_coroutine);
         }
 
         bool failed() const {
@@ -523,7 +534,7 @@ namespace astia::core {
 
             auto waiting = _coroutine.promise().link.waiting;
 
-            if (waiting && !waiting.done())
+            if (waiting && !detail::coroutine_done(waiting))
                 waiting.resume();
             else
                 _coroutine.resume();
@@ -556,7 +567,7 @@ namespace astia::core {
             }
 
             bool await_ready() const noexcept {
-                return !coroutine || coroutine.done();
+                return !coroutine || detail::coroutine_done(coroutine);
             }
 
             void await_suspend(std::coroutine_handle<> caller) noexcept {
