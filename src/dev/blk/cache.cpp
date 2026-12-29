@@ -861,9 +861,11 @@ namespace astia::dev::blk {
                 }
 
                 if (target->data == nullptr) {
-                    arch::interrupt_spinlock_guard guard(_lock);
+                    {
+                        arch::interrupt_spinlock_guard guard(_lock);
 
-                    target->busy = false;
+                        target->busy = false;
+                    }
 
                     _waiters.wake();
 
@@ -873,28 +875,33 @@ namespace astia::dev::blk {
                 auto result = co_await submit_block_read(
                     io, base, target->data, block_size, index * block_size, token);
 
-                arch::interrupt_spinlock_guard guard(_lock);
+                long load_result = 0;
 
-                target->busy = false;
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    target->busy = false;
+
+                    if (!result) {
+                        target->device = nullptr;
+                        target->block  = no_block;
+
+                        load_result = static_cast<long>(error_errno(result.error));
+                    }
+                    else {
+                        target->device = &device;
+                        target->block  = index;
+                        target->valid  = true;
+                        target->dirty  = false;
+                        target->stamp  = ++_clock;
+
+                        entry = target;
+                    }
+                }
 
                 _waiters.wake();
 
-                if (!result) {
-                    target->device = nullptr;
-                    target->block  = no_block;
-
-                    co_return static_cast<long>(error_errno(result.error));
-                }
-
-                target->device = &device;
-                target->block  = index;
-                target->valid  = true;
-                target->dirty  = false;
-                target->stamp  = ++_clock;
-
-                entry = target;
-
-                co_return 0;
+                co_return load_result;
             }
         }
     }
@@ -907,18 +914,24 @@ namespace astia::dev::blk {
         auto result = co_await submit_block_write(io, base, entry.data, block_size,
                                                   block * block_size, token);
 
-        arch::interrupt_spinlock_guard guard(_lock);
+        long write_result = 0;
 
-        entry.busy = false;
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            entry.busy = false;
+
+            // A failed write-back keeps the block dirty: it is still the only
+            // copy of the data and the next flush must retry it.
+            if (!result)
+                write_result = static_cast<long>(error_errno(result.error));
+            else
+                drop(entry);
+        }
 
         _waiters.wake();
 
-        if (!result)
-            co_return static_cast<long>(error_errno(result.error));
-
-        drop(entry);
-
-        co_return 0;
+        co_return write_result;
     }
 
     core::task<long> cache::flush_overlapping_async(blkdev& device, u64 offset,

@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/core/resume_queue.hpp>
+#include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/dev/device_file.hpp>
 
@@ -186,6 +187,50 @@ namespace {
         bool ready = false;
     };
 
+    class parking_blkdev final : public astia::dev::blk::blkdev {
+        public:
+        parking_blkdev() : blkdev("parking-blk", 128, 2) {
+            for (astia::u32 i = 0; i < 128; ++i) {
+                storage_[i] = static_cast<astia::u8>('a' + static_cast<char>(i % 26));
+            }
+        }
+
+        long submit(astia::io::request& request) override {
+            if (park_reads && request.uncached() &&
+                request.direction() == astia::io::direction::input) {
+                ++parks;
+
+                return 0;
+            }
+
+            return astia::dev::blk::blkdev::submit(request);
+        }
+
+        astia::u8  storage_[128]{};
+        bool       park_reads = true;
+        astia::u32 parks      = 0;
+
+        private:
+        long read_blocks(void* buffer, astia::u32 length, astia::u64 offset) override {
+            if (offset > 128 || length > 128 - offset)
+                return -EINVAL;
+
+            __builtin_memcpy(buffer, storage_ + offset, length);
+
+            return static_cast<long>(length);
+        }
+
+        long write_blocks(const void* buffer, astia::u32 length,
+                          astia::u64 offset) override {
+            if (offset > 128 || length > 128 - offset)
+                return -EINVAL;
+
+            __builtin_memcpy(storage_ + offset, buffer, length);
+
+            return static_cast<long>(length);
+        }
+    };
+
     class blocking_device final : public astia::dev::device {
         public:
         blocking_device() : device("blocking", astia::dev::dv_sync) {}
@@ -256,6 +301,52 @@ ASTIA_TEST(device_file_services_a_parked_completion) {
     ASTIA_CHECK(!task.failed());
     ASTIA_CHECK(task.value() != nullptr && *task.value() == 4);
     ASTIA_CHECK(buffer[0] == 0x5a);
+}
+
+ASTIA_TEST(device_file_blkcache_wake_does_not_reenter_under_cache_lock) {
+    astia::core::detail::reset_resume_queues_for_test();
+
+    parking_blkdev device;
+
+    astia::dev::device_file file(&device);
+
+    astia::u8                     first_buffer[1]{};
+    astia::u8                     second_buffer[1]{};
+    const astia::fs::buffer       first_entry{first_buffer, sizeof first_buffer};
+    const astia::fs::buffer       second_entry{second_buffer, sizeof second_buffer};
+    astia::core::task<astia::i64> loader =
+        file.readv(astia::span<const astia::fs::buffer>(&first_entry, 1), 0,
+                   astia::core::cltoken{}, false);
+    astia::core::task<astia::i64> waiter =
+        file.readv(astia::span<const astia::fs::buffer>(&second_entry, 1), 1,
+                   astia::core::cltoken{}, false);
+
+    ASTIA_CHECK(loader.resume());
+    ASTIA_CHECK(!loader.done());
+    ASTIA_CHECK(device.parks == 1);
+    ASTIA_CHECK(!file.pending().empty());
+
+    ASTIA_CHECK(waiter.resume());
+    ASTIA_CHECK(!waiter.done());
+
+    device.park_reads = false;
+
+    file.service_ready();
+
+    while (!loader.done() || !waiter.done()) {
+        if (astia::core::drain_resumes() == 0)
+            break;
+    }
+
+    ASTIA_CHECK(astia::core::initialize_resume_queues() == astia::core::init_error::none);
+
+    ASTIA_CHECK(loader.done() && !loader.failed());
+    ASTIA_CHECK(loader.value() != nullptr && *loader.value() == 1);
+    ASTIA_CHECK(first_buffer[0] == 'a');
+
+    ASTIA_CHECK(waiter.done() && !waiter.failed());
+    ASTIA_CHECK(waiter.value() != nullptr && *waiter.value() == 1);
+    ASTIA_CHECK(second_buffer[0] == 'b');
 }
 
 ASTIA_TEST(device_file_detach_rejects_new_operations) {

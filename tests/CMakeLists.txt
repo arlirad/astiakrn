@@ -1426,6 +1426,7 @@ astia_add_host_test(astia_device_test
         support/resume_queue_host.cpp)
 target_sources(astia_device_test PRIVATE
         $<TARGET_OBJECTS:astia_host_file_runtime>)
+target_compile_definitions(astia_device_test PRIVATE ASTIA_HOST_TEST=1)
 target_compile_options(astia_device_test PRIVATE
         -fno-pie -fno-rtti -ffunction-sections -fdata-sections)
 target_link_options(astia_device_test PRIVATE
