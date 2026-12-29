@@ -203,35 +203,65 @@ if (ARCH STREQUAL "ppc64")
     endif ()
 
     # The ET_REL loader cannot run modules on ppc64 yet (#422), so the SSH MVP
-    # links the network stack resident.  Each module keeps its own entry name
+    # links the network stack resident when the external astiamod-* checkouts
+    # are present beside the kernel.  Each module keeps its own entry name
     # (they all define `module_main`) and is called from mod/init.cpp.
-    function(astia_link_module_resident name entry)
+    function(astia_resident_module_dir name out_var)
+        set(_root "${ASTIA_KERNEL_SOURCE_DIR}/../astiamod-${name}")
+
+        if (EXISTS "${_root}/${name}/CMakeLists.txt")
+            set(_root "${_root}/${name}")
+        endif ()
+        if (EXISTS "${_root}/module.yaml")
+            set(${out_var} "${_root}" PARENT_SCOPE)
+            return()
+        endif ()
+        set(${out_var} "" PARENT_SCOPE)
+    endfunction()
+
+    function(astia_link_module_resident name entry root)
         set(_paths "")
 
         foreach(_source IN LISTS ARGN)
-            list(APPEND _paths ${ASTIA_KERNEL_SOURCE_DIR}/modules/${name}/${_source})
+            list(APPEND _paths ${root}/${_source})
         endforeach ()
 
         target_sources(astiakrn PRIVATE ${_paths})
-        target_include_directories(astiakrn PRIVATE
-                ${ASTIA_KERNEL_SOURCE_DIR}/modules/${name})
+        target_include_directories(astiakrn PRIVATE ${root})
         set_source_files_properties(${_paths} PROPERTIES
                 COMPILE_DEFINITIONS "module_main=${entry}")
     endfunction()
 
-    astia_link_module_resident(rtl8139 astia_rtl8139_module_main
-            rtl8139.cpp rtl8139_selftest.cpp drivers/rtl8139_driver.cpp)
-    astia_link_module_resident(eth astia_eth_module_main
-            eth.cpp link/link.cpp link/driver.cpp)
-    astia_link_module_resident(ip astia_ip_module_main
-            ip.cpp loopback.cpp proto/ipv4.cpp proto/igmp.cpp
-            raw/raw_table.cpp raw/raw_socket.cpp raw/raw_socketer.cpp
-            proto/reassembly.cpp proto/icmp.cpp discoverers/arp.cpp
-            types/address_helper.cpp)
-    astia_link_module_resident(udp astia_udp_module_main
-            udp.cpp socket.cpp udp_socket.cpp socketer.cpp proto/udp.cpp)
-    astia_link_module_resident(tcp astia_tcp_module_main
-            tcp.cpp socket.cpp socketer.cpp proto/tcp.cpp)
+    set(_astia_resident_modules rtl8139 eth ip udp tcp)
+    set(_astia_resident_available TRUE)
+    foreach(_name IN LISTS _astia_resident_modules)
+        astia_resident_module_dir(${_name} _astia_resident_${_name})
+        if (NOT _astia_resident_${_name})
+            set(_astia_resident_available FALSE)
+        endif ()
+    endforeach ()
+
+    if (_astia_resident_available)
+        target_compile_definitions(astiakrn PRIVATE ASTIA_PPC64_RESIDENT_NET=1)
+        astia_link_module_resident(rtl8139 astia_rtl8139_module_main
+                ${_astia_resident_rtl8139}
+                rtl8139.cpp rtl8139_selftest.cpp drivers/rtl8139_driver.cpp)
+        astia_link_module_resident(eth astia_eth_module_main
+                ${_astia_resident_eth}
+                eth.cpp link/link.cpp link/driver.cpp)
+        astia_link_module_resident(ip astia_ip_module_main
+                ${_astia_resident_ip}
+                ip.cpp loopback.cpp proto/ipv4.cpp proto/igmp.cpp
+                raw/raw_table.cpp raw/raw_socket.cpp raw/raw_socketer.cpp
+                proto/reassembly.cpp proto/icmp.cpp discoverers/arp.cpp
+                types/address_helper.cpp)
+        astia_link_module_resident(udp astia_udp_module_main
+                ${_astia_resident_udp}
+                udp.cpp socket.cpp udp_socket.cpp socketer.cpp proto/udp.cpp)
+        astia_link_module_resident(tcp astia_tcp_module_main
+                ${_astia_resident_tcp}
+                tcp.cpp socket.cpp socketer.cpp proto/tcp.cpp)
+    endif ()
 
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)

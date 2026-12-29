@@ -43,9 +43,12 @@ KERNEL="${BUILD_DIR}/src/astiakrn"
 [[ -f "${KERNEL}" ]] || { echo "missing kernel image: ${KERNEL}" >&2; exit 1; }
 
 MODULE_DIRS=(eth ip udp tcp rtl8139)
+module_files=()
 for name in "${MODULE_DIRS[@]}"; do
-    [[ -f "${BUILD_DIR}/modules/${name}/${name}.km" ]] ||
+    module=$(find "${BUILD_DIR}/modules/${name}" -name "${name}.km" -print -quit 2>/dev/null || true)
+    [[ -n "$module" && -f "$module" ]] ||
         { echo "missing module: ${BUILD_DIR}/modules/${name}/${name}.km" >&2; exit 1; }
+    module_files+=("$module")
 done
 
 for tool in clang cpio; do
@@ -722,8 +725,9 @@ clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
 
 # Kernel module load order: protocol stack first, the NIC driver last, so its
 # undefined symbols resolve against the already-loaded modules.
-for name in "${MODULE_DIRS[@]}"; do
-    cp "${BUILD_DIR}/modules/${name}/${name}.km" "${work}/root/mod/${name}.km"
+for index in "${!MODULE_DIRS[@]}"; do
+    name="${MODULE_DIRS[$index]}"
+    cp "${module_files[$index]}" "${work}/root/mod/${name}.km"
 done
 
 (
