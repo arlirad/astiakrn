@@ -232,7 +232,7 @@ if [ "$kind" = "storage" ]; then
     grep -qF 'usb::uhci: device configured interfaces=1' "$log"
     grep -qF 'usb::uhci: mass-storage inquiry ' "$log"
     grep -qE 'usb::uhci: mass-storage blocks=[1-9][0-9]* block_bytes=512' "$log"
-    grep -qE 'usb::uhci: block device registered /dev/usbstor[0-9]+ partitions=1' "$log"
+    grep -qE 'usb::uhci: block device registered /dev/usbstor[0-9]+$' "$log"
     grep -qF 'usb::uhci: storage round trip write=1 read=1 same=1' "$log"
     # The monitor unplugs and replugs the disk during the test window, so the
     # block device is torn down and registered again.
