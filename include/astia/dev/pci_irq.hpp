@@ -40,6 +40,8 @@ namespace astia::dev {
         }
 
         bool attach(irqable& listener) override;
+        /// Refused (false) while a dispatch snapshot is live or the source
+        /// is closing: the caller must keep the listener alive and retry.
         bool detach(irqable& listener) override;
         bool unmask() override;
 
@@ -84,10 +86,16 @@ namespace astia::dev {
 
         friend irq* pci_irq_for(astia::hw::pci_device& device);
 
-        /// IRQ-safe lock over the listener array, its count, and _closing.
-        /// Dispatch holds it while calling listeners, so a detach can never
-        /// compact the array under a running callback.
+        /// IRQ-safe lock over the listener array, its count, _closing, and
+        /// _dispatch_in_flight.  Dispatch snapshots the array under it and
+        /// releases it before calling listeners, so callbacks may re-enter
+        /// attach/detach and no lock is held across arbitrary driver code.
         astia::core::spinlock _listeners_lock{};
+
+        /// Number of dispatches whose snapshot is still live, protected by
+        /// _listeners_lock.  A detach is refused while it is nonzero so a
+        /// listener cannot be destroyed while a callback snapshot uses it.
+        u32 _dispatch_in_flight = 0;
 
         /// Strong reference to the device the slot is bound to.  It keeps
         /// _device valid across a registry clear: teardown of the old source

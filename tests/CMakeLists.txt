@@ -1458,6 +1458,30 @@ astia_add_host_test(astia_pci_test
 target_compile_definitions(astia_pci_test PRIVATE ASTIA_HOST_TEST=1)
 target_include_directories(astia_pci_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
 
+add_executable(astia_pci_irq_test
+        pci_irq_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/pci_irq.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/main.cpp
+        support/di_host.cpp
+        support/cpu_relax_host.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_pci_irq_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_pci_irq_test PRIVATE c)
+target_include_directories(astia_pci_irq_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/support ${_astia_test_includes})
+target_compile_options(astia_pci_irq_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_pci_irq_test PRIVATE -Wl,--gc-sections)
+astia_apply_host_sanitizers(astia_pci_irq_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_pci_irq_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_pci_irq_test>)
+else ()
+    add_test(NAME astia_pci_irq_test COMMAND astia_pci_irq_test)
+endif ()
+astia_add_test_label(astia_pci_irq_test "host;deterministic")
+
 astia_add_host_test(astia_panic_report_test
         panic_report_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dbg/panic_report.cpp
