@@ -70,10 +70,6 @@ namespace astia::mm {
         return attached() && static_cast<const arch::page_map*>(_native)->valid();
     }
 
-    bool address_space::map_4k(vaddr_t virt, paddr_t phys, mapping_flags flags) {
-        return map(virt, phys, 1, flags);
-    }
-
     bool address_space::map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags) {
         return valid() && static_cast<arch::page_map*>(_native)->map(virt, phys, count,
                                                                      arch_flags(flags));

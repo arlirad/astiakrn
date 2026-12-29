@@ -52,7 +52,6 @@ namespace astia::mm {
         bool attached() const;
         bool valid() const;
 
-        bool    map_4k(vaddr_t virt, paddr_t phys, mapping_flags flags);
         bool    map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         bool    unmap(vaddr_t virt);
         bool    protect_4k(vaddr_t virt, mapping_flags flags);
