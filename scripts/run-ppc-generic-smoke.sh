@@ -52,7 +52,13 @@ PORT_QEMU="${QEMU:-$PORT_QEMU}"
 PORT_TIMEOUT="${ASTIA_PPC_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_CMAKE="${CMAKE:-cmake}"
 PORT_CMAKE_GENERATOR=Ninja
-PORT_CMAKE_ARGS=(-DASTIA_PPC_GENERIC=ON)
+# The assembly probe is compiled only for this smoke.  It lets the fixture
+# prove the scheduled-thread SPRG3 nesting path without changing production
+# generic-kernel behavior.
+PORT_CMAKE_ARGS=(
+    -DASTIA_PPC_GENERIC=ON
+    -DCMAKE_ASM_FLAGS=-DASTIA_PPC_NESTED_GUARD_PROBE
+)
 EXTERNAL_MODULE_REPOS=()
 for repo in "${PORT_ROOT}"/../astiamod-*; do
     [[ -d "$repo" ]] && EXTERNAL_MODULE_REPOS+=("$repo")
@@ -631,6 +637,21 @@ static void crash_with_bad_access(void) {
     *(volatile unsigned long*) 0xdead0000ul = 1;
 }
 
+/* The vector-side probe turns this user fault into a second trap while the
+ * first exception is still in flight.  Leave r1 unmapped so a nested path
+ * that incorrectly falls back to SPRG1 cannot push its diagnostic frame. */
+__attribute__((noreturn)) static void crash_with_nested_guard_probe(void) {
+    __asm__ volatile(
+        "lis 1, 0x3000\n\t"
+        "lis 3, 0xdead\n\t"
+        "ori 3, 3, 0xbeef\n\t"
+        "li 4, 1\n\t"
+        "stw 4, 0(3)\n\t"
+        "1: b 1b\n\t"
+        : : : "r3", "r4", "memory");
+    __builtin_unreachable();
+}
+
 /* Deliberate user-mode bad access with a stack pointer that has no mapping:
  * the kernel must switch to the thread's kernel stack before building its
  * frame, then take the default SIGSEGV action. */
@@ -673,6 +694,10 @@ static void thread_main(void* argument) {
 
     if (say(line, sizeof line - 1) < 0)
         astia_exit(0x73);
+
+#if WITH_NESTED_GUARD_PROBE
+    crash_with_nested_guard_probe();
+#endif
 
     astia_thread_exit((void*) 0xabcUL);
 }
@@ -2052,6 +2077,7 @@ run_case() {
     shift 4
     local case_dir="$work/case-$name"
     local handler=0 recursive=0 attack=0 nodefer=0 nested_signal=0 forged=0 stress=0
+    local nested_guard=0
     local pci=0
 
     case "$mode" in
@@ -2063,6 +2089,7 @@ run_case() {
         forged) handler=1; recursive=1; nodefer=1; forged=1 ;;
         attack) attack=1 ;;
         stress) stress=1 ;;
+        nested-guard) nested_guard=1 ;;
         none) ;;
         *) port_die "unknown signal mode: $mode" ;;
     esac
@@ -2080,6 +2107,7 @@ run_case() {
         -DWITH_RECURSIVE_HANDLER="$recursive" -DWITH_NODEFER="$nodefer" \
         -DWITH_NESTED_SIGNAL="$nested_signal" -DWITH_FORGED_SIGRETURN="$forged" \
         -DWITH_SIGRETURN_ATTACK="$attack" -DWITH_THREAD_STRESS="$stress" \
+        -DWITH_NESTED_GUARD_PROBE="$nested_guard" \
         -c "$work/init.c" -o "$case_dir/init.o"
     clang --target=powerpc-unknown-eabi -m32 -mbig-endian -fuse-ld=lld \
         -nostdlib -static -no-pie -Wl,-T,"$work/init.ld" -Wl,-z,max-page-size=4096 \
@@ -2109,6 +2137,17 @@ run_case() {
     fi
 
     port_run_qemu
+
+    if [[ "$nested_guard" -eq 1 ]]; then
+        port_require_pattern 'init launched pid=1'
+        port_require_pattern 'thread: ppc32 user thread running'
+        port_require_marker 'ASTIA PPC PANIC: NESTED EXCEPTION'
+        port_require_pattern '^nested-outer: exception=0x0[2d] srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+        port_require_pattern '^nested-inner: exception=0x06 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8} esr=0x[0-9a-f]{8} dear=0x[0-9a-f]{8}$'
+        port_require_marker 'ASTIA PPC PANIC: NESTED EXCEPTION HALT'
+        port_reject_pattern 'fault: exception='
+        return
+    fi
 
     # The FDT handoff reaches boot_info and the initrd VFS mounts it.
     port_require_pattern '^initrd: base=0x[0-9a-f]+ size=0x[0-9a-f]+$'
@@ -2248,7 +2287,13 @@ run_case attack attack 'init exited pid=1 status=41984' 0 \
 run_case stress stress 'init exited pid=1 status=22528' 0 \
     'ppc32: thread stress ok'
 
-# Case 9: PCI host bridge with a real NIC.  QEMU ppce500 with an RTL8139 on the
+# Case 9: a scheduled user thread faults while its user stack is unmapped.
+# The test-only vector probe faults again before the first frame is pushed.
+# The nested reporter must use the scheduler-installed SPRG3 stack; using the
+# interrupted SPRG1 stack would fault before producing the nested diagnostic.
+run_case nested-guard nested-guard '' 0
+
+# Case 10: PCI host bridge with a real NIC.  QEMU ppce500 with an RTL8139 on the
 # bus: the kernel must reach config space through the e500 indirect CF8/CFC
 # pair in CCSR, enumerate the function, route its INTx through the MPIC and
 # bind the loadable RTL8139 driver.  The signal fixture is case 1's, so a

@@ -200,6 +200,25 @@ ppc_vector_\number:
     li %r0, 1
     stw %r0, ppc_trap_record@l + TRAP_ACTIVE(%r1)
 .endif
+#if defined(ASTIA_PPC_NESTED_GUARD_PROBE)
+    /*
+     * Test-only probe for the SPRG3 path in ppc_exception_nested.  A
+     * scheduled user thread stores to the sentinel below after moving r1 to
+     * an unmapped address.  The first fault has a live nesting record; trap
+     * from this vector creates the inner fault before the normal frame push.
+     * If the nested reporter falls back to SPRG1, its 16-byte frame push
+     * faults on the deliberately unmapped user stack instead.
+     */
+.if \number == 2 || \number == 13
+    mfspr %r0, 61
+    lis %r12, 0xdead
+    ori %r12, %r12, 0xbeef
+    cmpw %r0, %r12
+    bne 3f
+    trap
+3:
+.endif
+#endif
     mfspr %r0, \srr1_spr
     andi. %r0, %r0, 0x4000
     beq 1f
