@@ -645,6 +645,38 @@ namespace astia::arch {
         // mappings fall through to the allocating path below.
         if (paging_ready.load(astia::memory_order::relaxed) &&
             installed_root() == _root) {
+            if (local) {
+                // A local physical-window lease owns this slot exclusively.
+                // Its leaf keeps the hierarchy alive, so the remap can avoid
+                // the global kernel-slot lock and interrupt masking.
+                u64* pml4  = root_table(*this);
+                u64  pml4e = pml4[slot];
+
+                if ((pml4e & entry_present) != 0 && (pml4e & entry_huge) == 0) {
+                    u64* pdpt = reinterpret_cast<u64*>(alias(table_level::pdpt, virt));
+                    u64  pdpe = pdpt[pdpt_index(virt)];
+
+                    if ((pdpe & entry_present) != 0 && (pdpe & entry_huge) == 0) {
+                        u64* pd  = reinterpret_cast<u64*>(alias(table_level::pd, virt));
+                        u64  pde = pd[pd_index(virt)];
+
+                        if ((pde & entry_present) != 0 && (pde & entry_huge) == 0) {
+                            u64* pt =
+                                reinterpret_cast<u64*>(alias(table_level::pt, virt));
+                            u64& pte = pt[pt_index(virt)];
+
+                            const u64 previous = pte;
+                            const u64 leaf     = (phys & address_mask) | to_leaf(flags);
+
+                            pte = leaf;
+                            commit_leaf_change(*this, virt, previous != leaf, false);
+
+                            return true;
+                        }
+                    }
+                }
+            }
+
             bool handled = false;
 
             {
