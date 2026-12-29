@@ -3,24 +3,18 @@
 # Select it explicitly on the kernel configure line:
 #   -DCMAKE_TOOLCHAIN_FILE=kernel/cmake/toolchain-sparc64-sun4u.cmake
 #
-# Clang supplies the SPARC V9 compiler. GNU as and ld from a
-# sparc64-linux-gnu binutils build handle assembly and linking because the
-# integrated assembler rejects a sun4u special-register operand and LLD has no
-# SPARC backend.
+# Clang supplies the SPARC V9 compiler and integrated assembler.  LLD has no
+# SPARC backend, so GNU ld from a sparc64-linux-gnu binutils build replaces the
+# shared port toolchain's LLD default.
 
 set(ASTIA_PORT_ARCH sparc64)
 set(ASTIA_PORT_TRIPLE sparcv9-linux-gnu)
-set(ASTIA_PORT_MACHINE_FLAGS
-        "-m64 -mcpu=ultrasparc -DASTIA_PAGE_SIZE_OVERRIDE=8192")
+set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 set(ASTIA_PORT_ENDIAN big)
 # GNU SPARC selects big-endian by default and rejects -mbig-endian.
 set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
-
-# LLVM's SPARC assembler rejects the sun4u %clear_softint register operand.
-# Use GNU as for assembly while keeping Clang for C and C++ compilation.
-string(APPEND CMAKE_ASM_FLAGS_INIT " -fno-integrated-as -Wa,-Av9b")
 
 # The kernel uses a small freestanding subset of the C++ standard library
 # (<type_traits>, <concepts>, <coroutine>, <cstddef>, <new>).  There is no
