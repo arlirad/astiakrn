@@ -2095,12 +2095,10 @@ namespace astia::usb::uhci {
                 uhci_logs::info("interrupt polling started interval=%u", interval);
 
 #ifdef ASTIA_UHCI_QEMU_TEST
-                // Test-only busy-wait.  The QEMU runtime fixture exits as soon
-                // as the probe returns and runs with interrupts disabled
-                // afterwards, so this is the only window in which the
-                // timer-driven poll and the hotplug worker can execute.  The
-                // harness injects a held key or a disk replug during it.
-                delay_ms(3000);
+                // Test-only busy-wait.  Keep the window long enough for the
+                // timer-driven poll to report, but short enough that a replug
+                // during the probe window can complete its own bind delay.
+                delay_ms(300);
 #endif
 
                 return true;
@@ -2422,8 +2420,9 @@ namespace astia::usb::uhci {
 #ifdef ASTIA_UHCI_QEMU_TEST
                 // Test-only busy-wait: the runtime fixture exits as soon as
                 // the probe returns, so this is the only window in which the
-                // hotplug worker can be driven by the QEMU monitor.
-                delay_ms(1500);
+                // hotplug worker can be driven by the QEMU monitor.  It must
+                // cover the replug and a full start_keyboard test delay.
+                delay_ms(2500);
 #endif
 
                 uhci_logs::info("enumeration finished devices=%d", found);
