@@ -204,7 +204,6 @@ namespace astia::proc {
                   user_layout_policy::process_tls_first);
     static_assert(process_tls_stride >= user_tls_mapping_max &&
                   process_tls_stride % mm::page_size == 0);
-    static_assert(user_tls_slot_capacity >= resource_limits::policy::threads_per_process);
     static_assert(user_tls_arena_floor >= user_tls_arena_lower_bound);
     static_assert(user_tls_arena_top > process_tls_first &&
                   user_tls_arena_top <= user_address_limit);

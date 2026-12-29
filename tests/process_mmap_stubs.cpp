@@ -1,7 +1,6 @@
 #include <astia/fs.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/pinned_buffer.hpp>
-#include <astia/resource_limits.hpp>
 
 #include "../src/proc/cwd_context.hpp"
 
@@ -9,7 +8,7 @@ namespace astia::proc {
     cwd_context::cwd_context() = default;
 
     u32 thread_admission_limit() {
-        return resource_limits::policy::threads_per_process;
+        return 256;
     }
 } // namespace astia::proc
 

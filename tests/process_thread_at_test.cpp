@@ -54,8 +54,9 @@ namespace astia::mm {
 } // namespace astia::mm
 
 namespace {
+    constexpr astia::u32 observed_slots = 256;
+
     using astia::mm::shptr;
-    using astia::proc::max_threads_per_process;
     using astia::proc::process;
     using astia::proc::thread;
     using astia::proc::thread_state;
@@ -117,22 +118,46 @@ ASTIA_TEST(thread_at_rejects_vacant_and_out_of_range_slots) {
     alignas(process) static unsigned char storage[sizeof(process)];
     auto*                                 p = make_process(storage);
 
-    for (astia::u32 i = 0; i < max_threads_per_process; ++i) {
+    for (astia::u32 i = 0; i < observed_slots; ++i) {
         ASTIA_CHECK(!p->thread_at(i));
     }
 
-    ASTIA_CHECK(!p->thread_at(max_threads_per_process));
-    ASTIA_CHECK(!p->thread_at(max_threads_per_process + 1));
+    ASTIA_CHECK(!p->thread_at(observed_slots));
+    ASTIA_CHECK(!p->thread_at(observed_slots + 1));
 
     auto value = make_thread(*p, 44);
 
     ASTIA_CHECK(p->add_thread(value));
 
     ASTIA_CHECK(p->thread_at(0));
-    ASTIA_CHECK(!p->thread_at(max_threads_per_process));
+    ASTIA_CHECK(!p->thread_at(observed_slots));
 
     ASTIA_CHECK(p->take_thread(value.get()).get() == value.get());
     ASTIA_CHECK(!p->thread_at(0));
+}
+
+ASTIA_TEST(thread_slots_survive_geometric_growth) {
+    alignas(process) static unsigned char storage[sizeof(process)];
+    auto*                                 p = make_process(storage);
+
+    shptr<thread> values[9]{};
+
+    for (astia::u32 i = 0; i < 9; ++i) {
+        values[i] = make_thread(*p, 100 + i);
+
+        ASTIA_CHECK(p->add_thread(values[i]));
+        ASTIA_CHECK(values[i]->owner_slot() == i);
+    }
+
+    for (astia::u32 i = 0; i < 9; ++i) {
+        ASTIA_CHECK(p->thread_at(i).get() == values[i].get());
+    }
+
+    for (auto& value : values) {
+        ASTIA_CHECK(p->take_thread(value.get()).get() == value.get());
+    }
+
+    ASTIA_CHECK(p->thread_count() == 0);
 }
 
 ASTIA_TEST(thread_at_survives_concurrent_add_and_remove) {
@@ -169,13 +194,13 @@ ASTIA_TEST(thread_at_survives_concurrent_add_and_remove) {
         astia::u32 index = 0;
 
         while (!stop.load(std::memory_order_acquire)) {
-            const auto value = p->thread_at(index % max_threads_per_process);
+            const auto value = p->thread_at(index % observed_slots);
             if (value) {
                 if (value->owner() != p || value->tid() == 0)
                     ++failures;
             }
 
-            if (p->thread_count() > max_threads_per_process)
+            if (p->thread_count() > observed_slots)
                 ++failures;
 
             ++index;
@@ -208,7 +233,7 @@ ASTIA_TEST(thread_at_survives_concurrent_add_and_remove) {
     ASTIA_CHECK(failures.load(std::memory_order_acquire) == 0);
     ASTIA_CHECK(p->thread_count() == 0);
 
-    for (astia::u32 i = 0; i < max_threads_per_process; ++i) {
+    for (astia::u32 i = 0; i < observed_slots; ++i) {
         ASTIA_CHECK(!p->thread_at(i));
     }
 }

@@ -33,9 +33,6 @@ namespace astia::proc {
         u64 stack = 0;
     };
 
-    inline constexpr u32 max_processes = resource_limits::policy::process_count;
-    inline constexpr u32 max_threads_per_process =
-        resource_limits::policy::threads_per_process;
     inline constexpr u32 max_waiters_per_process        = waiter_capacity;
     inline constexpr u32 max_signal_waiters_per_process = signal_waiter_capacity;
     inline constexpr u32 max_supplementary_groups =
@@ -503,7 +500,7 @@ namespace astia::proc {
 
             u32 count = 0;
 
-            for (u32 i = 0; i < max_threads_per_process; ++i) {
+            for (u32 i = 0; i < _thread_capacity; ++i) {
                 if (_threads[i] && _threads[i]->state() != thread_state::dead)
                     ++count;
             }

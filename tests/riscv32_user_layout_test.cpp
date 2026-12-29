@@ -29,7 +29,7 @@ namespace {
 
     /// Slot count drives how far the per-thread TLS arena reaches down, and
     /// how wide the AIO ring window is.
-    constexpr u64 tls_slots  = resource_limits::policy::threads_per_process;
+    constexpr u64 tls_slots  = 4096;
     constexpr u64 ring_slots = resource_limits::abi::aio_ring_slots;
 
     /// Main-thread stack window.

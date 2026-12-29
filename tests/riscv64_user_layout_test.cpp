@@ -27,7 +27,7 @@ namespace {
     constexpr u64 image_window_base = policy::mmap_top;
     constexpr u64 image_window_top  = policy::tls_base;
 
-    constexpr u32 tls_slots  = resource_limits::policy::threads_per_process;
+    constexpr u32 tls_slots  = 4096;
     constexpr u32 ring_slots = resource_limits::abi::aio_ring_slots;
 
     constexpr u64 ring_window_top =

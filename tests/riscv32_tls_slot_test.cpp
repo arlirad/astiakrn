@@ -27,7 +27,7 @@ namespace {
     constexpr u64 tls_reserve = proc::user_dso_tls_reserve;
     constexpr u64 stack_bytes = proc::user_stack_limit(policy::stack_top);
 
-    constexpr u32 slots  = resource_limits::policy::threads_per_process;
+    constexpr u32 slots  = 4096;
     constexpr u64 first  = policy::process_tls_first;
     constexpr u64 stride = policy::process_tls_stride;
 
