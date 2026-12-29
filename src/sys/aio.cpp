@@ -1,6 +1,7 @@
 #include "aio.hpp"
 
 #include <astia/atomic.hpp>
+#include <astia/init.hpp>
 
 #include "../io/aio/aio.hpp"
 #include "time.hpp"
@@ -143,4 +144,14 @@ namespace astia::sys {
         install_user_memory_adapter();
         ::astia::io::aio::io_exit_process(owner);
     }
+
+    namespace {
+        core::task<void> step_aio(init::context&) {
+            install_user_memory_adapter();
+
+            co_return astia::error_t::enone;
+        }
+    } // namespace
 } // namespace astia::sys
+
+ASTIA_INIT_STEP(subsystems, aio, astia::sys::step_aio, "heap")
