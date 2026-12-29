@@ -172,6 +172,7 @@ namespace astia::arch {
         self.kernel_stack_top = 0;
 
         ppc_wait_available = 1;
+
         scheduler_online.store(1, memory_order::release);
 
         return true;

@@ -357,6 +357,7 @@ namespace astia::arch::ppc {
             (read_spr<spr_esr>() & esr_program_illegal) != 0) {
             ppc_wait_available = 0;
             frame->srr0        = reinterpret_cast<u32>(&ppc_wait_site_after);
+
             return;
         }
 
