@@ -69,6 +69,9 @@ namespace astia::fs {}
 namespace astia::proc {
     class process;
 }
+namespace astia::core {
+    struct task_link;
+}
 
 namespace astia::io {
     class generation final {
@@ -98,6 +101,14 @@ namespace astia::io {
     class operation;
     class request;
     class request_queue;
+
+    /// Submission-order ticket for requests entering a device queue.
+    /// Concurrent submitters can park out of order: one request may be
+    /// accepted by the device while another gets -EBUSY and reaches park()
+    /// first.  Ordering the queue by this ticket keeps the accepted request
+    /// ahead of the backpressured one instead of letting FIFO service stall
+    /// forever on the rejected head while the active request sits behind it.
+    inline atomic<u64> next_device_queue_ticket{0};
 
     enum class direction : u8 {
         input,  // fill request.buffer() from the object
@@ -394,6 +405,25 @@ namespace astia::io {
         /// layer must not park such a request.
         bool stable() const;
 
+        /// Execution context that parked this request.  A queued completion
+        /// only resumes inline when the servicing context matches; otherwise
+        /// it is deferred so a pump holding a lock cannot re-enter code that
+        /// takes the same lock on this CPU.
+        void* queue_executor() const {
+            return _executor;
+        }
+
+        /// Root task that submitted this request, when it was parked under an
+        /// explicit task::resume().  A direct synchronous pump only resumes
+        /// requests whose root matches the task it is currently driving.
+        core::task_link* submit_root() const {
+            return _submit_root;
+        }
+
+        void submit_root(core::task_link* value) {
+            _submit_root = value;
+        }
+
         /// Take the counted reference a parked entry needs.  Refused for an
         /// operation without a managed lifetime: incrementing its reference
         /// count would not keep it alive.  The device layer turns the refusal
@@ -572,7 +602,10 @@ namespace astia::io {
         bool                            _cancel_requested = false;
         core::cancel_reason             _cancel_reason    = core::cancel_reason::none;
 
-        request* _queue_next = nullptr;
+        request*          _queue_next   = nullptr;
+        u64               _queue_ticket = 0;
+        void*             _executor     = nullptr;
+        core::task_link*  _submit_root  = nullptr;
 
         friend class operation;
         friend class request_queue;
@@ -708,6 +741,9 @@ namespace astia::io {
             _request._user_data         = user_data;
             _request._direction         = direction;
             _request._device            = {};
+            _request._queue_ticket      = 0;
+            _request._executor          = nullptr;
+            _request._submit_root       = nullptr;
             _request._stage             = 0;
             _request._timeout_set       = false;
             _request._timeout_ns        = 0;
@@ -747,6 +783,9 @@ namespace astia::io {
                 return false;
 
             astia::atomic_ref<u32>(_refs).add_fetch(1u, astia::memory_order::acq_rel);
+
+            _request._queue_ticket =
+                next_device_queue_ticket.fetch_add(1, astia::memory_order::relaxed) + 1;
 
             return true;
         }

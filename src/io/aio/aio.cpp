@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/platform.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
@@ -322,6 +323,21 @@ namespace astia::io::aio {
             }
         }
     } // namespace
+
+    void io_service_ready_direct(const void* exclude) {
+        const u32 cpu = arch::cpu::current_index();
+        if (cpu >= arch::platform::max_cpu_count)
+            return;
+
+        static u8 depth[arch::platform::max_cpu_count]{};
+
+        if (depth[cpu] != 0)
+            return;
+
+        depth[cpu] = 1;
+        ready_files().service_direct(exclude);
+        depth[cpu] = 0;
+    }
 
     void io_process_deferred_ready() {
         // Discovery is lock-free: the counters are nonzero only while some

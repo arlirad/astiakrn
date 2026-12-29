@@ -23,8 +23,20 @@ namespace astia::io {
         bool empty();
         bool full();
 
+        /// True when an already-parked request must run before `request`.
+        bool has_older(const request& request);
+
         private:
-        bool drive(request& request);
+        struct drive_outcome {
+            bool    finished = false;
+            bool    busy     = false;
+            bool    failed   = false;
+            long    result   = 0;
+            error_t error    = error_t::enone;
+        };
+
+        bool drive(request& request, drive_outcome& outcome);
+        void insert_locked(request& request);
 
         io_target&     _owner;
         request*       _head  = nullptr;

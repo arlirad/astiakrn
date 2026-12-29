@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 
@@ -223,27 +224,61 @@ namespace astia::fs {
                     co_return error_t::eagain;
                 }
 
-                if (!request.begin_device()) {
-                    if (total != 0)
-                        co_return total;
+                long submitted    = 0;
+                bool parked_async = false;
 
-                    co_return error_t::eagain;
-                }
+                // Keep interrupts masked from the device acceptance until the
+                // request is parked in its queue (or rejected/completed).  A
+                // request accepted by the driver but not yet visible to the
+                // queue is an orphan if this task is preempted here: another
+                // context pumping the queue would only see the occupied device
+                // slot and could spin without ever letting this task resume.
+                {
+                    arch::interrupt_guard gate;
 
-                long submitted = node->submit(request);
-
-                if (submitted == 0 && !request.complete()) {
-                    request.end_device();
-
-                    if (!node->pending().park(request)) {
-                        request.acknowledge();
+                    if (!request.begin_device()) {
+                        gate.unlock();
 
                         if (total != 0)
                             co_return total;
 
-                        co_return error_t::ebusy;
+                        co_return error_t::eagain;
                     }
 
+                    // Do not let a fresh request jump ahead of older work
+                    // already parked on this target: on a single-slot device
+                    // the new request can take the slot and then park behind
+                    // the older one, stalling both.  Treat it as backpressure;
+                    // it parks in ticket order and the readiness path drives
+                    // it later.
+                    submitted = node->pending().has_older(request)
+                                    ? -EBUSY
+                                    : node->submit(request);
+
+                    if (submitted == 0 && !request.complete()) {
+                        request.end_device();
+
+                        if (!node->pending().park(request)) {
+                            request.acknowledge();
+                            gate.unlock();
+
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ebusy;
+                        }
+
+                        parked_async = true;
+                        gate.unlock();
+                    }
+                    else {
+                        request.acknowledge();
+                        request.end_device();
+                        gate.unlock();
+                    }
+                }
+
+                if (parked_async) {
                     // One service pass after parking: the ready list does not
                     // re-note pending work, so this cannot turn into polling,
                     // but a device whose completion races the park still gets
@@ -262,10 +297,6 @@ namespace astia::fs {
                     }
 
                     submitted = static_cast<long>(result.value);
-                }
-                else {
-                    request.acknowledge();
-                    request.end_device();
                 }
 
                 if (submitted < 0) {
@@ -390,44 +421,59 @@ namespace astia::fs {
                                       ? io::submitter{}
                                       : io::submitter{caller, caller->pid()});
 
-                    if (!request.park_device() || !request.begin_device()) {
-                        submit_error = -EAGAIN;
+                    // Mask interrupts from device acceptance until the
+                    // request is visible in the target queue, matching the
+                    // single-request path: preemption in that window would
+                    // orphan the driver's active slot outside the queue.
+                    {
+                        arch::interrupt_guard gate;
 
-                        break;
-                    }
+                        if (!request.park_device() || !request.begin_device()) {
+                            gate.unlock();
+                            submit_error = -EAGAIN;
 
-                    const long result = target->submit(request);
+                            break;
+                        }
 
-                    // 0 means accepted but not finished; -EBUSY means the
-                    // device has no slot yet.  Both hand the request to the
-                    // target's readiness path, which re-drives it in order.
-                    if ((result == 0 || result == -EBUSY) && !request.complete()) {
-                        request.end_device();
+                        const long result = target->pending().has_older(request)
+                                                ? -EBUSY
+                                                : target->submit(request);
 
-                        if (!target->pending().park(request)) {
+                        // 0 means accepted but not finished; -EBUSY means the
+                        // device has no slot yet.  Both hand the request to
+                        // the target's readiness path, which re-drives it in
+                        // order.
+                        if ((result == 0 || result == -EBUSY) && !request.complete()) {
+                            request.end_device();
+
+                            if (!target->pending().park(request)) {
+                                request.acknowledge();
+                                gate.unlock();
+
+                                submit_error = -EBUSY;
+
+                                break;
+                            }
+
+                            state[i].parked = true;
+                            gate.unlock();
+
+                            // Same single service pass as the request path.
+                            sys::io_device_ready_context(node);
+                        }
+                        else {
                             request.acknowledge();
+                            request.end_device();
+                            gate.unlock();
 
-                            submit_error = -EBUSY;
+                            if (result < 0) {
+                                submit_error = result;
 
-                            break;
+                                break;
+                            }
+
+                            state[i].immediate = result;
                         }
-
-                        state[i].parked = true;
-
-                        // Same single service pass as the request path.
-                        sys::io_device_ready_context(node);
-                    }
-                    else {
-                        request.acknowledge();
-                        request.end_device();
-
-                        if (result < 0) {
-                            submit_error = result;
-
-                            break;
-                        }
-
-                        state[i].immediate = result;
                     }
 
                     ++submitted;

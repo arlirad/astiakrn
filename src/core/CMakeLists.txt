@@ -2,6 +2,7 @@ set(_astia_core_sources
         init.cpp
         name.cpp
         resume_queue.cpp
+        task_tracking.cpp
         rcu_runtime.cpp
         sysvars/registry.cpp
         sysvars/string.cpp
