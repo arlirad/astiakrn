@@ -159,7 +159,7 @@ namespace {
         call.nreturns = 1;
         call.result   = 0;
 
-        const auto client = reinterpret_cast<firmware_client>(entry);
+        const auto       client = reinterpret_cast<firmware_client>(entry);
         const astia::i32 status = client(reinterpret_cast<astia::u64*>(&call));
 
         milliseconds = call.result;
@@ -278,7 +278,7 @@ extern "C" void astia_sparc64_early_main() {
             {reinterpret_cast<astia::u64>(firmware_milliseconds) &
                  ~(mmu::page_size_8k - 1),
              (reinterpret_cast<astia::u64>(firmware_milliseconds) &
-                  ~(mmu::page_size_8k - 1)) +
+              ~(mmu::page_size_8k - 1)) +
                  mmu::page_size_8k},
         };
 
