@@ -86,6 +86,18 @@ namespace astia::arch::x86_64::smp {
             return tlb_ack_seq[cpu].load(astia::memory_order::acquire) >= seq;
         }
 
+        bool tlb_all_acknowledged(const u64* targets, u64 seq) {
+            for (u32 cpu = 0; cpu < max_cpus; ++cpu) {
+                if ((targets[cpu / 64] & (u64{1} << (cpu % 64))) == 0)
+                    continue;
+
+                if (!tlb_acknowledged(cpu, seq))
+                    return false;
+            }
+
+            return true;
+        }
+
         void tlb_ring(u32 cpu, u64 seq) {
             if (!tlb_acknowledged(cpu, seq))
                 (void) lapic::send_ipi(logical_apic_ids[cpu], lapic::tlb_vector);
@@ -506,8 +518,12 @@ namespace astia::arch::x86_64::smp {
 
             // A target spinning with interrupts masked acknowledges from
             // inside relax(), so the initiator cannot deadlock against a lock
-            // it is holding.
+            // it is holding.  Stop the settle wait as soon as every target has
+            // acknowledged instead of burning the whole chunk before looking.
             for (u32 spin = 0; spin < tlb_wait_chunk; ++spin) {
+                if (tlb_all_acknowledged(targets, seq))
+                    break;
+
                 astia::arch::cpu::relax();
             }
 
