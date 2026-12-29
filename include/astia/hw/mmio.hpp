@@ -1,8 +1,9 @@
 #pragma once
 
-#include <astia/arch/page_map.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/common.hpp>
 #include <astia/hw/mmio_window.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/mm/mapped_range.hpp>
 #include <astia/optional.hpp>
 
@@ -61,7 +62,7 @@ namespace astia::hw {
 
         private:
         static optional<mmio_mapping> map_with_flags(u64 physical, usz length,
-                                                     arch::page_flags leaf_flags);
+                                                     mm::mapping_flags leaf_flags);
 
         enum class mapping_kind : u8 {
             none,

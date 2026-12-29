@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/mapped_range.hpp>
 
 namespace astia::mm {
@@ -59,6 +60,7 @@ namespace astia::mm {
         void swap(dma_buffer& other) noexcept;
 
         private:
+        kernel_mapping _mapping;
         u64   _physical = 0;
         void* _address  = nullptr;
         usz   _pages    = 0;

@@ -12,6 +12,8 @@ namespace astia::mm {
         cache_disable = 1ull << 4,
         global        = 1ull << 5,
         no_execute    = 1ull << 6,
+        device        = 1ull << 7,
+        write_combining = 1ull << 8,
         large         = 1ull << 9,
     };
 

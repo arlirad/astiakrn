@@ -5,9 +5,9 @@
 #include <astia/api/termios.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
-#include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/atomic.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/tree.hpp>
 
@@ -54,9 +54,8 @@ namespace astia::proc {
             if ((address & (alignof(process) - 1)) != 0)
                 return false;
 
-            if (arch::page_map* map = arch::kernel_page_map();
-                map != nullptr && map->valid() &&
-                map->translate(address) == arch::page_map::invalid)
+            const mm::address_space map = mm::address_space::kernel();
+            if (map.valid() && map.translate(address) == mm::address_space::invalid)
                 return false;
 
             return value->state() != process_state::zombie &&
