@@ -179,6 +179,9 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/hdlc.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/tty.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/file.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/core_timer_stub.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
