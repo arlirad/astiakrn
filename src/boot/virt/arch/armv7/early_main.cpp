@@ -111,8 +111,16 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
             static_cast<astia::u32>(ram_base)) ||
         !astia::arch::armv7::mmu::map_normal_range(
             static_cast<astia::u32>(ram_base),
-            static_cast<astia::u32>(ram_base + ram_window)) ||
-        !astia::arch::armv7::mmu::enable()) {
+            static_cast<astia::u32>(ram_base + ram_window))) {
+        console.write_line("mmu: error");
+        halt();
+    }
+
+    astia::arch::armv7::mmu::configure_direct_map(
+        static_cast<astia::u32>(ram_base),
+        static_cast<astia::u32>(ram_base + ram_window));
+
+    if (!astia::arch::armv7::mmu::enable()) {
         console.write_line("mmu: error");
         halt();
     }

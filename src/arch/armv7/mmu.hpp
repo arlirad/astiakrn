@@ -27,6 +27,14 @@ namespace astia::arch::armv7::mmu {
     /// page map adopts its entries when it takes over translation.
     u32* identity_root();
 
+    /// Publish the normal-memory interval installed in the identity map.
+    /// Device sections are deliberately excluded from the direct-map contract.
+    void configure_direct_map(u32 base, u32 limit);
+
+    /// True when [physical, physical + size) lies in the published normal
+    /// identity map.
+    bool direct_map_contains(u64 physical, u64 size);
+
     /// SCTLR value, for the post-enable diagnostic.
     u32 read_sctlr();
 } // namespace astia::arch::armv7::mmu

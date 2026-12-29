@@ -21,6 +21,7 @@
 #include "gicv2.hpp"
 #include "local_interrupts.hpp"
 #include "memory_policy.hpp"
+#include "mmu.hpp"
 #include "pci_config.hpp"
 #include "timer.hpp"
 
@@ -515,13 +516,15 @@ namespace astia::arch {
     void pci_mmio_unmap(u64, u64) {}
 
     const u64 image_base = 0x40200000ull;
-    // No recursive window and no direct map contract yet.
+    // RAM remains identity-mapped, while kernel_base marks the kernel/user
+    // split. The runtime query narrows the 4 GiB ceiling to the normal RAM
+    // interval installed by the selected board's early boot stage.
     const u64 recursive_base   = 0;
-    const u64 direct_map_base  = kernel_base;
-    const u64 direct_map_limit = 0;
+    const u64 direct_map_base  = 0;
+    const u64 direct_map_limit = 1ull << 32;
 
-    bool direct_map_contains(u64, u64 size) {
-        return size == 0;
+    bool direct_map_contains(u64 physical, u64 size) {
+        return armv7::mmu::direct_map_contains(physical, size);
     }
 
     void cpu::halt() {
