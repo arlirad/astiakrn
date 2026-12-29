@@ -464,6 +464,21 @@ namespace astia::io::aio::dispatch {
             const u64 generation =
                 expected_generation == 0 ? op.generation : expected_generation;
 
+            ::astia::io::operation* operation = nullptr;
+
+            bool sleeping             = false;
+            bool sleep_absolute       = false;
+            u64  sleep_remaining_user = 0;
+            u64  sleep_deadline       = 0;
+
+            if (slot == nullptr) {
+                operation            = op.operation;
+                sleeping             = op.sleeping;
+                sleep_absolute       = op.sleep_absolute;
+                sleep_remaining_user = op.sleep_remaining_user;
+                sleep_deadline       = op.sleep_deadline;
+            }
+
             if (slot != nullptr) {
                 ring::ring_guard guard(slot->lock);
 
@@ -490,6 +505,12 @@ namespace astia::io::aio::dispatch {
 
                 op.claim_generation = generation;
 
+                operation            = op.operation;
+                sleeping             = op.sleeping;
+                sleep_absolute       = op.sleep_absolute;
+                sleep_remaining_user = op.sleep_remaining_user;
+                sleep_deadline       = op.sleep_deadline;
+
                 guard.unlock();
             }
 
@@ -515,24 +536,23 @@ namespace astia::io::aio::dispatch {
                 }
             } release{op, generation};
 
-            if (result == -EINTR && op.sleeping && !op.sleep_absolute &&
-                op.sleep_remaining_user != 0) {
-                const u64 now = poll_now_ns();
-                const u64 remaining =
-                    now >= op.sleep_deadline ? 0 : op.sleep_deadline - now;
+            if (result == -EINTR && sleeping && !sleep_absolute &&
+                sleep_remaining_user != 0) {
+                const u64 now       = poll_now_ns();
+                const u64 remaining = now >= sleep_deadline ? 0 : sleep_deadline - now;
 
                 if (!memory::copy_out_for(
-                        owner, span<u8>::bytes(op.sleep_remaining_user, sizeof remaining),
+                        owner, span<u8>::bytes(sleep_remaining_user, sizeof remaining),
                         &remaining))
                     result = -EFAULT;
             }
 
-            if (op.operation->request().completion() != nullptr) {
+            if (operation->request().completion() != nullptr) {
                 if (result < 0)
-                    op.operation->request().completion()->fail_deferred(
+                    operation->request().completion()->fail_deferred(
                         error_from_errno(-result));
                 else
-                    op.operation->request().completion()->complete_deferred(
+                    operation->request().completion()->complete_deferred(
                         static_cast<i64>(result));
 
                 if (slot != nullptr) {
@@ -552,12 +572,11 @@ namespace astia::io::aio::dispatch {
                 }
             }
             else {
-                const bool posted =
-                    slot != nullptr && slot->layout.valid()
-                        ? cq_post(*slot, op.operation->request().user_data(),
-                                  static_cast<i32>(result))
-                        : cq_post(ring, op.operation->request().user_data(),
-                                  static_cast<i32>(result));
+                const bool posted = slot != nullptr && slot->layout.valid()
+                                        ? cq_post(*slot, operation->request().user_data(),
+                                                  static_cast<i32>(result))
+                                        : cq_post(ring, operation->request().user_data(),
+                                                  static_cast<i32>(result));
 
                 if (slot != nullptr) {
                     ring::ring_guard guard(slot->lock);
@@ -572,7 +591,7 @@ namespace astia::io::aio::dispatch {
                         op.done = true;
                     }
                     else {
-                        op.pending_user_data = op.operation->request().user_data();
+                        op.pending_user_data = operation->request().user_data();
                         op.pending_result    = static_cast<i32>(result);
                         op.pending_cqe       = true;
                     }
@@ -581,7 +600,7 @@ namespace astia::io::aio::dispatch {
                     op.resuming = false;
                 }
                 else if (!posted) {
-                    op.pending_user_data = op.operation->request().user_data();
+                    op.pending_user_data = operation->request().user_data();
                     op.pending_result    = static_cast<i32>(result);
                     op.pending_cqe       = true;
                 }
@@ -613,6 +632,19 @@ namespace astia::io::aio::dispatch {
 
             parked_op::claim previous_claim = parked_op::claim::none;
 
+            bool done              = false;
+            u64  pending_user_data = 0;
+            i32  pending_result    = 0;
+
+            core::cltoken token{};
+
+            if (slot == nullptr) {
+                done              = op.done;
+                pending_user_data = op.pending_user_data;
+                pending_result    = op.pending_result;
+                token             = op.token;
+            }
+
             if (slot != nullptr) {
                 ring::ring_guard guard(slot->lock);
 
@@ -629,6 +661,11 @@ namespace astia::io::aio::dispatch {
                 op.owner            = parked_op::claim::completion;
                 op.claim_generation = generation;
 
+                done              = op.done;
+                pending_user_data = op.pending_user_data;
+                pending_result    = op.pending_result;
+                token             = op.token;
+
                 guard.unlock();
             }
             else if (!op.pending_cqe) {
@@ -638,7 +675,7 @@ namespace astia::io::aio::dispatch {
             // `done` and `pending_cqe` are mutually exclusive: a finished
             // operation has already published its completion, so a queued
             // record left on the slot is stale and must never be posted.
-            if (op.done) {
+            if (done) {
                 op.pending_cqe = false;
 
                 if (slot != nullptr)
@@ -647,12 +684,12 @@ namespace astia::io::aio::dispatch {
                 return true;
             }
 
-            if (op.token.canceled())
-                op.pending_result = -ECANCELED;
+            if (token.canceled())
+                pending_result = -ECANCELED;
 
-            const bool posted =
-                slot != nullptr ? cq_post(*slot, op.pending_user_data, op.pending_result)
-                                : cq_post(ring, op.pending_user_data, op.pending_result);
+            const bool posted = slot != nullptr
+                                    ? cq_post(*slot, pending_user_data, pending_result)
+                                    : cq_post(ring, pending_user_data, pending_result);
             if (!posted) {
                 if (slot != nullptr) {
                     ring::ring_guard guard(slot->lock);
@@ -760,9 +797,17 @@ namespace astia::io::aio::dispatch {
                 return;
 
             for (u32 i = 0; i < parked_operation_slots; ++i) {
-                parked_op& op = slot.park[i];
+                bool should_publish = false;
 
-                if (op.used && op.pending_cqe && !op.done && !publish_pending(ring, op))
+                {
+                    ring::ring_guard guard(slot.lock);
+
+                    parked_op& op = slot.park[i];
+
+                    should_publish = op.used && op.pending_cqe && !op.done;
+                }
+
+                if (should_publish && !publish_pending(ring, slot.park[i]))
                     break;
             }
         }
@@ -793,6 +838,16 @@ namespace astia::io::aio::dispatch {
             if (generation == 0)
                 generation = op.generation;
 
+            bool has_pending_cqe = false;
+
+            ::astia::io::operation* operation = nullptr;
+
+            mm::shptr<fs::open_file> handle;
+            core::cltoken            token{};
+
+            bool readiness   = false;
+            u32  poll_events = 0;
+
             {
                 ring::ring_guard guard(slot->lock);
 
@@ -808,6 +863,13 @@ namespace astia::io::aio::dispatch {
                     op.owner = parked_op::claim::resume;
 
                 op.claim_generation = generation;
+
+                has_pending_cqe = op.pending_cqe;
+                operation       = op.operation;
+                handle          = op.handle;
+                token           = op.token;
+                readiness       = op.readiness;
+                poll_events     = op.poll_events;
             }
 
             struct resume_claim {
@@ -832,21 +894,21 @@ namespace astia::io::aio::dispatch {
             // reach this slot before task context reaps it.  Never post a
             // second completion for a canceled operation.
 
-            if (op.pending_cqe) {
+            if (has_pending_cqe) {
                 (void) publish_pending(ring, op);
 
                 return;
             }
 
-            if (op.operation == nullptr) {
+            if (operation == nullptr) {
                 op.resuming = false;
 
                 return;
             }
 
-            if (op.readiness) {
-                const u32 ready = op.handle ? op.handle->poll(op.poll_events)
-                                            : static_cast<u32>(POLLNVAL);
+            if (readiness) {
+                const u32 ready =
+                    handle ? handle->poll(poll_events) : static_cast<u32>(POLLNVAL);
                 if (ready == 0) {
                     op.resuming = false;
 
@@ -854,10 +916,10 @@ namespace astia::io::aio::dispatch {
                 }
 
                 const i32 result =
-                    op.token.canceled() ? -ECANCELED : static_cast<i32>(ready);
+                    token.canceled() ? -ECANCELED : static_cast<i32>(ready);
 
-                if (op.operation->request().completion() != nullptr) {
-                    op.operation->request().completion()->complete_deferred(
+                if (operation->request().completion() != nullptr) {
+                    operation->request().completion()->complete_deferred(
                         static_cast<i64>(result));
 
                     ring::ring_guard guard(slot->lock);
@@ -874,8 +936,8 @@ namespace astia::io::aio::dispatch {
                 else {
                     const bool posted =
                         slot->layout.valid()
-                            ? cq_post(*slot, op.operation->request().user_data(), result)
-                            : cq_post(ring, op.operation->request().user_data(), result);
+                            ? cq_post(*slot, operation->request().user_data(), result)
+                            : cq_post(ring, operation->request().user_data(), result);
 
                     ring::ring_guard guard(slot->lock);
 
@@ -890,7 +952,7 @@ namespace astia::io::aio::dispatch {
                         op.resuming = false;
                     }
                     else {
-                        op.pending_user_data = op.operation->request().user_data();
+                        op.pending_user_data = operation->request().user_data();
                         op.pending_result    = result;
                         op.pending_cqe       = true;
 
@@ -905,7 +967,7 @@ namespace astia::io::aio::dispatch {
             // A parked operation that is not a readiness probe is only
             // settled here by cancellation; anything still in flight waits
             // for its device completion.
-            if (!op.token.canceled()) {
+            if (!token.canceled()) {
                 op.resuming = false;
 
                 return;
@@ -914,23 +976,23 @@ namespace astia::io::aio::dispatch {
             // Do not hand the device any more work for a cancelled
             // operation; retire the frozen request and publish the
             // cancellation through the normal settlement path.
-            (void) op.operation->request().cancel_device(false,
-                                                         core::cancel_reason::request);
-            op.operation->request().acknowledge();
+            (void) operation->request().cancel_device(false,
+                                                      core::cancel_reason::request);
+            operation->request().acknowledge();
 
-            if (op.handle)
-                op.handle->cancel(op.operation->request());
+            if (handle)
+                handle->cancel(operation->request());
 
             const long result = -ECANCELED;
 
             // A full CQ leaves the operation and its shared file
             // reference parked for the next IRQ nudge.
-            if (op.operation->request().completion() != nullptr) {
+            if (operation->request().completion() != nullptr) {
                 if (result < 0)
-                    op.operation->request().completion()->fail_deferred(
+                    operation->request().completion()->fail_deferred(
                         error_from_errno(-result));
                 else
-                    op.operation->request().completion()->complete_deferred(
+                    operation->request().completion()->complete_deferred(
                         static_cast<i64>(result));
 
                 ring::ring_guard guard(slot->lock);
@@ -945,12 +1007,11 @@ namespace astia::io::aio::dispatch {
                 op.resuming = false;
             }
             else {
-                const bool posted =
-                    slot->layout.valid()
-                        ? cq_post(*slot, op.operation->request().user_data(),
-                                  static_cast<i32>(result))
-                        : cq_post(ring, op.operation->request().user_data(),
-                                  static_cast<i32>(result));
+                const bool posted = slot->layout.valid()
+                                        ? cq_post(*slot, operation->request().user_data(),
+                                                  static_cast<i32>(result))
+                                        : cq_post(ring, operation->request().user_data(),
+                                                  static_cast<i32>(result));
 
                 ring::ring_guard guard(slot->lock);
 
@@ -965,7 +1026,7 @@ namespace astia::io::aio::dispatch {
                     op.resuming = false;
                 }
                 else {
-                    op.pending_user_data = op.operation->request().user_data();
+                    op.pending_user_data = operation->request().user_data();
                     op.pending_result    = static_cast<i32>(result);
                     op.pending_cqe       = true;
 

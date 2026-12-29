@@ -60,16 +60,16 @@ namespace astia::io::aio::ring {
             slot.owner->set_aio_ring_head(&slot);
         }
 
-        void remove_owner_ring(ring_slot& slot) {
-            if (!slot.owner)
+        void remove_owner_ring(ring_slot& slot, proc::process* owner) {
+            if (owner == nullptr)
                 return;
 
             arch::interrupt_spinlock_guard guard(detail::state().owner_lock);
 
-            ring_slot* head = static_cast<ring_slot*>(slot.owner->aio_ring_head());
+            ring_slot* head = static_cast<ring_slot*>(owner->aio_ring_head());
 
             if (head == &slot) {
-                slot.owner->set_aio_ring_head(slot.next_owner);
+                owner->set_aio_ring_head(slot.next_owner);
 
                 slot.next_owner = nullptr;
 
@@ -164,7 +164,15 @@ namespace astia::io::aio::ring {
         }
     }
 
+    void waiter_index_remove_number(u32 number);
+
     void parked_cleanup::release() {
+        for (u32 i = 0; i < waiter_count; ++i) {
+            waiter_index_remove_number(waiter_numbers[i]);
+        }
+
+        waiter_count = 0;
+
         if (pending == 0)
             return;
 
@@ -199,9 +207,7 @@ namespace astia::io::aio::ring {
         state.waiter_bucket_locks[bucket].unlock();
     }
 
-    void waiter_index_remove(const ring_slot& slot, u32 park_index) {
-        const u32 number = waiter_index_number(slot.pool_index, park_index);
-
+    void waiter_index_remove_number(u32 number) {
         auto& state = detail::state();
 
         const fs::file* key = state.waiter_index[number].key;
@@ -227,6 +233,11 @@ namespace astia::io::aio::ring {
         state.waiter_index[number] = {};
 
         state.waiter_bucket_locks[bucket].unlock();
+    }
+
+    void waiter_index_remove(const ring_slot& slot, u32 park_index) {
+        if (park_index < parked_slot_count)
+            waiter_index_remove_number(waiter_index_number(slot.pool_index, park_index));
     }
 
     u32 ready_generation() {
@@ -318,7 +329,10 @@ namespace astia::io::aio::ring {
             if (!op.used || (completed_only && !op.done))
                 continue;
 
-            clear_waiter_hint(slot, i);
+            if (cleanup.waiter_count < parked_slot_count)
+                cleanup.waiter_numbers[cleanup.waiter_count++] =
+                    static_cast<u16>(waiter_index_number(slot.pool_index, i));
+
             clear_armed(slot, i);
             clear_signalable(slot, i);
 
@@ -334,55 +348,79 @@ namespace astia::io::aio::ring {
     }
 
     void clear_slot(ring_slot& slot, parked_cleanup& cleanup) {
-        ring_guard slot_guard(slot.lock);
-        ring_guard cq_guard(slot.cq_lock);
+        struct cancel_request {
+            mm::shptr<fs::open_file> handle;
+            ::astia::io::operation*  operation = nullptr;
+        };
 
-        for (u32 i = 0; i < parked_slot_count; ++i) {
-            if (slot.park[i].used && !slot.park[i].done) {
-                if (slot.park[i].operation != nullptr) {
-                    slot.park[i].operation->request().cancel_device(
-                        false, core::cancel_reason::shutdown);
-                    slot.park[i].operation->request().acknowledge();
+        cancel_request cancels[parked_slot_count];
 
-                    if (slot.park[i].handle)
-                        slot.park[i].handle->cancel(slot.park[i].operation->request());
+        u32 cancel_count = 0;
+
+        mm::shptr<proc::process> owner;
+
+        {
+            ring_guard slot_guard(slot.lock);
+            ring_guard cq_guard(slot.cq_lock);
+
+            for (u32 i = 0; i < parked_slot_count; ++i) {
+                if (slot.park[i].used && !slot.park[i].done &&
+                    slot.park[i].operation != nullptr) {
+                    cancels[cancel_count].handle    = slot.park[i].handle;
+                    cancels[cancel_count].operation = slot.park[i].operation;
+
+                    ++cancel_count;
                 }
             }
+
+            detach_parked(slot, cleanup);
+            clear_all_armed(slot);
+            clear_all_signalable(slot);
+            __builtin_memset(slot.map, 0, sizeof slot.map);
+
+            slot.user_base = 0;
+            slot.layout    = {};
+            slot.waiters   = 0;
+
+            slot.detached_ops.store(0, memory_order::relaxed);
+            slot.continuation_ops.store(0, memory_order::relaxed);
+
+            slot.detached_head = nullptr;
+
+            if (slot.detached_reclaim)
+                detail::state().reclaim_pending.fetch_sub(1, memory_order::release);
+
+            slot.detached_reclaim    = false;
+            slot.reclaim_in_progress = false;
+
+            for (u32 i = 0; i < aio::kernel_ring_max_entries; ++i) {
+                slot.pending_detached[i] = {};
+            }
+
+            slot.notify_pending  = false;
+            slot.notify_signaled = 0;
+            slot.notify_tail     = 0;
+            slot.kernel_buffers  = false;
+            slot.cq_reserved     = 0;
+            owner                = static_cast<mm::shptr<proc::process>&&>(slot.owner);
+            slot.used            = false;
+            slot.state           = ring_slot::lifecycle::free;
         }
 
-        detach_parked(slot, cleanup);
-        clear_all_armed(slot);
-        clear_all_signalable(slot);
-        remove_owner_ring(slot);
-        __builtin_memset(slot.map, 0, sizeof slot.map);
+        remove_owner_ring(slot, owner.get());
 
-        slot.user_base = 0;
-        slot.layout    = {};
-        slot.waiters   = 0;
+        // Cancellation runs device and filesystem code and can re-enter AIO
+        // readiness on this ring, so it runs only after both ring locks are
+        // dropped.  The operations themselves stay alive in the cleanup
+        // batch until the caller releases it.
+        for (u32 i = 0; i < cancel_count; ++i) {
+            cancels[i].operation->request().cancel_device(false,
+                                                          core::cancel_reason::shutdown);
+            cancels[i].operation->request().acknowledge();
 
-        slot.detached_ops.store(0, memory_order::relaxed);
-        slot.continuation_ops.store(0, memory_order::relaxed);
-
-        slot.detached_head = nullptr;
-
-        if (slot.detached_reclaim)
-            detail::state().reclaim_pending.fetch_sub(1, memory_order::release);
-
-        slot.detached_reclaim    = false;
-        slot.reclaim_in_progress = false;
-
-        for (u32 i = 0; i < aio::kernel_ring_max_entries; ++i) {
-            slot.pending_detached[i] = {};
+            if (cancels[i].handle)
+                cancels[i].handle->cancel(cancels[i].operation->request());
         }
-
-        slot.notify_pending  = false;
-        slot.notify_signaled = 0;
-        slot.notify_tail     = 0;
-        slot.kernel_buffers  = false;
-        slot.cq_reserved     = 0;
-        slot.owner           = {};
-        slot.used            = false;
-        slot.state           = ring_slot::lifecycle::free;
     }
 
     void reap_completed(ring_slot& slot, parked_cleanup& cleanup) {
@@ -450,9 +488,20 @@ namespace astia::io::aio::ring {
         slot.user_base = 0;
     }
 
-    static void cq_retrigger_locked(ring_slot& slot) {
+    struct cq_notification {
+        mm::shptr<proc::process> owner;
+        u64                      generation_address = 0;
+    };
+
+    /// Caller holds cq_lock.  Marks a due notification as claimed and
+    /// snapshots its target; delivery happens after the lock is dropped
+    /// because signalling and futex wakeups take process locks and can
+    /// re-enter the scheduler.
+    static cq_notification claim_cq_notification(ring_slot& slot) {
+        cq_notification note;
+
         if (!slot.layout.valid())
-            return;
+            return note;
 
         astia_cq_ring* cq = slot.layout.cq(slot.map);
 
@@ -463,53 +512,76 @@ namespace astia::io::aio::ring {
         const u32 cq_head =
             astia::atomic_ref(cq->head).load(astia::memory_order::relaxed);
 
-        if (ring::cq_notify_due(slot.notify_pending, acknowledged, slot.notify_signaled,
-                                slot.owner.get() != nullptr, cq_tail - cq_head, cq_tail,
-                                slot.notify_tail)) {
-            const u32 generation = astia::atomic_ref(cq->notify_generation)
-                                       .fetch_add(1, astia::memory_order::acq_rel) +
-                                   1;
+        if (!ring::cq_notify_due(slot.notify_pending, acknowledged, slot.notify_signaled,
+                                 slot.owner.get() != nullptr, cq_tail - cq_head, cq_tail,
+                                 slot.notify_tail))
+            return note;
 
-            slot.notify_pending  = true;
-            slot.notify_signaled = generation;
-            slot.notify_tail     = cq_tail;
+        const u32 generation = astia::atomic_ref(cq->notify_generation)
+                                   .fetch_add(1, astia::memory_order::acq_rel) +
+                               1;
 
-            (void) slot.owner->signals().send(signal_number::aio);
-            slot.owner->interrupt_signal_io(signal_number::aio);
-            slot.owner->wake_signal_waiters();
+        slot.notify_pending  = true;
+        slot.notify_signaled = generation;
+        slot.notify_tail     = cq_tail;
 
-            // Userspace can also park on the generation word with FUTEX_WAIT
-            // instead of owning SIGAIO.  Wake those waiters here: this is the
-            // one place the generation moves, so a waiter that samples the
-            // word before re-checking the CQ can never lose this wakeup.
-            // The slot names its owner explicitly - this may run in another
-            // process's context (detached completion from a foreign poll).
-            if (slot.user_base != 0) {
-                const u64 generation_address = slot.user_base + slot.layout.cq_off +
-                                               offsetof(astia_cq_ring, notify_generation);
+        note.owner = slot.owner;
 
-                (void) proc::futex_wake_for(slot.owner.get(), generation_address,
-                                            UINT32_MAX);
-            }
-        }
+        if (slot.user_base != 0)
+            note.generation_address = slot.user_base + slot.layout.cq_off +
+                                      offsetof(astia_cq_ring, notify_generation);
+
+        return note;
+    }
+
+    static void deliver_cq_notification(const cq_notification& note) {
+        if (!note.owner)
+            return;
+
+        (void) note.owner->signals().send(signal_number::aio);
+        note.owner->interrupt_signal_io(signal_number::aio);
+        note.owner->wake_signal_waiters();
+
+        // Userspace can also park on the generation word with FUTEX_WAIT
+        // instead of owning SIGAIO.  Wake those waiters here: this is the
+        // one place the generation moves, so a waiter that samples the
+        // word before re-checking the CQ can never lose this wakeup.
+        // The slot names its owner explicitly - this may run in another
+        // process's context (detached completion from a foreign poll).
+        if (note.generation_address != 0)
+            (void) proc::futex_wake_for(note.owner.get(), note.generation_address,
+                                        UINT32_MAX);
     }
 
     void cq_retrigger(ring_slot& slot) {
-        ring_guard guard(slot.cq_lock);
+        cq_notification note;
 
-        cq_retrigger_locked(slot);
+        {
+            ring_guard guard(slot.cq_lock);
+
+            note = claim_cq_notification(slot);
+        }
+
+        deliver_cq_notification(note);
     }
 
     bool cq_post(ring_slot& slot, u64 user_data, i32 result) {
-        ring_guard guard(slot.cq_lock);
+        cq_notification note;
 
-        if (slot.layout.cq_pending(slot.map) >= slot.layout.cq_entries - slot.cq_reserved)
-            return false;
+        {
+            ring_guard guard(slot.cq_lock);
 
-        if (!slot.layout.post_cqe(slot.map, user_data, result))
-            return false;
+            if (slot.layout.cq_pending(slot.map) >=
+                slot.layout.cq_entries - slot.cq_reserved)
+                return false;
 
-        cq_retrigger_locked(slot);
+            if (!slot.layout.post_cqe(slot.map, user_data, result))
+                return false;
+
+            note = claim_cq_notification(slot);
+        }
+
+        deliver_cq_notification(note);
 
         return true;
     }
@@ -540,14 +612,21 @@ namespace astia::io::aio::ring {
 
         ring_slot& slot = *reservation.slot;
 
-        ring_guard guard(slot.cq_lock);
+        cq_notification note;
 
-        if (!slot.layout.post_cqe(slot.map, user_data, result))
-            return false;
+        {
+            ring_guard guard(slot.cq_lock);
 
-        --slot.cq_reserved;
-        --reservation.remaining;
-        cq_retrigger_locked(slot);
+            if (!slot.layout.post_cqe(slot.map, user_data, result))
+                return false;
+
+            --slot.cq_reserved;
+            --reservation.remaining;
+
+            note = claim_cq_notification(slot);
+        }
+
+        deliver_cq_notification(note);
 
         return true;
     }

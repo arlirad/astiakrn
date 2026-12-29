@@ -23,6 +23,10 @@ namespace astia::io::aio::operations {
 
                 u64 generation = 0;
 
+                ::astia::io::operation* claimed_operation = nullptr;
+
+                mm::shptr<fs::open_file> claimed_handle;
+
                 {
                     ring::ring_guard guard(slot.lock);
 
@@ -37,6 +41,9 @@ namespace astia::io::aio::operations {
                         generation         = p.generation;
                         p.owner            = parked_op::claim::cancellation;
                         p.claim_generation = generation;
+
+                        claimed_operation = p.operation;
+                        claimed_handle    = p.handle;
                     }
                 }
 
@@ -53,16 +60,16 @@ namespace astia::io::aio::operations {
                         co_return aio_result::retry;
                     }
 
-                    (void) p.operation->request().cancel_device(
+                    (void) claimed_operation->request().cancel_device(
                         false, astia::core::cancel_reason::request);
-                    p.operation->request().acknowledge();
+                    claimed_operation->request().acknowledge();
 
                     // Let the owning file release the entry the request was
                     // parked in.  The entry holds a counted reference, so
                     // waiting for a later submit() re-drive would leak the
                     // slot when cancellation is the end of the flight.
-                    if (p.handle)
-                        p.handle->cancel(p.operation->request());
+                    if (claimed_handle)
+                        claimed_handle->cancel(claimed_operation->request());
 
                     dispatch::complete_control(proc::current_process(), ring, p,
                                                -ECANCELED, generation,
@@ -77,23 +84,37 @@ namespace astia::io::aio::operations {
                     co_return aio_result::pending;
                 }
 
-                if (p.used && p.type == parked_op::kind::oom_completion && !p.done &&
-                    p.pending_cqe && p.pending_user_data == target) {
+                bool oom_match = false;
+
+                {
+                    ring::ring_guard guard(slot.lock);
+
+                    oom_match = p.used && p.type == parked_op::kind::oom_completion &&
+                                !p.done && p.pending_cqe && p.pending_user_data == target;
+                }
+
+                if (oom_match) {
                     ring::cq_reservation ack{};
 
                     if (!ring::cq_reserve(slot, ring, 1, ack))
                         co_return aio_result::retry;
 
+                    bool still_match = false;
+
                     {
                         ring::ring_guard guard(slot.lock);
 
-                        if (!p.used || !p.pending_cqe || p.pending_user_data != target) {
-                            ring::cq_release(ack);
+                        still_match =
+                            p.used && p.pending_cqe && p.pending_user_data == target;
 
-                            co_return -ENOENT;
-                        }
+                        if (still_match)
+                            p.pending_result = -ECANCELED;
+                    }
 
-                        p.pending_result = -ECANCELED;
+                    if (!still_match) {
+                        ring::cq_release(ack);
+
+                        co_return -ENOENT;
                     }
 
                     if (!publish_pending(ring, p)) {
