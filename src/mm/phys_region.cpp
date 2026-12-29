@@ -126,6 +126,14 @@ namespace astia::mm {
         return region;
     }
 
+    phys_region* phys_region::map_external(u64 base, usz page_count) {
+        auto* region = adopt(base, page_count);
+        if (region != nullptr)
+            region->_external = true;
+
+        return region;
+    }
+
     bool phys_region::retain_mapping(usz first, usz count) {
         if (count == 0)
             return true;
@@ -197,7 +205,8 @@ namespace astia::mm {
                                     .store(allocator::invalid_frame,
                                            astia::memory_order::release);
 
-                            kernel_frames().release(frame);
+                            if (!_external)
+                                kernel_frames().release(frame);
                         }
                     }
 
@@ -257,6 +266,9 @@ namespace astia::mm {
     }
 
     void* phys_region::page_direct(usz index) {
+        if (_external)
+            return nullptr;
+
         const u64 frame = page_base(index);
 
         return frame == allocator::invalid_frame ? nullptr
@@ -353,7 +365,8 @@ namespace astia::mm {
                             .store(allocator::invalid_frame,
                                    astia::memory_order::release);
 
-                    kernel_frames().release(frame);
+                    if (!_external)
+                        kernel_frames().release(frame);
                 }
             }
         }
