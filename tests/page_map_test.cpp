@@ -285,7 +285,7 @@ ASTIA_TEST(page_map_unmap_keeps_shared_kernel_tables) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == base);
 }
 
-ASTIA_TEST(page_map_protect_4k_changes_flags) {
+ASTIA_TEST(page_map_protect_changes_flags) {
     auto             pm      = make_map();
     const astia::u64 virt    = 0x510000;
     const astia::u64 phys    = astia_test::arena_base + 0x310000;
@@ -295,16 +295,16 @@ ASTIA_TEST(page_map_protect_4k_changes_flags) {
     ASTIA_CHECK(pm.user_accessible(virt));
     ASTIA_CHECK(pm.writable(virt));
     ASTIA_CHECK(pm.executable(virt));
-    ASTIA_CHECK(pm.protect_4k(virt, page_flags::present | page_flags::user));
+    ASTIA_CHECK(pm.protect(virt, 1, page_flags::present | page_flags::user));
     ASTIA_CHECK(pm.translate(virt) == phys);
     ASTIA_CHECK(pm.user_accessible(virt));
     ASTIA_CHECK(!pm.writable(virt));
     ASTIA_CHECK(pm.executable(virt));
-    ASTIA_CHECK(pm.protect_4k(virt, page_flags::present));
+    ASTIA_CHECK(pm.protect(virt, 1, page_flags::present));
     ASTIA_CHECK(!pm.user_accessible(virt));
     ASTIA_CHECK(!pm.executable(virt));
-    ASTIA_CHECK(!pm.protect_4k(virt + 1, rw));
-    ASTIA_CHECK(!pm.protect_4k(0x520000, rw));
+    ASTIA_CHECK(!pm.protect(virt + 1, 1, rw));
+    ASTIA_CHECK(!pm.protect(0x520000, 1, rw));
 }
 
 ASTIA_TEST(page_map_map_2m_refuses_existing_table) {
@@ -411,8 +411,8 @@ ASTIA_TEST(page_map_device_flag_is_noop_on_x86_64) {
     ASTIA_CHECK(pm.executable(virt));
 
     // device must not stop no_execute from taking effect.
-    ASTIA_CHECK(pm.protect_4k(virt, page_flags::present | page_flags::user |
-                                        page_flags::device | page_flags::no_execute));
+    ASTIA_CHECK(pm.protect(virt, 1, page_flags::present | page_flags::user |
+                                       page_flags::device | page_flags::no_execute));
     ASTIA_CHECK(!pm.writable(virt));
     ASTIA_CHECK(pm.user_accessible(virt));
     ASTIA_CHECK(!pm.executable(virt));

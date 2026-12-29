@@ -641,7 +641,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         if (!valid() || !policy::address_region_fits(virt) ||
             (virt & (policy::page_size - 1)) != 0)
             return false;

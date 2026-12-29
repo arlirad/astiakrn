@@ -58,7 +58,7 @@ namespace astia::mm {
         /// range while it is remapped.
         bool    map_exclusive(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         bool    unmap(vaddr_t virt);
-        bool    protect_4k(vaddr_t virt, mapping_flags flags);
+        bool    protect(vaddr_t virt, usz count, mapping_flags flags);
         paddr_t translate(vaddr_t virt) const;
         bool    writable(vaddr_t virt) const;
         bool    user_accessible(vaddr_t virt) const;

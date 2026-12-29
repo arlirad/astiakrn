@@ -234,7 +234,7 @@ namespace {
 
             for (astia::usz i = 0; i < pages_per_pt; ++i) {
                 ok &=
-                    map.protect_4k(user_window + i * frame_size, (i & 1) != 0 ? rw : ro);
+                    map.protect(user_window + i * frame_size, 1, (i & 1) != 0 ? rw : ro);
             }
 
             const auto end = clock_type::now();

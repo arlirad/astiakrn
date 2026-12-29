@@ -90,9 +90,9 @@ namespace astia::mm {
         return valid() && static_cast<arch::page_map*>(_native)->unmap(virt);
     }
 
-    bool address_space::protect_4k(vaddr_t virt, mapping_flags flags) {
+    bool address_space::protect(vaddr_t virt, usz count, mapping_flags flags) {
         return valid() &&
-               static_cast<arch::page_map*>(_native)->protect_4k(virt, arch_flags(flags));
+               static_cast<arch::page_map*>(_native)->protect(virt, count, arch_flags(flags));
     }
 
     paddr_t address_space::translate(vaddr_t virt) const {

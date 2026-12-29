@@ -382,7 +382,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         map_entry* entry = entry_of(_root);
         if (entry == nullptr)
             return false;

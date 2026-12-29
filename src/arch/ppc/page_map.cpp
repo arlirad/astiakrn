@@ -309,7 +309,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         ppc::tlb::mapping existing{};
 
         if (ppc::tlb::lookup(virt, existing)) {

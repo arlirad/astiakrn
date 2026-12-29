@@ -1594,7 +1594,7 @@ namespace astia::proc {
                                 static_cast<u64>(flags) &
                                 ~static_cast<u64>(mm::mapping_flags::writable));
 
-                        if (!_address_space.protect_4k(virt, flags)) {
+                        if (!_address_space.protect(virt, 1, flags)) {
                             status = -ENOMEM;
 
                             return;
@@ -2165,7 +2165,7 @@ namespace astia::proc {
                             saved_writable[saved_count++] = writable ? 1 : 0;
 
                             if (writable &&
-                                !_address_space.protect_4k(virt, child_flags)) {
+                                !_address_space.protect(virt, 1, child_flags)) {
                                 failed = true;
 
                                 break;
