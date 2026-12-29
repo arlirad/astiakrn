@@ -90,10 +90,12 @@ namespace {
     struct reentrant_probe {
         session*               owner  = nullptr;
         astia::core::clsource* source = nullptr;
+        astia_ppp_up           request{};
         wake_registration      registration{};
         completion<u8>         done{};
-        bool                   reentered = false;
-        bool                   running   = false;
+        bool                   reentered    = false;
+        bool                   running      = false;
+        long                   start_result = 0;
 
         task<void> wait() {
             registration.signal = &done;
@@ -106,6 +108,10 @@ namespace {
 
             reentered = true;
             running   = owner->running();
+
+            owner->publish_state(ASTIA_PPP_STATE_DOWN);
+
+            start_result = owner->start(request);
 
             co_return astia::error_t::enone;
         }
@@ -127,8 +133,9 @@ int main() {
 
     reentrant_probe probe;
 
-    probe.owner  = &s;
-    probe.source = &s._source;
+    probe.owner   = &s;
+    probe.source  = &s._source;
+    probe.request = up;
 
     auto waiter = probe.wait();
 
@@ -144,8 +151,19 @@ int main() {
     assert(!waiter.failed());
     assert(probe.reentered);
     assert(probe.running);
+    // A start attempted while stop() is still cancelling is rejected, even
+    // after the old session reports DOWN.
+    assert(probe.start_result == -EALREADY);
     assert(s._source.token().canceled());
+    assert(!s.running());
+
+    // Once stop() completes, a fresh session starts with a clean source.
+    assert(s.start(up) == 0);
     assert(s.running());
+    assert(!s._source.token().canceled());
+    assert(s.start(up) == -EALREADY);
+
+    assert(s.stop(down) == 0);
 
     return 0;
 }

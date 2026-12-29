@@ -41,8 +41,9 @@ namespace astia::ppp {
         void            publish_state(u32 value);
 
         core::spinlock _lock{};
-        bool           _running = false;
-        u32            _state   = ASTIA_PPP_STATE_DOWN;
+        bool           _running  = false;
+        bool           _stopping = false;
+        u32            _state    = ASTIA_PPP_STATE_DOWN;
 
         link        _link{};
         tty_port    _port{};
