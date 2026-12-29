@@ -149,15 +149,21 @@ namespace astia::ppp {
     }
 
     long session::stop(const astia_ppp_down& request) {
-        core::spinlock_guard guard(_lock);
+        core::clsource* cancellation = nullptr;
 
-        if (!_running)
-            return -ENODEV;
+        {
+            core::spinlock_guard guard(_lock);
 
-        if (request.ifname[0] != '\0' && !same_name(request.ifname, _netdev.name()))
-            return -ENODEV;
+            if (!_running)
+                return -ENODEV;
 
-        _source.cancel();
+            if (request.ifname[0] != '\0' && !same_name(request.ifname, _netdev.name()))
+                return -ENODEV;
+
+            cancellation = &_source;
+        }
+
+        (void) cancellation->cancel();
 
         return 0;
     }
