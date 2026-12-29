@@ -68,7 +68,7 @@ ASTIA_TEST(riscv32_page_map_publishes_new_kernel_table) {
     ASTIA_CHECK(child.translate(virt) == page_map::invalid);
 
     // The first page in the slot allocates a new top-level table.
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(parent.translate(virt) == phys);
 
     // The child's own root carries the entry, so the hardware walk (not
@@ -78,7 +78,7 @@ ASTIA_TEST(riscv32_page_map_publishes_new_kernel_table) {
     ASTIA_CHECK(child.translate(virt) == phys);
 
     // Once the table is shared, a later leaf update needs no publication.
-    ASTIA_CHECK(parent.map_4k(virt2, phys2, rw));
+    ASTIA_CHECK(parent.map(virt2, phys2, 1, rw));
     ASTIA_CHECK(child.translate(virt2) == phys2);
 }
 
@@ -94,7 +94,7 @@ ASTIA_TEST(riscv32_page_map_unmap_reaches_children) {
     const astia::vaddr_t virt = kernel_window + 0x200000;
     const astia::paddr_t phys = astia_test::arena_base + 0x300000;
 
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(child.translate(virt) == phys);
 
     // Last page of the shared table: the child must stop resolving it even
@@ -105,7 +105,7 @@ ASTIA_TEST(riscv32_page_map_unmap_reaches_children) {
 
     // The empty table stayed reachable, so remapping reuses it and the child
     // sees the new leaf without another top-level publication.
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(child.translate(virt) == phys);
 }
 
@@ -126,10 +126,10 @@ ASTIA_TEST(riscv32_page_map_never_publishes_low_half) {
     const astia::paddr_t kernel_phys = astia_test::arena_base + 0x500000;
 
     // The child owns a user mapping in the very slot the kernel will fill.
-    ASTIA_CHECK(child.map_4k(user_virt, user_phys, rw | page_flags::user));
+    ASTIA_CHECK(child.map(user_virt, user_phys, 1, rw | page_flags::user));
     ASTIA_CHECK(child.translate(user_virt) == user_phys);
 
-    ASTIA_CHECK(parent.map_4k(kernel_virt, kernel_phys, rw));
+    ASTIA_CHECK(parent.map(kernel_virt, kernel_phys, 1, rw));
 
     // A blind low-half publication would have replaced the child's private
     // table with the kernel's and wiped this mapping.
@@ -192,7 +192,7 @@ ASTIA_TEST(riscv32_page_map_publishes_pci_window) {
     ASTIA_CHECK(root_entries(child)[pci_slot] == 0);
 
     // A driver maps its BAR after the child already exists.
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(root_entries(parent)[pci_slot] != 0);
     ASTIA_CHECK(root_entries(child)[pci_slot] == root_entries(parent)[pci_slot]);
     ASTIA_CHECK(child.translate(virt) == phys);
@@ -219,13 +219,13 @@ ASTIA_TEST(riscv32_page_map_keeps_slot_below_pci_window_private) {
     const astia::paddr_t child_phys  = astia_test::arena_base + 0x700000;
     const astia::paddr_t parent_phys = astia_test::arena_base + 0x701000;
 
-    ASTIA_CHECK(child.map_4k(child_virt, child_phys, rw | page_flags::user));
+    ASTIA_CHECK(child.map(child_virt, child_phys, 1, rw | page_flags::user));
 
     const astia::u32 child_entry = root_entries(child)[slot];
 
     ASTIA_CHECK(child_entry != 0);
 
-    ASTIA_CHECK(parent.map_4k(parent_virt, parent_phys, rw));
+    ASTIA_CHECK(parent.map(parent_virt, parent_phys, 1, rw));
 
     ASTIA_CHECK(root_entries(child)[slot] == child_entry);
     ASTIA_CHECK(child.translate(child_virt) == child_phys);

@@ -199,7 +199,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         map_state*               state = state_of(_root);
         interrupt_spinlock_guard guard(state_lock);
 
@@ -228,7 +228,7 @@ namespace astia::arch {
         return install(virt, phys, flags);
     }
 
-    bool page_map::map_2m(vaddr_t, paddr_t, page_flags) {
+    bool page_map::map_large_page(vaddr_t, paddr_t, page_flags) {
         // SPARC V9 has no 2 MiB page: 8 KiB, 64 KiB, 512 KiB and 4 MiB only.
         return false;
     }

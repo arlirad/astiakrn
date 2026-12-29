@@ -53,10 +53,10 @@ ASTIA_TEST(riscv64_page_map_publishes_new_kernel_table) {
 
     ASTIA_CHECK(root_entries(child)[kernel_slot] == 0);
     ASTIA_CHECK(child.translate(virt) == page_map::invalid);
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(root_entries(child)[kernel_slot] == root_entries(parent)[kernel_slot]);
     ASTIA_CHECK(child.translate(virt) == phys);
-    ASTIA_CHECK(parent.map_4k(virt2, phys2, rw));
+    ASTIA_CHECK(parent.map(virt2, phys2, 1, rw));
     ASTIA_CHECK(child.translate(virt2) == phys2);
 }
 
@@ -69,14 +69,14 @@ ASTIA_TEST(riscv64_page_map_unmap_reaches_children) {
     const astia::vaddr_t virt = kernel_window + 0x200000;
     const astia::paddr_t phys = 0x300000;
 
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(child.translate(virt) == phys);
     ASTIA_CHECK(!child.unmap(virt));
     ASTIA_CHECK(child.translate(virt) == phys);
     ASTIA_CHECK(parent.unmap(virt));
     ASTIA_CHECK(parent.translate(virt) == page_map::invalid);
     ASTIA_CHECK(child.translate(virt) == page_map::invalid);
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
     ASTIA_CHECK(child.translate(virt) == phys);
 }
 
@@ -91,10 +91,10 @@ ASTIA_TEST(riscv64_page_map_never_publishes_private_half) {
     const astia::paddr_t user_phys    = 0x400000;
     const astia::paddr_t private_phys = 0x500000;
 
-    ASTIA_CHECK(parent.map_4k(private_virt, private_phys, rw));
+    ASTIA_CHECK(parent.map(private_virt, private_phys, 1, rw));
     ASTIA_CHECK(root_entries(child)[256] == 0);
     ASTIA_CHECK(child.translate(private_virt) == page_map::invalid);
 
-    ASTIA_CHECK(child.map_4k(user_virt, user_phys, rw | page_flags::user));
+    ASTIA_CHECK(child.map(user_virt, user_phys, 1, rw | page_flags::user));
     ASTIA_CHECK(child.translate(user_virt) == user_phys);
 }

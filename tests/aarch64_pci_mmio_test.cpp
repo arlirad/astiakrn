@@ -203,7 +203,8 @@ ASTIA_TEST(aarch64_pci_mmio_refuses_outside_windows) {
 }
 
 ASTIA_TEST(aarch64_pci_mmio_rolls_back_a_partial_failure) {
-    // First page fits the 48-bit VA range, the second does not: map_4k fails
+    // First page fits the 48-bit VA range, the second does not: the base page
+    // mapping fails.
     // after the first page was installed.
     constexpr astia::u64 edge = (1ULL << 48) - 0x1000;
 
@@ -226,7 +227,7 @@ ASTIA_TEST(aarch64_pci_mmio_refuses_to_take_over_a_live_mapping) {
 
     constexpr astia::u64 address = low_window_base + 0x400000;
 
-    ASTIA_CHECK(map->map_4k(address, address, rw));
+    ASTIA_CHECK(map->map(address, address, 1, rw));
 
     astia::arch::pci_mmio_mapping mapping{};
 
@@ -244,7 +245,7 @@ ASTIA_TEST(aarch64_pci_mmio_borrows_an_already_mapped_range) {
     constexpr astia::u64 address = 0x50000000ULL;
 
     // Outside the BAR windows, as an ECAM page is after early boot.
-    ASTIA_CHECK(map->map_4k(address, address, rw));
+    ASTIA_CHECK(map->map(address, address, 1, rw));
 
     astia::arch::pci_mmio_mapping mapping{};
 
@@ -266,7 +267,7 @@ ASTIA_TEST(aarch64_pci_mmio_refuses_a_partially_mapped_outside_range) {
 
     constexpr astia::u64 address = 0x51000000ULL;
 
-    ASTIA_CHECK(map->map_4k(address, address, rw));
+    ASTIA_CHECK(map->map(address, address, 1, rw));
 
     astia::arch::pci_mmio_mapping mapping{};
 
@@ -305,7 +306,7 @@ ASTIA_TEST(aarch64_pci_mmio_unknown_unmap_leaves_the_page) {
 
     constexpr astia::u64 address = low_window_base + 0x800000;
 
-    ASTIA_CHECK(map->map_4k(address, address, rw));
+    ASTIA_CHECK(map->map(address, address, 1, rw));
 
     astia::arch::pci_mmio_unmap(address, 0x1000);
 

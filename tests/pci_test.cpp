@@ -586,7 +586,7 @@ namespace astia::arch {
 
     void cpu::relax() noexcept {}
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t, page_flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t, page_flags) {
         ++fake_map_calls;
 
         fake_last_map_va = virt;

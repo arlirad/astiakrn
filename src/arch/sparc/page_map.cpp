@@ -429,7 +429,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || (virt & (page_size - 1)) != 0 || (phys & (page_size - 1)) != 0)
             return false;
 
@@ -474,11 +474,11 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         // The reference MMU walk terminates in 4 KiB PTEs; a 2 MiB mapping is
         // 512 ordinary pages.
         for (u32 offset = 0; offset < 0x200000u; offset += page_size) {
-            if (!map_4k(virt + offset, phys + offset, flags))
+            if (!map_base_page(virt + offset, phys + offset, flags))
                 return false;
         }
 

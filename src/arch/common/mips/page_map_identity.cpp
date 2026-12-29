@@ -12,7 +12,7 @@
 //
 // M2a replaces this with a real TLB refill path and per-process address
 // spaces.  Until then:
-//   - map_4k/map_2m accept only KSEG0 identity mappings,
+//   - base and large page helpers accept only KSEG0 identity mappings,
 //   - activate()/invalidate() are no-ops (KSEG0 is always active),
 //   - kernel_page_map() is a static map pre-populated with the direct window.
 namespace astia::arch {
@@ -220,7 +220,7 @@ namespace astia::arch {
         return page_map(root, parent);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         map_state* state = state_of(_root);
 
         if (state == nullptr || (virt & (page_bytes - 1)) != 0 ||
@@ -254,7 +254,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         map_state* state = state_of(_root);
 
         if (state == nullptr || (virt & (block_bytes - 1)) != 0 ||
@@ -381,7 +381,7 @@ namespace astia::arch {
             if (value.valid()) {
                 for (u64 address = kernel_base; address < kernel_base + direct_window;
                      address += block_bytes) {
-                    (void) value.map_2m(address, address - kernel_base,
+                    (void) value.map_large_page(address, address - kernel_base,
                                         page_flags::present | page_flags::writable);
                 }
             }
