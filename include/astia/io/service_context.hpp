@@ -42,8 +42,9 @@ namespace astia::io {
         if (cpu >= arch::platform::max_cpu_count)
             return 0;
 
-        const u8 saved                = scheduler_service_depth[cpu];
-        scheduler_service_depth[cpu]  = 0;
+        const u8 saved = scheduler_service_depth[cpu];
+
+        scheduler_service_depth[cpu] = 0;
 
         return saved;
     }

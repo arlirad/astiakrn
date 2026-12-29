@@ -251,11 +251,11 @@ namespace astia::fs {
                     // the older one, stalling both.  Treat it as backpressure;
                     // it parks in ticket order and the readiness path drives
                     // it later.
-                    submitted = node->pending().has_older(request)
-                                    ? -EBUSY
-                                    : node->submit(request);
+                    const bool queued_behind_older = node->pending().has_older(request);
 
-                    if (submitted == 0 && !request.complete()) {
+                    submitted = queued_behind_older ? -EBUSY : node->submit(request);
+
+                    if ((submitted == 0 || queued_behind_older) && !request.complete()) {
                         request.end_device();
 
                         if (!node->pending().park(request)) {
@@ -269,6 +269,7 @@ namespace astia::fs {
                         }
 
                         parked_async = true;
+
                         gate.unlock();
                     }
                     else {
@@ -430,6 +431,7 @@ namespace astia::fs {
 
                         if (!request.park_device() || !request.begin_device()) {
                             gate.unlock();
+
                             submit_error = -EAGAIN;
 
                             break;
@@ -456,6 +458,7 @@ namespace astia::fs {
                             }
 
                             state[i].parked = true;
+
                             gate.unlock();
 
                             // Same single service pass as the request path.

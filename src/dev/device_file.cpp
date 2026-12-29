@@ -225,9 +225,9 @@ namespace astia::dev {
 
     void device_file::cancel(io::request& request) {
         device* value = device_instance();
-        const bool active_block =
-            value != nullptr && (value->flags() & dv_block) != 0 &&
-            request.device().owner != nullptr;
+
+        const bool active_block = value != nullptr && (value->flags() & dv_block) != 0 &&
+                                  request.device().owner != nullptr;
 
         // An active block request must stay in the queue and tracked so the
         // next service pass can reap its completion.  Dropping it here would

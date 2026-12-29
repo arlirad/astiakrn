@@ -326,6 +326,7 @@ namespace astia::io::aio {
 
     void io_service_ready_direct(const void* exclude) {
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return;
 
@@ -335,7 +336,9 @@ namespace astia::io::aio {
             return;
 
         depth[cpu] = 1;
+
         ready_files().service_direct(exclude);
+
         depth[cpu] = 0;
     }
 

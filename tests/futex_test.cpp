@@ -54,7 +54,7 @@ namespace astia::mm {
 } // namespace astia::mm
 
 namespace astia::core {
-    void cancel_resume(std::coroutine_handle<>, u64) {}
+    __attribute__((weak)) void cancel_resume(std::coroutine_handle<>, u64) {}
 } // namespace astia::core
 
 namespace astia::proc::scheduler {

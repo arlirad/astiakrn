@@ -115,17 +115,17 @@ namespace astia::core {
     namespace detail {
 #if defined(ASTIA_TASK_TRACKING_IMPL)
         /// Kernel implementation of explicit task-resume tracking.
-        void task_resume_begin(task_link* link);
-        void task_resume_end(task_link* link, bool done);
+        void       task_resume_begin(task_link* link);
+        void       task_resume_end(task_link* link, bool done);
         task_link* task_submit_root();
         task_link* task_pump_root();
         task_link* task_begin_resume(task_link* root);
-        void task_end_resume(task_link* root, task_link* saved_pump);
+        void       task_end_resume(task_link* root, task_link* saved_pump);
 #else
         /// Weak hooks let host unit tests and modules built before this hook
         /// link against an image that does not export the tracking helpers.
-        void task_resume_begin(task_link* link) __attribute__((weak));
-        void task_resume_end(task_link* link, bool done) __attribute__((weak));
+        void       task_resume_begin(task_link* link) __attribute__((weak));
+        void       task_resume_end(task_link* link, bool done) __attribute__((weak));
         task_link* task_submit_root() __attribute__((weak));
         task_link* task_pump_root() __attribute__((weak));
         task_link* task_begin_resume(task_link* root) __attribute__((weak));

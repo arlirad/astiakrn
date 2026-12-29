@@ -20,6 +20,7 @@ namespace astia::core::detail {
             if (state.depth < max_resume_depth) {
                 state.active[state.depth]     = link;
                 state.saved_pump[state.depth] = saved;
+
                 ++state.depth;
             }
         }
@@ -32,36 +33,46 @@ namespace astia::core::detail {
 
     void task_resume_begin(task_link* link) {
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return;
 
         auto& state = states[cpu];
+
         push_active(state, link, state.pump);
+
         state.pump = nullptr;
     }
 
     void task_resume_end(task_link* link, bool done) {
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return;
 
         auto& state = states[cpu];
+
         if (state.depth == 0)
             return;
 
         task_link* const saved = state.saved_pump[state.depth - 1];
+
         pop_active(state);
+
         state.pump = done ? saved : link;
     }
 
     task_link* task_begin_resume(task_link* root) {
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return nullptr;
 
-        auto&            state      = states[cpu];
+        auto& state = states[cpu];
+
         task_link* const saved_pump = state.pump;
         state.pump                  = nullptr;
+
         push_active(state, root, saved_pump);
 
         return saved_pump;
@@ -71,20 +82,25 @@ namespace astia::core::detail {
         (void) root;
 
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return;
 
         auto& state = states[cpu];
+
         pop_active(state);
+
         state.pump = saved_pump;
     }
 
     task_link* task_submit_root() {
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return nullptr;
 
         const auto& state = states[cpu];
+
         if (state.depth == 0)
             return nullptr;
 
@@ -93,6 +109,7 @@ namespace astia::core::detail {
 
     task_link* task_pump_root() {
         const u32 cpu = arch::cpu::current_index();
+
         if (cpu >= arch::platform::max_cpu_count)
             return nullptr;
 

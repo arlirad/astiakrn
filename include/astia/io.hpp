@@ -602,10 +602,10 @@ namespace astia::io {
         bool                            _cancel_requested = false;
         core::cancel_reason             _cancel_reason    = core::cancel_reason::none;
 
-        request*          _queue_next   = nullptr;
-        u64               _queue_ticket = 0;
-        void*             _executor     = nullptr;
-        core::task_link*  _submit_root  = nullptr;
+        request*         _queue_next   = nullptr;
+        u64              _queue_ticket = 0;
+        void*            _executor     = nullptr;
+        core::task_link* _submit_root  = nullptr;
 
         friend class operation;
         friend class request_queue;

@@ -23,7 +23,8 @@ namespace astia::io {
         bool empty();
         bool full();
 
-        /// True when an already-parked request must run before `request`.
+        /// True when an already-parked request in the same direction must
+        /// run before `request`.
         bool has_older(const request& request);
 
         private:

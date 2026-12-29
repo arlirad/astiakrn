@@ -302,7 +302,8 @@ namespace {
 
             if (to_park != nullptr) {
                 astia::io::request* pending_request = to_park;
-                to_park                             = nullptr;
+
+                to_park = nullptr;
 
                 (void) _queue.park(*pending_request);
 
@@ -531,6 +532,7 @@ ASTIA_TEST(request_queue_reinserts_incomplete_by_submission) {
     // B is queued first and popped for driving.  While it is in submit(), the
     // earlier A arrives and parks.  B's requeue must not jump back ahead of A.
     target.to_park = &request_a;
+
     ASTIA_CHECK(target.pending().park(request_b));
 
     target.service_ready();
@@ -563,8 +565,8 @@ ASTIA_TEST(request_queue_defers_other_tasks_from_direct_pump) {
 
     auto* operation = new astia::io::operation(
         buffer, sizeof buffer, 0, astia::io::direction::input,
-        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
-            completion));
+        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(completion));
+
     operation->heap_owned(true);
 
     auto waiter = [&]() -> astia::core::task<astia::i64> {
@@ -583,7 +585,9 @@ ASTIA_TEST(request_queue_defers_other_tasks_from_direct_pump) {
     // paused task, so its continuation must wait for the scheduler.
     astia::core::task_link pump_root{};
     astia::core::task_link other_root{};
+
     operation->request().submit_root(&other_root);
+
     astia::core::detail::test_pump_root = &pump_root;
 
     target.service_ready();
@@ -598,7 +602,49 @@ ASTIA_TEST(request_queue_defers_other_tasks_from_direct_pump) {
     ASTIA_CHECK(task.value() != nullptr && *task.value() == 4);
 
     astia::core::detail::test_pump_root = nullptr;
+
     operation->release_owner();
+}
+
+ASTIA_TEST(request_queue_has_older_is_direction_scoped) {
+    ordering_target target;
+
+    astia::u8 buffer_a[4]{};
+    astia::u8 buffer_b[4]{};
+    astia::u8 buffer_c[4]{};
+
+    auto make_operation = [](astia::u8* buffer, astia::io::direction direction) {
+        auto* operation = new astia::io::operation(
+            buffer, 4, 0, direction,
+            static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
+                astia::mm::uptr<astia::core::completion<astia::i64>>(
+                    new astia::core::completion<astia::i64>())));
+
+        operation->heap_owned(true);
+
+        return operation;
+    };
+
+    auto* operation_a = make_operation(buffer_a, astia::io::direction::input);
+    auto* operation_b = make_operation(buffer_b, astia::io::direction::output);
+    auto* operation_c = make_operation(buffer_c, astia::io::direction::input);
+
+    // Tickets are assigned in submission order: a, then b, then c.
+    ASTIA_CHECK(operation_a->request().park_device());
+    ASTIA_CHECK(operation_b->request().park_device());
+    ASTIA_CHECK(operation_c->request().park_device());
+
+    ASTIA_CHECK(target.pending().park(operation_a->request()));
+
+    // A fresh write is not held behind the parked read: on a full-duplex
+    // target the write may be what produces the read's data.  A fresh read
+    // keeps ticket order behind the parked read.
+    ASTIA_CHECK(!target.pending().has_older(operation_b->request()));
+    ASTIA_CHECK(target.pending().has_older(operation_c->request()));
+
+    operation_a->release_owner();
+    operation_b->release_owner();
+    operation_c->release_owner();
 }
 
 ASTIA_TEST(device_file_detach_rejects_new_operations) {

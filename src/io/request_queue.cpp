@@ -92,9 +92,11 @@ namespace astia::io {
                 return;
 
             if (resume_inline(request)) {
-                core::task_link* const root          = request.submit_root();
-                const u8               saved_service = suspend_scheduler_service();
-                core::task_link* const saved_pump    = begin_resume(root);
+                core::task_link* const root = request.submit_root();
+
+                const u8 saved_service = suspend_scheduler_service();
+
+                core::task_link* const saved_pump = begin_resume(root);
 
                 completion->complete(result);
 
@@ -112,9 +114,11 @@ namespace astia::io {
                 return;
 
             if (resume_inline(request)) {
-                core::task_link* const root          = request.submit_root();
-                const u8               saved_service = suspend_scheduler_service();
-                core::task_link* const saved_pump    = begin_resume(root);
+                core::task_link* const root = request.submit_root();
+
+                const u8 saved_service = suspend_scheduler_service();
+
+                core::task_link* const saved_pump = begin_resume(root);
 
                 completion->fail(error);
 
@@ -182,8 +186,10 @@ namespace astia::io {
             return false;
 
         ++_count;
+
         request._executor    = current_executor();
         request._submit_root = submit_root();
+
         insert_locked(request);
 
         return true;
@@ -227,6 +233,7 @@ namespace astia::io {
         if (request.cancellation_requested() && request.device().owner == nullptr) {
             request.acknowledge();
             _owner.cancel(request);
+
             outcome.finished = true;
             outcome.failed   = true;
             outcome.error    = error_t::ecanceled;
@@ -308,7 +315,15 @@ namespace astia::io {
             return false;
 
         for (io::request* entry = _head; entry != nullptr; entry = entry->_queue_next) {
-            if (entry->_queue_ticket != 0 && entry->_queue_ticket < request._queue_ticket)
+            // Only same-direction work can block this submission in favour
+            // of an older parked request.  Directions are independent
+            // channels on full-duplex targets (a tty write must proceed
+            // while its read is parked, or the read can never complete);
+            // across directions the device's own -EBUSY plus ticket-ordered
+            // reinsertion in service() still guarantee progress.
+            if (entry->_queue_ticket != 0 &&
+                entry->_queue_ticket < request._queue_ticket &&
+                entry->direction() == request.direction())
                 return true;
         }
 
@@ -347,7 +362,8 @@ namespace astia::io {
             }
 
             drive_outcome outcome{};
-            const bool    finished = drive(*entry, outcome);
+
+            const bool finished = drive(*entry, outcome);
 
             if (finished) {
                 gate.unlock();
