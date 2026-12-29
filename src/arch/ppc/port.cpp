@@ -490,16 +490,47 @@ namespace astia::arch {
 
     // ppc32 runs a unified 32-bit effective-address space: kernel and user
     // share the range and are separated by translation space/PID, not by a
-    // canonical split.  The kernel image is linked at 0x01000000 and the early
-    // TLB1 windows identity-map what the kernel touches.
+    // canonical split.  The kernel image is linked at 0x01000000 and the
+    // supervisor TLB1 windows identity-map the low 128 MiB RAM policy.
     const u64 kernel_base      = 0;
     const u64 direct_map_base  = kernel_base;
     const u64 image_base       = 0x01000000ull;
     const u64 recursive_base   = 0;
-    const u64 direct_map_limit = 0;
+    const u64 direct_map_limit = 0x08000000ull;
 
     bool direct_map_contains(u64 physical, u64 size) {
-        return direct_map_range_fits(physical, size, direct_map_limit);
+        if (!direct_map_range_fits(physical, size, direct_map_limit))
+            return false;
+
+        if (size == 0)
+            return true;
+
+        // The boot stage leaves the generic heap hole out of the initial
+        // TS=1 identity map and fills it later with page_map/TLB1 entries.
+        // Walk the live TLB1 registry so sparse coverage is reported exactly.
+        u64 cursor    = physical;
+        u64 remaining = size;
+
+        while (remaining != 0) {
+            ppc::tlb::mapping mapping{};
+
+            if (!ppc::tlb::lookup(cursor, mapping) || mapping.device ||
+                mapping.effective != mapping.physical)
+                return false;
+
+            const u64 offset = cursor - mapping.effective;
+
+            if (offset >= mapping.size)
+                return false;
+
+            const u64 available = mapping.size - offset;
+            const u64 chunk     = available < remaining ? available : remaining;
+
+            cursor += chunk;
+            remaining -= chunk;
+        }
+
+        return true;
     }
 
     // ---- MMIO ------------------------------------------------------------
