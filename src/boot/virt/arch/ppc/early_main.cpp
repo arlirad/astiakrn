@@ -11,6 +11,7 @@
 #include "early_boot.hpp"
 #include "exception.hpp"
 #include "mpic.hpp"
+#include "msr.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
 
@@ -106,12 +107,10 @@ namespace {
 
     /// Kernel-half propagation proof (#530).  The child address space is
     /// created from the kernel map *before* the parent installs a new kernel
-    /// window, which is the exact ordering the issue describes.  On ppc32 a
-    /// kernel mapping is a supervisor TLB1 window with no PID/TID, so the
-    /// child resolves it through the hardware TLB.  An orphan map that never
-    /// had a parent link resolves it too, which shows the result comes from
-    /// global TLB1 state and not from publish_kernel_entry() walking a
-    /// parent/child chain.
+    /// window, which is the exact ordering the issue describes. On ppc32 a
+    /// kernel mapping is a supervisor TLB1 window with no PID/TID, so both
+    /// the child and an unrelated, nonzero-PID address space can read it
+    /// through hardware without a parent link.
     void page_map_kernel_half_check(astia::hw::uart16550& uart) {
         using astia::arch::page_flags;
         using astia::arch::page_map;
@@ -129,8 +128,9 @@ namespace {
         uart.write_line("ASTIA PPC BOOT: PAGE MAP KERNEL-HALF");
 
         // Both maps exist before the window does: there is nothing to copy.
-        page_map child  = page_map::create(parent);
-        page_map orphan = page_map::create(nullptr);
+        page_map child           = page_map::create(parent);
+        page_map unrelated_root  = page_map::create(nullptr);
+        page_map unrelated_child = page_map::create(&unrelated_root);
 
         const auto backing_phys = reinterpret_cast<astia::paddr_t>(backing);
 
@@ -148,13 +148,25 @@ namespace {
             ok     = *probe == marker;
         }
 
-        const astia::paddr_t parent_sees = parent->translate(window);
-        const astia::paddr_t child_sees  = child.translate(window);
-        const astia::paddr_t orphan_sees = orphan.translate(window);
+        // This address space has a nonzero PID but no kernel-map ancestry.
+        // A real load here proves the supervisor TLB1 window is global in
+        // hardware; translate() alone would only inspect the software record.
+        unrelated_child.activate();
+
+        if (ok)
+            ok = *probe == marker;
+
+        const astia::paddr_t parent_sees    = parent->translate(window);
+        const astia::paddr_t child_sees     = child.translate(window);
+        const astia::paddr_t unrelated_sees = unrelated_child.translate(window);
 
         astia::arch::kernel_page_map()->activate();
 
         const bool unmapped = parent->unmap(window);
+
+        const astia::paddr_t parent_after_unmap    = parent->translate(window);
+        const astia::paddr_t child_after_unmap     = child.translate(window);
+        const astia::paddr_t unrelated_after_unmap = unrelated_child.translate(window);
 
         uart.write("page-map: child=0x");
         uart.write_hex(child.address_space_id(), 2);
@@ -162,12 +174,22 @@ namespace {
         uart.write_hex(parent_sees, 8);
         uart.write(" child-translate=0x");
         uart.write_hex(child_sees, 8);
-        uart.write(" orphan-translate=0x");
-        uart.write_hex(orphan_sees, 8);
+        uart.write(" unrelated-translate=0x");
+        uart.write_hex(unrelated_sees, 8);
+        uart.write(" after-unmap=0x");
+        uart.write_hex(parent_after_unmap, 8);
+        uart.write(",0x");
+        uart.write_hex(child_after_unmap, 8);
+        uart.write(",0x");
+        uart.write_hex(unrelated_after_unmap, 8);
         uart.write_line("");
 
         if (!ok || child.address_space_id() == 0 || parent_sees != backing_phys ||
-            child_sees != backing_phys || orphan_sees != backing_phys || !unmapped) {
+            child_sees != backing_phys || unrelated_child.address_space_id() == 0 ||
+            unrelated_sees != backing_phys || !unmapped ||
+            parent_after_unmap != page_map::invalid ||
+            child_after_unmap != page_map::invalid ||
+            unrelated_after_unmap != page_map::invalid) {
             uart.write_line("ASTIA PPC BOOT: PAGE MAP KERNEL-HALF FAILED");
 
             astia::arch::ppc::halt();
@@ -274,9 +296,10 @@ namespace {
     //     machine, and QEMU's Book E watchdog model never raises TSR[WIS]
     //     (hw/ppc/ppc_booke.c), so IVOR12 is entered synthetically too.
 
-    constexpr astia::u32 msr_critical_interrupt = 0x00020000; // MSR[CE]
-    constexpr astia::u32 msr_debug_interrupt    = 0x00000200; // MSR[DE]
-    constexpr astia::u32 msr_problem_state      = 0x00004000; // MSR[PR]
+    constexpr astia::u32 msr_critical_interrupt =
+        astia::arch::ppc::msr_critical_interrupt;
+    constexpr astia::u32 msr_debug_interrupt = astia::arch::ppc::msr_debug_interrupt;
+    constexpr astia::u32 msr_problem_state   = 0x00004000; // MSR[PR]
 
     constexpr astia::u32 spr_srr0   = 26;
     constexpr astia::u32 spr_srr1   = 27;

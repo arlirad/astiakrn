@@ -134,3 +134,26 @@ jobs:
 
       - name: Run the SPARC sun4m boot smoke test
         run: scripts/run-sparc-sun4m-smoke.sh
+
+  mips64-malta-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out this kernel
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install MIPS64 boot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            binutils clang-18 cmake g++ lld-18 ninja-build \
+            qemu-system-mips64
+
+      - name: Expose the pinned LLVM tools
+        run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Run the MIPS64 Malta bring-up smoke test
+        run: scripts/run-mips64-malta-smoke.sh

@@ -79,11 +79,13 @@ namespace astia::arch::ppc {
         /// Book E enters every handler with MSR[EE] clear, but the generic
         /// layers still ask in_interrupt() whether they run in interrupt
         /// context (AIO readiness reschedules, block-cache merge refusal,
-        /// module callback boundaries).  Bracket the whole dispatch so the
-        /// answer is true here and returns to zero at the outermost exit; a
-        /// blocking syscall inside a handler may re-enable EE and let a timer
-        /// nest, which the depth counts too.  The bring-up image links no
-        /// port.cpp and keeps its own self-contained handlers.
+        /// module callback boundaries). Bracket the whole dispatch so the
+        /// answer stays true until the outermost handler returns; a blocking
+        /// syscall inside a handler may re-enable EE and let a timer nest,
+        /// which the depth counts too. Module entrypoints nested under a
+        /// handler are intentionally not attributed as the active module:
+        /// active_module_id() rejects all interrupt context. The bring-up
+        /// image links no port.cpp and keeps its own self-contained handlers.
         struct interrupt_scope {
             interrupt_scope() {
                 astia::arch::cpu::interrupt_enter();

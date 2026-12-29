@@ -79,10 +79,11 @@ port_require_pattern '^tlb0: pid-a=0xaaaaaaaa pid-b=0xbbbbbbbb$'
 port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION OK'
 
 # A kernel window installed in the parent after the child address space was
-# created still resolves in the child (and in a parentless map) through the
-# global TLB1: ppc32 has no kernel-half top-level entries to propagate (#530).
+# created still resolves in both the child and an unrelated nonzero-PID map
+# through the global TLB1, then disappears from all translations after unmap.
+# ppc32 has no kernel-half top-level entries to propagate (#530, #564).
 port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF'
-port_require_pattern '^page-map: child=0x[0-9a-f]{2} parent-translate=0x[0-9a-f]{8} child-translate=0x[0-9a-f]{8} orphan-translate=0x[0-9a-f]{8}$'
+port_require_pattern '^page-map: child=0x[0-9a-f]{2} parent-translate=0x[0-9a-f]{8} child-translate=0x[0-9a-f]{8} unrelated-translate=0x[0-9a-f]{8} after-unmap=0x[0-9a-f]{8},0x[0-9a-f]{8},0x[0-9a-f]{8}$'
 port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF OK'
 
 # The nesting guard stops a fault taken inside a handler.  The bring-up
