@@ -50,6 +50,16 @@ namespace {
     constexpr astia::u64 proof_value             = 0x0123456789abcdefull;
     constexpr astia::u64 instruction_proof_value = 0xfeedface;
 
+    struct firmware_client_call {
+        // IEEE 1275 cells are 64 bits on this SPARC64 client interface.
+        astia::u64 service;
+        astia::i64 nargs;
+        astia::i64 nreturns;
+        astia::u64 result;
+    };
+
+    alignas(8) const char firmware_milliseconds[] = "milliseconds";
+
     alignas(mmu::page_size_8k) volatile astia::u64 mmu_proof_target =
         0xa5a5a5a5a5a5a5a5ull;
 
@@ -135,6 +145,25 @@ namespace {
         return call() == instruction_proof_value;
     }
 
+    [[nodiscard]] bool prove_firmware_delegation(astia::u64& milliseconds) {
+        using firmware_client = astia::i32 (*)(astia::u64*);
+        firmware_client_call call{};
+
+        const astia::u64 entry = handoff_regs[4];
+        if (entry == 0 || (entry >> 32) != 0)
+            return false;
+
+        call.service  = reinterpret_cast<astia::u64>(firmware_milliseconds);
+        call.nargs    = 0;
+        call.nreturns = 1;
+        call.result   = 0;
+
+        const auto client = reinterpret_cast<firmware_client>(entry);
+        const astia::i32 status = client(reinterpret_cast<astia::u64*>(&call));
+        milliseconds = call.result;
+        return status == 0;
+    }
+
     // Recursion deeper than the register file wraps the window ring: each
     // level keeps a marker in a local register across the recursive call, so
     // a wrong spill or fill corrupts it.
@@ -204,6 +233,25 @@ extern "C" void astia_sparc64_early_main() {
     serial::write_line("");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP TABLE");
 
+    /*
+     * Install Astia's table while the firmware mappings are still untouched.
+     * The client call is the end-to-end delegation proof. OpenBIOS restores
+     * the firmware TBA when its wrapper returns, so reinstall Astia's table
+     * immediately afterward.
+     */
+    install_trap_table();
+
+    astia::u64 firmware_milliseconds_result = 0;
+    if (!prove_firmware_delegation(firmware_milliseconds_result))
+        fail("firmware delegation proof failed");
+
+    install_trap_table();
+
+    serial::write("firmware: milliseconds=");
+    serial::write_hex(firmware_milliseconds_result, 8);
+    serial::write_line("");
+    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: FIRMWARE DELEGATION OK");
+
     // Lock the trap path (table, handlers, trap stack, frame and dispatcher)
     // in the TLB while the firmware MMU still translates: a fault path must
     // never depend on a TSB lookup of its own code or data.
@@ -223,6 +271,11 @@ extern "C" void astia_sparc64_early_main() {
              reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch) + 8},
             {reinterpret_cast<astia::u64>(&astia_sparc64_activate_tsb),
              reinterpret_cast<astia::u64>(&astia_sparc64_activate_tsb) + 8},
+            {reinterpret_cast<astia::u64>(firmware_milliseconds) &
+                 ~(mmu::page_size_8k - 1),
+             (reinterpret_cast<astia::u64>(firmware_milliseconds) &
+                  ~(mmu::page_size_8k - 1)) +
+                 mmu::page_size_8k},
         };
 
         for (const auto& range : locked) {
@@ -231,8 +284,6 @@ extern "C" void astia_sparc64_early_main() {
                 fail("TLB locking failed");
         }
     }
-
-    install_trap_table();
 
     // The port owns the MMUs from here on: program the TSB registers and
     // open the miss gate, then leave the firmware's window vectors behind.

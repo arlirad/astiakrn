@@ -387,9 +387,17 @@ delegate_trap:
     nop
 
 1:
-    /* Once the port owns the MMUs, firmware mappings no longer exist in the
-       TSB: a firmware handler would miss and hang.  Park with the register
-       report instead; only the pre-activation miss gate delegates. */
+    /* Firmware mappings remain usable until the port opens its TSB miss gate.
+       Delegate outside-image traps during that handoff window; after TSB
+       activation, firmware mappings no longer exist and the trap must park. */
+    sethi %hi(tsb_ready), %g4
+    or    %g4, %lo(tsb_ready), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    ldxa  [%g4] 0x15, %g4
+    brz   %g4, delegate_always
+    nop
     ba    bad_trap
     nop
 
@@ -631,6 +639,7 @@ clean_window:
  * a miss is handed straight to the firmware entry.
  */
 miss_gate:
+    SET_NESTED_SCRATCH
     sethi %hi(tsb_ready), %g4
     or    %g4, %lo(tsb_ready), %g4
     sethi %hi(KERNEL_LOAD_DELTA), %g5
@@ -838,6 +847,21 @@ nested_fill:
  * nesting level is supported: TL=3 reuses the slot.
  */
 nested_miss:
+    /*
+     * Before TSB activation the outer trap may be a firmware miss handler.
+     * Its handler owns the MMU globals, so preserve nothing here: continue
+     * the same trap through firmware's TL>1 vector.  Once Astia owns the TSB,
+     * use the saved-global path below for nested misses in our handlers.
+     */
+    sethi %hi(tsb_ready), %g4
+    or    %g4, %lo(tsb_ready), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    ldxa  [%g4] 0x15, %g4
+    brz   %g4, delegate_nested_miss
+    nop
+
     stxa  %g1, [%g7] 0x15
     add   %g7, 8, %g1
     stxa  %g2, [%g1] 0x15
@@ -953,6 +977,20 @@ nested_miss:
     ldxa  [%g7] 0x15, %g7
     ldxa  [%g1] 0x15, %g1
     retry
+
+delegate_nested_miss:
+    sethi %hi(firmware_tba), %g4
+    or    %g4, %lo(firmware_tba), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    add   %g4, 0x4000, %g4
+    ldxa  [%g4] 0x15, %g4
+    rdpr  %tt, %g1
+    sllx  %g1, 5, %g5
+    add   %g4, %g5, %g5
+    jmp   %g5
+    nop
 
 .Lnest_park:
     /* Report target:slot:tpc:tstate on the UART and halt.  The monitor read
