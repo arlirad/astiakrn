@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Compile per-module manifests into the devd device index.
 
-Every loadable module may keep a ``module.yaml`` next to its sources.  devd
-never parses YAML at runtime: the build validates the manifests and emits one
-line-oriented index that the daemon reads without a YAML parser.
+Every loadable module may keep a ``module.yaml`` next to its sources.  An
+external module repository keeps it at the checkout root (``astiamod-foo/
+module.yaml``); a module tree scanned with ``--modules`` may also keep each
+manifest in ``<module>/module.yaml``.  devd never parses YAML at runtime: the
+build validates the manifests and emits one line-oriented index that the daemon
+reads without a YAML parser.
 
 A manifest describes what the module can be loaded for:
 
@@ -308,7 +311,7 @@ def _match(entry, where: str) -> dict:
     return result
 
 
-def load_manifest(path: Path) -> dict:
+def load_manifest(path: Path, allow_repo_root: bool = False) -> dict:
     if not path.is_file():
         raise ManifestError(f"{path}: missing")
 
@@ -332,7 +335,7 @@ def load_manifest(path: Path) -> dict:
     if not NAME_PATTERN.fullmatch(name):
         raise ManifestError(f"{path}: invalid module name '{name}'")
 
-    if name != path.parent.name:
+    if not allow_repo_root and name != path.parent.name:
         raise ManifestError(
             f"{path}: name '{name}' does not match directory '{path.parent.name}'"
         )
@@ -419,8 +422,16 @@ def _match_key(entry: dict) -> tuple:
 
 
 def load_modules(directory: Path) -> list:
-    manifests = sorted(directory.glob(f"*/{MANIFEST_NAME}"))
-    modules = [load_manifest(path) for path in manifests]
+    manifests = []
+    root_manifest = directory / MANIFEST_NAME
+    if root_manifest.is_file():
+        manifests.append((root_manifest, True))
+    manifests.extend(
+        (path, False)
+        for path in sorted(directory.glob(f"*/{MANIFEST_NAME}"))
+    )
+    modules = [load_manifest(path, allow_repo_root=is_root)
+               for path, is_root in manifests]
     owners = {}
 
     for module in modules:
@@ -477,8 +488,8 @@ def render_index(modules: list) -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--modules", type=Path, action="append", required=True,
-                        help="directory holding <module>/module.yaml trees "
-                             "(repeatable)")
+                        help="directory holding a module.yaml or "
+                             "<module>/module.yaml trees (repeatable)")
     parser.add_argument("--output", type=Path,
                         help="write the generated index here")
     parser.add_argument("--check", action="store_true",

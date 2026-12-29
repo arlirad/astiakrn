@@ -35,12 +35,13 @@ file(GLOB _astia_module_manifests CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/*/module.yaml)
 set(_astia_module_dirs ${CMAKE_CURRENT_SOURCE_DIR})
 
-# External module repositories carry one or more module directories, each
-# with its own module.yaml and CMakeLists.txt (<repo>/<module>/...).  Checkouts
-# may be listed in ASTIA_EXTERNAL_MODULE_REPOS, passed through an
-# ASTIAMOD_<name>_DIR cache variable, or sit beside the kernel checkout as
-# ../astiamod-* siblings; every discovered module is staged into the devd
-# manifest index and built as a loadable module.
+# External module repositories keep module.yaml at the repository root (with
+# the wrapper CMakeLists.txt beside it); legacy <repo>/<module>/module.yaml
+# layouts remain supported.  Checkouts may be listed in
+# ASTIA_EXTERNAL_MODULE_REPOS, passed through an ASTIAMOD_<name>_DIR cache
+# variable, or sit beside the kernel checkout as ../astiamod-* siblings; every
+# discovered module is staged into the devd manifest index and built as a
+# loadable module.
 set(_astia_external_module_repos ${ASTIA_EXTERNAL_MODULE_REPOS})
 
 get_cmake_property(_astia_cmake_variables VARIABLES)
@@ -69,8 +70,31 @@ endforeach()
 list(REMOVE_DUPLICATES _astia_external_repo_paths)
 list(SORT _astia_external_repo_paths)
 
+function(_astia_manifest_module_name manifest out_var)
+    file(STRINGS "${manifest}" _astia_name_lines REGEX "^name:[ \t]*")
+    if(NOT _astia_name_lines)
+        message(FATAL_ERROR
+                "Astia: module manifest has no name: ${manifest}")
+    endif()
+    list(GET _astia_name_lines 0 _astia_name_line)
+    string(REGEX REPLACE "^name:[ \t]*" "" _astia_name "${_astia_name_line}")
+    string(REGEX REPLACE "[ \t]*#.*$" "" _astia_name "${_astia_name}")
+    string(STRIP "${_astia_name}" _astia_name)
+    string(REGEX REPLACE "^['\"]|['\"]$" "" _astia_name "${_astia_name}")
+    if(_astia_name STREQUAL "")
+        message(FATAL_ERROR
+                "Astia: module manifest has an empty name: ${manifest}")
+    endif()
+    set(${out_var} "${_astia_name}" PARENT_SCOPE)
+endfunction()
+
 set(_astia_external_module_dirs)
 foreach(_astia_repo IN LISTS _astia_external_repo_paths)
+    if(EXISTS "${_astia_repo}/module.yaml" AND
+       EXISTS "${_astia_repo}/CMakeLists.txt")
+        list(APPEND _astia_external_module_dirs "${_astia_repo}")
+        continue()
+    endif()
     file(GLOB _astia_repo_manifests "${_astia_repo}/*/module.yaml")
     foreach(_astia_manifest IN LISTS _astia_repo_manifests)
         get_filename_component(_astia_module_dir "${_astia_manifest}" DIRECTORY)
@@ -92,8 +116,8 @@ endif()
 set(_astia_external_module_bin_dirs)
 set(_astia_external_module_names)
 foreach(_astia_module_dir IN LISTS _astia_external_module_dirs)
-    get_filename_component(_astia_module "${_astia_module_dir}" NAME)
     set(_astia_module_manifest "${_astia_module_dir}/module.yaml")
+    _astia_manifest_module_name("${_astia_module_manifest}" _astia_module)
 
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_astia_module}")
         message(FATAL_ERROR

@@ -98,6 +98,20 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaises(manifest.ManifestError):
             manifest.load_modules(self.root)
 
+    def test_repository_root_manifest_is_loaded(self):
+        (self.root / manifest.MANIFEST_NAME).write_text(
+            "name: wifi\n"
+            "autoload: false\n"
+            "provides:\n"
+            "  - wifi\n",
+            encoding="utf-8",
+        )
+
+        modules = manifest.load_modules(self.root)
+
+        self.assertEqual([module["name"] for module in modules], ["wifi"])
+        self.assertEqual(modules[0]["provides"], ["wifi"])
+
     def test_autoload_requires_a_match(self):
         write_module(self.root, "nvme", "name: nvme\n")
 

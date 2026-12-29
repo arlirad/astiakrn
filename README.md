@@ -154,10 +154,11 @@ so a future ordering change cannot silently drop them.  Tests that need an
 unavailable host tool (QEMU, GRUB, `mkfs.ext4`, ...) are omitted at configure
 time and the count is lower; CI installs those tools.
 
-External modules live in their own repositories using the
-`<repo>/<module>/{module.yaml,CMakeLists.txt}` layout (for example
-`astiamod-intel8265/intel8265` or `astiamod-linuxdrm/linuxdrm`).  The build
-discovers checkouts beside the kernel named `astiamod-*`; pass
+External modules live in their own repositories with `module.yaml` at the
+checkout root (`astiamod-wifi/module.yaml`, `astiamod-intel8265/module.yaml`,
+...) and the module CMake integration inside the checkout; legacy
+`<repo>/<module>/module.yaml` trees are still recognized.  The build discovers
+checkouts beside the kernel named `astiamod-*`; pass
 `-DASTIA_EXTERNAL_MODULE_REPOS="<repo>;..."` to point at checkouts elsewhere.
 Their manifests are staged into the devd index and their CMake targets and
 tests join the module build automatically; no per-module CMake block is
