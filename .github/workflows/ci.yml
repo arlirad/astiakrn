@@ -270,15 +270,3 @@ jobs:
 
       - name: Check the image
         run: file build/src/astia_${{ matrix.arch }}_bringup
-
-      - name: Build the rtl8139 module
-        if: matrix.arch == 'riscv32'
-        run: cmake --build build --parallel 4 --target rtl8139_module
-
-      - name: Check the rtl8139 MMIO stores are wide
-        if: matrix.arch == 'riscv32'
-        run: |
-          image=$(find build -name rtl8139.km -print -quit)
-          test -n "$image"
-          scripts/check-rtl8139-mmio-width.sh "$image"
-

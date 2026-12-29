@@ -1659,15 +1659,6 @@ add_test(NAME astia_kernel_warning_flags
         -DASTIA_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/warning-regression/kernel
         -DASTIA_COMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
         -P ${CMAKE_CURRENT_SOURCE_DIR}/production_warning_flags_test.cmake)
-add_test(NAME astia_nvme_warning_flags
-        COMMAND ${CMAKE_COMMAND}
-        -DASTIA_MODE=module_cxx
-        -DASTIA_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/warning-regression/nvme.o
-        -DASTIA_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-        -DASTIA_KERNEL_INCLUDE=${ASTIA_KERNEL_SOURCE_DIR}/include
-        -DASTIA_ARCH=${ARCH}
-        -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/modules/nvme/nvme.cpp
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/production_warning_flags_test.cmake)
 add_test(NAME astia_virtio_blk_warning_flags
         COMMAND ${CMAKE_COMMAND}
         -DASTIA_MODE=module_cxx

@@ -162,22 +162,11 @@ add_custom_target(devd_index ALL DEPENDS ${CMAKE_BINARY_DIR}/modules/devd.index)
 
 add_subdirectory(tests)
 add_subdirectory(devfs)
-add_subdirectory(nvme)
-add_subdirectory(ahci)
 add_subdirectory(virtio-blk)
 add_subdirectory(usb)
-add_subdirectory(rtl8139)
-add_subdirectory(rtl8168)
-add_subdirectory(ppp)
 add_subdirectory(ps2)
-add_subdirectory(ip)
-add_subdirectory(udp)
-add_subdirectory(tcp)
-add_subdirectory(eth)
-add_subdirectory(e1000e)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
-add_subdirectory(wifi)
 
 function(_astia_collect_directory_targets directory out_var)
     set(_astia_pending "${directory}")
@@ -190,8 +179,14 @@ function(_astia_collect_directory_targets directory out_var)
             foreach(_astia_target IN LISTS _astia_dir_targets)
                 # include(CTest) in an external module adds dashboard targets
                 # (Experimental*, Nightly*, Continuous*) whose scripts are not
-                # meant to be built as test binaries.
+                # meant to be built as test binaries.  Probe/host-runner custom
+                # targets also build or boot artefacts rather than binaries, so
+                # they must stay out of the default test-binary dependency set.
                 if(_astia_target MATCHES "^(Experimental|Nightly|Continuous)([A-Z]|$)")
+                    continue()
+                endif()
+                if(_astia_target MATCHES "(^|_)qemu(_|$)" OR
+                   _astia_target MATCHES "_host_tests$")
                     continue()
                 endif()
                 list(APPEND _astia_targets "${_astia_target}")
@@ -213,22 +208,7 @@ if(ASTIA_BUILD_TESTS)
             astia_typed_module
             astia_typed_header_alone
             astia_arch_context_module
-            nvme_teardown_target
-            ahci_unit_target
-            ahci_submit_target
-            ahci_module
-            nvme_start_target
-            nvme_async_target
             virtio_blk_unit_target
-            wifi_unit_target
-            wifi_wpa2_unit_target
-            rtl8188cu_chip_unit_target
-            rtl8188cu_firmware_unit_target
-            rtl8188cu_loader_unit_target
-            rtl8188cu_mac_init_unit_target
-            rtl8188cu_phy_init_unit_target
-            rtl8188cu_efuse_unit_target
-            rtl8188cu_usb_data_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
@@ -241,24 +221,12 @@ if(ASTIA_BUILD_TESTS)
             usb_ohci_unit_target
             usb_ohci_transfer_unit_target
             usb_uhci_unit_target
-            rtl8139_unit_target
-            rtl8139_teardown_target
-            rtl8139_start_target
-            rtl8168_unit_target
-            rtl8168_start_target
-            rtl8168_module
-            e1000e_unit_target
-            e1000e_start_target
-            e1000e_module
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
             ps2_mouse_unit_target
             ps2_module
             pci_bar_ownership_conformance_target
-            ip_unit_target
-            udp_unit_target
-            tcp_unit_target
             ext4_unit_target
             ext4_disk_unit_target
             ext4_extent_unit_target
@@ -266,14 +234,7 @@ if(ASTIA_BUILD_TESTS)
             ext4_journal_unit_target
             fat_unit_target
             fat_image_tool_target
-            eth_unit_target
-            ppp_unit_target
-            ppp_link_unit_target
-            ppp_control_unit_target
-            ppp_device_unit_target
-            ppp_tty_unit_target
-            ppp_session_unit_target
-            ppp_module)
+)
 
     foreach(_astia_module_bin_dir IN LISTS _astia_external_module_bin_dirs)
         _astia_collect_directory_targets("${_astia_module_bin_dir}"

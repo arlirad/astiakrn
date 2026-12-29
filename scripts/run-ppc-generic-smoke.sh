@@ -53,6 +53,14 @@ PORT_TIMEOUT="${ASTIA_PPC_TIMEOUT:-$PORT_QEMU_TIMEOUT}"
 PORT_CMAKE="${CMAKE:-cmake}"
 PORT_CMAKE_GENERATOR=Ninja
 PORT_CMAKE_ARGS=(-DASTIA_PPC_GENERIC=ON)
+EXTERNAL_MODULE_REPOS=()
+for repo in "${PORT_ROOT}"/../astiamod-*; do
+    [[ -d "$repo" ]] && EXTERNAL_MODULE_REPOS+=("$repo")
+done
+if [[ ${#EXTERNAL_MODULE_REPOS[@]} -gt 0 ]]; then
+    _joined_repos=$(IFS=';'; echo "${EXTERNAL_MODULE_REPOS[*]}")
+    PORT_CMAKE_ARGS+=("-DASTIA_EXTERNAL_MODULE_REPOS=${_joined_repos}")
+fi
 PORT_QEMU_ARGS=(
     $PORT_QEMU_MACHINE
     -m "$PORT_QEMU_MEMORY"
@@ -2063,7 +2071,9 @@ run_case() {
 
     if [[ "$pci" -eq 1 ]]; then
         mkdir -p "$case_dir/root/mod"
-        cp "$PORT_BUILD_DIR/modules/rtl8139/rtl8139.km" "$case_dir/root/mod/rtl8139.km"
+        rtl_module=$(find "$PORT_BUILD_DIR/modules/rtl8139" -name rtl8139.km -print -quit 2>/dev/null || true)
+        [[ -f "$rtl_module" ]] || port_die "rtl8139 module was not built"
+        cp "$rtl_module" "$case_dir/root/mod/rtl8139.km"
     fi
 
     clang "${compile[@]}" -DWITH_SIGNAL_HANDLER="$handler" \

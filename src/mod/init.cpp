@@ -30,7 +30,7 @@
 
 extern unsigned char astia_devfs_module_image[];
 
-#if defined(__powerpc64__)
+#if defined(__powerpc64__) && defined(ASTIA_PPC64_RESIDENT_NET)
 astia::core::task<void> astia_rtl8139_module_main();
 astia::core::task<void> astia_eth_module_main();
 astia::core::task<void> astia_ip_module_main();
@@ -188,7 +188,7 @@ namespace astia::mod {
         }
 
         // Load the required resident devfs module from the embedded image.
-#if defined(__powerpc64__)
+#if defined(__powerpc64__) && defined(ASTIA_PPC64_RESIDENT_NET)
         // Resident network stack for the SSH MVP: the ET_REL loader cannot
         // run modules on ppc64 yet (#422), so the five modules are linked in
         // with renamed entries (see kernel/src/CMakeLists.txt).
@@ -446,9 +446,10 @@ namespace astia::mod {
         if (const astia::error_t devfs_error = co_await ::module_main();
             devfs_error != astia::error_t::enone)
             co_return devfs_error;
-
+#if defined(ASTIA_PPC64_RESIDENT_NET)
         if (!co_await load_resident_net())
             co_return astia::error_t::eio;
+#endif
 #else
         if (!load_required_devfs())
             co_return astia::error_t::eio;
