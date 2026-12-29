@@ -10,6 +10,8 @@
 #undef RENAME_WHITEOUT
 #endif
 
+#include <astia/arch/cpu.hpp>
+
 #include "../src/dev/console.hpp"
 
 #include <cstring>
@@ -282,4 +284,129 @@ ASTIA_TEST(console_handover_serializes_with_live_output) {
     for (unsigned writer = 0; writer < writer_count; ++writer) {
         ASTIA_CHECK(counts[writer] == per_writer);
     }
+}
+
+namespace {
+    struct handoff_flush_backend final : astia::dev::console_backend {
+        bool write_byte(astia::u8) override {
+            return true;
+        }
+
+        void flush() override {
+            ++flushes;
+        }
+
+        astia::u32 flushes = 0;
+    };
+
+    struct handoff_probe {
+        handoff_flush_backend* backend                 = nullptr;
+        bool                   invoked                 = false;
+        bool                   irqs_open               = false;
+        bool                   flush_gated             = false;
+        bool                   nested_suspend_accepted = false;
+    };
+
+    handoff_flush_backend handoff_backend;
+
+    bool probe_during_suspend(void* context) {
+        auto* probe = static_cast<handoff_probe*>(context);
+
+        probe->invoked   = true;
+        probe->irqs_open = astia::arch::cpu::check_interrupts();
+
+        if (probe->irqs_open) {
+            // Re-entering console code proves history_lock is not held.
+            probe->nested_suspend_accepted =
+                astia::dev::console_handoff_suspend(nullptr, nullptr);
+
+            const astia::u32 before = probe->backend->flushes;
+
+            astia::dev::console_flush();
+
+            probe->flush_gated = probe->backend->flushes == before;
+        }
+
+        return true;
+    }
+
+    bool probe_during_resume(void* context) {
+        auto* probe = static_cast<handoff_probe*>(context);
+
+        probe->invoked   = true;
+        probe->irqs_open = astia::arch::cpu::check_interrupts();
+
+        if (probe->irqs_open) {
+            probe->nested_suspend_accepted =
+                astia::dev::console_handoff_suspend(nullptr, nullptr);
+
+            const astia::u32 before = probe->backend->flushes;
+
+            astia::dev::console_flush();
+
+            probe->flush_gated = probe->backend->flushes == before;
+        }
+
+        return true;
+    }
+
+    bool refuse_during_suspend(void* context) {
+        auto* probe = static_cast<handoff_probe*>(context);
+
+        probe->invoked   = true;
+        probe->irqs_open = astia::arch::cpu::check_interrupts();
+
+        return false;
+    }
+} // namespace
+
+ASTIA_TEST(console_handoff_callbacks_run_outside_lock_and_irq_gate) {
+    handoff_backend.flushes = 0;
+
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &handoff_backend));
+
+    handoff_probe probe{};
+
+    probe.backend = &handoff_backend;
+
+    ASTIA_CHECK(astia::dev::console_handoff_suspend(&probe_during_suspend, &probe));
+    ASTIA_CHECK(probe.invoked);
+    ASTIA_CHECK(probe.irqs_open);
+    ASTIA_CHECK(!probe.nested_suspend_accepted);
+    ASTIA_CHECK(probe.flush_gated);
+
+    const astia::u32 before = handoff_backend.flushes;
+
+    astia::dev::console_flush();
+    ASTIA_CHECK(handoff_backend.flushes == before);
+
+    handoff_probe resume_probe{};
+
+    resume_probe.backend = &handoff_backend;
+
+    astia::dev::console_handoff_resume(&probe_during_resume, &resume_probe);
+    ASTIA_CHECK(resume_probe.invoked);
+    ASTIA_CHECK(resume_probe.irqs_open);
+    ASTIA_CHECK(!resume_probe.nested_suspend_accepted);
+    ASTIA_CHECK(resume_probe.flush_gated);
+
+    astia::dev::console_flush();
+    ASTIA_CHECK(handoff_backend.flushes == before + 1);
+}
+
+ASTIA_TEST(console_handoff_refused_operation_releases_gate) {
+    handoff_backend.flushes = 0;
+
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &handoff_backend));
+
+    handoff_probe probe{};
+
+    probe.backend = &handoff_backend;
+
+    ASTIA_CHECK(!astia::dev::console_handoff_suspend(&refuse_during_suspend, &probe));
+    ASTIA_CHECK(probe.invoked);
+    ASTIA_CHECK(probe.irqs_open);
+
+    astia::dev::console_flush();
+    ASTIA_CHECK(handoff_backend.flushes == 1);
 }

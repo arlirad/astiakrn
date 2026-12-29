@@ -93,8 +93,8 @@ namespace astia::dev {
         if (!prepare_scratch())
             return false;
 
-        // Rebinding runs under the console lock: no writer can hold a
-        // renderer canvas while it moves, and flushes stay gated afterwards.
+        // Rebinding runs with console flushes gated, so the scanout is not
+        // touched while the renderer moves to the scratch canvas.
         if (!console_handoff_suspend(&framebuffer_console::rebind_to_scratch, this)) {
             release_scratch();
 
@@ -123,7 +123,7 @@ namespace astia::dev {
 
         _ready = true;
 
-        // Rebind and repaint under the console lock, then let flushes
+        // Rebind and repaint with flushes still gated, then let flushes
         // through again.
         console_handoff_resume(&framebuffer_console::rebind_to_scanout, this);
 
