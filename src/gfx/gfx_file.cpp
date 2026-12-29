@@ -898,8 +898,14 @@ namespace astia::gfx {
 
         const rect damage{0, 0, mode.width, desc.visible_height};
 
-        if (!_hardware.blit(hardware.value.target(), buffer->memory(), damage, damage))
+        if (buffer->external()) {
+            if (!copy_external(*buffer, hardware.value.target(), desc.visible_height))
+                return -EIO;
+        }
+        else if (!_hardware.blit(hardware.value.target(), buffer->memory(), damage,
+                                 damage)) {
             return -EIO;
+        }
 
         (void) hardware.value.present(damage);
 
@@ -1253,12 +1259,17 @@ namespace astia::gfx {
 
             // A hardware plane flip is preferred: it can scan the buffer
             // directly.  Otherwise fall back to a CPU copy into the scanout.
-            presented = _hardware.present_surface(target->memory());
-
-            if (!presented) {
-                (void) _hardware.blit(_scanout.target(), target->memory(), damage,
-                                      damage);
+            if (target->external()) {
+                (void) copy_external(*target, _scanout.target(), height);
                 (void) _scanout.present(damage);
+            }
+            else {
+                presented = _hardware.present_surface(target->memory());
+                if (!presented) {
+                    (void) _hardware.blit(_scanout.target(), target->memory(), damage,
+                                          damage);
+                    (void) _scanout.present(damage);
+                }
             }
         }
 
@@ -1318,15 +1329,124 @@ namespace astia::gfx {
     // --- gfx_file --------------------------------------------------------
 
     gfx_buffer::gfx_buffer(device& owner, surface&& memory, u32 usage)
-        : _owner(owner), _memory(static_cast<surface&&>(memory)), _usage(usage) {
+        : _owner(owner), _memory(static_cast<surface&&>(memory)), _info(_memory.info()),
+          _usage(usage) {
         _region = _owner.surface_region(_memory.handle());
         if (_region != nullptr)
             (void) _region->addref();
     }
 
+    gfx_buffer::gfx_buffer(device& owner, const mm::shptr<fs::file>& backing,
+                           mm::phys_region* region, const surface_info& info, u64 offset,
+                           u32 usage)
+        : _owner(owner), _backing(backing), _info(info), _offset(offset), _usage(usage),
+          _region(region), _external(true) {
+#ifndef ASTIA_HOST_TEST
+        // Device host-visible memory has no kernel direct map.  Map the
+        // contiguous run once so the software fallback can read it.
+        if (_region != nullptr && _region->pages() != 0 &&
+            _region->page_direct(0) == nullptr) {
+            auto mapped = hw::mmio_mapping::map(
+                _region->base(),
+                _region->pages() * static_cast<usz>(mm::phys_region::frame_size));
+            if (mapped)
+                _external_mapping = static_cast<hw::mmio_mapping&&>(mapped.value);
+        }
+#endif
+    }
+
     gfx_buffer::~gfx_buffer() {
         if (_region != nullptr)
             _region->release();
+    }
+
+    bool gfx_buffer::readable() const {
+        if (_region == nullptr || _region->pages() == 0)
+            return false;
+
+#ifndef ASTIA_HOST_TEST
+        if (_external_mapping.valid())
+            return true;
+#endif
+
+        return _region->page_direct(0) != nullptr;
+    }
+
+    bool gfx_buffer::read_bytes(u64 offset, void* destination, usz bytes) const {
+        if (destination == nullptr || bytes == 0)
+            return true;
+
+        if (_region == nullptr)
+            return false;
+
+        const u64 total = static_cast<u64>(_region->pages()) *
+                          static_cast<u64>(mm::phys_region::frame_size);
+
+        if (offset > total || bytes > total - offset)
+            return false;
+
+        auto* out = static_cast<u8*>(destination);
+
+#ifndef ASTIA_HOST_TEST
+        if (_external_mapping.valid()) {
+            const auto* source =
+                static_cast<const volatile u8*>(_external_mapping.base());
+
+            for (usz index = 0; index < bytes; ++index) {
+                out[index] = source[offset + index];
+            }
+
+            return true;
+        }
+#endif
+
+        while (bytes != 0) {
+            const usz page   = static_cast<usz>(offset / mm::phys_region::frame_size);
+            const usz within = static_cast<usz>(offset % mm::phys_region::frame_size);
+            const usz chunk  = bytes < mm::phys_region::frame_size - within
+                                   ? bytes
+                                   : mm::phys_region::frame_size - within;
+
+            const auto* source = static_cast<const u8*>(_region->page_direct(page));
+            if (source == nullptr)
+                return false;
+
+            for (usz index = 0; index < chunk; ++index) {
+                out[index] = source[within + index];
+            }
+
+            offset += chunk;
+            out += chunk;
+            bytes -= chunk;
+        }
+
+        return true;
+    }
+
+    bool display::copy_external(const gfx_buffer& source, surface& destination,
+                                u32 rows) {
+        const surface_info& from = source.info();
+        const surface_info& to   = destination.info();
+
+        if (to.pixels == nullptr || source.region() == nullptr || rows == 0 ||
+            rows > from.height || rows > to.height || from.width != to.width ||
+            from.pitch != to.pitch || from.format != to.format)
+            return false;
+
+        const usz row_bytes = static_cast<usz>(from.width) * 4;
+
+        auto* out = const_cast<u8*>(static_cast<const volatile u8*>(to.pixels));
+
+        for (u32 row = 0; row < rows; ++row) {
+            const u64 offset =
+                source.offset() + static_cast<u64>(row) * static_cast<u64>(from.pitch);
+
+            if (!source.read_bytes(offset, out + static_cast<usz>(row) * to.pitch,
+                                   row_bytes))
+                return false;
+        }
+
+        return true;
     }
 
     mm::phys_region* gfx_file::memory_region() {
@@ -1791,6 +1911,112 @@ namespace astia::gfx {
         return 0;
     }
 
+    long gfx_file::ioctl_import_dmabuf(void* argp, usz size) {
+        auto* request = argument<gfx_dmabuf_import>(argp, size);
+
+        if (request == nullptr || request->fd < 0 || request->width == 0 ||
+            request->height == 0 || request->flags != 0 || request->reserved != 0)
+            return -EINVAL;
+
+        const u64 row_bytes = static_cast<u64>(request->width) * 4u;
+
+        if (static_cast<u64>(request->stride) < row_bytes || row_bytes == 0 ||
+            request->format != GFX_FORMAT_XRGB8888)
+            return -EINVAL;
+
+        const u64 extent = static_cast<u64>(request->stride) * request->height;
+
+        if (request->offset > gfx_max_buffer_bytes ||
+            extent > gfx_max_buffer_bytes - request->offset)
+            return -E2BIG;
+
+        const u64 bytes = static_cast<u64>(request->offset) + extent;
+        if (bytes == 0)
+            return -EINVAL;
+
+        auto source = resolve_descriptor(request->fd);
+        if (!source)
+            return -EBADF;
+
+        auto mappable = source->as_mappable();
+        if (!mappable)
+            return -EINVAL;
+
+        u64 region_offset = 0;
+
+        mm::phys_region* region = mappable->mapping_at(0, region_offset);
+        if (region == nullptr)
+            return -EINVAL;
+
+        const u64 region_bytes = static_cast<u64>(region->pages()) *
+                                 static_cast<u64>(mm::phys_region::frame_size);
+
+        if (region_offset > region_bytes || bytes > region_bytes - region_offset) {
+            region->release();
+
+            return -EINVAL;
+        }
+
+        auto format = native_format(request->format);
+        if (!format) {
+            region->release();
+
+            return -EINVAL;
+        }
+
+        surface_info info{};
+
+        info.width  = request->width;
+        info.height = request->height;
+        info.pitch  = request->stride;
+        info.format = format.value;
+        info.size   = bytes;
+
+        auto buffer = mm::share<gfx_buffer>(_display.hardware(), source, region, info,
+                                            region_offset + request->offset, 0);
+        if (!buffer) {
+            region->release();
+
+            return -ENOMEM;
+        }
+
+        if (!buffer->readable()) {
+            buffer = {};
+
+            return -EOPNOTSUPP;
+        }
+
+        u32 handle = 0;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            for (buffer_entry& entry : _buffers) {
+                if (entry.buffer)
+                    continue;
+
+                entry.handle = allocate_handle_locked();
+                entry.buffer = buffer;
+                handle       = entry.handle;
+
+                break;
+            }
+        }
+
+        if (handle == 0)
+            return -ENOSPC;
+
+        request->info        = {};
+        request->info.handle = handle;
+        request->info.width  = info.width;
+        request->info.height = info.height;
+        request->info.pitch  = info.pitch;
+        request->info.format = abi_format(info.format);
+        request->info.size   = info.size;
+
+        return 0;
+    }
+
     long gfx_file::ioctl_create_scanout(void* argp, usz size) {
         auto* request = argument<gfx_scanout_desc>(argp, size);
 
@@ -1920,6 +2146,8 @@ namespace astia::gfx {
             co_return ioctl_export(argp, size);
         case GFX_IOCTL_IMPORT_BUFFER:
             co_return ioctl_import(argp, size);
+        case GFX_IOCTL_IMPORT_DMABUF:
+            co_return ioctl_import_dmabuf(argp, size);
         default:
             co_return -ENOTTY;
         }

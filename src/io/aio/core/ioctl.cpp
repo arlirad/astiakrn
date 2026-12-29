@@ -77,6 +77,14 @@ namespace astia::io::aio::operations {
                 return true;
             }
 
+            if (request == GFX_IOCTL_IMPORT_DMABUF) {
+                layout.size   = sizeof(struct gfx_dmabuf_import);
+                layout.input  = true;
+                layout.output = true;
+
+                return true;
+            }
+
             if (request < GFX_IOCTL_GET_INFO || request > GFX_IOCTL_DROP_MASTER)
                 return false;
 
