@@ -576,7 +576,7 @@ namespace astia::proc {
             const u64 frame = region->page_base(region_page + page);
 
             if (frame == mm::allocator::invalid_frame) {
-                if (!transaction.skip_4k(base + page * page_bytes)) {
+                if (!transaction.skip(base + page * page_bytes, 1)) {
                     transaction.rollback();
 
                     {
@@ -601,8 +601,8 @@ namespace astia::proc {
                 continue;
             }
 
-            if (!transaction.map_4k(
-                    base + page * page_bytes, frame,
+            if (!transaction.map(
+                    base + page * page_bytes, frame, 1,
                     mm::mapping_flags_from_bits(static_cast<u64>(flags4)))) {
                 {
                     arch::interrupt_spinlock_guard guard(_mmap_lock);

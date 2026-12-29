@@ -90,11 +90,11 @@ namespace astia::mm {
         mapping_transaction(const mapping_transaction&)            = delete;
         mapping_transaction& operator=(const mapping_transaction&) = delete;
 
-        bool map_4k(vaddr_t virt, paddr_t phys, mapping_flags flags);
+        bool map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         /// Advance the cursor over a page that is intentionally left absent
         /// (a lazy backing page).  Rollback treats it like a mapped page; the
         /// unmap of an absent page is a no-op.
-        bool skip_4k(vaddr_t virt);
+        bool skip(vaddr_t virt, usz count);
         void commit();
         void rollback();
 
