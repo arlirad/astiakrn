@@ -3,11 +3,11 @@
 #include <coroutine>
 
 /*
- * Tests that include the filesystem headers instantiate task destructors even
- * when they never run a coroutine.  The real resume queue provides
- * cancel_resume; tests that exercise tasks link it.  This weak fallback keeps
- * the vtable/task objects linkable for the rest and is overridden by the
- * strong definition wherever the runtime is present.
+ * Tests that include the filesystem or I/O headers reference the runtime
+ * hooks even when they never drive an async operation.  The real resume queue
+ * and kernel runtime provide the strong definitions; these weak fallbacks keep
+ * the objects linkable for tests that do not include those runtimes and are
+ * overridden wherever the strong definitions are present.
  */
 
 namespace astia::core {
@@ -19,3 +19,33 @@ namespace astia::core {
             continuation.resume();
     }
 } // namespace astia::core
+
+namespace astia::proc {
+    class thread;
+
+    __attribute__((weak)) thread* current_thread() {
+        return nullptr;
+    }
+} // namespace astia::proc
+
+namespace astia::sys {
+    __attribute__((weak)) void io_service_ready_direct(const void*) {}
+} // namespace astia::sys
+
+namespace astia::core::detail {
+    struct task_link;
+
+    __attribute__((weak)) task_link* task_submit_root() {
+        return nullptr;
+    }
+
+    __attribute__((weak)) task_link* task_pump_root() {
+        return nullptr;
+    }
+
+    __attribute__((weak)) task_link* task_begin_resume(task_link*) {
+        return nullptr;
+    }
+
+    __attribute__((weak)) void task_end_resume(task_link*, task_link*) {}
+} // namespace astia::core::detail

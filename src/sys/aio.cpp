@@ -120,6 +120,10 @@ namespace astia::sys {
         ::astia::io::aio::io_process_deferred_ready();
     }
 
+    void io_service_ready_direct(const void* exclude) {
+        ::astia::io::aio::io_service_ready_direct(exclude);
+    }
+
     void io_interrupt_process(proc::process* owner, i32 result) {
         install_user_memory_adapter();
         ::astia::io::aio::io_interrupt_process(owner, result);

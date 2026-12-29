@@ -5,6 +5,7 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/file.hpp>
+#include <astia/io/service_context.hpp>
 #include <astia/mm/shptr.hpp>
 #include <astia/mm/shweak.hpp>
 
@@ -75,6 +76,53 @@ namespace astia::io::aio {
                 // the device notes the file again when it becomes ready, so
                 // an idle system does not poll every device on every
                 // scheduler yield.
+                enter_scheduler_service();
+                ready[i]->service_ready();
+                leave_scheduler_service();
+            }
+        }
+
+        /// Service ready device queues from a synchronous direct pump without
+        /// granting the scheduler pass's unrestricted inline completion.  The
+        /// pump's own queue is excluded because it is already being driven by
+        /// its outer loop.
+        void service_direct(const void* exclude) {
+            if (_published.load(astia::memory_order::acquire) == 0)
+                return;
+
+            mm::shptr<fs::file> ready[capacity]{};
+
+            u32 count = 0;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                count = _count;
+
+                for (u32 i = 0; i < count; ++i) {
+                    ready[i] = _entries[i].lock();
+
+                    _entries[i] = {};
+                }
+
+                _count = 0;
+
+                _published.store(0, astia::memory_order::release);
+            }
+
+            for (u32 i = 0; i < count; ++i) {
+                if (!ready[i])
+                    continue;
+
+                if (exclude != nullptr &&
+                    &ready[i]->pending() ==
+                        static_cast<const io::request_queue*>(exclude)) {
+                    if (!ready[i]->pending().empty())
+                        note(ready[i]);
+
+                    continue;
+                }
+
                 ready[i]->service_ready();
             }
         }

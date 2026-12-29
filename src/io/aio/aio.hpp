@@ -47,6 +47,7 @@ namespace astia::io::aio {
     void io_device_ready_context(const io_device* dev);
     void io_device_ready_context_except(const io_device* dev, u64 excluded_user_data);
     void io_process_deferred_ready();
+    void io_service_ready_direct(const void* exclude);
     void io_interrupt_process(proc::process* owner, i32 result);
     void io_poll_tick();
     void io_exec_process(proc::process* owner);

@@ -20,6 +20,14 @@ namespace astia::mm::heap {
     }
 }
 
+namespace astia::core::detail {
+    task_link* test_pump_root = nullptr;
+
+    task_link* task_pump_root() {
+        return test_pump_root;
+    }
+} // namespace astia::core::detail
+
 namespace {
     class submit_only_file final : public astia::fs::file {
         public:
@@ -231,6 +239,88 @@ namespace {
         }
     };
 
+    class ordering_target final : public astia::io::io_target {
+        public:
+        astia::io::request_queue& pending() override {
+            return _queue;
+        }
+
+        void service_ready() override {
+            _queue.service();
+        }
+
+        void cancel(astia::io::request& request) override {
+            _queue.cancel(request);
+        }
+
+        long submit(astia::io::request& request) override {
+            if (active == &request) {
+                active = nullptr;
+
+                return static_cast<long>(request.length());
+            }
+
+            if (active != nullptr)
+                return -EBUSY;
+
+            if (!accepted_once) {
+                accepted_once = true;
+                active        = &request;
+
+                return 0;
+            }
+
+            return static_cast<long>(request.length());
+        }
+
+        astia::io::request* active        = nullptr;
+        bool                accepted_once = false;
+
+        private:
+        astia::io::request_queue _queue{*this};
+    };
+
+    class requeue_ordering_target final : public astia::io::io_target {
+        public:
+        astia::io::request_queue& pending() override {
+            return _queue;
+        }
+
+        void service_ready() override {
+            _queue.service();
+        }
+
+        void cancel(astia::io::request& request) override {
+            _queue.cancel(request);
+        }
+
+        long submit(astia::io::request& request) override {
+            if (call_count < sizeof calls / sizeof calls[0])
+                calls[call_count] = &request;
+
+            ++call_count;
+
+            if (to_park != nullptr) {
+                astia::io::request* pending_request = to_park;
+
+                to_park = nullptr;
+
+                (void) _queue.park(*pending_request);
+
+                return 0;
+            }
+
+            return static_cast<long>(request.length());
+        }
+
+        astia::io::request* to_park = nullptr;
+        astia::io::request* calls[4]{};
+        unsigned            call_count = 0;
+
+        private:
+        astia::io::request_queue _queue{*this};
+    };
+
     class blocking_device final : public astia::dev::device {
         public:
         blocking_device() : device("blocking", astia::dev::dv_sync) {}
@@ -347,6 +437,218 @@ ASTIA_TEST(device_file_blkcache_wake_does_not_reenter_under_cache_lock) {
     ASTIA_CHECK(waiter.done() && !waiter.failed());
     ASTIA_CHECK(waiter.value() != nullptr && *waiter.value() == 1);
     ASTIA_CHECK(second_buffer[0] == 'b');
+}
+
+ASTIA_TEST(request_queue_orders_parked_requests_by_submission) {
+    ordering_target target;
+
+    astia::u8 buffer_a[4]{};
+    astia::u8 buffer_b[4]{};
+
+    auto completion_a = astia::mm::uptr<astia::core::completion<astia::i64>>(
+        new astia::core::completion<astia::i64>());
+    auto completion_b = astia::mm::uptr<astia::core::completion<astia::i64>>(
+        new astia::core::completion<astia::i64>());
+
+    auto* completion_a_ptr = completion_a.get();
+    auto* completion_b_ptr = completion_b.get();
+
+    auto* operation_a = new astia::io::operation(
+        buffer_a, sizeof buffer_a, 0, astia::io::direction::input,
+        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
+            completion_a));
+    auto* operation_b = new astia::io::operation(
+        buffer_b, sizeof buffer_b, 0, astia::io::direction::input,
+        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
+            completion_b));
+
+    operation_a->heap_owned(true);
+    operation_b->heap_owned(true);
+
+    auto& request_a = operation_a->request();
+    auto& request_b = operation_b->request();
+
+    // A is accepted by the device first, but its submitter is preempted
+    // before it can park.  B then arrives, sees the single device slot busy,
+    // and parks first.
+    ASTIA_CHECK(request_a.park_device());
+    ASTIA_CHECK(request_a.begin_device());
+    ASTIA_CHECK(target.submit(request_a) == 0);
+    request_a.end_device();
+
+    ASTIA_CHECK(request_b.park_device());
+    ASTIA_CHECK(request_b.begin_device());
+    ASTIA_CHECK(target.submit(request_b) == -EBUSY);
+    request_b.end_device();
+
+    ASTIA_CHECK(target.pending().park(request_b));
+    ASTIA_CHECK(target.pending().park(request_a));
+
+    // Service must drive A before B even though B entered the queue first.
+    target.service_ready();
+
+    ASTIA_CHECK(completion_a_ptr->done());
+    ASTIA_CHECK(completion_b_ptr->done());
+
+    auto result_a = completion_a_ptr->await_resume();
+    auto result_b = completion_b_ptr->await_resume();
+
+    ASTIA_CHECK(result_a && result_a.value == static_cast<astia::i64>(sizeof buffer_a));
+    ASTIA_CHECK(result_b && result_b.value == static_cast<astia::i64>(sizeof buffer_b));
+
+    operation_a->release_owner();
+    operation_b->release_owner();
+}
+
+ASTIA_TEST(request_queue_reinserts_incomplete_by_submission) {
+    requeue_ordering_target target;
+
+    astia::u8 buffer_a[4]{};
+    astia::u8 buffer_b[8]{};
+
+    auto completion_a = astia::mm::uptr<astia::core::completion<astia::i64>>(
+        new astia::core::completion<astia::i64>());
+    auto completion_b = astia::mm::uptr<astia::core::completion<astia::i64>>(
+        new astia::core::completion<astia::i64>());
+
+    auto* operation_a = new astia::io::operation(
+        buffer_a, sizeof buffer_a, 0, astia::io::direction::input,
+        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
+            completion_a));
+    auto* operation_b = new astia::io::operation(
+        buffer_b, sizeof buffer_b, 0, astia::io::direction::input,
+        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
+            completion_b));
+
+    operation_a->heap_owned(true);
+    operation_b->heap_owned(true);
+
+    auto& request_a = operation_a->request();
+    auto& request_b = operation_b->request();
+
+    ASTIA_CHECK(request_a.park_device());
+    ASTIA_CHECK(request_b.park_device());
+
+    // B is queued first and popped for driving.  While it is in submit(), the
+    // earlier A arrives and parks.  B's requeue must not jump back ahead of A.
+    target.to_park = &request_a;
+
+    ASTIA_CHECK(target.pending().park(request_b));
+
+    target.service_ready();
+
+    ASTIA_CHECK(target.call_count == 1);
+    ASTIA_CHECK(target.calls[0] == &request_b);
+
+    target.service_ready();
+
+    ASTIA_CHECK(target.call_count == 3);
+    ASTIA_CHECK(target.calls[0] == &request_b);
+    ASTIA_CHECK(target.calls[1] == &request_a);
+    ASTIA_CHECK(target.calls[2] == &request_b);
+
+    operation_a->release_owner();
+    operation_b->release_owner();
+}
+
+ASTIA_TEST(request_queue_defers_other_tasks_from_direct_pump) {
+    ordering_target target;
+
+    // Submit completes immediately instead of parking the device active.
+    target.accepted_once = true;
+
+    astia::u8 buffer[4]{};
+
+    auto completion = astia::mm::uptr<astia::core::completion<astia::i64>>(
+        new astia::core::completion<astia::i64>());
+    auto* completion_ptr = completion.get();
+
+    auto* operation = new astia::io::operation(
+        buffer, sizeof buffer, 0, astia::io::direction::input,
+        static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(completion));
+
+    operation->heap_owned(true);
+
+    auto waiter = [&]() -> astia::core::task<astia::i64> {
+        auto result = co_await *completion_ptr;
+        co_return result ? result.value : static_cast<astia::i64>(-1);
+    };
+    auto task = waiter();
+
+    ASTIA_CHECK(task.resume());
+    ASTIA_CHECK(!task.done());
+
+    ASTIA_CHECK(operation->request().park_device());
+    ASTIA_CHECK(target.pending().park(operation->request()));
+
+    // A direct pump is driving `pump_root`; this request belongs to another
+    // paused task, so its continuation must wait for the scheduler.
+    astia::core::task_link pump_root{};
+    astia::core::task_link other_root{};
+
+    operation->request().submit_root(&other_root);
+
+    astia::core::detail::test_pump_root = &pump_root;
+
+    target.service_ready();
+
+    ASTIA_CHECK(completion_ptr->done());
+    ASTIA_CHECK(!task.done());
+
+    astia::core::drain_resumes();
+
+    ASTIA_CHECK(task.done());
+    ASTIA_CHECK(!task.failed());
+    ASTIA_CHECK(task.value() != nullptr && *task.value() == 4);
+
+    astia::core::detail::test_pump_root = nullptr;
+
+    operation->release_owner();
+}
+
+ASTIA_TEST(request_queue_has_older_is_direction_scoped) {
+    ordering_target target;
+
+    astia::u8 buffer_a[4]{};
+    astia::u8 buffer_b[4]{};
+    astia::u8 buffer_c[4]{};
+
+    auto make_operation = [](astia::u8* buffer, astia::io::direction direction) {
+        auto* operation = new astia::io::operation(
+            buffer, 4, 0, direction,
+            static_cast<astia::mm::uptr<astia::core::completion<astia::i64>>&&>(
+                astia::mm::uptr<astia::core::completion<astia::i64>>(
+                    new astia::core::completion<astia::i64>())));
+
+        operation->heap_owned(true);
+
+        return operation;
+    };
+
+    auto* operation_a = make_operation(buffer_a, astia::io::direction::input);
+    auto* operation_b = make_operation(buffer_b, astia::io::direction::output);
+    auto* operation_c = make_operation(buffer_c, astia::io::direction::input);
+
+    // Tickets are assigned in submission order: a, then b, then c.
+    ASTIA_CHECK(operation_a->request().park_device());
+    ASTIA_CHECK(operation_b->request().park_device());
+    ASTIA_CHECK(operation_c->request().park_device());
+
+    ASTIA_CHECK(target.pending().park(operation_a->request()));
+
+    // A fresh write is not held behind the parked read: on a full-duplex
+    // target the write may be what produces the read's data.  A fresh read
+    // keeps ticket order behind the parked read.
+    ASTIA_CHECK(!target.pending().has_older(operation_b->request()));
+    ASTIA_CHECK(target.pending().has_older(operation_c->request()));
+
+    operation_a->request().acknowledge();
+    operation_b->request().acknowledge();
+    operation_c->request().acknowledge();
+
+    operation_a->release_owner();
+    operation_b->release_owner();
+    operation_c->release_owner();
 }
 
 ASTIA_TEST(device_file_detach_rejects_new_operations) {

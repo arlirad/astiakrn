@@ -224,6 +224,18 @@ namespace astia::dev {
     }
 
     void device_file::cancel(io::request& request) {
+        device* value = device_instance();
+
+        const bool active_block = value != nullptr && (value->flags() & dv_block) != 0 &&
+                                  request.device().owner != nullptr;
+
+        // An active block request must stay in the queue and tracked so the
+        // next service pass can reap its completion.  Dropping it here would
+        // leave the driver holding a request whose queue entry (and lifetime
+        // reference) is gone.
+        if (active_block)
+            return;
+
         untrack_request(request);
         _target_pending.cancel(request);
     }
@@ -406,7 +418,10 @@ namespace astia::dev {
                        : -EBUSY;
         }
 
-        if (request.cancellation_requested()) {
+        const bool active_block =
+            (value->flags() & dv_block) != 0 && request.device().owner != nullptr;
+
+        if (request.cancellation_requested() && !active_block) {
             untrack_request(request);
             end_operation();
 

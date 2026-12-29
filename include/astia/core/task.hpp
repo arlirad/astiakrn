@@ -113,6 +113,57 @@ namespace astia::core {
     };
 
     namespace detail {
+#if defined(ASTIA_TASK_TRACKING_IMPL)
+        /// Kernel implementation of explicit task-resume tracking.
+        void       task_resume_begin(task_link* link);
+        void       task_resume_end(task_link* link, bool done);
+        task_link* task_submit_root();
+        task_link* task_pump_root();
+        task_link* task_begin_resume(task_link* root);
+        void       task_end_resume(task_link* root, task_link* saved_pump);
+#else
+        /// Weak hooks let host unit tests and modules built before this hook
+        /// link against an image that does not export the tracking helpers.
+        void       task_resume_begin(task_link* link) __attribute__((weak));
+        void       task_resume_end(task_link* link, bool done) __attribute__((weak));
+        task_link* task_submit_root() __attribute__((weak));
+        task_link* task_pump_root() __attribute__((weak));
+        task_link* task_begin_resume(task_link* root) __attribute__((weak));
+        void       task_end_resume(task_link* root, task_link* saved_pump)
+            __attribute__((weak));
+#endif
+
+        inline bool task_resume_tracking_available() {
+#if defined(ASTIA_TASK_TRACKING_IMPL)
+            return true;
+#else
+            return &task_resume_begin != nullptr && &task_resume_end != nullptr;
+#endif
+        }
+
+        /// Marks the exact task link resumed by an explicit task::resume()
+        /// call, and records which paused link a synchronous I/O pump is
+        /// currently driving.  A module rebuild picks this up automatically;
+        /// weak references keep older images loadable.
+        struct task_resume_scope {
+            task_link*              link;
+            std::coroutine_handle<> coroutine;
+            bool                    tracked;
+
+            task_resume_scope(task_link* value, std::coroutine_handle<> handle)
+                : link(value), coroutine(handle),
+                  tracked(value != nullptr && task_resume_tracking_available()) {
+                if (tracked)
+                    task_resume_begin(link); // NOLINT(clang-analyzer-core.CallAndMessage)
+            }
+
+            ~task_resume_scope() {
+                if (tracked)
+                    // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage)
+                    task_resume_end(link, coroutine_done(coroutine));
+            }
+        };
+
         inline void detach_resume_context(task_link& link) noexcept {
             auto* context = link.resume;
             if (context == nullptr)
@@ -353,6 +404,9 @@ namespace astia::core {
             if (done())
                 return false;
 
+            detail::task_resume_scope resume_scope(&_coroutine.promise().link,
+                                                   _coroutine);
+
             auto waiting = _coroutine.promise().link.waiting;
 
             if (waiting && !detail::coroutine_done(waiting))
@@ -531,6 +585,9 @@ namespace astia::core {
         bool resume() {
             if (done())
                 return false;
+
+            detail::task_resume_scope resume_scope(&_coroutine.promise().link,
+                                                   _coroutine);
 
             auto waiting = _coroutine.promise().link.waiting;
 
