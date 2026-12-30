@@ -344,7 +344,6 @@ namespace astia::proc::scheduler {
             return false;
 
         auto* idle = cpus[cpu_index].idle_thread;
-
         if (idle == nullptr)
             return false;
 
@@ -632,6 +631,7 @@ namespace astia::proc::scheduler {
         const u8 previous_service_depth = io::scheduler_service_depth[cpu_index];
 
         previous->io_service_depth(previous_service_depth);
+
         io::scheduler_service_depth[cpu_index] = 0;
 
         arch::interrupt_guard gate;
@@ -662,6 +662,7 @@ namespace astia::proc::scheduler {
             if (!requeued.queued) {
                 previous->state(thread_state::running);
                 previous->clear_parked();
+
                 io::scheduler_service_depth[cpu_index] = previous_service_depth;
 
                 return;

@@ -134,6 +134,7 @@ extern "C" void* astia_task_context_set(void* value) {
         return nullptr;
 
     auto* old = astia::core::detail::states[cpu].context;
+
     astia::core::detail::states[cpu].context =
         static_cast<astia::core::detail::resume_context*>(value);
 

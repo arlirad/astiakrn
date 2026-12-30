@@ -12,10 +12,7 @@
 namespace astia::core {
     namespace detail {
         inline u64 next_completion_generation() noexcept {
-#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST)
-            if (&next_resume_generation != nullptr)
-                return next_resume_generation();
-
+#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST) || __STDC_HOSTED__
             static u64 fallback = 1;
 
             return astia::atomic_ref<u64>(fallback).fetch_add(

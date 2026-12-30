@@ -99,6 +99,7 @@ namespace astia::core {
 
         inline resume_context* exchange_resume_context(resume_context* value) noexcept {
             auto& current = host_current_resume_context();
+
             auto* old     = current;
 
             current = value;
@@ -232,8 +233,9 @@ namespace astia::core {
         inline task_link* resume_root(task_link& link) noexcept {
             auto* root = &link;
 
-            while (root->parent != nullptr)
+            while (root->parent != nullptr) {
                 root = root->parent;
+            }
 
             return root;
         }
@@ -250,6 +252,7 @@ namespace astia::core {
             }
 
             resume_context local{};
+
             local.root    = root;
             local.pending = continuation;
 
@@ -257,6 +260,7 @@ namespace astia::core {
 
             while (local.pending) {
                 auto next     = local.pending;
+
                 local.pending = {};
 
                 next.resume();
