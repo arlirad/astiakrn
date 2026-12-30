@@ -386,7 +386,7 @@ ASTIA_TEST(msi_disable_restore_preserves_read_only_and_mme_bits) {
 ASTIA_TEST(msi_route_uses_secondary_capability_when_msix_is_primary) {
     reset();
 
-    auto pci                   = device();
+    auto pci = device();
 
     pci.msi_interrupt          = pci.interrupt;
     pci.interrupt.msix         = true;
@@ -410,7 +410,7 @@ ASTIA_TEST(msi_route_uses_secondary_capability_when_msix_is_primary) {
 ASTIA_TEST(msi_request_rejects_invalid_primary_descriptor) {
     reset();
 
-    auto pci                   = device();
+    auto pci = device();
 
     pci.interrupt.vector_count = 0;
     pci.interrupt_blocker      = astia::hw::pci_interrupt_blocker::invalid_capability;
