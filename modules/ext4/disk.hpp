@@ -175,6 +175,8 @@ namespace astia::ext4 {
         /// of one round trip at a time; callers fall back to read/write.
         io_read_batch_fn  read_batch  = nullptr;
         io_write_batch_fn write_batch = nullptr;
+        /// Largest transfer the backing device accepts; 0 means one block.
+        u32 max_transfer = 0;
     };
 
     class superblock {

@@ -20,6 +20,7 @@ namespace astia::ext4 {
         explicit space(volume& v);
 
         bool alloc_block(u64& block);
+        bool alloc_block_run(u64& block, u32 count);
         bool alloc_block_in_group(u32 group, u64& block);
         bool free_block(u64 block);
         /// Free the allocation unit that holds `block`, reporting whether the

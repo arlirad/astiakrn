@@ -118,6 +118,10 @@ namespace {
         public:
         image_blkdev() : blkdev("fake-ext4", 0, sector_size) {}
 
+        astia::u32 max_transfer() const override {
+            return 64 * 1024;
+        }
+
         u64 size() const {
             return image_bytes;
         }

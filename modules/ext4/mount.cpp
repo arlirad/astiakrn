@@ -970,7 +970,8 @@ namespace astia::ext4 {
                      static_cast<u64>(source_size),
                      _source->block_size(),
                      source_read_batch,
-                     source_write_batch};
+                     source_write_batch,
+                     _source->max_transfer()};
 
         if (!_volume.open(io, requested_writable))
             return false;
@@ -1152,7 +1153,8 @@ namespace astia::ext4 {
                      static_cast<u64>(source_size),
                      _source->block_size(),
                      source_read_batch,
-                     source_write_batch};
+                     source_write_batch,
+                     _source->max_transfer()};
 
         if (!task_ok(co_await _volume.open_async(io, requested_writable)))
             co_return false;
@@ -1961,8 +1963,60 @@ namespace astia::ext4 {
         u32 remaining = count;
 
         while (remaining != 0) {
+            const u32 within = static_cast<u32>(position % block_size);
+
+            if (within == 0 && remaining >= block_size) {
+                constexpr u32 batch_window = 256;
+                u32           batch        = remaining / block_size;
+
+                if (batch > batch_window)
+                    batch = batch_window;
+
+                u64       physical[batch_window]{};
+                const u32 logical = static_cast<u32>(position / block_size);
+
+                for (u32 i = 0; i < batch; ++i) {
+                    if (!extent::map(_volume, node, logical + i, physical[i]))
+                        return -EIO;
+                }
+
+                u32 i = 0;
+
+                while (i < batch) {
+                    if (physical[i] == 0) {
+                        for (u32 j = 0; j < block_size; ++j) {
+                            output[j] = 0;
+                        }
+
+                        output += block_size;
+                        position += block_size;
+                        remaining -= block_size;
+
+                        ++i;
+                        continue;
+                    }
+
+                    u32 run = i + 1;
+
+                    while (run < batch && physical[run] != 0) {
+                        ++run;
+                    }
+
+                    if (!_volume.read_blocks(physical + i, output, run - i))
+                        return -EIO;
+
+                    const u32 bytes = (run - i) * block_size;
+
+                    output += bytes;
+                    position += bytes;
+                    remaining -= bytes;
+                    i = run;
+                }
+
+                continue;
+            }
+
             const u32 logical  = static_cast<u32>(position / block_size);
-            const u32 within   = static_cast<u32>(position % block_size);
             const u32 need     = block_size - within;
             const u32 amount   = remaining < need ? remaining : need;
             u64       physical = 0;
@@ -2122,8 +2176,62 @@ namespace astia::ext4 {
         u8   scratch[4096]{};
 
         while (remaining != 0) {
+            const u32 within = static_cast<u32>(position % block_size);
+
+            if (within == 0 && remaining >= block_size) {
+                constexpr u32 batch_window = 256;
+                u32           batch        = remaining / block_size;
+
+                if (batch > batch_window)
+                    batch = batch_window;
+
+                u64       physical[batch_window]{};
+                const u32 logical = static_cast<u32>(position / block_size);
+                u64       run     = 0;
+
+                if (_volume.has_extents_feature() && _volume.allocation_unit() == 1 &&
+                    !node.is_inline() &&
+                    extent::map_or_alloc_run(_volume, _space, node, logical, batch,
+                                             run)) {
+                    for (u32 i = 0; i < batch; ++i) {
+                        physical[i] = run + i;
+                    }
+                }
+                else {
+                    for (u32 i = 0; i < batch; ++i) {
+                        if (!extent::map_or_alloc(_volume, _space, node, logical + i,
+                                                  physical[i])) {
+                            error = -ENOSPC;
+
+                            (void) reload_inode(node);
+
+                            break;
+                        }
+                    }
+                }
+
+                if (error != 0)
+                    break;
+
+                if (!_volume.write_home_blocks(physical, input, batch)) {
+                    error = -EIO;
+
+                    (void) reload_inode(node);
+
+                    break;
+                }
+
+                const u32 bytes = batch * block_size;
+
+                input += bytes;
+                position += bytes;
+                remaining -= bytes;
+                written += bytes;
+
+                continue;
+            }
+
             const u32  logical  = static_cast<u32>(position / block_size);
-            const u32  within   = static_cast<u32>(position % block_size);
             const u32  need     = block_size - within;
             const u32  amount   = remaining < need ? remaining : need;
             u64        existing = 0;
@@ -2239,8 +2347,65 @@ namespace astia::ext4 {
             if (token.canceled())
                 co_return static_cast<i64>(position - offset);
 
+            const u32 within = static_cast<u32>(position % block_size);
+
+            if (within == 0 && remaining >= block_size) {
+                constexpr u32 batch_window = 256;
+                u32           batch        = remaining / block_size;
+                if (batch > batch_window)
+                    batch = batch_window;
+
+                u64 physical[batch_window]{};
+
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    const u32 logical = static_cast<u32>(position / block_size);
+
+                    for (u32 i = 0; i < batch; ++i) {
+                        if (!extent::map(_volume, node, logical + i, physical[i]))
+                            co_return static_cast<i64>(-EIO);
+                    }
+                }
+
+                u32 i = 0;
+
+                while (i < batch) {
+                    if (physical[i] == 0) {
+                        for (u32 j = 0; j < block_size; ++j) {
+                            output[j] = 0;
+                        }
+
+                        output += block_size;
+                        position += block_size;
+                        remaining -= block_size;
+
+                        ++i;
+                        continue;
+                    }
+
+                    u32 run = i + 1;
+
+                    while (run < batch && physical[run] != 0) {
+                        ++run;
+                    }
+
+                    if (!task_ok(co_await _volume.read_blocks_async(physical + i, output,
+                                                                    run - i, token)))
+                        co_return static_cast<i64>(-EIO);
+
+                    const u32 bytes = (run - i) * block_size;
+
+                    output += bytes;
+                    position += bytes;
+                    remaining -= bytes;
+                    i = run;
+                }
+
+                continue;
+            }
+
             const u32 logical  = static_cast<u32>(position / block_size);
-            const u32 within   = static_cast<u32>(position % block_size);
             const u32 need     = block_size - within;
             const u32 amount   = remaining < need ? remaining : need;
             u64       physical = 0;
@@ -2352,8 +2517,64 @@ namespace astia::ext4 {
                 break;
             }
 
+            const u32 within = static_cast<u32>(position % block_size);
+
+            if (within == 0 && remaining >= block_size &&
+                _volume.attached_journal() == nullptr) {
+                constexpr u32 batch_window = 256;
+                u32           batch        = remaining / block_size;
+                if (batch > batch_window)
+                    batch = batch_window;
+
+                u64 physical[batch_window]{};
+
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    const u32 logical = static_cast<u32>(position / block_size);
+                    u64       run     = 0;
+
+                    if (_volume.has_extents_feature() && _volume.allocation_unit() == 1 &&
+                        !node.is_inline() &&
+                        extent::map_or_alloc_run(_volume, _space, node, logical, batch,
+                                                 run)) {
+                        for (u32 i = 0; i < batch; ++i) {
+                            physical[i] = run + i;
+                        }
+                    }
+                    else {
+                        for (u32 i = 0; i < batch; ++i) {
+                            if (!extent::map_or_alloc(_volume, _space, node, logical + i,
+                                                      physical[i])) {
+                                error = -ENOSPC;
+
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (error != 0)
+                    break;
+
+                if (!task_ok(co_await _volume.write_home_blocks_async(physical, input,
+                                                                      batch, token))) {
+                    error = -EIO;
+
+                    break;
+                }
+
+                const u32 bytes = batch * block_size;
+
+                input += bytes;
+                position += bytes;
+                remaining -= bytes;
+                written += bytes;
+
+                continue;
+            }
+
             const u32 logical  = static_cast<u32>(position / block_size);
-            const u32 within   = static_cast<u32>(position % block_size);
             const u32 need     = block_size - within;
             const u32 amount   = remaining < need ? remaining : need;
             u64       physical = 0;
