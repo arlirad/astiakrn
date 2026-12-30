@@ -167,6 +167,61 @@ namespace {
         assert(value.stop());
     }
 
+    void test_shared_irq_attaches_and_releases() {
+        prepare(false);
+
+        xhci_test::irq_available = true;
+
+        astia::hw::pci_device device = make_device();
+        controller            value{};
+
+        assert(value.start(&device) == 0);
+        assert(xhci_test::irq_attach_calls == 1);
+        assert(xhci_test::irq_listener != nullptr);
+        assert((xhci_test::load32(xhci_test::cap_length) & (1u << 2)) != 0);
+
+        xhci_test::test_irq.deliver();
+
+        assert(value.stop());
+        assert(xhci_test::irq_detach_calls == 1);
+        assert(xhci_test::irq_listener == nullptr);
+    }
+
+    void test_polled_irq_still_delivers_events() {
+        prepare(false);
+
+        xhci_test::irq_available = true;
+        xhci_test::irq_polled    = true;
+
+        astia::hw::pci_device device = make_device();
+        controller            value{};
+
+        assert(value.start(&device) == 0);
+        assert(xhci_test::irq_attach_calls == 1);
+        assert((xhci_test::load32(xhci_test::cap_length) & (1u << 2)) == 0);
+
+        trb transfer{};
+
+        transfer.control = trb_type_bits(trb_type::transfer_event) | trb_cycle;
+
+        trb port_change{};
+
+        port_change.control =
+            trb_type_bits(trb_type::port_status_change_event) | trb_cycle;
+
+        value.test_inject_event(0, transfer);
+        value.test_inject_event(1, port_change);
+
+        xhci_test::test_irq.deliver();
+
+        assert(value.test_port_change_pending());
+        assert(value.test_event_dequeue() == 2);
+        assert((xhci_test::load32(xhci_test::cap_length) & (1u << 2)) == 0);
+
+        assert(value.stop());
+        assert(xhci_test::irq_detach_calls == 1);
+    }
+
     void test_irq_event_ring_path() {
         prepare(false);
 
@@ -214,6 +269,8 @@ int main() {
     test_ac64_clear_uses_low_dma();
     test_ac64_clear_high_only_fails_without_programming();
     test_ac64_set_keeps_unlimited_dma();
+    test_shared_irq_attaches_and_releases();
+    test_polled_irq_still_delivers_events();
     test_irq_event_ring_path();
 
     return 0;

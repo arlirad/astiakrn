@@ -225,18 +225,33 @@ namespace astia::dev {
     }
 
     bool pci_irq::claim_source() {
-        const bool legacy = claim_legacy();
+        if (!_prefer_polled) {
+            if (claim_msix()) {
+                _active.store(true);
 
-        if (legacy || (!_prefer_polled && claim_msix())) {
+                return true;
+            }
+
+            // A failed MSI-X claim that could not release itself keeps its
+            // route: do not hide it behind MSI or the polled fallback.
+            if (_route.registered() || _route.active())
+                return false;
+
+            if (claim_msi()) {
+                _active.store(true);
+
+                return true;
+            }
+
+            if (_msi_route.registered() || _msi_route.active())
+                return false;
+        }
+
+        if (claim_legacy()) {
             _active.store(true);
 
             return true;
         }
-
-        // A failed MSI-X claim that could not release itself keeps its
-        // route: do not hide it behind the polled fallback.
-        if (_route.registered() || _route.active())
-            return false;
 
         // No hardware source: the platform (not the device) is at fault, so
         // fall back to the timer-backed source and keep the listener list.
@@ -368,10 +383,33 @@ namespace astia::dev {
         return true;
     }
 
+    bool pci_irq::claim_msi() {
+        if (_device == nullptr || astia::hw::pci_msi_capability(*_device) == nullptr)
+            return false;
+
+        if (!_msi_route.request(*_device, &pci_irq::vector_entry, this))
+            return false;
+
+        if (!_msi_route.program() || !_msi_route.enable()) {
+            if (!_msi_route.release())
+                return false;
+
+            _msi_route = {};
+
+            return false;
+        }
+
+        _legacy = false;
+        _line   = 0;
+
+        return true;
+    }
+
     bool pci_irq::release_source() {
         // A failed claim can leave a registered route behind even though the
         // source never became active; it still owns a vector and a mapping.
-        const bool has_route = _route.registered() || _route.active();
+        const bool has_route = _route.registered() || _route.active() ||
+                               _msi_route.registered() || _msi_route.active();
 
         if (!_active.load() && !has_route)
             return true;
@@ -431,9 +469,17 @@ namespace astia::dev {
         else if (!was_polled || has_route) {
             (void) _route.disable();
 
-            released = _route.release();
-            if (released)
+            const bool msix_released = _route.release();
+            if (msix_released)
                 _route = {};
+
+            (void) _msi_route.disable();
+
+            const bool msi_released = _msi_route.release();
+            if (msi_released)
+                _msi_route = {};
+
+            released = msix_released && msi_released;
         }
 
         if (!released)
@@ -462,7 +508,10 @@ namespace astia::dev {
         if (_legacy)
             return astia::arch::unmask_irq_handler(static_cast<u8>(_line));
 
-        return _route.unmask();
+        if (_route.registered())
+            return _route.unmask();
+
+        return _msi_route.unmask();
     }
 
     bool pci_irq::rebind(const astia::mm::shptr<astia::hw::pci_device_info>& info) {

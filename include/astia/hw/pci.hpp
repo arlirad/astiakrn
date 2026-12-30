@@ -116,9 +116,26 @@ namespace astia::hw {
         pci_capability capabilities[resource_limits::abi::pci_capability_count]{};
         pci_extended_capability
             extended_capabilities[resource_limits::abi::pci_extended_capability_count]{};
-        pci_interrupt_info    interrupt{};
+        pci_interrupt_info interrupt{};
+        /// MSI capability information kept even when MSI-X is the preferred
+        /// primary capability in `interrupt`, so a failed MSI-X route can
+        /// fall back to MSI on the same function.
+        pci_interrupt_info    msi_interrupt{};
         pci_interrupt_blocker interrupt_blocker = pci_interrupt_blocker::no_capability;
     };
+
+    /// The function's MSI capability, independent of whether MSI-X is also
+    /// present.  Manually constructed test devices that only fill in
+    /// `interrupt` are accepted when that descriptor itself describes MSI.
+    inline const pci_interrupt_info* pci_msi_capability(const pci_device& device) {
+        if (device.msi_interrupt.present)
+            return &device.msi_interrupt;
+
+        if (device.interrupt.present && !device.interrupt.msix)
+            return &device.interrupt;
+
+        return nullptr;
+    }
 
     class pci_device_info final : public hw::device {
         public:
@@ -321,6 +338,53 @@ namespace astia::hw {
         bool                   _enabled         = false;
     };
 
+    class pci_msi_route final {
+        public:
+        pci_msi_route() = default;
+        ~pci_msi_route();
+        pci_msi_route(const pci_msi_route&)            = delete;
+        pci_msi_route& operator=(const pci_msi_route&) = delete;
+        pci_msi_route(pci_msi_route&& other) noexcept;
+        pci_msi_route& operator=(pci_msi_route&& other) noexcept;
+
+        bool request(pci_device& device, arch::interrupt_vector_handler handler,
+                     void* context);
+        bool program();
+        bool enable();
+        bool unmask();
+        bool disable();
+        bool release();
+
+        bool active() const {
+            return _vector.valid();
+        }
+
+        bool registered() const {
+            return _registered;
+        }
+
+        bool programmed() const {
+            return _programmed;
+        }
+
+        bool enabled() const {
+            return _enabled;
+        }
+
+        public:
+        pci_device*            _device = nullptr;
+        arch::interrupt_vector _vector{};
+        u8                     _capability      = 0;
+        bool                   _is_64bit        = false;
+        bool                   _per_vector_mask = false;
+        bool                   _registered      = false;
+        bool                   _programmed      = false;
+        bool                   _vector_masked   = false;
+        bool                   _vector_unmasked = false;
+        bool                   _disable_pending = false;
+        bool                   _enabled         = false;
+    };
+
     bool pci_disable_msix(pci_device& device);
 
     inline bool pci_disable_msix(pci_device* device) {
@@ -331,6 +395,18 @@ namespace astia::hw {
 
     inline bool pci_restore_msix(pci_device* device, u16 original_control) {
         return device != nullptr && pci_restore_msix(*device, original_control);
+    }
+
+    bool pci_disable_msi(pci_device& device);
+
+    inline bool pci_disable_msi(pci_device* device) {
+        return device != nullptr && pci_disable_msi(*device);
+    }
+
+    bool pci_restore_msi(pci_device& device, u16 original_control);
+
+    inline bool pci_restore_msi(pci_device* device, u16 original_control) {
+        return device != nullptr && pci_restore_msi(*device, original_control);
     }
 
     u64 pci_bar_mapped(const pci_device& device, u8 index);
@@ -487,4 +563,12 @@ namespace astia::hw {
     bool pci_msix_unmask(pci_msix_route* route);
     bool pci_msix_disable(pci_msix_route* route);
     bool pci_msix_release(pci_msix_route* route);
+
+    bool pci_msi_request(pci_device* device, arch::interrupt_vector_handler handler,
+                         void* context, pci_msi_route* route);
+    bool pci_msi_program(pci_msi_route* route);
+    bool pci_msi_enable(pci_msi_route* route);
+    bool pci_msi_unmask(pci_msi_route* route);
+    bool pci_msi_disable(pci_msi_route* route);
+    bool pci_msi_release(pci_msi_route* route);
 } // namespace astia::hw

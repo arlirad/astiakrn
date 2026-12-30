@@ -1,3 +1,4 @@
+#include <astia/dev/pci_irq.hpp>
 #include <astia/di/context.hpp>
 #include <astia/hw/usb.hpp>
 #pragma once
@@ -38,8 +39,95 @@ namespace xhci_test {
     inline unsigned unmap_count         = 0;
     inline unsigned bus_master_enables  = 0;
     inline unsigned bus_master_disables = 0;
-    inline unsigned msix_disables       = 0;
-    inline unsigned msix_restores       = 0;
+
+    inline bool                 irq_available     = false;
+    inline bool                 irq_polled        = false;
+    inline bool                 irq_attach_result = true;
+    inline bool                 irq_detach_result = true;
+    inline bool                 irq_unmask_result = true;
+    inline unsigned             irq_attach_calls  = 0;
+    inline unsigned             irq_detach_calls  = 0;
+    inline unsigned             irq_unmask_calls  = 0;
+    inline bool                 irq_prefer_polled = false;
+    inline astia::dev::irqable* irq_listener      = nullptr;
+    inline bool                 irq_active        = false;
+
+    class fake_irq final : public astia::dev::irq {
+        public:
+        bool attach(astia::dev::irqable& value) override {
+            ++irq_attach_calls;
+
+            if (!irq_attach_result)
+                return false;
+
+            irq_listener = &value;
+            irq_active   = true;
+
+            return true;
+        }
+
+        bool detach(astia::dev::irqable& value) override {
+            if (irq_listener != &value)
+                return false;
+
+            ++irq_detach_calls;
+
+            if (!irq_detach_result)
+                return false;
+
+            irq_listener = nullptr;
+            irq_active   = false;
+
+            return true;
+        }
+
+        bool unmask() override {
+            ++irq_unmask_calls;
+
+            return irq_unmask_result;
+        }
+
+        bool active() const override {
+            return irq_active;
+        }
+
+        bool message_signaled() const override {
+            return irq_active && !irq_polled;
+        }
+
+        bool polled() const override {
+            return irq_polled;
+        }
+
+        u32 line() const override {
+            return 0;
+        }
+
+        void prefer_polled(bool value) override {
+            irq_prefer_polled = value;
+        }
+
+        void deliver() {
+            if (irq_listener != nullptr)
+                irq_listener->irq();
+        }
+    };
+
+    inline fake_irq test_irq{};
+
+    inline void reset_irq() {
+        irq_available     = false;
+        irq_polled        = false;
+        irq_attach_result = true;
+        irq_detach_result = true;
+        irq_unmask_result = true;
+        irq_attach_calls  = 0;
+        irq_detach_calls  = 0;
+        irq_unmask_calls  = 0;
+        irq_prefer_polled = false;
+        irq_listener      = nullptr;
+        irq_active        = false;
+    }
 
     inline void store32(unsigned offset, u32 value) {
         *reinterpret_cast<volatile u32*>(bar + offset) = value;
@@ -93,8 +181,8 @@ namespace xhci_test {
         unmap_count            = 0;
         bus_master_enables     = 0;
         bus_master_disables    = 0;
-        msix_disables          = 0;
-        msix_restores          = 0;
+
+        reset_irq();
     }
 
     struct test_mmio {
@@ -358,18 +446,6 @@ namespace astia::hw {
         return true;
     }
 
-    bool pci_disable_msix(pci_device&) {
-        ++xhci_test::msix_disables;
-
-        return true;
-    }
-
-    bool pci_restore_msix(pci_device&, u16) {
-        ++xhci_test::msix_restores;
-
-        return true;
-    }
-
     bool pci_map_bar(pci_device& device, u8 index) {
         device.bars[index].mapped_valid = true;
 
@@ -401,60 +477,13 @@ namespace astia::hw {
     bool pci_write16(const pci_device&, u16, u16) {
         return true;
     }
-
-    pci_msix_route::~pci_msix_route() = default;
-
-    pci_msix_route& pci_msix_route::operator=(pci_msix_route&&) noexcept = default;
-
-    bool pci_msix_route::request(pci_device&, arch::interrupt_vector_handler, void*) {
-        return false;
-    }
-
-    bool pci_msix_route::program() {
-        return false;
-    }
-
-    bool pci_msix_route::enable() {
-        return false;
-    }
-
-    bool pci_msix_route::unmask() {
-        return false;
-    }
-
-    bool pci_msix_route::disable() {
-        return false;
-    }
-
-    bool pci_msix_route::release() {
-        return false;
-    }
-
-    bool pci_msix_request(pci_device*, arch::interrupt_vector_handler, void*,
-                          pci_msix_route*) {
-        return false;
-    }
-
-    bool pci_msix_program(pci_msix_route*) {
-        return false;
-    }
-
-    bool pci_msix_enable(pci_msix_route*) {
-        return false;
-    }
-
-    bool pci_msix_unmask(pci_msix_route*) {
-        return false;
-    }
-
-    bool pci_msix_disable(pci_msix_route*) {
-        return false;
-    }
-
-    bool pci_msix_release(pci_msix_route*) {
-        return true;
-    }
 } // namespace astia::module
+
+namespace astia::dev {
+    irq* pci_irq_for(astia::hw::pci_device&) {
+        return xhci_test::irq_available ? &xhci_test::test_irq : nullptr;
+    }
+} // namespace astia::dev
 
 namespace astia::module {
     void log(const char*, const char*) {}

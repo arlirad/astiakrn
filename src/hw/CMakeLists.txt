@@ -7,6 +7,7 @@ add_library(hw STATIC
         platform.cpp
         usb.cpp
         pci_msix.cpp
+        pci_msi.cpp
 )
 
 # The platform bus interprets device trees through the shared FDT reader in

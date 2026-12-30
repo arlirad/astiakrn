@@ -9,6 +9,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/dev/pci_irq.hpp>
 #include <astia/di/context.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/usb.hpp>
@@ -191,7 +192,9 @@ namespace astia::usb::xhci {
             ecm,
         };
 
-        class controller final : public enumeration_transport, public function_host {
+        class controller final : public enumeration_transport,
+                                 public function_host,
+                                 public astia::dev::irqable {
             astia::hw::pci_device*    pci_ = nullptr;
             mmio                      common_{};
             mmio                      doorbells_{};
@@ -235,14 +238,14 @@ namespace astia::usb::xhci {
             bool                       started_          = false;
             bool                       quarantined_      = false;
             astia::hw::pci_mmio_region bar_{};
-            astia::hw::pci_msix_route  irq_route_{};
+            astia::dev::irq*           irq_source_  = nullptr;
+            bool                       irq_claimed_ = false;
             astia::atomic<bool>        irq_active_{false};
+            astia::atomic<bool>        irq_hardware_{false};
             astia::atomic<unsigned>    irq_depth_{0};
             bool                       bus_master_changed_ = false;
             bool                       memory_changed_     = false;
-            bool                       msix_modified_      = false;
             uint16_t                   original_command_   = 0;
-            uint16_t                   original_msix_      = 0;
 
             astia::core::spinlock       keyboard_lock_{};
             astia::input::device_handle keyboard_input_{};
@@ -829,12 +832,6 @@ namespace astia::usb::xhci {
             }
 
             void rollback_pci() {
-                if (msix_modified_) {
-                    (void) astia::hw::pci_restore_msix(pci_, original_msix_);
-
-                    msix_modified_ = false;
-                }
-
                 if (bar_)
                     (void) bar_.release();
 
@@ -1150,14 +1147,16 @@ namespace astia::usb::xhci {
                     0x18, (event_physical_ + event_dequeue_ * sizeof(trb)) |
                               (uint64_t{1} << 3));
 
-                const uint32_t iman = runtime_.read<uint32_t>(0x00);
+                const uint32_t iman   = runtime_.read<uint32_t>(0x00);
+                const uint32_t enable = irq_hardware_.load(astia::memory_order::acquire)
+                                            ? interrupter_enable
+                                            : 0u;
 
-                runtime_.write<uint32_t>(0x00,
-                                         iman | interrupter_pending | interrupter_enable);
+                runtime_.write<uint32_t>(0x00, iman | interrupter_pending | enable);
             }
 
-            static void irq_entry(void* context) {
-                static_cast<controller*>(context)->interrupt();
+            void irq() override {
+                interrupt();
             }
 
             void interrupt() {
@@ -1173,9 +1172,12 @@ namespace astia::usb::xhci {
                     // lands during the drain raises a fresh interrupt instead
                     // of being folded into this one.
                     const uint32_t iman = runtime_.read<uint32_t>(0x00);
+                    const uint32_t enable =
+                        irq_hardware_.load(astia::memory_order::acquire)
+                            ? interrupter_enable
+                            : 0u;
 
-                    runtime_.write<uint32_t>(0x00, iman | interrupter_pending |
-                                                       interrupter_enable);
+                    runtime_.write<uint32_t>(0x00, iman | interrupter_pending | enable);
 
                     drain_events();
                 }
@@ -1190,56 +1192,72 @@ namespace astia::usb::xhci {
             }
 
             bool request_irq() {
-                if (pci_ == nullptr || !pci_->interrupt.msix)
+                if (pci_ == nullptr || irq_claimed_)
                     return false;
 
-                if (!astia::hw::pci_msix_request(pci_, irq_entry, this, &irq_route_))
+                astia::dev::irq* source = astia::dev::pci_irq_for(*pci_);
+                if (source == nullptr)
                     return false;
 
-                if (!astia::hw::pci_msix_program(&irq_route_) ||
-                    !astia::hw::pci_msix_enable(&irq_route_)) {
-                    (void) astia::hw::pci_msix_release(&irq_route_);
+                irq_source_ = source;
 
-                    return false;
-                }
+                use(*source);
 
-                // The route owns the MSI-X control state from here on;
-                // rollback must not restore firmware's unprogrammed vectors.
-                msix_modified_ = false;
-
-                // Publish ownership before the vector is unmasked: the
-                // handler must never dismiss an interrupt it does not own.
+                // Publish ownership before the source can dispatch: the
+                // handler must never touch a torn-down event ring.
                 irq_active_.store(true, astia::memory_order::release);
 
-                if (!astia::hw::pci_msix_unmask(&irq_route_)) {
+                if (!claim()) {
                     irq_active_.store(false, astia::memory_order::release);
-                    (void) astia::hw::pci_msix_disable(&irq_route_);
-                    (void) astia::hw::pci_msix_release(&irq_route_);
+
+                    irq_source_ = nullptr;
 
                     return false;
                 }
 
-                log_value<xhci_logs>(
-                    "msi-x control",
-                    astia::hw::pci_read16(
-                        *pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2)));
+                irq_claimed_ = true;
 
-                return true;
+                const bool hardware = !source->polled();
+
+                irq_hardware_.store(hardware, astia::memory_order::release);
+
+                if (hardware)
+                    log_value<xhci_logs>("irq line", source->line());
+
+                return hardware;
             }
 
             void release_irq() {
-                if (!irq_active_.load(astia::memory_order::acquire))
-                    return;
+                const bool was_active =
+                    irq_active_.exchange(false, astia::memory_order::acq_rel);
 
-                irq_active_.store(false, astia::memory_order::release);
+                irq_hardware_.store(false, astia::memory_order::release);
 
-                (void) astia::hw::pci_msix_disable(&irq_route_);
-                (void) astia::hw::pci_msix_release(&irq_route_);
+                if (irq_claimed_) {
+                    bool detached = false;
+
+                    for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                        if (astia::dev::irqable::release()) {
+                            detached = true;
+
+                            break;
+                        }
+
+                        astia::arch::cpu::relax();
+                    }
+
+                    if (detached) {
+                        irq_claimed_ = false;
+                        irq_source_  = nullptr;
+                    }
+                }
 
                 // Wait out a handler that already passed the irq_active_
                 // check before the BAR or its DMA is torn down.
-                while (irq_depth_.load(astia::memory_order::acquire) != 0) {
-                    astia::arch::cpu::relax();
+                if (was_active) {
+                    while (irq_depth_.load(astia::memory_order::acquire) != 0) {
+                        astia::arch::cpu::relax();
+                    }
                 }
             }
 
@@ -3303,30 +3321,14 @@ namespace astia::usb::xhci {
                     return rollback_pci(), -19;
                 }
 
-                if (pci_->interrupt.msix)
-                    original_msix_ = astia::hw::pci_read16(
-                        pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2));
-
-                if (!astia::hw::pci_disable_msix(pci_)) {
-                    xhci_logs::info("msi-x disable failed");
-
-                    return rollback_pci(), -19;
-                }
-
-                msix_modified_ = pci_->interrupt.msix;
-
                 if (!map_bar(*pci_, bar_)) {
                     xhci_logs::info("bar map failed");
                     rollback_pci();
 #ifdef ASTIA_USB_TEST_BAR_MAP_FAILURE
-                    const uint16_t control = astia::hw::pci_read16(
-                        pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2));
                     const uint16_t command = astia::hw::pci_read16(pci_, 0x04);
 
-                    const bool restored =
-                        (control & 0xc000u) == (original_msix_ & 0xc000u) &&
-                        (command & 4u) == (original_command_ & 4u) &&
-                        !pci_->bars[0].mapped_valid;
+                    const bool restored = (command & 4u) == (original_command_ & 4u) &&
+                                          !pci_->bars[0].mapped_valid;
 
                     test_logs::info("%s", restored ? "rollback-ok" : "rollback-failed");
 #endif
@@ -3852,7 +3854,7 @@ astia::core::task<void> module_main() {
         astia::di::current().resolve<astia::hw::driver_registry>()->register_driver(
             astia::usb::xhci::driver, handle, astia::hw::kernel_owner,
             astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
-                astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
+                astia::hw::driver_resource_irq | astia::hw::driver_resource_async);
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
 

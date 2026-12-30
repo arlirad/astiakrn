@@ -268,6 +268,11 @@ ASTIA_TEST(pci_enumerates_caps_bars_and_filters) {
     ASTIA_CHECK(device->interrupt.msix);
     ASTIA_CHECK(device->interrupt.vector_count == 4);
     ASTIA_CHECK(device->interrupt.vector_capable == 4);
+    ASTIA_CHECK(device->msi_interrupt.present);
+    ASTIA_CHECK(!device->msi_interrupt.msix);
+    ASTIA_CHECK(device->msi_interrupt.is_64bit);
+    ASTIA_CHECK(device->msi_interrupt.capability == 0x50);
+    ASTIA_CHECK(astia::hw::pci_msi_capability(*device) == &device->msi_interrupt);
     ASTIA_CHECK(astia::hw::pci_interrupt_status(*device) ==
                 astia::hw::pci_interrupt_blocker::msix_table_unmapped);
 
@@ -296,8 +301,24 @@ ASTIA_TEST(pci_msi_reports_enabled_and_capable_vector_counts) {
     ASTIA_CHECK(device->capability_count == 1);
     ASTIA_CHECK(device->interrupt.vector_capable == 8);
     ASTIA_CHECK(device->interrupt.vector_count == 2);
+    ASTIA_CHECK(device->msi_interrupt.present);
+    ASTIA_CHECK(astia::hw::pci_msi_capability(*device) == &device->msi_interrupt);
     ASTIA_CHECK(astia::hw::pci_interrupt_status(*device) ==
-                astia::hw::pci_interrupt_blocker::no_vector_router);
+                astia::hw::pci_interrupt_blocker::none);
+}
+
+ASTIA_TEST(pci_msi_reports_per_vector_masking) {
+    const auto* device = enumerate_msi_only(0x0197);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device == nullptr)
+        return;
+
+    ASTIA_CHECK(device->interrupt.per_vector_mask);
+    ASTIA_CHECK(device->msi_interrupt.per_vector_mask);
+    ASTIA_CHECK(astia::hw::pci_interrupt_status(*device) ==
+                astia::hw::pci_interrupt_blocker::none);
 }
 
 ASTIA_TEST(pci_msi_rejects_enable_above_capable) {

@@ -8,10 +8,11 @@
 #include <astia/mm/shptr.hpp>
 
 namespace astia::dev {
-    /// Interrupt source of one PCI function: the legacy INTx line when the
-    /// platform routed one, otherwise an MSI-X vector.  The handle is shared
-    /// by every listener of the source; the source is claimed while at least
-    /// one listener is attached.
+    /// Interrupt source of one PCI function.  The source chooses the first
+    /// usable message-signaled route (MSI-X, then MSI), falls back to the
+    /// platform-routed legacy INTx line, and finally to a timer-backed polled
+    /// source.  The handle is shared by every listener of the source; the
+    /// source is claimed while at least one listener is attached.
     ///
     /// INTx lines are shared between functions too.  The controller mask is
     /// line-wide (the arch layer's mask/unmask gates every user), while the
@@ -32,7 +33,7 @@ namespace astia::dev {
         pci_irq& operator=(const pci_irq&) = delete;
 
         /// Bind the slot to a device and keep it alive: the registry may be
-        /// cleared before the source is torn down, and releasing an MSI-X
+        /// cleared before the source is torn down, and releasing a message
         /// route still needs the device's config space and BAR state.
         void reset(const astia::mm::shptr<astia::hw::pci_device_info>& device) {
             _device_ref = device;
@@ -78,6 +79,7 @@ namespace astia::dev {
         bool release_source();
         bool claim_legacy();
         bool claim_msix();
+        bool claim_msi();
 
         /// Point a spent slot at the device now occupying its registry
         /// index.  Refused while a listener or an in-flight dispatch still
@@ -104,6 +106,7 @@ namespace astia::dev {
         astia::mm::shptr<astia::hw::pci_device_info> _device_ref{};
         astia::hw::pci_device*                       _device = nullptr;
         astia::hw::pci_msix_route                    _route{};
+        astia::hw::pci_msi_route                     _msi_route{};
         astia::arch::irq_callback                    _callback{};
         polled_irq                                   _polled{};
         irqable*                                     _listeners[max_listeners]{};
