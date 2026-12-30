@@ -337,10 +337,11 @@ namespace astia::fat {
 
         _geo = geo;
 
-        _fsinfo_valid  = false;
-        _fsinfo_dirty  = false;
-        _free_clusters = unknown_count;
-        _next_free     = unknown_count;
+        _fsinfo_valid     = false;
+        _fsinfo_dirty     = false;
+        _free_clusters    = unknown_count;
+        _next_free        = unknown_count;
+        _fat_cache_sector = ~u64{0};
 
         if (_geo.fsinfo_sector != 0) {
             if (!co_await checked(read_fsinfo_async(token))) {
@@ -497,38 +498,51 @@ namespace astia::fat {
 
         auto* output = static_cast<u8*>(buffer);
 
+        const u32 sector = _io.sector_size;
+        u32       burst  = _io.max_transfer >= sector ? _io.max_transfer : sector;
+
+        burst = (burst / sector) * sector;
+
+        if (burst == 0)
+            burst = sector;
+
         u64 position  = offset;
         usz remaining = length;
 
         while (remaining != 0) {
-            const u64 sector  = _io.sector_size;
-            const u64 aligned = position & ~(sector - 1);
+            const u64 aligned = position & ~(static_cast<u64>(sector) - 1);
             const u32 within  = static_cast<u32>(position - aligned);
-            const u32 span    = _io.sector_size - within;
-            const usz amount  = remaining < span ? remaining : span;
 
-            if (within == 0 && amount == sector) {
-                auto result = co_await _io.read(
-                    _io.context, output, static_cast<u32>(amount), position, token);
+            if (within == 0 && remaining >= sector) {
+                const usz want  = remaining < burst ? remaining : burst;
+                const u32 chunk = static_cast<u32>((want / sector) * sector);
 
-                if (!result || result.value != static_cast<i64>(amount))
+                auto result =
+                    co_await _io.read(_io.context, output, chunk, position, token);
+
+                if (!result || result.value != static_cast<i64>(chunk))
                     co_return false;
+
+                output += chunk;
+                position += chunk;
+                remaining -= chunk;
             }
             else {
-                u8 scratch[sector_size_max];
+                const u32 span   = sector - within;
+                const usz amount = remaining < span ? remaining : span;
+                u8        scratch[sector_size_max];
 
-                if (!co_await checked(
-                        read_sector_async(aligned, _io.sector_size, scratch, token)))
+                if (!co_await checked(read_sector_async(aligned, sector, scratch, token)))
                     co_return false;
 
                 for (usz i = 0; i < amount; ++i) {
                     output[i] = scratch[within + i];
                 }
-            }
 
-            output += amount;
-            position += amount;
-            remaining -= amount;
+                output += amount;
+                position += amount;
+                remaining -= amount;
+            }
         }
 
         co_return true;
@@ -544,31 +558,49 @@ namespace astia::fat {
 
         const auto* input = static_cast<const u8*>(buffer);
 
+        const u32 sector = _io.sector_size;
+        u32       burst  = _io.max_transfer >= sector ? _io.max_transfer : sector;
+
+        burst = (burst / sector) * sector;
+
+        if (burst == 0)
+            burst = sector;
+
         u64 position  = offset;
         usz remaining = length;
 
         while (remaining != 0) {
-            const u64 sector  = _io.sector_size;
-            const u64 aligned = position & ~(sector - 1);
+            const u64 aligned = position & ~(static_cast<u64>(sector) - 1);
             const u32 within  = static_cast<u32>(position - aligned);
-            const u32 span    = _io.sector_size - within;
-            const usz amount  = remaining < span ? remaining : span;
 
-            if (within == 0 && amount == sector) {
-                if (!co_await checked(write_sector_async(
-                        aligned, static_cast<u32>(amount), input, token)))
+            if (within == 0 && remaining >= sector) {
+                const usz want  = remaining < burst ? remaining : burst;
+                const u32 chunk = static_cast<u32>((want / sector) * sector);
+
+                auto result =
+                    co_await _io.write(_io.context, input, chunk, position, token);
+
+                if (!result || result.value != static_cast<i64>(chunk)) {
+                    _failed = true;
+
                     co_return false;
+                }
+
+                input += chunk;
+                position += chunk;
+                remaining -= chunk;
             }
             else {
-                u64 sector_end = aligned + _io.sector_size;
+                const u64 sector_end = aligned + sector;
 
                 if (sector_end > _io.size)
                     co_return false;
 
-                u8 scratch[sector_size_max];
+                const u32 span   = sector - within;
+                const usz amount = remaining < span ? remaining : span;
+                u8        scratch[sector_size_max];
 
-                if (!co_await checked(
-                        read_sector_async(aligned, _io.sector_size, scratch, token)))
+                if (!co_await checked(read_sector_async(aligned, sector, scratch, token)))
                     co_return false;
 
                 for (usz i = 0; i < amount; ++i) {
@@ -576,13 +608,13 @@ namespace astia::fat {
                 }
 
                 if (!co_await checked(
-                        write_sector_async(aligned, _io.sector_size, scratch, token)))
+                        write_sector_async(aligned, sector, scratch, token)))
                     co_return false;
-            }
 
-            input += amount;
-            position += amount;
-            remaining -= amount;
+                input += amount;
+                position += amount;
+                remaining -= amount;
+            }
         }
 
         co_return true;
@@ -600,6 +632,22 @@ namespace astia::fat {
         return result && result.value;
     }
 
+    core::task<bool> volume::ensure_fat_cache_async(u64 offset, core::cltoken token) {
+        const u32 bps     = _geo.bytes_per_sector;
+        const u64 sector  = offset / bps;
+        const u64 aligned = sector * bps;
+
+        if (_fat_cache_sector == sector)
+            co_return true;
+
+        if (!co_await checked(read_bytes_async(aligned, _fat_cache, bps, token)))
+            co_return false;
+
+        _fat_cache_sector = sector;
+
+        co_return true;
+    }
+
     core::task<bool> volume::read_fat_async(u32 cluster, u32& value,
                                             core::cltoken token) {
         if (!valid_cluster(cluster))
@@ -607,12 +655,23 @@ namespace astia::fat {
 
         const u64 offset =
             fat_base_offset(_geo, _geo.active_fat) + fat_entry_byte(_geo, cluster);
-        const u32 width = fat_entry_width(_geo);
+        const u32 width  = fat_entry_width(_geo);
+        const u32 bps    = _geo.bytes_per_sector;
+        const u32 within = static_cast<u32>(offset % bps);
 
         u8 raw[4]{};
 
-        if (!co_await checked(read_bytes_async(offset, raw, width, token)))
+        if (within + width <= bps) {
+            if (!co_await checked(ensure_fat_cache_async(offset, token)))
+                co_return false;
+
+            for (u32 i = 0; i < width; ++i) {
+                raw[i] = _fat_cache[within + i];
+            }
+        }
+        else if (!co_await checked(read_bytes_async(offset, raw, width, token))) {
             co_return false;
+        }
 
         value = decode_fat_entry(_geo, raw, cluster);
 
@@ -627,11 +686,23 @@ namespace astia::fat {
         const u32 width = fat_entry_width(_geo);
         const u64 active_offset =
             fat_base_offset(_geo, _geo.active_fat) + fat_entry_byte(_geo, cluster);
+        const u32  bps    = _geo.bytes_per_sector;
+        const u32  within = static_cast<u32>(active_offset % bps);
+        const bool cached = within + width <= bps;
 
         u8 raw[4]{};
 
-        if (!co_await checked(read_bytes_async(active_offset, raw, width, token)))
+        if (cached) {
+            if (!co_await checked(ensure_fat_cache_async(active_offset, token)))
+                co_return false;
+
+            for (u32 i = 0; i < width; ++i) {
+                raw[i] = _fat_cache[within + i];
+            }
+        }
+        else if (!co_await checked(read_bytes_async(active_offset, raw, width, token))) {
             co_return false;
+        }
 
         if (_geo.fat_bits == 12) {
             u16 word = load16(raw);
@@ -659,6 +730,88 @@ namespace astia::fat {
 
             if (!co_await checked(write_bytes_async(offset, raw, width, token)))
                 co_return false;
+        }
+
+        if (cached) {
+            for (u32 i = 0; i < width; ++i) {
+                _fat_cache[within + i] = raw[i];
+            }
+        }
+        else {
+            _fat_cache_sector = ~u64{0};
+        }
+
+        co_return true;
+    }
+
+    core::task<bool> volume::write_fat_range_async(u32 first, u32 count, bool link,
+                                                   core::cltoken token) {
+        if (!_writable || count == 0 || !valid_cluster(first))
+            co_return false;
+
+        const u32 last = first + count - 1;
+
+        if (!valid_cluster(last))
+            co_return false;
+
+        if (_geo.fat_bits == 12) {
+            for (u32 i = 0; i < count; ++i) {
+                const u32 cluster = first + i;
+                const u32 value =
+                    link ? (cluster == last ? eoc_value() : cluster + 1) : cluster_free;
+
+                if (!co_await checked(write_fat_async(cluster, value, token)))
+                    co_return false;
+            }
+
+            co_return true;
+        }
+
+        const u32 bps         = _geo.bytes_per_sector;
+        const u64 active_base = fat_base_offset(_geo, _geo.active_fat);
+        const u32 copies      = _geo.mirror_fats ? _geo.fat_count : 1;
+        const u32 copy_first  = _geo.mirror_fats ? 0 : _geo.active_fat;
+
+        u32 cluster = first;
+
+        while (cluster <= last) {
+            const u64 entry_byte    = fat_entry_byte(_geo, cluster);
+            const u64 sector_in_fat = (entry_byte / bps) * bps;
+            const u64 sector_base   = active_base + sector_in_fat;
+            const u64 sector_end    = sector_in_fat + bps;
+            u8        sector[sector_size_max];
+
+            if (!co_await checked(read_bytes_async(sector_base, sector, bps, token)))
+                co_return false;
+
+            while (cluster <= last && fat_entry_byte(_geo, cluster) < sector_end) {
+                const u32 value =
+                    link ? (cluster == last ? eoc_value() : cluster + 1) : cluster_free;
+                const u64 within = fat_entry_byte(_geo, cluster) - sector_in_fat;
+
+                if (_geo.fat_bits == 16)
+                    store16(sector + within, static_cast<u16>(value));
+                else
+                    store32(sector + within, (load32(sector + within) & 0xF0000000u) |
+                                                 (value & cluster_mask));
+
+                ++cluster;
+            }
+
+            for (u32 copy = copy_first; copy < copy_first + copies; ++copy) {
+                const u64 offset = fat_base_offset(_geo, copy) + sector_in_fat;
+
+                if (!co_await checked(write_bytes_async(offset, sector, bps, token)))
+                    co_return false;
+            }
+
+            if (sector_base % bps == 0) {
+                _fat_cache_sector = sector_base / bps;
+
+                for (u32 i = 0; i < bps; ++i) {
+                    _fat_cache[i] = sector[i];
+                }
+            }
         }
 
         co_return true;
@@ -710,14 +863,21 @@ namespace astia::fat {
         co_return true;
     }
 
-    core::task<bool> volume::scan_free_async(u32 first, u32 last, u32& out,
-                                             core::cltoken token) {
+    core::task<bool> volume::scan_free_run_async(u32 first, u32 last, u32 max_run,
+                                                 u32& out, u32& count,
+                                                 core::cltoken token) {
+        if (max_run == 0 || first >= last)
+            co_return false;
+
         const u32 bps   = _geo.bytes_per_sector;
         const u64 base  = fat_base_offset(_geo, _geo.active_fat);
         const u32 width = fat_entry_width(_geo);
 
         u32 cached_sector = ~u32{0};
         u8  sector[sector_size_max];
+
+        u32 run_start  = 0;
+        u32 run_length = 0;
 
         for (u32 cluster = first; cluster < last; ++cluster) {
             const u64 byte         = fat_entry_byte(_geo, cluster);
@@ -748,13 +908,80 @@ namespace astia::fat {
             }
 
             if (value == cluster_free) {
-                out = cluster;
+                if (run_length == 0)
+                    run_start = cluster;
+
+                ++run_length;
+
+                if (run_length >= max_run) {
+                    out   = run_start;
+                    count = run_length;
+
+                    co_return true;
+                }
+            }
+            else if (run_length != 0) {
+                out   = run_start;
+                count = run_length;
 
                 co_return true;
             }
         }
 
+        if (run_length != 0) {
+            out   = run_start;
+            count = run_length;
+
+            co_return true;
+        }
+
         co_return false;
+    }
+
+    core::task<bool> volume::scan_free_async(u32 first, u32 last, u32& out,
+                                             core::cltoken token) {
+        u32 count = 0;
+
+        co_return co_await checked(
+            scan_free_run_async(first, last, 1, out, count, token));
+    }
+
+    core::task<bool> volume::allocate_cluster_run_async(u32 hint, u32 requested,
+                                                        u32& first, u32& count,
+                                                        core::cltoken token) {
+        if (!_writable || requested == 0)
+            co_return false;
+
+        const u32 limit = _geo.cluster_count + 2;
+        const u32 start = valid_cluster(hint) ? hint : 2;
+
+        u32 found = 0;
+        u32 run   = 0;
+
+        if (!co_await checked(
+                scan_free_run_async(start, limit, requested, found, run, token))) {
+            if (start <= 2 || !co_await checked(scan_free_run_async(2, start, requested,
+                                                                    found, run, token)))
+                co_return false;
+        }
+
+        if (run == 0 || run > requested)
+            co_return false;
+
+        if (!co_await checked(write_fat_range_async(found, run, true, token)))
+            co_return false;
+
+        if (_free_clusters != unknown_count)
+            _free_clusters = _free_clusters >= run ? _free_clusters - run : 0;
+
+        const u32 last_cluster = found + run - 1;
+
+        _next_free    = last_cluster + 1 < limit ? last_cluster + 1 : 2;
+        _fsinfo_dirty = true;
+        first         = found;
+        count         = run;
+
+        co_return true;
     }
 
     core::task<bool> volume::allocate_cluster_async(u32 hint, u32& out,
@@ -814,8 +1041,11 @@ namespace astia::fat {
 
         const u32 limit = _geo.cluster_count + 2;
 
-        u32 current = start;
-        u32 steps   = 0;
+        u32  current   = start;
+        u32  steps     = 0;
+        u32  run_start = start;
+        u32  run_count = 1;
+        bool pending   = true;
 
         while (valid_cluster(current) && steps < limit) {
             u32 next = 0;
@@ -823,21 +1053,58 @@ namespace astia::fat {
             if (!co_await checked(read_fat_async(current, next, token)))
                 co_return false;
 
-            if (!co_await checked(write_fat_async(current, cluster_free, token)))
+            const bool end = next < 2 || next >= eoc_min() || next == bad_value() ||
+                             !valid_cluster(next);
+            const bool contiguous = !end && next == current + 1;
+
+            if (contiguous) {
+                current = next;
+
+                ++run_count;
+                ++steps;
+
+                continue;
+            }
+
+            if (!co_await checked(
+                    write_fat_range_async(run_start, run_count, false, token)))
                 co_return false;
 
-            if (_free_clusters != unknown_count && _free_clusters < _geo.cluster_count)
-                ++_free_clusters;
+            pending = false;
+
+            if (_free_clusters != unknown_count) {
+                const u64 total = static_cast<u64>(_free_clusters) + run_count;
+
+                _free_clusters = total > _geo.cluster_count ? _geo.cluster_count
+                                                            : static_cast<u32>(total);
+            }
 
             _fsinfo_dirty = true;
 
-            if (next < 2 || next >= eoc_min() || next == bad_value() ||
-                !valid_cluster(next))
+            if (end)
                 break;
 
-            current = next;
+            current   = next;
+            run_start = next;
+            run_count = 1;
+            pending   = true;
 
             ++steps;
+        }
+
+        if (pending) {
+            if (!co_await checked(
+                    write_fat_range_async(run_start, run_count, false, token)))
+                co_return false;
+
+            if (_free_clusters != unknown_count) {
+                const u64 total = static_cast<u64>(_free_clusters) + run_count;
+
+                _free_clusters = total > _geo.cluster_count ? _geo.cluster_count
+                                                            : static_cast<u32>(total);
+            }
+
+            _fsinfo_dirty = true;
         }
 
         co_return true;
@@ -852,9 +1119,8 @@ namespace astia::fat {
         const u64 base = cluster_offset(cluster);
 
         for (u32 done = 0; done < _geo.cluster_bytes;) {
-            const u32 span = _geo.cluster_bytes - done;
-            const u32 amount =
-                span < _geo.bytes_per_sector ? span : _geo.bytes_per_sector;
+            const u32 span   = _geo.cluster_bytes - done;
+            const u32 amount = span < sector_size_max ? span : sector_size_max;
 
             if (!co_await checked(write_bytes_async(base + done, zeros, amount, token)))
                 co_return false;

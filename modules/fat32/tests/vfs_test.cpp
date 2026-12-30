@@ -313,6 +313,10 @@ namespace {
             return ok;
         }
 
+        u32 max_transfer() const override {
+            return 64 * 1024;
+        }
+
         protected:
         long read_blocks(void* buffer, u32 length, u64 offset) override {
             std::memcpy(buffer, _image + offset, length);
@@ -548,6 +552,33 @@ ASTIA_TEST(fat_vfs_create_write_rename_and_remove) {
     ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/NEWDIR/NESTED.BIN", false) == 0);
     ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/NEWDIR", true) == 0);
 
+    // Exercise a multi-cluster contiguous run through the VFS write/read path.
+    constexpr u32 big_size = 128 * 1024;
+    u8            big[big_size];
+
+    for (u32 i = 0; i < big_size; ++i) {
+        big[i] = static_cast<u8>((i * 31u + 7u) & 0xFFu);
+    }
+
+    auto big_file = astia::fs::open("/tmp/fat/BIG.BIN",
+                                    ASTIA_AIO_O_RDWR | ASTIA_AIO_O_CREAT, nullptr);
+
+    ASTIA_CHECK(big_file);
+    ASTIA_CHECK(big_file && big_file->write(big, big_size) == big_size);
+    ASTIA_CHECK(big_file && big_file->seek(0, 0) == 0);
+
+    std::memset(big, 0, sizeof big);
+
+    ASTIA_CHECK(big_file && big_file->read(big, big_size) == big_size);
+
+    for (u32 i = 0; i < big_size; ++i) {
+        ASTIA_CHECK(big[i] == static_cast<u8>((i * 31u + 7u) & 0xFFu));
+    }
+
+    big_file = {};
+
+    ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/BIG.BIN", false) == 0);
+
     const char* dump_path = std::getenv("FAT_TEST_IMAGE");
     if (dump_path != nullptr)
         ASTIA_CHECK(fake_device.dump(dump_path));
@@ -689,4 +720,39 @@ ASTIA_TEST(fat_vfs_rejects_a_broken_boot_sector) {
     ASTIA_CHECK(astia::fs::mount_type("fat", "/tmp/fat", "/dev/fake-fat") < 0);
 
     fake_device.restore_boot();
+}
+
+ASTIA_TEST(fat_vfs_large_file_roundtrip_and_fsck) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    constexpr u32 big_size = 128 * 1024;
+    u8            big[big_size];
+
+    for (u32 i = 0; i < big_size; ++i) {
+        big[i] = static_cast<u8>((i * 17u + 3u) & 0xFFu);
+    }
+
+    auto big_file = astia::fs::open("/tmp/fat/BIG2.BIN",
+                                    ASTIA_AIO_O_RDWR | ASTIA_AIO_O_CREAT, nullptr);
+
+    ASTIA_CHECK(big_file);
+    ASTIA_CHECK(big_file && big_file->write(big, big_size) == big_size);
+    ASTIA_CHECK(big_file && big_file->seek(0, 0) == 0);
+
+    std::memset(big, 0, sizeof big);
+
+    ASTIA_CHECK(big_file && big_file->read(big, big_size) == big_size);
+
+    for (u32 i = 0; i < big_size; ++i) {
+        ASTIA_CHECK(big[i] == static_cast<u8>((i * 17u + 3u) & 0xFFu));
+    }
+
+    big_file = {};
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/fat") == 0);
+
+    const char* dump_path = std::getenv("FAT_TEST_IMAGE");
+    if (dump_path != nullptr)
+        ASTIA_CHECK(fake_device.dump(dump_path));
 }

@@ -12,6 +12,7 @@ namespace astia::fat {
         constexpr u32 max_path_components = 128;
         constexpr u32 max_walk_entries    = 200'000;
         constexpr u64 max_file_bytes      = 0xFFFFFFFFu;
+        constexpr u32 max_io_run_bytes    = 64 * 1024;
 
         u32 text_length(const char* text) {
             u32 length = 0;
@@ -175,12 +176,13 @@ namespace astia::fat {
 
         device_io io{};
 
-        io.read        = source_read;
-        io.write       = source_write;
-        io.service     = source_service;
-        io.context     = this;
-        io.size        = static_cast<u64>(source_size);
-        io.sector_size = _source->block_size();
+        io.read         = source_read;
+        io.write        = source_write;
+        io.service      = source_service;
+        io.context      = this;
+        io.size         = static_cast<u64>(source_size);
+        io.sector_size  = _source->block_size();
+        io.max_transfer = _source->max_transfer();
 
         if (!_volume.open(io, requested_writable))
             return false;
@@ -227,12 +229,13 @@ namespace astia::fat {
 
         device_io io{};
 
-        io.read        = source_read;
-        io.write       = source_write;
-        io.service     = source_service;
-        io.context     = this;
-        io.size        = static_cast<u64>(source_size);
-        io.sector_size = _source->block_size();
+        io.read         = source_read;
+        io.write        = source_write;
+        io.service      = source_service;
+        io.context      = this;
+        io.size         = static_cast<u64>(source_size);
+        io.sector_size  = _source->block_size();
+        io.max_transfer = _source->max_transfer();
 
         if (!co_await checked(_volume.open_async(io, requested_writable, {})))
             co_return false;
@@ -660,11 +663,39 @@ namespace astia::fat {
 
         if (node.start_cluster == 0) {
             u32 first = 0;
+            u32 count = 0;
 
-            if (!co_await checked(_volume.allocate_cluster_async(0, first, token)))
+            if (!co_await checked(
+                    _volume.allocate_cluster_run_async(0, needed, first, count, token)) ||
+                count == 0)
                 co_return -ENOSPC;
 
             node.start_cluster = first;
+
+            u32 current = first + count - 1;
+            u32 have    = count;
+
+            while (have < needed) {
+                u32 next_first = 0;
+                u32 next_count = 0;
+
+                if (!co_await checked(_volume.allocate_cluster_run_async(
+                        current + 1, needed - have, next_first, next_count, token)) ||
+                    next_count == 0)
+                    co_return -ENOSPC;
+
+                if (!co_await checked(
+                        _volume.write_fat_async(current, next_first, token))) {
+                    (void) co_await checked(_volume.free_chain_async(next_first, token));
+
+                    co_return -ENOSPC;
+                }
+
+                current = next_first + next_count - 1;
+                have += next_count;
+            }
+
+            co_return 0;
         }
 
         u32 current = node.start_cluster;
@@ -674,19 +705,28 @@ namespace astia::fat {
             u32 next = 0;
 
             if (!co_await checked(_volume.next_cluster_async(current, next, token))) {
+                u32 first = 0;
                 u32 added = 0;
 
-                if (!co_await checked(
-                        _volume.append_cluster_async(current, added, token)))
+                if (!co_await checked(_volume.allocate_cluster_run_async(
+                        current + 1, needed - count, first, added, token)) ||
+                    added == 0)
                     co_return -ENOSPC;
 
-                current = added;
+                if (!co_await checked(_volume.write_fat_async(current, first, token))) {
+                    (void) co_await checked(_volume.free_chain_async(first, token));
+
+                    co_return -ENOSPC;
+                }
+
+                current = first + added - 1;
+                count += added;
             }
             else {
                 current = next;
-            }
 
-            ++count;
+                ++count;
+            }
         }
 
         co_return 0;
@@ -788,24 +828,60 @@ namespace astia::fat {
                 co_return error_t::ecanceled;
             }
 
-            const u32 span  = cluster_bytes - static_cast<u32>(within);
-            const u32 chunk = span < amount - done ? span : amount - done;
+            const u32 run_start  = done;
+            const u64 run_offset = _volume.cluster_offset(cluster) + within;
+            u32       run_bytes  = 0;
+            u32       next_saved = 0;
+            bool      have_next  = false;
+            bool      stop       = false;
 
-            if (!co_await checked(_volume.read_bytes_async(
-                    _volume.cluster_offset(cluster) + within,
-                    static_cast<u8*>(buffer) + done, chunk, token)))
-                co_return error_t::eio;
+            while (done < amount) {
+                if (token.canceled()) {
+                    stop = true;
 
-            done += chunk;
-            within = 0;
+                    break;
+                }
 
-            if (done < amount) {
+                const u32 span  = cluster_bytes - static_cast<u32>(within);
+                const u32 chunk = span < amount - done ? span : amount - done;
+
+                run_bytes += chunk;
+                done += chunk;
+                within += chunk;
+
+                if (done >= amount)
+                    break;
+
                 u32 next = 0;
 
                 if (!co_await checked(_volume.next_cluster_async(cluster, next, token)))
                     co_return error_t::eio;
 
+                if (next != cluster + 1 || run_bytes >= max_io_run_bytes) {
+                    next_saved = next;
+                    have_next  = true;
+
+                    break;
+                }
+
                 cluster = next;
+                within  = 0;
+            }
+
+            if (run_bytes != 0 && !co_await checked(_volume.read_bytes_async(
+                                      run_offset, static_cast<u8*>(buffer) + run_start,
+                                      run_bytes, stop ? core::cltoken{} : token)))
+                co_return error_t::eio;
+
+            if (stop)
+                break;
+
+            if (done < amount) {
+                if (!have_next)
+                    co_return error_t::eio;
+
+                cluster = next_saved;
+                within  = 0;
             }
         }
 
@@ -879,24 +955,61 @@ namespace astia::fat {
                 co_return error_t::ecanceled;
             }
 
-            const u32 span  = cluster_bytes - static_cast<u32>(within);
-            const u32 chunk = span < amount - done ? span : amount - done;
+            const u32 run_start  = done;
+            const u64 run_offset = _volume.cluster_offset(cluster) + within;
+            u32       run_bytes  = 0;
+            u32       next_saved = 0;
+            bool      have_next  = false;
+            bool      stop       = false;
 
-            if (!co_await checked(_volume.write_bytes_async(
-                    _volume.cluster_offset(cluster) + within,
-                    static_cast<const u8*>(buffer) + done, chunk, token)))
-                co_return -EIO;
+            while (done < amount) {
+                if (token.canceled()) {
+                    stop = true;
 
-            done += chunk;
-            within = 0;
+                    break;
+                }
 
-            if (done < amount) {
+                const u32 span  = cluster_bytes - static_cast<u32>(within);
+                const u32 chunk = span < amount - done ? span : amount - done;
+
+                run_bytes += chunk;
+                done += chunk;
+                within += chunk;
+
+                if (done >= amount)
+                    break;
+
                 u32 next = 0;
 
                 if (!co_await checked(_volume.next_cluster_async(cluster, next, token)))
                     co_return -EIO;
 
+                if (next != cluster + 1 || run_bytes >= max_io_run_bytes) {
+                    next_saved = next;
+                    have_next  = true;
+
+                    break;
+                }
+
                 cluster = next;
+                within  = 0;
+            }
+
+            if (run_bytes != 0 &&
+                !co_await checked(_volume.write_bytes_async(
+                    run_offset, static_cast<const u8*>(buffer) + run_start, run_bytes,
+                    stop ? core::cltoken{} : token)))
+                co_return -EIO;
+
+            if (stop)
+                break;
+
+            if (done < amount) {
+                if (!have_next)
+                    co_return -EIO;
+
+                cluster = next_saved;
+                within  = 0;
             }
         }
 
