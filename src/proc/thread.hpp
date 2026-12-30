@@ -201,6 +201,10 @@ namespace astia::proc {
             return _io_service_depth;
         }
 
+        void* task_context() const {
+            return _task_context;
+        }
+
         usz kernel_stack_size() const {
             return _kernel_stack_size;
         }
@@ -386,6 +390,10 @@ namespace astia::proc {
             _io_service_depth = value;
         }
 
+        void task_context(void* value) {
+            _task_context = value;
+        }
+
         void user_stack_top(u64 value) {
             _user_stack_top = value;
         }
@@ -493,6 +501,7 @@ namespace astia::proc {
         u64                     _entry                         = 0;
         u64                     _kernel_stack_top              = 0;
         u8                      _io_service_depth               = 0;
+        void*                   _task_context                   = nullptr;
         u64                     _user_stack_top                = 0;
         u64                     _user_stack_base               = 0;
         usz                     _user_stack_size               = 0;

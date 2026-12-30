@@ -3,6 +3,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/optional.hpp>
 
@@ -58,7 +59,8 @@ namespace astia::core {
             auto continuation = astia::atomic_ref<void*>(continuation_)
                                     .exchange(nullptr, astia::memory_order::acq_rel);
             if (continuation != nullptr)
-                std::coroutine_handle<>::from_address(continuation).resume();
+                detail::resume_coroutine_root(
+                    std::coroutine_handle<>::from_address(continuation));
         }
 
         void wake_deferred() {
@@ -90,7 +92,7 @@ namespace astia::core {
 
                     gate.unlock();
 
-                    handle.resume();
+                    detail::resume_coroutine_root(handle);
 
                     return;
                 }

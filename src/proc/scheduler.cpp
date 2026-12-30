@@ -709,6 +709,9 @@ namespace astia::proc::scheduler {
 
         io::scheduler_service_depth[cpu_index] = next->io_service_depth();
 
+        previous->task_context(astia_task_context_get());
+        (void) astia_task_context_set(next->task_context());
+
         previous->gate_open(gate_open);
         gate.release_masked();
         arch::context_switch(previous->context(), next->context());

@@ -32,6 +32,22 @@ namespace astia::sys {
     __attribute__((weak)) void io_service_ready_direct(const void*) {}
 } // namespace astia::sys
 
+namespace {
+    thread_local void* host_task_context = nullptr;
+}
+
+extern "C" void* astia_task_context_get() {
+    return host_task_context;
+}
+
+extern "C" void* astia_task_context_set(void* value) {
+    void* old = host_task_context;
+
+    host_task_context = value;
+
+    return old;
+}
+
 namespace astia::core::detail {
     struct task_link;
 

@@ -3,6 +3,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/resume_queue.hpp>
+#include <astia/core/task.hpp>
 #include <astia/resource_limits.hpp>
 
 #include <new>
@@ -333,7 +334,7 @@ namespace astia::core {
 
             resume_slot& slot = queue.slots[index];
 
-            slot.continuation.resume();
+            core::detail::resume_coroutine_root(slot.continuation);
 
             {
                 arch::interrupt_spinlock_guard guard(queue.lock);

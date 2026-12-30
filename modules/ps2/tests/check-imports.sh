@@ -28,8 +28,8 @@ _ZdlPv
 memcpy
 memset
 memmove
-astia_task_context_lock
-astia_task_context_unlock'
+astia_task_context_get
+astia_task_context_set'
 
 fail=0
 for symbol in $symbols; do

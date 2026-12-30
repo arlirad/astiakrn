@@ -21,6 +21,9 @@
 #include <thread>
 #include <vector>
 
+extern "C" void* astia_task_context_get();
+extern "C" void* astia_task_context_set(void* value);
+
 #if defined(__clang__)
 #define ASTIA_NO_SANITIZE_FUNCTION __attribute__((no_sanitize("function")))
 #else
@@ -359,6 +362,12 @@ namespace {
         if (std::strcmp(name, "_ZN5astia4core13cancel_resumeENSt7__n486116"
                               "coroutine_handleIvEEy") == 0)
             return reinterpret_cast<std::uintptr_t>(&astia::core::cancel_resume);
+
+        if (std::strcmp(name, "astia_task_context_get") == 0)
+            return reinterpret_cast<std::uintptr_t>(&astia_task_context_get);
+
+        if (std::strcmp(name, "astia_task_context_set") == 0)
+            return reinterpret_cast<std::uintptr_t>(&astia_task_context_set);
 
         return 0;
     }
