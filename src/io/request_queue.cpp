@@ -323,7 +323,8 @@ namespace astia::io {
             // reinsertion in service() still guarantee progress.
             if (entry->_queue_ticket != 0 &&
                 entry->_queue_ticket < request._queue_ticket &&
-                entry->direction() == request.direction())
+                entry->direction() == request.direction() &&
+                entry->device().owner == nullptr)
                 return true;
         }
 
