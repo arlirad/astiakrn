@@ -142,6 +142,10 @@ namespace astia::fs {
             return _parent ? _parent->block_size() : 0;
         }
 
+        u32 max_transfer() const {
+            return _parent ? _parent->max_transfer() : 0;
+        }
+
         long             truncate_sync(u64 length);
         core::task<long> truncate(u64 length);
         /// Reserve space for [offset, offset + length); mode 0 only.

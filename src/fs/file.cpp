@@ -43,6 +43,10 @@ namespace astia::fs {
         return 0;
     }
 
+    u32 file::max_transfer() const {
+        return 0;
+    }
+
     file_mode file::mode() const {
         return file_mode(file_type::regular, default_file_permissions);
     }

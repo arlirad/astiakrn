@@ -84,6 +84,10 @@ namespace astia::dev::blk {
             return _parent.locate(_offset + offset);
         }
 
+        u32 max_transfer() const override {
+            return _parent.max_transfer();
+        }
+
         u32 poll(u32 events, u32 flags) override {
             return _parent.poll(events, flags);
         }

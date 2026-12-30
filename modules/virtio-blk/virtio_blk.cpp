@@ -1525,6 +1525,10 @@ namespace {
             return -ENOTTY;
         }
 
+        astia::u32 max_transfer() const override {
+            return astia_virtio_blk::max_transfer;
+        }
+
         long submit(astia::io::request& request) override {
             if (request.device().owner == this)
                 return _owner.resume_async(request);
