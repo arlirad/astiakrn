@@ -104,6 +104,10 @@ namespace {
         public:
         fake_blkdev() : blkdev("fake-ext4", 0, sector_size) {}
 
+        astia::u32 max_transfer() const override {
+            return 64 * 1024;
+        }
+
         ~fake_blkdev() {
             std::free(image);
         }

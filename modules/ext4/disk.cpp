@@ -2204,38 +2204,61 @@ namespace astia::ext4 {
         if (size == 0)
             co_return false;
 
-        for (u32 base = 0; base < count; base += window) {
-            const u32 chunk = count - base < window ? count - base : window;
+        const u32 max_entry_bytes = _io.max_transfer >= size ? _io.max_transfer : size;
 
-            if (_io.read_batch == nullptr) {
-                for (u32 i = 0; i < chunk; ++i) {
-                    if (!task_ok(co_await read_home_block_async(
-                            blocks[base + i], output + static_cast<usz>(base + i) * size,
-                            token)))
-                        co_return false;
-                }
-
-                continue;
+        if (_io.read_batch == nullptr) {
+            for (u32 i = 0; i < count; ++i) {
+                if (!task_ok(co_await read_home_block_async(
+                        blocks[i], output + static_cast<usz>(i) * size, token)))
+                    co_return false;
             }
 
+            co_return true;
+        }
+
+        const u32 max_run = max_entry_bytes / size;
+
+        u32 base = 0;
+
+        while (base < count) {
             io_scatter entries[window]{};
 
-            u64 bytes = 0;
+            u64 bytes       = 0;
+            u32 entry_count = 0;
+            u32 i           = base;
 
-            for (u32 i = 0; i < chunk; ++i) {
+            while (i < count && entry_count < window) {
                 u64 offset = 0;
 
-                if (mul_overflow(blocks[base + i], static_cast<u64>(size), offset))
+                if (blocks[i] >= _sb.blocks_count() ||
+                    mul_overflow(blocks[i], static_cast<u64>(size), offset))
                     co_return false;
 
-                entries[i] = {output + static_cast<usz>(base + i) * size, size, offset};
-                bytes += size;
+                u32 run = 1;
+
+                while (run < max_run && i + run < count &&
+                       blocks[i + run] == blocks[i] + run) {
+                    if (blocks[i + run] >= _sb.blocks_count())
+                        co_return false;
+
+                    ++run;
+                }
+
+                const u32 length = run * size;
+
+                entries[entry_count++] = {output + static_cast<usz>(i) * size, length,
+                                          offset};
+                bytes += length;
+                i += run;
             }
 
-            auto result = co_await _io.read_batch(_io.context, entries, chunk, token);
+            auto result =
+                co_await _io.read_batch(_io.context, entries, entry_count, token);
 
             if (!result || result.value != static_cast<i64>(bytes))
                 co_return false;
+
+            base = i;
         }
 
         co_return true;
@@ -2255,39 +2278,58 @@ namespace astia::ext4 {
         if (size == 0)
             co_return false;
 
-        for (u32 base = 0; base < count; base += window) {
-            const u32 chunk = count - base < window ? count - base : window;
+        const u32 max_entry_bytes = _io.max_transfer >= size ? _io.max_transfer : size;
 
-            if (_io.write_batch == nullptr) {
-                for (u32 i = 0; i < chunk; ++i) {
-                    if (!task_ok(co_await write_home_block_async(
-                            blocks[base + i], input + static_cast<usz>(base + i) * size,
-                            token)))
-                        co_return false;
-                }
-
-                continue;
+        if (_io.write_batch == nullptr) {
+            for (u32 i = 0; i < count; ++i) {
+                if (!task_ok(co_await write_home_block_async(
+                        blocks[i], input + static_cast<usz>(i) * size, token)))
+                    co_return false;
             }
 
+            co_return true;
+        }
+
+        const u32 max_run = max_entry_bytes / size;
+
+        u32 base = 0;
+
+        while (base < count) {
             io_scatter entries[window]{};
 
-            u64 bytes = 0;
+            u64 bytes       = 0;
+            u32 entry_count = 0;
+            u32 i           = base;
 
-            for (u32 i = 0; i < chunk; ++i) {
-                if (blocks[base + i] >= _sb.blocks_count())
+            while (i < count && entry_count < window) {
+                if (blocks[i] >= _sb.blocks_count())
                     co_return false;
 
                 u64 offset = 0;
 
-                if (mul_overflow(blocks[base + i], static_cast<u64>(size), offset))
+                if (mul_overflow(blocks[i], static_cast<u64>(size), offset))
                     co_return false;
 
-                entries[i] = {const_cast<u8*>(input + static_cast<usz>(base + i) * size),
-                              size, offset};
-                bytes += size;
+                u32 run = 1;
+
+                while (run < max_run && i + run < count &&
+                       blocks[i + run] == blocks[i] + run) {
+                    if (blocks[i + run] >= _sb.blocks_count())
+                        co_return false;
+
+                    ++run;
+                }
+
+                const u32 length = run * size;
+
+                entries[entry_count++] = {
+                    const_cast<u8*>(input + static_cast<usz>(i) * size), length, offset};
+                bytes += length;
+                i += run;
             }
 
-            auto result = co_await _io.write_batch(_io.context, entries, chunk, token);
+            auto result =
+                co_await _io.write_batch(_io.context, entries, entry_count, token);
 
             if (!result || result.value != static_cast<i64>(bytes)) {
                 _failed = true;
@@ -2295,9 +2337,11 @@ namespace astia::ext4 {
                 co_return false;
             }
 
-            for (u32 i = 0; i < chunk; ++i) {
+            for (u32 count_index = base; count_index < i; ++count_index) {
                 count_written_block();
             }
+
+            base = i;
         }
 
         co_return true;

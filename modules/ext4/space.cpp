@@ -596,6 +596,120 @@ namespace astia::ext4 {
         return false;
     }
 
+    bool space::alloc_block_run(u64& block, u32 count) {
+        if (!_v.writable() || count == 0 || _v.allocation_unit() != 1)
+            return false;
+
+        const u32 groups = _v.group_count();
+        const u32 first  = alloc_group(false);
+
+        for (u32 i = 0; i < groups; ++i) {
+            const u32 group = (first + i) % groups;
+
+            if (group >= _v.group_count())
+                return false;
+
+            group_descriptor descriptor;
+
+            if (!_v.read_group(group, descriptor))
+                return false;
+
+            if ((descriptor.flags() & group_flag_block_uninit) != 0) {
+                if (!initialise_block_bitmap(_v, group, descriptor))
+                    return false;
+            }
+
+            const u64 bitmap_block = descriptor.block_bitmap();
+
+            if (bitmap_block == 0 || bitmap_block >= _v.blocks_count())
+                return false;
+
+            u8 bitmap[4096];
+
+            if (!_v.read_block(bitmap_block, bitmap))
+                return false;
+
+            if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
+                return false;
+
+            const u32 per_group = _v.blocks_per_group();
+            const u64 base      = static_cast<u64>(_v.first_data_block()) +
+                             static_cast<u64>(group) * per_group;
+
+            if (base >= _v.blocks_count())
+                continue;
+
+            const u64 remaining_blocks = _v.blocks_count() - base;
+            const u32 member_count     = remaining_blocks < per_group
+                                             ? static_cast<u32>(remaining_blocks)
+                                             : per_group;
+
+            u32 run_start = 0;
+            u32 run_len   = 0;
+
+            for (u32 index = 0; index < member_count; ++index) {
+                const u64 candidate = base + static_cast<u64>(index);
+
+                if (candidate == 0 || bit_test(bitmap, index)) {
+                    run_len = 0;
+
+                    continue;
+                }
+
+                if (run_len == 0)
+                    run_start = index;
+
+                ++run_len;
+
+                if (run_len != count)
+                    continue;
+
+                for (u32 j = 0; j < count; ++j) {
+                    bit_assign(bitmap, run_start + j, true);
+                }
+
+                const u32 old_free = descriptor.free_blocks_count();
+
+                descriptor.set_free_blocks_count(old_free < count ? 0 : old_free - count);
+
+                refresh_block_bitmap_checksum(_v, descriptor, bitmap);
+
+                if (!_v.write_block(bitmap_block, bitmap)) {
+                    for (u32 j = 0; j < count; ++j) {
+                        bit_assign(bitmap, run_start + j, false);
+                    }
+
+                    return false;
+                }
+
+                if (!_v.write_group(group, descriptor)) {
+                    for (u32 j = 0; j < count; ++j) {
+                        bit_assign(bitmap, run_start + j, false);
+                    }
+
+                    descriptor.set_free_blocks_count(old_free);
+                    refresh_block_bitmap_checksum(_v, descriptor, bitmap);
+                    (void) _v.write_block(bitmap_block, bitmap);
+
+                    return false;
+                }
+
+                const u64 super_free = _v.sb().free_blocks_count();
+
+                _v.sb().set_free_blocks_count(super_free < count ? 0
+                                                                 : super_free - count);
+                _v.mark_superblock_dirty();
+                note_group(false, group);
+
+                block = base + static_cast<u64>(run_start);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     bool space::alloc_block_in_group(u32 group, u64& block) {
         if (!_v.writable() || group >= _v.group_count())
             return false;
