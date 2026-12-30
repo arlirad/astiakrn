@@ -36,9 +36,10 @@ namespace astia::initrd {
     inline constexpr usz max_compressed_bytes = 32_mib;
 
     /// Normalized archive may not exceed this many bytes.  The development
-    /// image (toolchain, USB/NVMe modules and mountd) is just over 64 MiB,
-    /// so keep a bounded ceiling with room for further growth.
-    inline constexpr usz max_decompressed_bytes = 96_mib;
+    /// image (toolchain, USB/NVMe modules and mountd) is over 96 MiB once the
+    /// installer payload is included, so keep a bounded ceiling with room for
+    /// further growth.
+    inline constexpr usz max_decompressed_bytes = 128_mib;
 
     /// Maximum expansion ratio applied above `expansion_ratio_floor`.
     inline constexpr usz max_expansion_ratio = 128;
