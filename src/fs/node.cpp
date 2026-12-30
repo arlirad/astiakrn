@@ -1,3 +1,4 @@
+#include <astia/arch/spinlock_guard.hpp>
 #include "node.hpp"
 
 #include <astia/api/errno.h>
@@ -310,7 +311,7 @@ namespace astia::fs {
             vfs_node* node = nullptr;
 
             {
-                core::spinlock_guard guard(node_lock);
+                arch::interrupt_spinlock_guard guard(node_lock);
                 vfs_node*            parent =
                     parent_for_final_locked(canonical, owner, true, name, name_size);
 
@@ -349,7 +350,7 @@ namespace astia::fs {
     }
 
     long lookup_vfs_socket(const char* path, mm::shptr<file>& endpoint) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_any_locked(path);
         if (!node)
             return -ENOENT;
@@ -367,7 +368,7 @@ namespace astia::fs {
         mount*    owner   = nullptr;
 
         {
-            core::spinlock_guard guard(node_lock);
+            arch::interrupt_spinlock_guard guard(node_lock);
 
             removed = find_endpoint_locked(endpoint, generation);
             if (removed) {
@@ -386,35 +387,35 @@ namespace astia::fs {
     }
 
     file_type vfs_socket_type(const char* path, mount* owner) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_locked(path, owner);
 
         return node && node->socket ? directory_sock : directory_unknown;
     }
 
     file_mode vfs_socket_mode(const char* path, mount* owner) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_locked(path, owner);
 
         return node && node->socket ? node->mode : file_mode{};
     }
 
     uid_t vfs_socket_uid(const char* path, mount* owner) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_locked(path, owner);
 
         return node && node->socket ? node->uid : uid_t{};
     }
 
     gid_t vfs_socket_gid(const char* path, mount* owner) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_locked(path, owner);
 
         return node && node->socket ? node->gid : gid_t{};
     }
 
     long vfs_socket_chmod(const char* path, mount* owner, file_permissions permissions) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_locked(path, owner);
 
         if (!node || !node->socket)
@@ -426,7 +427,7 @@ namespace astia::fs {
     }
 
     long vfs_socket_chown(const char* path, mount* owner, uid_t uid, gid_t gid) {
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            node = find_locked(path, owner);
 
         if (!node || !node->socket)
@@ -442,7 +443,7 @@ namespace astia::fs {
         mount* released = nullptr;
 
         {
-            core::spinlock_guard guard(node_lock);
+            arch::interrupt_spinlock_guard guard(node_lock);
             vfs_node*            node = find_locked(path, owner);
             if (!node)
                 return 0;
@@ -478,7 +479,7 @@ namespace astia::fs {
             record->moved_root = nullptr;
         }
 
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            source = find_locked(old_path, owner);
 
         if (!source || source->parent == nullptr)
@@ -547,7 +548,7 @@ namespace astia::fs {
             return;
 
         auto*                source = static_cast<vfs_node*>(record.moved_root);
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
 
         if (source->owner != owner)
             return;
@@ -579,7 +580,7 @@ namespace astia::fs {
         if (!directory || !owner || !name.data() || name.empty() || !type)
             return -EINVAL;
 
-        core::spinlock_guard guard(node_lock);
+        arch::interrupt_spinlock_guard guard(node_lock);
         vfs_node*            parent = find_locked(directory, owner);
         if (!parent)
             return 0;

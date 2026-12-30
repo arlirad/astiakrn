@@ -14,6 +14,15 @@ namespace astia::core {
 
     init_error initialize_resume_queues();
 
+    /// Allocate a process-wide unique generation for a resume handoff.
+    /// Fresh generations keep a recycled coroutine frame from matching a
+    /// still-running queue slot left by its previous occupant.
+#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST)
+    u64 next_resume_generation() __attribute__((weak));
+#else
+    u64 next_resume_generation();
+#endif
+
     /// Scheduler-owned continuation handoff. Producers may publish a
     /// coroutine from IRQ/task context; only the owning CPU drains it.
     bool schedule_resume(std::coroutine_handle<> continuation, u64 generation = 0);

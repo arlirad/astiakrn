@@ -2,6 +2,7 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
+#include <astia/io/service_context.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
@@ -81,6 +82,7 @@ namespace astia::proc::scheduler {
                 // (a port may count the timer in the trap but only run its
                 // callbacks from a schedule point, astiakrn#1194).
                 yield();
+
             }
         }
 
@@ -623,6 +625,15 @@ namespace astia::proc::scheduler {
         if (previous == nullptr)
             return;
 
+        // The readiness-service nesting belongs to this thread's execution
+        // context.  Park it on the thread for the duration of the scheduler
+        // pass (which runs deferred completions with a fresh context) and
+        // restore the incoming thread's depth before switching stacks.
+        const u8 previous_service_depth = io::scheduler_service_depth[cpu_index];
+
+        previous->io_service_depth(previous_service_depth);
+        io::scheduler_service_depth[cpu_index] = 0;
+
         arch::interrupt_guard gate;
 
         const bool gate_open = gate.was_open();
@@ -651,6 +662,7 @@ namespace astia::proc::scheduler {
             if (!requeued.queued) {
                 previous->state(thread_state::running);
                 previous->clear_parked();
+                io::scheduler_service_depth[cpu_index] = previous_service_depth;
 
                 return;
             }
@@ -694,6 +706,8 @@ namespace astia::proc::scheduler {
 
         if (next->kernel_stack_top() != 0)
             arch::cpu::set_kernel_stack(next->kernel_stack_top());
+
+        io::scheduler_service_depth[cpu_index] = next->io_service_depth();
 
         previous->gate_open(gate_open);
         gate.release_masked();

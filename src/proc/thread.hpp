@@ -193,6 +193,14 @@ namespace astia::proc {
             return _kernel_stack_top;
         }
 
+        /// Per-thread nesting depth of the scheduler readiness service.  It
+        /// must travel with the thread across a context switch so a timer
+        /// preemption inside a readiness pass cannot make another thread's
+        /// synchronous I/O pump believe it runs in scheduler context.
+        u8 io_service_depth() const {
+            return _io_service_depth;
+        }
+
         usz kernel_stack_size() const {
             return _kernel_stack_size;
         }
@@ -374,6 +382,10 @@ namespace astia::proc {
             _kernel_stack_top = value;
         }
 
+        void io_service_depth(u8 value) {
+            _io_service_depth = value;
+        }
+
         void user_stack_top(u64 value) {
             _user_stack_top = value;
         }
@@ -480,6 +492,7 @@ namespace astia::proc {
         alignas(8) mutable u64 _system_ticks                   = 0;
         u64                     _entry                         = 0;
         u64                     _kernel_stack_top              = 0;
+        u8                      _io_service_depth               = 0;
         u64                     _user_stack_top                = 0;
         u64                     _user_stack_base               = 0;
         usz                     _user_stack_size               = 0;

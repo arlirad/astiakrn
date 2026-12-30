@@ -9,6 +9,22 @@
 #include <coroutine>
 
 namespace astia::core {
+    namespace detail {
+        inline u64 next_completion_generation() noexcept {
+#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST)
+            if (&next_resume_generation != nullptr)
+                return next_resume_generation();
+
+            static u64 fallback = 1;
+
+            return astia::atomic_ref<u64>(fallback).fetch_add(
+                1, astia::memory_order::relaxed);
+#else
+            return next_resume_generation();
+#endif
+        }
+    } // namespace detail
+
     /// One-shot awaitable completion owning its optional result and awaiting
     /// continuation handle, but not the coroutine frame that owns the handle.
     /// The producer may complete it from an IRQ-safe path; the consumer awaits
@@ -25,7 +41,7 @@ namespace astia::core {
         optional<T> result_;
         mutable u8  state_             = static_cast<u8>(state::pending);
         u8          deferred_inflight_ = 0;
-        alignas(8) u64 generation_     = 1;
+        alignas(8) u64 generation_     = detail::next_completion_generation();
         void* continuation_            = nullptr;
 
         bool finished() const {
@@ -46,6 +62,14 @@ namespace astia::core {
         }
 
         void wake_deferred() {
+            // Mask interrupts from publishing the in-flight marker until the
+            // continuation is queued and the marker is cleared. A timer tick
+            // between schedule_resume() and the clear can run the queued
+            // continuation on this same CPU, where its awaiter spins waiting
+            // for deferred_inflight_ to become zero while the producer cannot
+            // resume.
+            arch::interrupt_guard gate;
+
             astia::atomic_ref<u8>(deferred_inflight_)
                 .store(1, astia::memory_order::release);
 
@@ -63,6 +87,8 @@ namespace astia::core {
                     // in-flight flag first and never touch this object again.
                     astia::atomic_ref<u8>(deferred_inflight_)
                         .store(0, astia::memory_order::release);
+
+                    gate.unlock();
 
                     handle.resume();
 
@@ -280,7 +306,8 @@ namespace astia::core {
                 return;
 
             astia::atomic_ref<u64>(generation_)
-                .add_fetch(1, astia::memory_order::acq_rel);
+                .store(detail::next_completion_generation(),
+                       astia::memory_order::acq_rel);
 
             void* expected = continuation.address();
 

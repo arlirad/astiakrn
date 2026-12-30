@@ -116,3 +116,44 @@ namespace astia::core::detail {
         return states[cpu].pump;
     }
 } // namespace astia::core::detail
+
+namespace {
+    astia::core::spinlock task_context_spinlock;
+    bool ctx_if_saved[astia::arch::platform::max_cpu_count]{};
+    astia::u8 ctx_lock_depth[astia::arch::platform::max_cpu_count]{};
+}
+
+extern "C" void astia_task_context_lock() {
+    const astia::u32 cpu = astia::arch::cpu::current_index();
+
+    if (cpu < astia::arch::platform::max_cpu_count) {
+        if (ctx_lock_depth[cpu] == 0) {
+            ctx_if_saved[cpu] = astia::arch::cpu::check_interrupts();
+
+            if (ctx_if_saved[cpu])
+                astia::arch::cpu::nointerrupts();
+        }
+
+        if (ctx_lock_depth[cpu] != 0xff)
+            ++ctx_lock_depth[cpu];
+    }
+
+    task_context_spinlock.lock();
+}
+
+extern "C" void astia_task_context_unlock() {
+    const astia::u32 cpu = astia::arch::cpu::current_index();
+
+    task_context_spinlock.unlock();
+
+    if (cpu < astia::arch::platform::max_cpu_count) {
+        if (ctx_lock_depth[cpu] != 0)
+            --ctx_lock_depth[cpu];
+
+        if (ctx_lock_depth[cpu] == 0 && ctx_if_saved[cpu]) {
+            ctx_if_saved[cpu] = false;
+
+            astia::arch::cpu::interrupts();
+        }
+    }
+}

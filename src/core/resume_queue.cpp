@@ -41,6 +41,8 @@ namespace astia::core {
         u32        queue_count        = 0;
         bool       queues_initialized = false;
 
+        astia::atomic<u64> next_generation_counter{1};
+
         bool is_state(resume_slot& slot, slot_state expected) {
             return astia::atomic_ref<u8>(slot.state).load(astia::memory_order::acquire) ==
                    static_cast<u8>(expected);
@@ -84,6 +86,10 @@ namespace astia::core {
         }
 
         return "unknown";
+    }
+
+    u64 next_resume_generation() {
+        return next_generation_counter.fetch_add(1, astia::memory_order::relaxed);
     }
 
     init_error initialize_resume_queues() {

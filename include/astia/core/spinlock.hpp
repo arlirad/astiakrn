@@ -99,13 +99,12 @@ namespace astia::core {
     /// Scoped (RAII) lock guard.
     class spinlock_guard {
         public:
-        explicit spinlock_guard(spinlock& lock) : _lock(&lock) {
+        explicit spinlock_guard(spinlock& lock) : _gate(), _lock(&lock) {
             _lock->lock();
         }
 
         ~spinlock_guard() {
-            if (_lock != nullptr)
-                _lock->unlock();
+            unlock();
         }
 
         spinlock_guard(const spinlock_guard&)            = delete;
@@ -116,11 +115,17 @@ namespace astia::core {
                 _lock->unlock();
 
                 _lock = nullptr;
+
+                _gate.unlock();
             }
         }
 
         private:
-        spinlock* _lock;
+        // Mask interrupts before taking the lock: the scheduler can run
+        // deferred continuations from the timer safe point, and an IRQ that
+        // interrupted a holder on this CPU must not re-enter the same lock.
+        arch::interrupt_guard _gate;
+        spinlock*             _lock;
     };
 } // namespace astia::core
 

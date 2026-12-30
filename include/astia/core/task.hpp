@@ -12,6 +12,14 @@
 #include <coroutine>
 #include <new>
 
+#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST)
+extern "C" void astia_task_context_lock() __attribute__((weak));
+extern "C" void astia_task_context_unlock() __attribute__((weak));
+#else
+extern "C" void astia_task_context_lock();
+extern "C" void astia_task_context_unlock();
+#endif
+
 namespace astia::core::detail {
 #if defined(ASTIA_TASK_DEBUG)
     // Canary ring around every coroutine frame: the frame is allocated with
@@ -164,7 +172,25 @@ namespace astia::core {
             }
         };
 
-        inline void detach_resume_context(task_link& link) noexcept {
+        struct resume_context_guard {
+#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST)
+            resume_context_guard() = default;
+            ~resume_context_guard() = default;
+#else
+            resume_context_guard() {
+                ::astia_task_context_lock();
+            }
+
+            ~resume_context_guard() {
+                ::astia_task_context_unlock();
+            }
+#endif
+
+            resume_context_guard(const resume_context_guard&)            = delete;
+            resume_context_guard& operator=(const resume_context_guard&) = delete;
+        };
+
+        inline void detach_resume_context_unlocked(task_link& link) noexcept {
             auto* context = link.resume;
             if (context == nullptr)
                 return;
@@ -182,12 +208,18 @@ namespace astia::core {
             link.resume_next     = nullptr;
         }
 
-        inline void attach_resume_context(task_link&      link,
-                                          resume_context& context) noexcept {
+        inline void detach_resume_context(task_link& link) noexcept {
+            resume_context_guard guard;
+
+            detach_resume_context_unlocked(link);
+        }
+
+        inline void attach_resume_context_unlocked(task_link&      link,
+                                                   resume_context& context) noexcept {
             if (link.resume == &context)
                 return;
 
-            detach_resume_context(link);
+            detach_resume_context_unlocked(link);
 
             link.resume          = &context;
             link.resume_previous = nullptr;
@@ -199,7 +231,7 @@ namespace astia::core {
             context.links = &link;
         }
 
-        inline resume_context* inherited_resume_context(task_link& link) noexcept {
+        inline resume_context* inherited_resume_context_unlocked(task_link& link) noexcept {
             if (link.resume != nullptr)
                 return link.resume;
 
@@ -211,49 +243,64 @@ namespace astia::core {
             return nullptr;
         }
 
-        inline void clear_resume_context(resume_context& context) noexcept {
+        inline void clear_resume_context_unlocked(resume_context& context) noexcept {
             while (context.links != nullptr) {
-                detach_resume_context(*context.links);
+                detach_resume_context_unlocked(*context.links);
             }
         }
 
         inline void resume_task(task_link&              link,
                                 std::coroutine_handle<> continuation) noexcept {
-            auto* context = inherited_resume_context(link);
+            resume_context  local{};
+            resume_context* context = nullptr;
 
-            if (context != nullptr && context->active) {
-                attach_resume_context(link, *context);
+            {
+                resume_context_guard guard;
 
-                if (link.parent != nullptr)
-                    attach_resume_context(*link.parent, *context);
+                context = inherited_resume_context_unlocked(link);
 
+                if (context != nullptr && context->active) {
+                    attach_resume_context_unlocked(link, *context);
+
+                    if (link.parent != nullptr)
+                        attach_resume_context_unlocked(*link.parent, *context);
+
+                    context->pending = continuation;
+
+                    return;
+                }
+
+                context          = &local;
+                context->active  = true;
                 context->pending = continuation;
 
-                return;
+                attach_resume_context_unlocked(link, *context);
+
+                if (link.parent != nullptr)
+                    attach_resume_context_unlocked(*link.parent, *context);
             }
 
-            resume_context local{};
+            while (true) {
+                std::coroutine_handle<> next{};
 
-            context          = &local;
-            context->active  = true;
-            context->pending = continuation;
+                {
+                    resume_context_guard guard;
 
-            attach_resume_context(link, *context);
+                    if (context->pending) {
+                        next             = context->pending;
+                        context->pending = {};
+                    }
+                    else {
+                        context->active = false;
 
-            if (link.parent != nullptr)
-                attach_resume_context(*link.parent, *context);
+                        clear_resume_context_unlocked(*context);
 
-            while (context->pending) {
-                auto next = context->pending;
-
-                context->pending = {};
+                        break;
+                    }
+                }
 
                 next.resume();
             }
-
-            context->active = false;
-
-            clear_resume_context(*context);
         }
     } // namespace detail
 
