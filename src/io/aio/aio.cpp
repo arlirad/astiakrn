@@ -231,7 +231,13 @@ namespace astia::io::aio {
 
         note_device_ready(dev);
 
-        for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
+        u64 rings = ring::parked_ring_bitmap();
+
+        while (rings != 0) {
+            const u32 i = static_cast<u32>(__builtin_ctzll(rings));
+
+            rings &= rings - 1;
+
             ring_guard           pool_guard(ring_pool_lock());
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
@@ -246,7 +252,13 @@ namespace astia::io::aio {
                 slot_ptr->reclaiming.load(astia::memory_order::acquire))
                 continue;
 
-            for (u32 p = 0; p < parked_operation_slots; ++p) {
+            u64 parked = ring::parked_mask(*slot_ptr);
+
+            while (parked != 0) {
+                const u32 p = static_cast<u32>(__builtin_ctzll(parked));
+
+                parked &= parked - 1;
+
                 parked_op& op = slot_ptr->park[p];
 
                 if (op.used && op.type == parked_op::kind::operation && !op.done &&
