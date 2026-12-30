@@ -8,6 +8,7 @@ extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
+#include <astia/core/task.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../core/panic.hpp"
@@ -593,7 +594,7 @@ namespace astia::proc {
 
         for (u32 i = 0; i < count; ++i) {
             if (pending[i])
-                pending[i].resume();
+                astia::core::detail::resume_coroutine_root(pending[i]);
         }
     }
 

@@ -9,6 +9,7 @@
 #include <astia/core/resume_queue.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/io/service_context.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/proc/thread.hpp>
 
@@ -342,10 +343,34 @@ namespace astia::proc::scheduler {
             return false;
 
         auto* idle = cpus[cpu_index].idle_thread;
+        if (idle == nullptr)
+            return false;
+
+        // This saved context is one-shot: the AP never returns to its
+        // bootstrap stack once the idle thread starts.
+        auto* bootstrap = arch::context_create();
+        if (bootstrap == nullptr)
+            return false;
 
         idle->state(thread_state::running);
         proc::set_current_thread(idle);
-        yield();
+
+        if (idle->kernel_stack_top() != 0)
+            arch::cpu::set_kernel_stack(idle->kernel_stack_top());
+
+        // Initialise the deferred AIO state and user-memory adapter here in
+        // thread context before switching stacks.  The timer tick also touches
+        // them, and a first lazy allocation there would have to grow the heap
+        // from interrupt context.
+        sys::io_process_deferred_ready();
+
+        // An AP arrives here on its bootstrap stack; entering the idle thread
+        // through context_switch installs its prepared kernel stack before
+        // yield() can run deferred work on this CPU.  Calling yield() directly
+        // sees next == previous and returns without switching stacks, leaving
+        // the AP idle path (and TSS/syscall stack top) on the small bootstrap
+        // stack.
+        arch::context_switch(bootstrap, idle->context());
 
         return true;
     }
@@ -598,6 +623,16 @@ namespace astia::proc::scheduler {
         if (previous == nullptr)
             return;
 
+        // The readiness-service nesting belongs to this thread's execution
+        // context.  Park it on the thread for the duration of the scheduler
+        // pass (which runs deferred completions with a fresh context) and
+        // restore the incoming thread's depth before switching stacks.
+        const u8 previous_service_depth = io::scheduler_service_depth[cpu_index];
+
+        previous->io_service_depth(previous_service_depth);
+
+        io::scheduler_service_depth[cpu_index] = 0;
+
         arch::interrupt_guard gate;
 
         const bool gate_open = gate.was_open();
@@ -626,6 +661,8 @@ namespace astia::proc::scheduler {
             if (!requeued.queued) {
                 previous->state(thread_state::running);
                 previous->clear_parked();
+
+                io::scheduler_service_depth[cpu_index] = previous_service_depth;
 
                 return;
             }
@@ -669,6 +706,11 @@ namespace astia::proc::scheduler {
 
         if (next->kernel_stack_top() != 0)
             arch::cpu::set_kernel_stack(next->kernel_stack_top());
+
+        io::scheduler_service_depth[cpu_index] = next->io_service_depth();
+
+        previous->task_context(astia_task_context_get());
+        (void) astia_task_context_set(next->task_context());
 
         previous->gate_open(gate_open);
         gate.release_masked();

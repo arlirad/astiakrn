@@ -12,6 +12,13 @@
 #include <coroutine>
 #include <new>
 
+#if defined(ASTIA_HOST_TEST) || defined(ASTIA_MODULE_HOST_TEST) || __STDC_HOSTED__
+#define ASTIA_TASK_CONTEXT_HOST 1
+#else
+extern "C" void* astia_task_context_get();
+extern "C" void* astia_task_context_set(void* value);
+#endif
+
 namespace astia::core::detail {
 #if defined(ASTIA_TASK_DEBUG)
     // Canary ring around every coroutine frame: the frame is allocated with
@@ -79,10 +86,66 @@ namespace astia::core {
 
     namespace detail {
         struct resume_context {
-            bool                    active = false;
             std::coroutine_handle<> pending{};
-            task_link*              links = nullptr;
+            task_link*              root = nullptr;
         };
+
+#if defined(ASTIA_TASK_CONTEXT_HOST)
+        inline resume_context*& host_current_resume_context() noexcept {
+            static thread_local resume_context* current = nullptr;
+
+            return current;
+        }
+
+        inline resume_context* exchange_resume_context(resume_context* value) noexcept {
+            auto& current = host_current_resume_context();
+
+            auto* old = current;
+
+            current = value;
+
+            return old;
+        }
+
+        inline resume_context* current_resume_context() noexcept {
+            return host_current_resume_context();
+        }
+#else
+        inline resume_context* exchange_resume_context(resume_context* value) noexcept {
+            return static_cast<resume_context*>(astia_task_context_set(value));
+        }
+
+        inline resume_context* current_resume_context() noexcept {
+            return static_cast<resume_context*>(astia_task_context_get());
+        }
+#endif
+
+        /// Run a resume entry point that is independent of any outer
+        /// trampoline on this execution context (task::resume, completion
+        /// wake, scheduler resume drain).  Without the barrier an outer
+        /// coroutine's ambient context would capture the nested chain and
+        /// defer it past a synchronous pump waiting for completion.
+        struct resume_context_barrier {
+            resume_context* saved;
+
+            resume_context_barrier() noexcept : saved(exchange_resume_context(nullptr)) {}
+
+            ~resume_context_barrier() noexcept {
+                (void) exchange_resume_context(saved);
+            }
+
+            resume_context_barrier(const resume_context_barrier&)            = delete;
+            resume_context_barrier& operator=(const resume_context_barrier&) = delete;
+        };
+
+        inline void resume_coroutine_root(std::coroutine_handle<> handle) noexcept {
+            if (!handle)
+                return;
+
+            resume_context_barrier barrier;
+
+            handle.resume();
+        }
 
         /// Observe coroutine completion through a compiler barrier.  Polling
         /// loops (fs::block_on, filesystem run_io) complete the task indirectly
@@ -164,96 +227,45 @@ namespace astia::core {
             }
         };
 
-        inline void detach_resume_context(task_link& link) noexcept {
-            auto* context = link.resume;
-            if (context == nullptr)
-                return;
+        inline void detach_resume_context(task_link&) noexcept {}
 
-            if (link.resume_previous != nullptr)
-                link.resume_previous->resume_next = link.resume_next;
-            else
-                context->links = link.resume_next;
+        inline task_link* resume_root(task_link& link) noexcept {
+            auto* root = &link;
 
-            if (link.resume_next != nullptr)
-                link.resume_next->resume_previous = link.resume_previous;
-
-            link.resume          = nullptr;
-            link.resume_previous = nullptr;
-            link.resume_next     = nullptr;
-        }
-
-        inline void attach_resume_context(task_link&      link,
-                                          resume_context& context) noexcept {
-            if (link.resume == &context)
-                return;
-
-            detach_resume_context(link);
-
-            link.resume          = &context;
-            link.resume_previous = nullptr;
-            link.resume_next     = context.links;
-
-            if (context.links != nullptr)
-                context.links->resume_previous = &link;
-
-            context.links = &link;
-        }
-
-        inline resume_context* inherited_resume_context(task_link& link) noexcept {
-            if (link.resume != nullptr)
-                return link.resume;
-
-            for (auto* parent = link.parent; parent != nullptr; parent = parent->parent) {
-                if (parent->resume != nullptr)
-                    return parent->resume;
+            while (root->parent != nullptr) {
+                root = root->parent;
             }
 
-            return nullptr;
-        }
-
-        inline void clear_resume_context(resume_context& context) noexcept {
-            while (context.links != nullptr) {
-                detach_resume_context(*context.links);
-            }
+            return root;
         }
 
         inline void resume_task(task_link&              link,
                                 std::coroutine_handle<> continuation) noexcept {
-            auto* context = inherited_resume_context(link);
+            task_link* const root = resume_root(link);
 
-            if (context != nullptr && context->active) {
-                attach_resume_context(link, *context);
-
-                if (link.parent != nullptr)
-                    attach_resume_context(*link.parent, *context);
-
-                context->pending = continuation;
+            if (auto* current = current_resume_context();
+                current != nullptr && current->root == root) {
+                current->pending = continuation;
 
                 return;
             }
 
             resume_context local{};
 
-            context          = &local;
-            context->active  = true;
-            context->pending = continuation;
+            local.root    = root;
+            local.pending = continuation;
 
-            attach_resume_context(link, *context);
+            auto* saved = exchange_resume_context(&local);
 
-            if (link.parent != nullptr)
-                attach_resume_context(*link.parent, *context);
+            while (local.pending) {
+                auto next = local.pending;
 
-            while (context->pending) {
-                auto next = context->pending;
-
-                context->pending = {};
+                local.pending = {};
 
                 next.resume();
             }
 
-            context->active = false;
-
-            clear_resume_context(*context);
+            (void) exchange_resume_context(saved);
         }
     } // namespace detail
 
@@ -406,6 +418,8 @@ namespace astia::core {
 
             detail::task_resume_scope resume_scope(&_coroutine.promise().link,
                                                    _coroutine);
+
+            detail::resume_context_barrier context_barrier;
 
             auto waiting = _coroutine.promise().link.waiting;
 
@@ -588,6 +602,8 @@ namespace astia::core {
 
             detail::task_resume_scope resume_scope(&_coroutine.promise().link,
                                                    _coroutine);
+
+            detail::resume_context_barrier context_barrier;
 
             auto waiting = _coroutine.promise().link.waiting;
 

@@ -50,6 +50,9 @@ extern unsigned int  fixture_dyn_blob_len;
 extern unsigned char fixture_exec_blob[];
 extern unsigned int  fixture_exec_blob_len;
 
+extern "C" void* astia_task_context_get();
+extern "C" void* astia_task_context_set(void* value);
+
 #if defined(__clang__)
 #define ASTIA_NO_SANITIZE_FUNCTION __attribute__((no_sanitize("function")))
 #else
@@ -169,6 +172,10 @@ namespace {
         else if (std::strcmp(name, "_ZN5astia4core13cancel_resumeENSt7__n486116"
                                    "coroutine_handleIvEEy") == 0)
             target = reinterpret_cast<std::uintptr_t>(&astia::core::cancel_resume);
+        else if (std::strcmp(name, "astia_task_context_get") == 0)
+            target = reinterpret_cast<std::uintptr_t>(&astia_task_context_get);
+        else if (std::strcmp(name, "astia_task_context_set") == 0)
+            target = reinterpret_cast<std::uintptr_t>(&astia_task_context_set);
 
         if (target == 0)
             return 0;

@@ -667,14 +667,6 @@ namespace astia::arch {
         }
     }
 
-    void cpu::interrupts() {
-        ppc::timer::enable_external_interrupt();
-    }
-
-    void cpu::nointerrupts() {
-        ppc::timer::disable_external_interrupt();
-    }
-
     void cpu::flush_write_combining() noexcept {
         asm volatile("msync" : : : "memory");
     }
@@ -685,10 +677,6 @@ namespace astia::arch {
 
     void cpu::full_fence() noexcept {
         asm volatile("msync" : : : "memory");
-    }
-
-    bool cpu::check_interrupts() {
-        return (ppc::read_msr() & ppc::msr_external_interrupt) != 0;
     }
 
     void cpu::set_kernel_stack(u64 stack_top) {

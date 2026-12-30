@@ -27,7 +27,9 @@ _Znwj
 _ZdlPv
 memcpy
 memset
-memmove'
+memmove
+astia_task_context_get
+astia_task_context_set'
 
 fail=0
 for symbol in $symbols; do

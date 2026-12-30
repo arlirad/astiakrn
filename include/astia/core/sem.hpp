@@ -42,7 +42,7 @@ namespace astia::core {
         /// therefore not hand off from IRQ context before the scheduler starts.
         inline void resume_waiter(sem_waiter& waiter) {
             if (!schedule_resume(waiter.handle))
-                waiter.handle.resume();
+                resume_coroutine_root(waiter.handle);
         }
     } // namespace detail
 

@@ -56,7 +56,9 @@ astia_syscall_entry:
     /* A wakeup or timer may have requested this CPU while the syscall ran.
        Switch only at this syscall return boundary, never from IRQ dispatch. */
     pushq %rax
+    subq $8, %rsp                 /* keep the C call 16-byte aligned */
     call astia_reschedule_if_needed
+    addq $8, %rsp
     popq %rax
 
     /* Offset zero is syscall_return::mode, one of arch::return_mode's

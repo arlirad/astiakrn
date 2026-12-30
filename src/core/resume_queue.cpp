@@ -3,6 +3,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/resume_queue.hpp>
+#include <astia/core/task.hpp>
 #include <astia/resource_limits.hpp>
 
 #include <new>
@@ -40,6 +41,8 @@ namespace astia::core {
         cpu_queue* queues             = nullptr;
         u32        queue_count        = 0;
         bool       queues_initialized = false;
+
+        astia::atomic<u64> next_generation_counter{1};
 
         bool is_state(resume_slot& slot, slot_state expected) {
             return astia::atomic_ref<u8>(slot.state).load(astia::memory_order::acquire) ==
@@ -84,6 +87,10 @@ namespace astia::core {
         }
 
         return "unknown";
+    }
+
+    u64 next_resume_generation() {
+        return next_generation_counter.fetch_add(1, astia::memory_order::relaxed);
     }
 
     init_error initialize_resume_queues() {
@@ -327,7 +334,7 @@ namespace astia::core {
 
             resume_slot& slot = queue.slots[index];
 
-            slot.continuation.resume();
+            core::detail::resume_coroutine_root(slot.continuation);
 
             {
                 arch::interrupt_spinlock_guard guard(queue.lock);
