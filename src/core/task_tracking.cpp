@@ -8,10 +8,10 @@ namespace astia::core::detail {
         constexpr u32 max_resume_depth = 16;
 
         struct cpu_task_state {
-            task_link* active[max_resume_depth]{};
-            task_link* saved_pump[max_resume_depth]{};
-            u32        depth   = 0;
-            task_link* pump    = nullptr;
+            task_link*      active[max_resume_depth]{};
+            task_link*      saved_pump[max_resume_depth]{};
+            u32             depth   = 0;
+            task_link*      pump    = nullptr;
             resume_context* context = nullptr;
         };
 

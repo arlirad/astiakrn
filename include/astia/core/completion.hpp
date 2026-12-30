@@ -306,7 +306,7 @@ namespace astia::core {
 
             astia::atomic_ref<u64>(generation_)
                 .store(detail::next_completion_generation(),
-                       astia::memory_order::acq_rel);
+                       astia::memory_order::release);
 
             void* expected = continuation.address();
 

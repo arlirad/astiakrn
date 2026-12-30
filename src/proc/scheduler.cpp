@@ -2,7 +2,6 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
-#include <astia/io/service_context.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
@@ -10,6 +9,7 @@
 #include <astia/core/resume_queue.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/io/service_context.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/proc/thread.hpp>
 
@@ -82,7 +82,6 @@ namespace astia::proc::scheduler {
                 // (a port may count the timer in the trap but only run its
                 // callbacks from a schedule point, astiakrn#1194).
                 yield();
-
             }
         }
 

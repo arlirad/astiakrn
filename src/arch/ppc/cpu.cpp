@@ -5,9 +5,10 @@
 // means that reference resolves without pulling in the full kernel port --
 // context switching, logging and the heap -- which the bring-up image does
 // not provide.  The rest of the CPU surface stays in port.cpp.
+#include "cpu.hpp"
+
 #include <astia/arch/cpu.hpp>
 
-#include "cpu.hpp"
 #include "timer.hpp"
 
 namespace astia::arch {

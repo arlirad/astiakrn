@@ -500,8 +500,8 @@ namespace astia::proc {
         alignas(8) mutable u64 _system_ticks                   = 0;
         u64                     _entry                         = 0;
         u64                     _kernel_stack_top              = 0;
-        u8                      _io_service_depth               = 0;
-        void*                   _task_context                   = nullptr;
+        u8                      _io_service_depth              = 0;
+        void*                   _task_context                  = nullptr;
         u64                     _user_stack_top                = 0;
         u64                     _user_stack_base               = 0;
         usz                     _user_stack_size               = 0;

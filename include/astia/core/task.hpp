@@ -100,7 +100,7 @@ namespace astia::core {
         inline resume_context* exchange_resume_context(resume_context* value) noexcept {
             auto& current = host_current_resume_context();
 
-            auto* old     = current;
+            auto* old = current;
 
             current = value;
 
@@ -128,8 +128,7 @@ namespace astia::core {
         struct resume_context_barrier {
             resume_context* saved;
 
-            resume_context_barrier() noexcept
-                : saved(exchange_resume_context(nullptr)) {}
+            resume_context_barrier() noexcept : saved(exchange_resume_context(nullptr)) {}
 
             ~resume_context_barrier() noexcept {
                 (void) exchange_resume_context(saved);
@@ -240,7 +239,7 @@ namespace astia::core {
             return root;
         }
 
-        inline void resume_task(task_link& link,
+        inline void resume_task(task_link&              link,
                                 std::coroutine_handle<> continuation) noexcept {
             task_link* const root = resume_root(link);
 
@@ -259,7 +258,7 @@ namespace astia::core {
             auto* saved = exchange_resume_context(&local);
 
             while (local.pending) {
-                auto next     = local.pending;
+                auto next = local.pending;
 
                 local.pending = {};
 
