@@ -207,6 +207,7 @@ namespace astia::fat {
         void* context                  = nullptr;
         u64   size                     = 0;
         u32   sector_size              = 0;
+        u32   max_transfer             = 0;
     };
 
     /// Validated BPB geometry plus the derived layout of one FAT32 volume.
@@ -423,6 +424,11 @@ namespace astia::fat {
                                              core::cltoken token);
 
         core::task<bool> allocate_cluster_async(u32 hint, u32& out, core::cltoken token);
+
+        /// Allocate up to `requested` contiguous free clusters and link them as
+        /// one FAT chain. The data area is left untouched for the caller.
+        core::task<bool> allocate_cluster_run_async(u32 hint, u32 requested, u32& first,
+                                                    u32& count, core::cltoken token);
         core::task<bool> append_cluster_async(u32 tail, u32& out, core::cltoken token);
         core::task<bool> free_chain_async(u32 start, core::cltoken token);
         core::task<bool> zero_cluster_async(u32 cluster, core::cltoken token);
@@ -478,17 +484,24 @@ namespace astia::fat {
                                             core::cltoken token);
         core::task<bool> scan_free_async(u32 first, u32 last, u32& out,
                                          core::cltoken token);
+        core::task<bool> scan_free_run_async(u32 first, u32 last, u32 max_run, u32& out,
+                                             u32& count, core::cltoken token);
+        core::task<bool> ensure_fat_cache_async(u64 offset, core::cltoken token);
+        core::task<bool> write_fat_range_async(u32 first, u32 count, bool link,
+                                               core::cltoken token);
         core::task<bool> read_fsinfo_async(core::cltoken token);
 
         device_io _io{};
         geometry  _geo{};
-        bool      _writable      = false;
-        bool      _failed        = false;
-        bool      _used_backup   = false;
-        bool      _fsinfo_valid  = false;
-        bool      _fsinfo_dirty  = false;
-        u32       _free_clusters = unknown_count;
-        u32       _next_free     = unknown_count;
+        bool      _writable         = false;
+        bool      _failed           = false;
+        bool      _used_backup      = false;
+        bool      _fsinfo_valid     = false;
+        bool      _fsinfo_dirty     = false;
+        u32       _free_clusters    = unknown_count;
+        u32       _next_free        = unknown_count;
+        u64       _fat_cache_sector = ~u64{0};
+        u8        _fat_cache[sector_size_max]{};
     };
 
     class mount;

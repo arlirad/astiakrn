@@ -407,12 +407,13 @@ namespace {
 
         device_io io{};
 
-        io.read        = device_read;
-        io.write       = device_write;
-        io.service     = device_service;
-        io.context     = &device;
-        io.size        = device.image.size();
-        io.sector_size = image_bytes_per_sector;
+        io.read         = device_read;
+        io.write        = device_write;
+        io.service      = device_service;
+        io.context      = &device;
+        io.size         = device.image.size();
+        io.sector_size  = image_bytes_per_sector;
+        io.max_transfer = 4096;
 
         return io;
     }
@@ -838,6 +839,72 @@ ASTIA_TEST(fat_volume_recovers_from_backup_boot_sector) {
     ASTIA_CHECK(volume.used_backup_boot());
     ASTIA_CHECK(volume.fat_bits() == 32);
     ASTIA_CHECK(volume.root_cluster() == image_root_cluster);
+}
+
+ASTIA_TEST(fat_volume_allocates_and_frees_cluster_run) {
+    memory_device device{make_image()};
+    auto          volume = open_volume(device, true);
+
+    u32 first = 0;
+    u32 count = 0;
+
+    auto allocated =
+        drive(volume.allocate_cluster_run_async(0, 100, first, count, {}), device);
+
+    ASTIA_CHECK(allocated && allocated.value);
+    ASTIA_CHECK(first >= 7);
+    ASTIA_CHECK(count == 100);
+
+    for (u32 i = 0; i < count; ++i) {
+        u32 fat_value = 0;
+
+        auto fat_read = drive(volume.read_fat_async(first + i, fat_value, {}), device);
+
+        ASTIA_CHECK(fat_read && fat_read.value);
+
+        if (i + 1 == count)
+            ASTIA_CHECK(fat_value == volume.eoc_value());
+        else
+            ASTIA_CHECK(fat_value == first + i + 1);
+    }
+
+    const u32 cluster_bytes = volume.cluster_bytes();
+    const u32 bytes         = count * cluster_bytes;
+
+    std::vector<u8> payload(bytes);
+    std::vector<u8> roundtrip(bytes);
+
+    for (u32 i = 0; i < bytes; ++i) {
+        payload[i] = static_cast<u8>((i * 31u + 7u) & 0xFFu);
+    }
+
+    auto written = drive(
+        volume.write_bytes_async(volume.cluster_offset(first), payload.data(), bytes, {}),
+        device);
+
+    ASTIA_CHECK(written && written.value);
+
+    auto read = drive(volume.read_bytes_async(volume.cluster_offset(first),
+                                              roundtrip.data(), bytes, {}),
+                      device);
+
+    ASTIA_CHECK(read && read.value);
+    ASTIA_CHECK(roundtrip == payload);
+
+    auto freed = drive(volume.free_chain_async(first, {}), device);
+
+    ASTIA_CHECK(freed && freed.value);
+
+    for (u32 i = 0; i < count; ++i) {
+        u32 fat_value = 1;
+
+        auto fat_read = drive(volume.read_fat_async(first + i, fat_value, {}), device);
+
+        ASTIA_CHECK(fat_read && fat_read.value);
+        ASTIA_CHECK(fat_value == 0);
+    }
+
+    ASTIA_CHECK(volume.sync());
 }
 
 ASTIA_TEST(fat_timestamps_round_trip) {
