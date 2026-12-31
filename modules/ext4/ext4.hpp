@@ -124,6 +124,7 @@ namespace astia::ext4 {
         void service_io() override;
 
         bool sync();
+        u32  block_size() const;
 
 #if defined(ASTIA_EXT4_TEST_HOOKS)
         static bool test_set_quota_reconcile_failure(bool enabled);

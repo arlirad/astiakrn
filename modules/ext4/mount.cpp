@@ -4846,6 +4846,10 @@ namespace astia::ext4 {
         co_return false;
     }
 
+    u32 mount::block_size() const {
+        return _volume.block_size();
+    }
+
     bool mount::sync() {
         arch::interrupt_spinlock_guard guard(_lock);
 

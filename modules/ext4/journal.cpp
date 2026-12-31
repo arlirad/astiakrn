@@ -259,7 +259,7 @@ namespace astia::ext4 {
         u64 physical = 0;
 
         if (!extent::map(v, _inode, 0, physical) || physical == 0 ||
-            !v.read_home_block(physical, _sb))
+            !v.read_home_block_uncached(physical, _sb))
             return false;
 
         if (load_be32(_sb) != journal_magic)
@@ -334,7 +334,7 @@ namespace astia::ext4 {
 
         if (!task_ok(co_await extent::map_async(v, _inode, 0, physical, token)) ||
             physical == 0 ||
-            !task_ok(co_await v.read_home_block_async(physical, _sb, token)))
+            !task_ok(co_await v.read_home_block_uncached_async(physical, _sb, token)))
             co_return false;
 
         if (load_be32(_sb) != journal_magic)
@@ -429,7 +429,7 @@ namespace astia::ext4 {
         if (!extent::map(v, _inode, position, physical) || physical == 0)
             return false;
 
-        return v.read_home_block(physical, out);
+        return v.read_home_block_uncached(physical, out);
     }
 
     bool journal::write_journal_block(volume& v, u32 position, const void* input) {
@@ -1155,6 +1155,8 @@ namespace astia::ext4 {
     }
 
     void volume::attach_journal(journal* value) {
+        cache_clear();
+
         _journal = value;
         _hooks   = journal_hooks{};
 
@@ -1255,7 +1257,8 @@ namespace astia::ext4 {
             physical == 0)
             co_return false;
 
-        co_return task_ok(co_await v.read_home_block_async(physical, out, token));
+        co_return task_ok(
+            co_await v.read_home_block_uncached_async(physical, out, token));
     }
 
     core::task<bool> journal::write_journal_block_async(volume& v, u32 position,

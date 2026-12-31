@@ -480,6 +480,11 @@ namespace astia::ext4 {
 
     class volume {
         public:
+        volume();
+        ~volume();
+        volume(const volume&)            = delete;
+        volume& operator=(const volume&) = delete;
+
         bool             open(const device_io& io, bool writable);
         core::task<bool> open_async(const device_io& io, bool writable,
                                     core::cltoken token = {});
@@ -568,6 +573,7 @@ namespace astia::ext4 {
         bool read_block(u64 block, void* output);
         bool write_block(u64 block, const void* input);
         bool read_home_block(u64 block, void* output);
+        bool read_home_block_uncached(u64 block, void* output);
         bool write_home_block(u64 block, const void* input);
         bool write_data_block(u64 block, const void* input);
         /// Account one filesystem block written to its home location in
@@ -613,6 +619,8 @@ namespace astia::ext4 {
                                           core::cltoken token = {});
         core::task<bool> read_home_block_async(u64 block, void* output,
                                                core::cltoken token = {});
+        core::task<bool> read_home_block_uncached_async(u64 block, void* output,
+                                                        core::cltoken token = {});
         core::task<bool> read_group_async(u32 group, group_descriptor& result,
                                           core::cltoken token = {});
         core::task<bool> read_inode_async(u32 number, inode_record& result,
@@ -677,6 +685,19 @@ namespace astia::ext4 {
         template <typename T>
         optional<T> run_io(core::task<T> task);
 
+        struct block_cache_slot {
+            u64 block;
+            u8  data[4096];
+        };
+
+        static constexpr u32 block_cache_slots = 512;
+
+        bool cache_get(u64 block, void* output, u32 size) const;
+        void cache_put(u64 block, const void* input, u32 size);
+        void cache_patch_full(u64 block, const void* input, u32 size);
+        void cache_patch_range(u64 offset, const void* input, usz length);
+        void cache_clear();
+
         core::task<bool> read_sector_async(u64 aligned, u32 length, u8* scratch,
                                            core::cltoken token);
         bool             write_direct_bytes(u64 offset, const void* buffer, usz length);
@@ -688,6 +709,7 @@ namespace astia::ext4 {
         u32              descriptor_offset(u32 group) const;
 
         device_io              _io{};
+        block_cache_slot*      _cache = nullptr;
         superblock             _sb{};
         multi_mount_protection _mmp{};
         journal*               _journal = nullptr;
