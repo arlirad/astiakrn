@@ -441,7 +441,7 @@ namespace {
     }
 
     bool defer_guard_test(astia::ext4::volume& v) {
-        constexpr u32 block_count = 64;
+        constexpr u32 block_count = 256;
 
         u64 blocks[block_count]{};
 
@@ -520,11 +520,116 @@ namespace {
 
         if (!check(staged_all, "unguarded staging accepts every block") ||
             !check(committed, "unguarded sequence commits") ||
-            !check(v.read_home_block(blocks[0], after), "re-read the committed block") ||
-            !check(std::memcmp(after, content, test_block_size) == 0,
-                   "unguarded auto-commit wrote the home block") ||
             !check(!record.requires_recovery(), "committed journal is clean"))
             return false;
+
+        for (u32 i = 0; i < block_count; ++i) {
+            if (!check(v.read_home_block(blocks[i], after),
+                       "re-read the committed block") ||
+                !check(std::memcmp(after, content, test_block_size) == 0,
+                       "unguarded auto-commit wrote every home block"))
+                return false;
+        }
+
+        return true;
+    }
+
+    bool deferred_operations_test(astia::ext4::volume& v) {
+        inode_record node;
+
+        u32 number = 0;
+
+        if (!check(find_target(v, number, node), "locate defer-ops file"))
+            return false;
+
+        u64 block = 0;
+
+        if (!check(astia::ext4::extent::map(v, node, 0, block) && block != 0,
+                   "map defer-ops data block"))
+            return false;
+
+        if (!check(enable_journal_checksum(v), "enable defer-ops journal"))
+            return false;
+
+        journal record;
+
+        if (!check(record.open(v, journal_inode), "open defer-ops journal"))
+            return false;
+
+        const u32 block_bytes = v.block_size();
+
+        auto fill = [&](u8* out, u8 seed) {
+            for (u32 i = 0; i < block_bytes; ++i) {
+                out[i] = static_cast<u8>(seed ^ (i * 13u));
+            }
+        };
+
+        u8 first[4096];
+        u8 second[4096];
+        u8 third[4096];
+        u8 readback[4096];
+
+        fill(first, 0x21);
+        fill(second, 0x42);
+        fill(third, 0x63);
+
+        v.attach_journal(&record);
+
+        if (!check(v.write_block(block, first), "stage deferred op1"))
+            return false;
+
+        v.finish_operation();
+
+        if (!check(record.active() && !record.requires_recovery(),
+                   "finished operation keeps transaction pending") ||
+            !check(v.read_block(block, readback), "read staged op1 block") ||
+            !check(std::memcmp(readback, first, block_bytes) == 0,
+                   "op1 staged value visible"))
+            return false;
+
+        if (!check(v.write_block(block, second), "stage overwritten op2"))
+            return false;
+
+        if (!check(v.abort_transaction(), "abort op2 savepoint") ||
+            !check(record.active() && !record.requires_recovery(),
+                   "aborting op2 keeps earlier transaction") ||
+            !check(v.read_block(block, readback), "read restored op1 block") ||
+            !check(std::memcmp(readback, first, block_bytes) == 0,
+                   "op2 rollback restores earlier staged value"))
+            return false;
+
+        if (!check(v.write_block(block, third), "stage deferred op3"))
+            return false;
+
+        v.finish_operation();
+
+        if (!check(record.active() && !record.requires_recovery(),
+                   "finished op3 still defers commit") ||
+            !check(v.read_block(block, readback), "read staged op3 block") ||
+            !check(std::memcmp(readback, third, block_bytes) == 0,
+                   "op3 staged value visible") ||
+            !check(v.sync(), "sync deferred operations") ||
+            !check(!record.requires_recovery(), "deferred sync leaves clean journal") ||
+            !check(v.read_home_block(block, readback), "read committed op3 home block") ||
+            !check(std::memcmp(readback, third, block_bytes) == 0,
+                   "sync checkpoints latest staged value"))
+            return false;
+
+        u8 fourth[4096];
+
+        fill(fourth, 0x84);
+
+        if (!check(v.write_block(block, fourth), "stage aborted op4"))
+            return false;
+
+        if (!check(v.abort_transaction(), "abort standalone op4") ||
+            !check(!record.active(), "standalone abort ends transaction") ||
+            !check(v.read_block(block, readback), "read home after standalone abort") ||
+            !check(std::memcmp(readback, third, block_bytes) == 0,
+                   "standalone abort leaves committed block intact"))
+            return false;
+
+        v.attach_journal(nullptr);
 
         return true;
     }
@@ -666,6 +771,9 @@ int main(int argc, char** argv) {
     }
     else if (std::strcmp(mode, "--commit-fail") == 0) {
         ok = fail_stop_test(v);
+    }
+    else if (std::strcmp(mode, "--defer-ops") == 0) {
+        ok = deferred_operations_test(v);
     }
     else if (std::strcmp(mode, "--defer") == 0) {
         ok = defer_guard_test(v) && check(v.sync(), "sync deferred volume");

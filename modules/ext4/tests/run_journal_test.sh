@@ -85,3 +85,9 @@ cp "$image" "$out/revoke.img"
 cp "$image" "$out/defer.img"
 "$tool" --defer "$out/defer.img" "$out/defer.img"
 e2fsck -fn "$out/defer.img"
+
+# Completed operations share one open transaction; aborting a later operation
+# rolls back only its own staged blocks, and sync checkpoints the latest value.
+cp "$image" "$out/defer-ops.img"
+"$tool" --defer-ops "$out/defer-ops.img" "$out/defer-ops.img"
+e2fsck -fn "$out/defer-ops.img"

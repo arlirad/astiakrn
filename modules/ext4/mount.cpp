@@ -659,6 +659,14 @@ namespace astia::ext4 {
         if (_journal.crashed() || _volume.failed())
             return 0;
 
+        // Flush any deferred transaction first so clearing the journal
+        // recovery marker cannot overwrite the dirty state below.
+        if (!_volume.commit()) {
+            logs::error("cannot flush deferred work before quota reconcile");
+
+            return -EIO;
+        }
+
         _volume.sb().set_state(static_cast<u16>(_volume.sb().state() & ~u16{1}));
         _volume.mark_superblock_dirty();
 
@@ -1629,7 +1637,9 @@ namespace astia::ext4 {
             return -EIO;
         }
 
-        if (!_volume.commit()) {
+        _volume.finish_operation();
+
+        if (_volume.should_commit_after_operation() && !_volume.commit()) {
             if (_volume.failed())
                 logs::error("journal checkpoint failed; filesystem is now read-only");
 
@@ -2676,10 +2686,14 @@ namespace astia::ext4 {
 
                 persisted = false;
             }
-            else if (!_volume.commit()) {
-                (void) _volume.abort_transaction();
+            else {
+                _volume.finish_operation();
 
-                persisted = false;
+                if (_volume.should_commit_after_operation() && !_volume.commit()) {
+                    (void) _volume.abort_transaction();
+
+                    persisted = false;
+                }
             }
         }
 
@@ -2917,9 +2931,11 @@ namespace astia::ext4 {
         return true;
     }
 
-    bool mount::release_inode(u32 inode) {
+    bool mount::release_inode(u32 inode, bool& changed) {
+        changed = false;
+
         if (inode == 0)
-            return false;
+            return true;
 
         for (u32 i = 0; i < open_reference_capacity; ++i) {
             if (_open_refs[i].inode != inode)
@@ -2928,7 +2944,7 @@ namespace astia::ext4 {
             if (_open_refs[i].count > 1) {
                 --_open_refs[i].count;
 
-                return false;
+                return true;
             }
 
             _open_refs[i] = {};
@@ -2939,7 +2955,7 @@ namespace astia::ext4 {
                 return false;
 
             if (node.links_count() != 0)
-                return false;
+                return true;
 
             if (!orphan_remove(node)) {
                 logs::error("orphan removal failed; deferring inode free");
@@ -2950,10 +2966,12 @@ namespace astia::ext4 {
             if (!extent::free_all(_volume, _space, node))
                 return false;
 
+            changed = true;
+
             return _space.free_inode(node);
         }
 
-        return false;
+        return true;
     }
 
     void mount::release_inode_reference(u32 inode) {
@@ -2962,13 +2980,20 @@ namespace astia::ext4 {
         if (_journal.crashed())
             return;
 
-        if (!release_inode(inode)) {
+        bool changed = false;
+
+        if (!release_inode(inode, changed)) {
             (void) _volume.abort_transaction();
 
             return;
         }
 
-        if (!_volume.commit()) {
+        if (!changed)
+            return;
+
+        _volume.finish_operation();
+
+        if (_volume.should_commit_after_operation() && !_volume.commit()) {
             (void) _volume.abort_transaction();
             logs::error("deferred inode free commit failed");
         }
@@ -3797,7 +3822,10 @@ namespace astia::ext4 {
             co_return -EIO;
         }
 
-        if (!task_ok(co_await _volume.commit_async({}))) {
+        _volume.finish_operation();
+
+        if (_volume.should_commit_after_operation() &&
+            !task_ok(co_await _volume.commit_async({}))) {
             if (_volume.failed())
                 logs::error("journal checkpoint failed; filesystem is now read-only");
 
