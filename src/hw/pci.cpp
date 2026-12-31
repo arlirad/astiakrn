@@ -756,7 +756,7 @@ namespace astia::hw {
         }
 
         void parse_interrupt_capability(pci_device& device, const pci_capability& cap) {
-            if (cap.id == capability_msi && !device.interrupt.present) {
+            if (cap.id == capability_msi) {
                 u16 control = 0;
 
                 if (!read_word(device.bdf, static_cast<u16>(cap.offset + 2), control))
@@ -765,21 +765,32 @@ namespace astia::hw {
                 const u8 capable = static_cast<u8>((control >> 1) & 7u);
                 const u8 enable  = static_cast<u8>((control >> 4) & 7u);
 
-                device.interrupt.present         = true;
-                device.interrupt.msix            = false;
-                device.interrupt.capability      = cap.offset;
-                device.interrupt.enabled         = (control & 1u) != 0;
-                device.interrupt.is_64bit        = (control & (1u << 7)) != 0;
-                device.interrupt.per_vector_mask = (control & (1u << 8)) != 0;
-                device.interrupt.vector_capable  = static_cast<u16>(1u << capable);
-                device.interrupt.vector_count    = static_cast<u16>(1u << enable);
+                pci_interrupt_info info{};
+
+                info.present         = true;
+                info.msix            = false;
+                info.capability      = cap.offset;
+                info.enabled         = (control & 1u) != 0;
+                info.is_64bit        = (control & (1u << 7)) != 0;
+                info.per_vector_mask = (control & (1u << 8)) != 0;
+                info.vector_capable  = static_cast<u16>(1u << capable);
+                info.vector_count    = static_cast<u16>(1u << enable);
+
+                pci_interrupt_blocker blocker = pci_interrupt_blocker::none;
 
                 if (enable > capable) {
-                    device.interrupt.vector_count = 0;
-                    device.interrupt_blocker = pci_interrupt_blocker::invalid_capability;
+                    info.vector_count = 0;
+                    blocker           = pci_interrupt_blocker::invalid_capability;
                 }
-                else {
-                    device.interrupt_blocker = pci_interrupt_blocker::no_vector_router;
+
+                // Keep the MSI capability even when MSI-X is also present:
+                // the shared IRQ layer falls back to MSI if MSI-X cannot be
+                // routed.  MSI-X remains the primary descriptor when found.
+                device.msi_interrupt = info;
+
+                if (!device.interrupt.present || !device.interrupt.msix) {
+                    device.interrupt         = info;
+                    device.interrupt_blocker = blocker;
                 }
             }
             else if (cap.id == capability_msix) {
@@ -810,6 +821,7 @@ namespace astia::hw {
             device.capability_count  = 0;
             device.extended_count    = 0;
             device.interrupt         = {};
+            device.msi_interrupt     = {};
             device.interrupt_blocker = pci_interrupt_blocker::no_capability;
 
             if ((device.status & capability_bit) != 0) {

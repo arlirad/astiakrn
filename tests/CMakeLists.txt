@@ -2188,6 +2188,15 @@ target_compile_options(astia_module_msix_test PRIVATE
 target_link_options(astia_module_msix_test PRIVATE
         "-Wl,-no-pie" "-Wl,--gc-sections")
 
+astia_add_host_test(astia_module_msi_test
+        module_msi_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_msi.cpp
+)
+target_compile_options(astia_module_msi_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_module_msi_test PRIVATE
+        "-Wl,-no-pie" "-Wl,--gc-sections")
+
 astia_add_host_test(astia_module_lifecycle_test
          module_lifecycle_test.cpp
          ${_module_lifecycle_cpp}
