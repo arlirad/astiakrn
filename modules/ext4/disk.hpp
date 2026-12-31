@@ -582,6 +582,10 @@ namespace astia::ext4 {
 
         void attach_journal(journal* value);
 
+        void set_writeback(bool enabled) {
+            _writeback = enabled;
+        }
+
         /// While deferred, a journal write that cannot fit in the current
         /// transaction fails instead of auto-committing.  A namespace
         /// operation holds this so its metadata changes commit together or
@@ -686,17 +690,23 @@ namespace astia::ext4 {
         optional<T> run_io(core::task<T> task);
 
         struct block_cache_slot {
-            u64 block;
-            u8  data[4096];
+            u64  block;
+            bool dirty;
+            u8   data[4096];
         };
 
-        static constexpr u32 block_cache_slots = 512;
+        static constexpr u32 block_cache_sets  = 256;
+        static constexpr u32 block_cache_slots = block_cache_sets * 2;
 
-        bool cache_get(u64 block, void* output, u32 size) const;
-        void cache_put(u64 block, const void* input, u32 size);
-        void cache_patch_full(u64 block, const void* input, u32 size);
-        void cache_patch_range(u64 offset, const void* input, usz length);
-        void cache_clear();
+        bool             cache_get(u64 block, void* output, u32 size) const;
+        void             cache_put(u64 block, const void* input, u32 size);
+        bool             cache_store_dirty(u64 block, const void* input, u32 size);
+        void             cache_patch_full(u64 block, const void* input, u32 size);
+        void             cache_patch_range(u64 offset, const void* input, usz length);
+        void             cache_clear();
+        bool             flush_dirty_cache();
+        core::task<bool> cache_modify_async(u64 offset, const void* buffer, usz length,
+                                            core::cltoken token);
 
         core::task<bool> read_sector_async(u64 aligned, u32 length, u8* scratch,
                                            core::cltoken token);
@@ -715,6 +725,7 @@ namespace astia::ext4 {
         journal*               _journal = nullptr;
         journal_hooks          _hooks{};
         bool                   _writable      = false;
+        bool                   _writeback     = false;
         bool                   _dirty         = false;
         bool                   _failed        = false;
         bool                   _metadata_csum = false;
