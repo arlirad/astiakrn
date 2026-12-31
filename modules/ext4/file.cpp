@@ -4,6 +4,8 @@
 #include "ext4.hpp"
 #include "task_result.hpp"
 
+#include <new>
+
 namespace astia::ext4 {
     file::~file() {
         if (_owner != nullptr)
@@ -111,10 +113,55 @@ namespace astia::ext4 {
         if (!_node.is_regular())
             co_return error_from_errno(_node.is_directory() ? EISDIR : EINVAL);
 
-        i64 total = 0;
+        usz total_input = 0;
 
-        for (usz i = 0; i < buffers.size(); ++i) {
-            const fs::buffer& entry = buffers[i];
+        for (usz index = 0; index < buffers.size(); ++index) {
+            const fs::buffer& entry = buffers[index];
+
+            if (entry.length > static_cast<usz>(~u32{0}))
+                co_return error_t::erange;
+
+            if (entry.length > ~usz{0} - total_input)
+                co_return error_t::erange;
+
+            total_input += entry.length;
+        }
+
+        if (total_input == 0)
+            co_return i64{0};
+
+        const u32 block_size = _owner->block_size();
+        usz       staging_capacity =
+            total_input < 65536 ? total_input : static_cast<usz>(65536);
+
+        if (block_size != 0 && block_size <= 4096) {
+            const usz rounded =
+                (staging_capacity + block_size - 1) / block_size * block_size;
+
+            staging_capacity = rounded < 65536 ? rounded : 65536;
+
+            if (staging_capacity < block_size)
+                staging_capacity = block_size;
+        }
+
+        auto* staging = new (std::nothrow) u8[staging_capacity];
+        if (staging == nullptr)
+            co_return error_t::enomem;
+
+        struct staging_guard {
+            u8* data;
+
+            ~staging_guard() {
+                delete[] data;
+            }
+        } guard{staging};
+
+        u64 staged_offset = offset;
+        usz staged        = 0;
+        i64 total         = 0;
+
+        for (usz index = 0; index < buffers.size(); ++index) {
+            const fs::buffer& entry = buffers[index];
 
             if (entry.length == 0)
                 continue;
@@ -126,16 +173,74 @@ namespace astia::ext4 {
                 co_return error_t::ecanceled;
             }
 
-            if (entry.length > static_cast<usz>(~u32{0})) {
-                if (total != 0)
+            const auto* source = static_cast<const u8*>(entry.data);
+
+            usz left = entry.length;
+
+            while (left != 0) {
+                usz threshold = staging_capacity;
+
+                if (block_size != 0 && block_size <= 4096) {
+                    const u32 remainder = static_cast<u32>(staged_offset % block_size);
+
+                    threshold = remainder != 0
+                                    ? block_size - remainder
+                                    : (staging_capacity / block_size) * block_size;
+                }
+
+                if (threshold > staging_capacity)
+                    threshold = staging_capacity;
+
+                const usz room   = threshold - staged;
+                const usz amount = left < room ? left : room;
+
+                for (usz i = 0; i < amount; ++i) {
+                    staging[staged + i] = source[i];
+                }
+
+                source += amount;
+                left -= amount;
+                staged += amount;
+
+                if (staged != threshold)
+                    continue;
+
+                auto result = co_await _owner->write_file_async(
+                    _node, staging, static_cast<u32>(staged), staged_offset, token);
+                if (!result) {
+                    if (total != 0)
+                        co_return total;
+
+                    co_return result.error;
+                }
+
+                if (result.value < 0) {
+                    if (total != 0)
+                        co_return total;
+
+                    co_return error_from_errno(-result.value);
+                }
+
+                total += result.value;
+                staged_offset += static_cast<u64>(result.value);
+
+                if (static_cast<usz>(result.value) < staged)
                     co_return total;
 
-                co_return error_t::erange;
-            }
+                staged = 0;
 
+                if (token.canceled()) {
+                    if (total != 0)
+                        co_return total;
+
+                    co_return error_t::ecanceled;
+                }
+            }
+        }
+
+        if (staged != 0) {
             auto result = co_await _owner->write_file_async(
-                _node, entry.data, static_cast<u32>(entry.length),
-                offset + static_cast<u64>(total), token);
+                _node, staging, static_cast<u32>(staged), staged_offset, token);
             if (!result) {
                 if (total != 0)
                     co_return total;
@@ -151,16 +256,6 @@ namespace astia::ext4 {
             }
 
             total += result.value;
-
-            if (token.canceled()) {
-                if (total != 0)
-                    co_return total;
-
-                co_return error_t::ecanceled;
-            }
-
-            if (static_cast<usz>(result.value) < entry.length)
-                break;
         }
 
         co_return total;
