@@ -15,8 +15,11 @@ namespace astia::ext4 {
             return {};
 
         auto handle = mm::share<file>(owner, node);
-        if (!handle)
-            (void) owner->release_inode(node.number);
+        if (!handle) {
+            bool changed = false;
+
+            (void) owner->release_inode(node.number, changed);
+        }
 
         return handle;
     }

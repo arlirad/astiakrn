@@ -1727,8 +1727,11 @@ int main(int argc, char** argv) {
 
         const long written = keep->write(crash_data, sizeof crash_data, 0);
 
+        const long synced = keep.get() != nullptr ? keep->sync() : -1;
+
         if (!check(written == static_cast<long>(sizeof crash_data) || written == -EIO,
-                   "crash write attempted"))
+                   "crash write attempted") ||
+            !check(synced == 0 || synced == -EIO, "sync crash write"))
             return 1;
 
         keep = {};
@@ -1781,13 +1784,20 @@ int main(int argc, char** argv) {
             !check(victim.get() != nullptr &&
                        victim->write(crash_data, sizeof crash_data) ==
                            static_cast<long>(sizeof crash_data),
-                   "write crashdir/victim"))
+                   "write crashdir/victim") ||
+            !check(victim.get() != nullptr && victim->sync() == 0,
+                   "sync crashdir/victim"))
             return 1;
 
         astia::ext4::journal::test_set_crash_after_commit(true);
 
         if (!check(astia::fs::remove_path_sync("/tmp/ext4/crashdir/victim", false) == 0,
                    "deferred unlink of crashdir/victim"))
+            return 1;
+
+        const long synced = victim.get() != nullptr ? victim->sync() : -1;
+
+        if (!check(synced == 0 || synced == -EIO, "sync crashed orphan unlink"))
             return 1;
 
         if (!check(fake_device.store(output), "store crashed orphan image"))

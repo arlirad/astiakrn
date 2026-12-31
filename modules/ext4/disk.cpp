@@ -2503,22 +2503,31 @@ namespace astia::ext4 {
     }
 
     core::task<bool> volume::abort_transaction_async(core::cltoken token) {
-        if (_hooks.active == nullptr || !_hooks.active(_hooks.context))
-            co_return true;
-
         if (_journal == nullptr)
             co_return true;
 
-        auto result = co_await _journal->abort_async(*this, token);
+        auto result = co_await _journal->abort_operation_async(*this, token);
 
         co_return task_ok(result);
     }
 
     bool volume::abort_transaction() {
-        if (_hooks.active == nullptr || !_hooks.active(_hooks.context))
+        if (_journal == nullptr)
             return true;
 
-        return _hooks.abort(_hooks.context, *this);
+        return _journal->abort_operation(*this);
+    }
+
+    void volume::finish_operation() {
+        if (_journal != nullptr)
+            _journal->finish_operation();
+    }
+
+    bool volume::should_commit_after_operation() const {
+        if (_journal == nullptr || !_journal->active())
+            return true;
+
+        return _journal->needs_commit();
     }
 
     u64 volume::descriptor_block(u32 group) const {

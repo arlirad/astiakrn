@@ -591,6 +591,15 @@ namespace astia::ext4 {
         bool commit();
         bool abort_transaction();
 
+        /// Finish the current operation while keeping a journal transaction
+        /// open for later coalesced commit.  Operations that stage metadata
+        /// open a savepoint automatically; failure aborts only that savepoint.
+        void finish_operation();
+
+        /// True when the caller must commit now: there is no active journal
+        /// transaction, or the accumulated transaction is nearing capacity.
+        bool should_commit_after_operation() const;
+
         bool read_group(u32 group, group_descriptor& result);
         bool write_group(u32 group, group_descriptor& value);
 

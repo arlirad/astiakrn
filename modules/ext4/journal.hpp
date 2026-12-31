@@ -52,6 +52,16 @@ namespace astia::ext4 {
         core::task<bool> abort_async(volume& v, core::cltoken token);
         bool             active() const;
 
+        /// Keep one transaction open across completed filesystem operations.
+        /// The first staged block starts an operation savepoint; a failed
+        /// operation rolls back only its own staged changes.  A successful
+        /// operation leaves the transaction open until a later commit.
+        bool             needs_commit() const;
+        bool             operation_pending() const;
+        void             finish_operation();
+        bool             abort_operation(volume& v);
+        core::task<bool> abort_operation_async(volume& v, core::cltoken token);
+
         /// While deferred, staging a block that does not fit in the current
         /// transaction fails instead of auto-committing.  Namespace operations
         /// hold this so their mutations land in one transaction or none.
@@ -90,7 +100,7 @@ namespace astia::ext4 {
             u32 sequence;
         };
 
-        static constexpr u32 max_tags          = 48;
+        static constexpr u32 max_tags          = 240;
         static constexpr u32 max_recovery_tags = 256;
         static constexpr u32 max_revokes       = 256;
 
@@ -98,6 +108,7 @@ namespace astia::ext4 {
         void       reset();
         u32        next(u32 position) const;
         u32        tag_size() const;
+        u32        tag_capacity() const;
         u32        revoke_size() const;
         bool       read_journal_block(volume& v, u32 position, void* out) const;
         bool       write_journal_block(volume& v, u32 position, const void* input);
@@ -127,6 +138,8 @@ namespace astia::ext4 {
         core::task<bool> checkpoint_async(volume& v, core::cltoken token);
         core::task<bool> clear_recover_async(volume& v, bool reload, core::cltoken token);
         void             reset_transaction();
+        void             begin_operation_state(const volume& v);
+        void             clear_operation_state();
 
         inode_record _inode{};
         u32          _block_size   = 0;
@@ -150,7 +163,13 @@ namespace astia::ext4 {
         bool         _deferred     = false;
         bool         _set_recover  = false;
         superblock   _snapshot{};
-        bool         _snapshot_valid = false;
+        bool         _snapshot_valid  = false;
+        u32          _op_tag_count    = 0;
+        u32          _op_head         = 0;
+        u32          _op_revoke_count = 0;
+        bool         _op_active       = false;
+        bool         _op_poisoned     = false;
+        superblock   _op_snapshot{};
         u8           _sb[4096]{};
         u8           _block[4096]{};
         tag          _tags[max_tags]{};

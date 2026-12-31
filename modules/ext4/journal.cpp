@@ -91,11 +91,45 @@ namespace astia::ext4 {
         _snapshot_valid = false;
 
         reset_transaction();
+        clear_operation_state();
     }
 
     void journal::reset_transaction() {
         _tag_count    = 0;
         _revoke_count = 0;
+    }
+
+    void journal::begin_operation_state(const volume& v) {
+        _op_tag_count    = _tag_count;
+        _op_head         = _head;
+        _op_revoke_count = _revoke_count;
+        _op_snapshot     = v.sb();
+        _op_active       = true;
+        _op_poisoned     = false;
+    }
+
+    void journal::clear_operation_state() {
+        _op_tag_count    = 0;
+        _op_head         = 0;
+        _op_revoke_count = 0;
+        _op_active       = false;
+        _op_poisoned     = false;
+        _op_snapshot     = superblock{};
+    }
+
+    bool journal::operation_pending() const {
+        return _op_active || _op_poisoned;
+    }
+
+    void journal::finish_operation() {
+        clear_operation_state();
+    }
+
+    bool journal::needs_commit() const {
+        if (!_active)
+            return false;
+
+        return _tag_count + 16 >= tag_capacity() || next(_head) == _descriptor;
     }
 
     void journal::reset_tags() {
@@ -111,6 +145,18 @@ namespace astia::ext4 {
             return 16;
 
         return _wide ? 12 : 8;
+    }
+
+    u32 journal::tag_capacity() const {
+        const u32 size = tag_size();
+        const u32 end  = _block_size - (_csum ? 4 : 0);
+
+        if (size == 0 || end <= 12)
+            return 0;
+
+        const u32 fit = (end - 12) / size;
+
+        return fit < max_tags ? fit : max_tags;
     }
 
     u32 journal::revoke_size() const {
@@ -139,6 +185,56 @@ namespace astia::ext4 {
 
     bool journal::active() const {
         return _active;
+    }
+
+    bool journal::abort_operation(volume& v) {
+        if (!operation_pending())
+            return true;
+
+        const bool poisoned = _op_poisoned;
+        const u32  baseline = _op_tag_count;
+        const u32  head     = _op_head;
+        const u32  revokes  = _op_revoke_count;
+
+        const superblock snapshot = _op_snapshot;
+
+        clear_operation_state();
+
+        if (poisoned || baseline == 0)
+            return abort(v);
+
+        v.restore_superblock(snapshot);
+
+        _tag_count    = baseline;
+        _head         = head;
+        _revoke_count = revokes;
+
+        return true;
+    }
+
+    core::task<bool> journal::abort_operation_async(volume& v, core::cltoken token) {
+        if (!operation_pending())
+            co_return true;
+
+        const bool poisoned = _op_poisoned;
+        const u32  baseline = _op_tag_count;
+        const u32  head     = _op_head;
+        const u32  revokes  = _op_revoke_count;
+
+        const superblock snapshot = _op_snapshot;
+
+        clear_operation_state();
+
+        if (poisoned || baseline == 0)
+            co_return task_ok(co_await abort_async(v, token));
+
+        v.restore_superblock(snapshot);
+
+        _tag_count    = baseline;
+        _head         = head;
+        _revoke_count = revokes;
+
+        co_return true;
     }
 
     bool journal::crashed() const {
@@ -727,18 +823,46 @@ namespace astia::ext4 {
         if (!_active && !begin(v))
             return false;
 
-        if (_tag_count >= max_tags || _head == _descriptor ||
-            next(_head) == _descriptor) {
+        if (!_op_active && !_op_poisoned)
+            begin_operation_state(v);
+
+        u32 existing = _tag_count;
+
+        for (u32 i = _tag_count; i > 0; --i) {
+            if (_tags[i - 1].block == fs_block) {
+                existing = i - 1;
+
+                break;
+            }
+        }
+
+        bool in_place =
+            existing < _tag_count && (!_op_active || existing >= _op_tag_count);
+
+        if (!in_place && (_tag_count >= tag_capacity() || _head == _descriptor ||
+                          next(_head) == _descriptor)) {
             if (_deferred)
                 return false;
+
+            const bool had_operation = _op_active || _op_poisoned;
+
+            clear_operation_state();
 
             if (!commit(v) || !begin(v))
                 return false;
 
+            if (had_operation)
+                _op_poisoned = true;
+
             if (_head == _descriptor || next(_head) == _descriptor)
                 return false;
+
+            existing = _tag_count;
+            in_place = false;
         }
 
+        // Auto-commit reuses _block for descriptor/commit scratch, so copy the
+        // staged payload only after any commit has completed.
         copy_bytes(_block, static_cast<const u8*>(data), _block_size);
 
         u16 flags = journal_flag_same_uuid;
@@ -749,14 +873,11 @@ namespace astia::ext4 {
             flags |= journal_flag_escape;
         }
 
-        for (u32 i = 0; i < _tag_count; ++i) {
-            if (_tags[i].block != fs_block)
-                continue;
+        if (in_place) {
+            _tags[existing].flags    = flags;
+            _tags[existing].checksum = _csum ? tag_checksum(_expected, _block) : 0;
 
-            _tags[i].flags    = flags;
-            _tags[i].checksum = _csum ? tag_checksum(_expected, _block) : 0;
-
-            return write_journal_block(v, _tags[i].position, _block);
+            return write_journal_block(v, _tags[existing].position, _block);
         }
 
         tag& item = _tags[_tag_count];
@@ -843,18 +964,37 @@ namespace astia::ext4 {
     }
 
     bool journal::checkpoint(volume& v) {
-        const u32 count = _tag_count;
-        if (count == 0)
+        if (_tag_count == 0)
             return true;
+
+        u32 selected[max_tags]{};
+        u32 count = 0;
+
+        for (u32 i = 0; i < _tag_count; ++i) {
+            bool shadowed = false;
+
+            for (u32 j = i + 1; j < _tag_count; ++j) {
+                if (_tags[j].block == _tags[i].block) {
+                    shadowed = true;
+
+                    break;
+                }
+            }
+
+            if (!shadowed)
+                selected[count++] = i;
+        }
 
         u64 blocks[max_tags];
         u64 home[max_tags];
 
-        for (u32 i = 0; i < count; ++i) {
-            if (!extent::map(v, _inode, _tags[i].position, blocks[i]) || blocks[i] == 0)
+        for (u32 k = 0; k < count; ++k) {
+            const tag& item = _tags[selected[k]];
+
+            if (!extent::map(v, _inode, item.position, blocks[k]) || blocks[k] == 0)
                 return false;
 
-            home[i] = _tags[i].block;
+            home[k] = item.block;
         }
 
         u8* data = new (std::nothrow) u8[static_cast<usz>(count) * _block_size];
@@ -874,9 +1014,9 @@ namespace astia::ext4 {
         if (!v.read_blocks(blocks, data, count))
             return false;
 
-        for (u32 i = 0; i < count; ++i) {
-            if ((_tags[i].flags & journal_flag_escape) != 0)
-                store_be32(data + static_cast<usz>(i) * _block_size, journal_magic);
+        for (u32 k = 0; k < count; ++k) {
+            if ((_tags[selected[k]].flags & journal_flag_escape) != 0)
+                store_be32(data + static_cast<usz>(k) * _block_size, journal_magic);
         }
 
         return v.write_home_blocks(home, data, count);
@@ -898,6 +1038,8 @@ namespace astia::ext4 {
             _snapshot_valid = false;
             _set_recover    = false;
 
+            clear_operation_state();
+
             return had_recover ? clear_recover(v, false) : true;
         }
 
@@ -918,6 +1060,8 @@ namespace astia::ext4 {
 
         _active         = false;
         _snapshot_valid = false;
+
+        clear_operation_state();
 
         if (crash_after_commit) {
             crash_observed = true;
@@ -951,6 +1095,7 @@ namespace astia::ext4 {
             return false;
 
         reset_transaction();
+        clear_operation_state();
 
         _descriptor = 0;
 
@@ -979,8 +1124,8 @@ namespace astia::ext4 {
     }
 
     bool journal::has_staged(u64 fs_block) const {
-        for (u32 i = 0; i < _tag_count; ++i) {
-            if (_tags[i].block == fs_block)
+        for (u32 i = _tag_count; i > 0; --i) {
+            if (_tags[i - 1].block == fs_block)
                 return true;
         }
 
@@ -991,14 +1136,16 @@ namespace astia::ext4 {
         if (out == nullptr)
             return false;
 
-        for (u32 i = 0; i < _tag_count; ++i) {
-            if (_tags[i].block != fs_block)
+        for (u32 i = _tag_count; i > 0; --i) {
+            const tag& item = _tags[i - 1];
+
+            if (item.block != fs_block)
                 continue;
 
-            if (!read_journal_block(v, _tags[i].position, out))
+            if (!read_journal_block(v, item.position, out))
                 return false;
 
-            if ((_tags[i].flags & journal_flag_escape) != 0)
+            if ((item.flags & journal_flag_escape) != 0)
                 store_be32(out, journal_magic);
 
             return true;
@@ -1190,20 +1337,39 @@ namespace astia::ext4 {
     }
 
     core::task<bool> journal::checkpoint_async(volume& v, core::cltoken token) {
-        const u32 count = _tag_count;
-        if (count == 0)
+        if (_tag_count == 0)
             co_return true;
+
+        u32 selected[max_tags]{};
+        u32 count = 0;
+
+        for (u32 i = 0; i < _tag_count; ++i) {
+            bool shadowed = false;
+
+            for (u32 j = i + 1; j < _tag_count; ++j) {
+                if (_tags[j].block == _tags[i].block) {
+                    shadowed = true;
+
+                    break;
+                }
+            }
+
+            if (!shadowed)
+                selected[count++] = i;
+        }
 
         u64 blocks[max_tags];
         u64 home[max_tags];
 
-        for (u32 i = 0; i < count; ++i) {
-            if (!task_ok(co_await extent::map_async(v, _inode, _tags[i].position,
-                                                    blocks[i], token)) ||
-                blocks[i] == 0)
+        for (u32 k = 0; k < count; ++k) {
+            const tag& item = _tags[selected[k]];
+
+            if (!task_ok(co_await extent::map_async(v, _inode, item.position, blocks[k],
+                                                    token)) ||
+                blocks[k] == 0)
                 co_return false;
 
-            home[i] = _tags[i].block;
+            home[k] = item.block;
         }
 
         u8* data = new (std::nothrow) u8[static_cast<usz>(count) * _block_size];
@@ -1223,9 +1389,9 @@ namespace astia::ext4 {
         if (!task_ok(co_await v.read_blocks_async(blocks, data, count, token)))
             co_return false;
 
-        for (u32 i = 0; i < count; ++i) {
-            if ((_tags[i].flags & journal_flag_escape) != 0)
-                store_be32(data + static_cast<usz>(i) * _block_size, journal_magic);
+        for (u32 k = 0; k < count; ++k) {
+            if ((_tags[selected[k]].flags & journal_flag_escape) != 0)
+                store_be32(data + static_cast<usz>(k) * _block_size, journal_magic);
         }
 
         co_return task_ok(co_await v.write_home_blocks_async(home, data, count, token));
@@ -1283,19 +1449,47 @@ namespace astia::ext4 {
         if (!_active && !task_ok(co_await begin_async(v, token)))
             co_return false;
 
-        if (_tag_count >= max_tags || _head == _descriptor ||
-            next(_head) == _descriptor) {
+        if (!_op_active && !_op_poisoned)
+            begin_operation_state(v);
+
+        u32 existing = _tag_count;
+
+        for (u32 i = _tag_count; i > 0; --i) {
+            if (_tags[i - 1].block == fs_block) {
+                existing = i - 1;
+
+                break;
+            }
+        }
+
+        bool in_place =
+            existing < _tag_count && (!_op_active || existing >= _op_tag_count);
+
+        if (!in_place && (_tag_count >= tag_capacity() || _head == _descriptor ||
+                          next(_head) == _descriptor)) {
             if (_deferred)
                 co_return false;
+
+            const bool had_operation = _op_active || _op_poisoned;
+
+            clear_operation_state();
 
             if (!task_ok(co_await commit_async(v, token)) ||
                 !task_ok(co_await begin_async(v, token)))
                 co_return false;
 
+            if (had_operation)
+                _op_poisoned = true;
+
             if (_head == _descriptor || next(_head) == _descriptor)
                 co_return false;
+
+            existing = _tag_count;
+            in_place = false;
         }
 
+        // Auto-commit reuses _block for descriptor/commit scratch, so copy the
+        // staged payload only after any commit has completed.
         copy_bytes(_block, static_cast<const u8*>(data), _block_size);
 
         u16 flags = journal_flag_same_uuid;
@@ -1306,15 +1500,12 @@ namespace astia::ext4 {
             flags |= journal_flag_escape;
         }
 
-        for (u32 i = 0; i < _tag_count; ++i) {
-            if (_tags[i].block != fs_block)
-                continue;
+        if (in_place) {
+            _tags[existing].flags    = flags;
+            _tags[existing].checksum = _csum ? tag_checksum(_expected, _block) : 0;
 
-            _tags[i].flags    = flags;
-            _tags[i].checksum = _csum ? tag_checksum(_expected, _block) : 0;
-
-            co_return task_ok(
-                co_await write_journal_block_async(v, _tags[i].position, _block, token));
+            co_return task_ok(co_await write_journal_block_async(
+                v, _tags[existing].position, _block, token));
         }
 
         tag& item = _tags[_tag_count];
@@ -1350,6 +1541,8 @@ namespace astia::ext4 {
             _snapshot_valid = false;
             _set_recover    = false;
 
+            clear_operation_state();
+
             co_return had_recover ? task_ok(co_await clear_recover_async(v, false, token))
                                   : true;
         }
@@ -1371,6 +1564,8 @@ namespace astia::ext4 {
 
         _active         = false;
         _snapshot_valid = false;
+
+        clear_operation_state();
 
         if (crash_after_commit) {
             crash_observed = true;
@@ -1404,6 +1599,7 @@ namespace astia::ext4 {
             co_return false;
 
         reset_transaction();
+        clear_operation_state();
 
         _descriptor = 0;
 
