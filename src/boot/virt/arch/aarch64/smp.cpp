@@ -31,8 +31,12 @@ namespace astia::boot::aarch64::virt::smp {
         /// The boot CPU cleans this structure to the point of coherency before
         /// CPU_ON so the caches-off entry path reads real memory.
         struct secondary_context {
-            u64 stack_top    = 0;
+            u64 stack_top    = 0; ///< Offset 0: read by smp_entry.S.
             u64 ttbr0        = 0;
+            /// The boot CPU's TCR enables TTBR1 walks once the high-half
+            /// direct map exists, so a secondary must install the same TTBR1
+            /// root or every high-half access walks an UNKNOWN table.
+            u64 ttbr1        = 0;
             u64 tcr          = 0;
             u64 mair         = 0;
             u64 vector_table = 0;
@@ -70,6 +74,14 @@ namespace astia::boot::aarch64::virt::smp {
             return value;
         }
 
+        [[nodiscard]] u64 read_ttbr1() {
+            u64 value = 0;
+
+            __asm__ volatile("mrs %0, ttbr1_el1" : "=r"(value));
+
+            return value;
+        }
+
         [[nodiscard]] u64 read_tcr() {
             u64 value = 0;
 
@@ -96,6 +108,10 @@ namespace astia::boot::aarch64::virt::smp {
 
         void write_ttbr0(u64 value) {
             __asm__ volatile("msr ttbr0_el1, %0" : : "r"(value) : "memory");
+        }
+
+        void write_ttbr1(u64 value) {
+            __asm__ volatile("msr ttbr1_el1, %0" : : "r"(value) : "memory");
         }
 
         void write_tcr(u64 value) {
@@ -194,9 +210,26 @@ namespace astia::boot::aarch64::virt::smp {
             *reinterpret_cast<secondary_context*>(context_address);
 
         astia::arch::aarch64::set_cpu_index(context.cpu_index);
+
+        // CPACR_EL1 resets with FPEN trapping.  The boot CPU enables FP/SIMD
+        // in early_boot.cpp; a secondary must do the same before its first
+        // context_switch, which saves and restores the FPSIMD file, and
+        // before any compiler-emitted NEON in library code.
+        {
+            u64 cpacr = 0;
+
+            __asm__ volatile("mrs %0, cpacr_el1" : "=r"(cpacr));
+
+            cpacr |= 3ull << 20;
+
+            __asm__ volatile("msr cpacr_el1, %0" : : "r"(cpacr) : "memory");
+            isb();
+        }
+
         write_mair(context.mair);
         write_tcr(context.tcr);
         write_ttbr0(context.ttbr0);
+        write_ttbr1(context.ttbr1);
         dsb_sy();
         isb();
         tlbi_vmalle1();
@@ -294,6 +327,7 @@ namespace astia::boot::aarch64::virt::smp {
 
         const u64 boot_affinity = boot_affinity_value;
         const u64 ttbr0         = read_ttbr0();
+        const u64 ttbr1         = read_ttbr1();
         const u64 tcr           = read_tcr();
         const u64 mair          = read_mair();
         const u64 vectors       = reinterpret_cast<u64>(__vector_table);
@@ -321,6 +355,7 @@ namespace astia::boot::aarch64::virt::smp {
             context.stack_top =
                 reinterpret_cast<u64>(&secondary_stacks[secondary][0]) + stack_bytes;
             context.ttbr0        = ttbr0;
+            context.ttbr1        = ttbr1;
             context.tcr          = tcr;
             context.mair         = mair;
             context.vector_table = vectors;
