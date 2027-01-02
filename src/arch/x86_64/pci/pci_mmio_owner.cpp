@@ -205,6 +205,8 @@ namespace astia::arch::x86_64 {
                         break;
                 }
 
+                *slot = {};
+
                 return false;
             }
 

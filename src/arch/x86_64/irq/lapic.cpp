@@ -144,6 +144,8 @@ namespace astia::arch::x86_64 {
         const u64 measured = calibrate();
         if (measured == 0) {
             lapic_regs = nullptr;
+            lapic_mapping = nullptr;
+            delete mapping;
 
             return false;
         }

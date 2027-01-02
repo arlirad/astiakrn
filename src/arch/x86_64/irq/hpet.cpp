@@ -52,12 +52,18 @@ namespace astia::arch::hpet {
 
         period_fs = capabilities >> 32;
 
-        if (period_fs == 0 || period_fs > 1'000'000'000'000'000ull)
+        if (period_fs == 0 || period_fs > 1'000'000'000'000'000ull) {
+            delete owned_mapping;
+
             return false;
+        }
 
         hz = 1'000'000'000'000'000ull / period_fs;
-        if (hz == 0)
+        if (hz == 0) {
+            delete owned_mapping;
+
             return false;
+        }
 
         comparator_count = static_cast<u32>(((capabilities >> 8) & 0x1F) + 1);
         wide_counter     = ((capabilities >> 13) & 1) != 0;

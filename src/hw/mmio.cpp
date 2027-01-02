@@ -250,8 +250,12 @@ namespace astia::hw {
         // kernel_base + phys), but the addresses it reports must agree.
         if (mapping.virtual_address == 0 || mapping.mapped_base == 0 ||
             (mapping.virtual_address & mm::page_mask) != offset ||
-            mapping.mapped_base > mapping.virtual_address)
+            mapping.mapped_base > mapping.virtual_address) {
+            if (mapping.virtual_address != 0 && mapping.size != 0)
+                arch::pci_mmio_unmap(mapping.virtual_address, mapping.size);
+
             return error_t::erange;
+        }
 
         virtual_address = mapping.virtual_address;
 
