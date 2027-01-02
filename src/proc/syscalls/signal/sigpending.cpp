@@ -33,6 +33,14 @@ namespace astia::proc::syscalls {
                 (self->signals().rt_pending() | owner->signals().rt_pending()) &
                 self->signals().rt_blocked();
 
+            if (owner->signals().legacy_abi()) {
+                const auto bytes = span<u8>::bytes(set_ptr.address(), sizeof(value.mask));
+
+                return sys::user_span_ok(bytes) && sys::copy_out(bytes, &value.mask)
+                           ? 0
+                           : -EFAULT;
+            }
+
             return sys::copy_out(range.value.bytes(), &value) ? 0 : -EFAULT;
         }
     };
