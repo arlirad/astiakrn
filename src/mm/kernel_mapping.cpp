@@ -4,7 +4,10 @@
 // Allegrex has no TLB, so a kernel view of physical memory can only be its
 // KSEG0 alias: a mapping is contiguous only when the pages are. User backing
 // frames are resolved through the swap pager first, because while the owner
-// is resident its bytes live in the user window, not in the frame.
+// is resident its bytes live in the user window, not in the frame. That makes
+// a mapping valid only until the next switch to another user map. Every
+// caller today holds one within a synchronous submit(), and the PSP kernel
+// isn't preempted, so none outlives it.
 #include "../arch/mips/nommu.hpp"
 
 namespace astia::mm {
