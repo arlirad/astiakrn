@@ -5,9 +5,18 @@
 add_library(arch_mips STATIC
         start.S
         exception.S
-        timer.cpp
         support.cpp
 )
+
+# Allegrex (PSP) has no CP0 Count/Compare timer and no TLB: the tick comes
+# from the board's system timer, and user memory uses the swap window.
+if (PLATFORM STREQUAL "psp")
+    target_sources(arch_mips PRIVATE timer_allegrex.cpp)
+    target_include_directories(arch_mips PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/psp/arch/mips)
+else ()
+    target_sources(arch_mips PRIVATE timer.cpp)
+endif ()
 target_include_directories(arch_mips PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include)
 target_include_directories(arch_mips PRIVATE
@@ -17,13 +26,18 @@ if (ASTIA_MIPS_GENERIC)
     target_sources(arch_mips PRIVATE
             context.S
             port.cpp
-            page_map.cpp
             interrupts.cpp
             tls.cpp
             signal.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips/page_table.cpp
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips/asid.cpp
     )
+    if (PLATFORM STREQUAL "psp")
+        target_sources(arch_mips PRIVATE page_map_nommu.cpp)
+    else ()
+        target_sources(arch_mips PRIVATE
+                page_map.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips/asid.cpp)
+    endif ()
     target_include_directories(arch_mips PRIVATE
             ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/common/mips)
 endif ()

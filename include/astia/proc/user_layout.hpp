@@ -18,6 +18,7 @@ namespace astia::proc {
     inline constexpr u64 user_tls_base      = user_layout_policy::tls_base;
     inline constexpr u64 process_tls_first  = user_layout_policy::process_tls_first;
     inline constexpr u64 process_tls_stride = user_layout_policy::process_tls_stride;
+
     /// Main-thread stack address-space reservation.  Stack mappings are
     /// lazy (phys_region::create_lazy) and grow through the fault path, but
     /// a port whose kernel can touch them without fault handling
@@ -27,8 +28,17 @@ namespace astia::proc {
     /// accounting stable; programs that need more (compilers, deeply
     /// recursive tools) raise it with setrlimit(RLIMIT_STACK) up to this
     /// ceiling (see user_layout_constants.hpp).
-    inline constexpr u64 user_stack_bytes =
-        user_stack_limit(user_layout_policy::stack_top);
+    /// A port whose user window is small caps the stack below the usual
+    /// 8 MiB with `stack_limit_bytes`.
+    template <typename Policy>
+    constexpr u64 stack_limit_of() {
+        if constexpr (requires { Policy::stack_limit_bytes; })
+            return static_cast<u64>(Policy::stack_limit_bytes);
+        else
+            return user_stack_limit(Policy::stack_top);
+    }
+
+    inline constexpr u64 user_stack_bytes = stack_limit_of<user_layout_policy>();
 
 #if defined(__mips64__)
     // MIPS64 has a dedicated dynamic-loader window in its layout policy.

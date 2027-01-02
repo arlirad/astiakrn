@@ -21,7 +21,12 @@
 .set mips32r2
 
 .section .vectors, "ax", @progbits
+#if defined(ASTIA_MIPS_ALLEGREX)
+// This slot is EBase on Allegrex, and EBase drops the low 12 bits.
+.balign 4096
+#else
 .align 2
+#endif
 .global __mips_tlb_refill_vector
 .type __mips_tlb_refill_vector, @function
 __mips_tlb_refill_vector:

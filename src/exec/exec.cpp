@@ -177,6 +177,29 @@ namespace astia::proc {
                 // data writebacks, sync, all instruction invalidates, ehb.
                 // The cache op is MIPS III (synci would need MIPS64r2); ehb
                 // is a NOP encoding before r2.  QEMU treats them as no-ops.
+#if defined(ASTIA_MIPS_ALLEGREX)
+                // Allegrex: D-cache hit writeback-invalidate (0x1B), then I-cache hit
+                // invalidate (0x08). `cache` is not MIPS II, hence the .set.
+                for (usz line = 0; line < source.size();
+                     line += astia::cache_line_bytes) {
+                    __asm__ volatile(
+                        ".set push\n\t.set mips3\n\tcache 0x1b, 0(%0)\n\t.set pop"
+                        :
+                        : "r"(written + line)
+                        : "memory");
+                }
+
+                __asm__ volatile("sync" ::: "memory");
+
+                for (usz line = 0; line < source.size();
+                     line += astia::cache_line_bytes) {
+                    __asm__ volatile(
+                        ".set push\n\t.set mips3\n\tcache 0x08, 0(%0)\n\t.set pop"
+                        :
+                        : "r"(written + line)
+                        : "memory");
+                }
+#else
                 for (usz line = 0; line < source.size();
                      line += astia::cache_line_bytes) {
                     __asm__ volatile("cache 0x15, 0(%0)"
@@ -196,6 +219,7 @@ namespace astia::proc {
                 }
 
                 __asm__ volatile("ehb" ::: "memory");
+#endif
 #endif
 
                 return true;

@@ -181,10 +181,11 @@ elseif (ARCH STREQUAL "aarch64")
                 "the supported AArch64 target is ARCH=aarch64, PLATFORM=virt, BOOT=virt")
     endif ()
 elseif (ARCH STREQUAL "mips")
-    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+    if (NOT (PLATFORM STREQUAL "malta" AND BOOT STREQUAL "malta") AND
+        NOT (PLATFORM STREQUAL "psp" AND BOOT STREQUAL "psp"))
         message(FATAL_ERROR
                 "Unsupported MIPS kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-                "the supported MIPS target is ARCH=mips, PLATFORM=malta, BOOT=malta")
+                "the supported MIPS targets are ARCH=mips with PLATFORM/BOOT malta/malta or psp/psp")
     endif ()
 elseif (ARCH STREQUAL "mips64")
     if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")

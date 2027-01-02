@@ -482,9 +482,15 @@ if (ARCH STREQUAL "mips")
     option(ASTIA_MIPS_GENERIC
             "Build the generic kernel graph for MIPS (link work in progress)" OFF)
 
+    # Allegrex (PSP) differs from MIPS32r2 in the shared arch code: EBase is
+    # CP0 25, there is no TLB, no `wait`, no UserLocal/rdhwr.
+    if (PLATFORM STREQUAL "psp")
+        add_compile_definitions(ASTIA_MIPS_ALLEGREX=1)
+    endif ()
+
     add_subdirectory(arch)
-    add_subdirectory(plat/malta)
-    add_subdirectory(boot/malta)
+    add_subdirectory(plat/${PLATFORM})
+    add_subdirectory(boot/${BOOT})
 
     if (NOT ASTIA_MIPS_GENERIC)
         return()
@@ -539,9 +545,9 @@ if (ARCH STREQUAL "mips")
             elf
             initrd
             mod
-            boot_mips_malta
+            boot_mips_${BOOT}
             acpi
-            plat_mips_malta
+            plat_mips_${PLATFORM}
             util
             libcore
             libcore_freestanding
@@ -552,6 +558,29 @@ if (ARCH STREQUAL "mips")
     add_executable(astiakrn kmain.cpp)
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)
+
+    # Same ISA check and IPL packing as astia_psp_bringup. The initrd rides
+    # in the same blocks because the IPL loader is the only way in.
+    if (PLATFORM STREQUAL "psp")
+        set(ASTIA_PSP_INITRD "" CACHE FILEPATH
+                "initrd packed into astiakrn.kbooti after the kernel image")
+        set(_psp_initrd_args)
+
+        if (ASTIA_PSP_INITRD)
+            set(_psp_initrd_args --initrd ${ASTIA_PSP_INITRD})
+            set_property(TARGET astiakrn APPEND PROPERTY LINK_DEPENDS ${ASTIA_PSP_INITRD})
+        endif ()
+
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_custom_command(TARGET astiakrn POST_BUILD
+                COMMAND ${Python3_EXECUTABLE}
+                        ${ASTIA_KERNEL_SOURCE_DIR}/scripts/psp/check-allegrex-isa.py
+                        $<TARGET_FILE:astiakrn>
+                COMMAND ${Python3_EXECUTABLE} ${ASTIA_KERNEL_SOURCE_DIR}/scripts/psp/mkkbooti.py
+                        --skip-zero ${_psp_initrd_args}
+                        $<TARGET_FILE:astiakrn> $<TARGET_FILE:astiakrn>.kbooti
+                VERBATIM)
+    endif ()
 
     return()
 endif ()

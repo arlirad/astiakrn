@@ -1894,6 +1894,27 @@ namespace astia::elf::loader {
         {
             u8* const text = static_cast<u8*>(block);
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+            // Allegrex: D-cache hit writeback-invalidate (0x1B), then I-cache hit
+            // invalidate (0x08). `cache` is not MIPS II, hence the .set.
+            for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
+                __asm__ volatile(
+                    ".set push\n\t.set mips3\n\tcache 0x1b, 0(%0)\n\t.set pop"
+                    :
+                    : "r"(text + line)
+                    : "memory");
+            }
+
+            __asm__ volatile("sync" ::: "memory");
+
+            for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
+                __asm__ volatile(
+                    ".set push\n\t.set mips3\n\tcache 0x08, 0(%0)\n\t.set pop"
+                    :
+                    : "r"(text + line)
+                    : "memory");
+            }
+#else
             for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
                 asm volatile("cache 0x15, 0(%0)" : : "r"(text + line) : "memory");
             }
@@ -1905,6 +1926,7 @@ namespace astia::elf::loader {
             }
 
             asm volatile("ehb" : : : "memory");
+#endif
         }
 #endif
 
