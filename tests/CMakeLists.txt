@@ -2202,6 +2202,7 @@ target_link_options(astia_module_msi_test PRIVATE
 
 astia_add_host_test(astia_module_lifecycle_test
          module_lifecycle_test.cpp
+         support/module_frames_host.cpp
          ${_module_lifecycle_cpp}
          ${_module_lifecycle_atexit_cpp}
          ${_module_lifecycle_limit_cpp}
@@ -2264,6 +2265,7 @@ target_link_options(astia_module_device_file_test PRIVATE "-Wl,--gc-sections")
 astia_add_host_test(astia_module_syscall_test
         module_syscall_test.cpp
         module_syscall_host.cpp
+        support/module_frames_host.cpp
         ${_lifecycle_no_fini_fixture_cpp}
         ${_fixture_dyn_cpp}
         ${_fixture_exec_cpp}
