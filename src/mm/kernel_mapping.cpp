@@ -1,10 +1,10 @@
-#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/kernel_mapping.hpp>
 
 #ifndef ASTIA_HOST_TEST
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 namespace astia::mm {
@@ -413,7 +413,7 @@ namespace astia::mm {
             return false;
 
         if (index == 0)
-            _host_address = kernel_frames().to_virt(physical);
+            _host_address = reinterpret_cast<void*>(physical);
 
         ++_mapped;
 
@@ -425,7 +425,7 @@ namespace astia::mm {
             return false;
 
         if (index == 0)
-            _host_address = kernel_frames().to_virt(physical);
+            _host_address = reinterpret_cast<void*>(physical);
 
         return true;
     }
