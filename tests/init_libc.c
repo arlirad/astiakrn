@@ -10324,6 +10324,11 @@ int main(int argc, char** argv) {
 
     /* 51: stdio over the rings; argc/argv arrived through CRT0 from
        the frame the kernel built. */
+    const int cpu = sched_getcpu();
+    if (cpu < 0)
+        return 231;
+
+    mark("astia: sched_getcpu ok cpu=%d\n", cpu);
     mark("astia: libc ok pid=%d argc=%d argv0=%s\n", pid, argc, argc > 0 ? argv[0] : "-");
 
     /* 52: process exit must terminate threads parked in waitpid and a
