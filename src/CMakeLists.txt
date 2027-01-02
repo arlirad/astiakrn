@@ -559,6 +559,29 @@ if (ARCH STREQUAL "mips")
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)
 
+    # Same ISA check and IPL packing as astia_psp_bringup. The initrd rides
+    # in the same blocks because the IPL loader is the only way in.
+    if (PLATFORM STREQUAL "psp")
+        set(ASTIA_PSP_INITRD "" CACHE FILEPATH
+                "initrd packed into astiakrn.kbooti after the kernel image")
+        set(_psp_initrd_args)
+
+        if (ASTIA_PSP_INITRD)
+            set(_psp_initrd_args --initrd ${ASTIA_PSP_INITRD})
+            set_property(TARGET astiakrn APPEND PROPERTY LINK_DEPENDS ${ASTIA_PSP_INITRD})
+        endif ()
+
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_custom_command(TARGET astiakrn POST_BUILD
+                COMMAND ${Python3_EXECUTABLE}
+                        ${ASTIA_KERNEL_SOURCE_DIR}/scripts/psp/check-allegrex-isa.py
+                        $<TARGET_FILE:astiakrn>
+                COMMAND ${Python3_EXECUTABLE} ${ASTIA_KERNEL_SOURCE_DIR}/scripts/psp/mkkbooti.py
+                        --skip-zero ${_psp_initrd_args}
+                        $<TARGET_FILE:astiakrn> $<TARGET_FILE:astiakrn>.kbooti
+                VERBATIM)
+    endif ()
+
     return()
 endif ()
 

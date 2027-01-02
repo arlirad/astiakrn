@@ -13,10 +13,30 @@ namespace astia::plat::psp {
                     return true;
 
                 uart::putc(static_cast<char>(byte));
-                fb::putc(static_cast<char>(byte));
+
+                // The log colours its level tags with ANSI CSI sequences,
+                // which the framebuffer font would draw as glyphs.
+                if (escape_ == escape_state::csi) {
+                    if (byte >= 0x40 && byte <= 0x7e)
+                        escape_ = escape_state::none;
+                }
+                else if (escape_ == escape_state::esc) {
+                    escape_ = byte == '[' ? escape_state::csi : escape_state::none;
+                }
+                else if (byte == 0x1b) {
+                    escape_ = escape_state::esc;
+                }
+                else {
+                    fb::putc(static_cast<char>(byte));
+                }
 
                 return true;
             }
+
+            private:
+            enum class escape_state : astia::u8 { none, esc, csi };
+
+            escape_state escape_ = escape_state::none;
         };
 
         psp_console_backend& backend() {
