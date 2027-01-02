@@ -483,11 +483,15 @@ if (ARCH STREQUAL "mips")
             "Build the generic kernel graph for MIPS (link work in progress)" OFF)
 
     add_subdirectory(arch)
-    add_subdirectory(plat/malta)
-    add_subdirectory(boot/malta)
+    add_subdirectory(plat/${PLATFORM})
+    add_subdirectory(boot/${BOOT})
 
     if (NOT ASTIA_MIPS_GENERIC)
         return()
+    endif ()
+
+    if (PLATFORM STREQUAL "psp")
+        message(FATAL_ERROR "ASTIA_MIPS_GENERIC is not supported for PLATFORM=psp yet")
     endif ()
 
     # Generic kernel graph for MIPS32 Malta.  The port keeps the KSEG0

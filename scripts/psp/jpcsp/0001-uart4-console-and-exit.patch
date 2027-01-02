@@ -1,0 +1,51 @@
+diff --git a/src/jpcsp/memory/mmio/uart/MMIOHandlerUartBase.java b/src/jpcsp/memory/mmio/uart/MMIOHandlerUartBase.java
+index ae5c346..c65febb 100644
+--- a/src/jpcsp/memory/mmio/uart/MMIOHandlerUartBase.java
++++ b/src/jpcsp/memory/mmio/uart/MMIOHandlerUartBase.java
+@@ -40,6 +40,28 @@ public class MMIOHandlerUartBase extends MMIOHandlerBase {
+ 	private int unknown38;
+ 	private int interrupt;
+ 
++	// astia harness: Uart4 data writes go to stdout, and a write to the
++	// otherwise unmodelled +0x40 word ends the emulator with that exit code.
++	public static final int ASTIA_CONSOLE_UART = 0xBE4C0000;
++	public static final int ASTIA_EXIT_OFFSET = 0x40;
++
++	// MainGUI points System.out at a logger, so write to fd 1 directly.
++	private static final java.io.PrintStream astiaStdout =
++			new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false);
++
++	private static void astiaConsoleWrite(int value) {
++		astiaStdout.write(value & 0xFF);
++		if ((value & 0xFF) == '\n') {
++			astiaStdout.flush();
++		}
++	}
++
++	private static void astiaExit(int value) {
++		astiaStdout.flush();
++		log.warn(String.format("astia exit requested, code %d", value));
++		Runtime.getRuntime().halt(value);
++	}
++
+ 	public MMIOHandlerUartBase(int baseAddress) {
+ 		super(baseAddress);
+ 
+@@ -120,9 +142,16 @@ public class MMIOHandlerUartBase extends MMIOHandlerBase {
+ 	@Override
+ 	public void write32(int address, int value) {
+ 		switch (address - baseAddress) {
+-			case 0x00: data = value; break;
++			case 0x00: data = value; if (baseAddress == ASTIA_CONSOLE_UART) astiaConsoleWrite(value); break;
+ 			case 0x04: unknown04 = value; break;
+ 			case 0x18: status = value; break;
++			case ASTIA_EXIT_OFFSET:
++				if (baseAddress == ASTIA_CONSOLE_UART) {
++					astiaExit(value);
++				} else {
++					super.write32(address, value);
++				}
++				break;
+ 			case 0x24: baudrateDivisor = (baudrateDivisor & 0x3FL) | (((long) value) << 6); break;
+ 			case 0x28: baudrateDivisor = (baudrateDivisor & ~0x3FL) | (value & 0x3F); break;
+ 			case 0x2C: control = value; break;
