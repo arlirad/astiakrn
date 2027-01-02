@@ -200,6 +200,7 @@ namespace astia {
 
         void inherit_dispositions_from(const signal_state& source) {
             signal_disposition inherited[slot_count]{};
+
             bool               legacy_abi = false;
 
             {

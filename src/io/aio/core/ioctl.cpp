@@ -49,8 +49,9 @@ namespace astia::io::aio::operations {
             destination.c_lflag = source.c_lflag;
             destination.c_line  = source.c_line;
 
-            for (usz i = 0; i < sizeof(source.c_cc); ++i)
+            for (usz i = 0; i < sizeof(source.c_cc); ++i) {
                 destination.c_cc[i] = source.c_cc[i];
+            }
 
             destination.c_ispeed = source.c_ispeed;
             destination.c_ospeed = source.c_ospeed;
@@ -65,8 +66,9 @@ namespace astia::io::aio::operations {
             destination.c_lflag = source.c_lflag;
             destination.c_line  = source.c_line;
 
-            for (usz i = 0; i < sizeof(destination.c_cc); ++i)
+            for (usz i = 0; i < sizeof(destination.c_cc); ++i) {
                 destination.c_cc[i] = source.c_cc[i];
+            }
 
             destination.c_ispeed = source.c_ispeed;
             destination.c_ospeed = source.c_ospeed;
@@ -346,6 +348,7 @@ namespace astia::io::aio::operations {
             if (rc >= 0 && layout.output && expected != 0) {
                 if (legacy_termios_layout) {
                     legacy_termios legacy{};
+
                     shrink_legacy_termios(
                         legacy, *reinterpret_cast<const struct termios*>(ioctl_storage));
 

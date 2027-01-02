@@ -66,6 +66,7 @@ namespace astia::proc::syscalls {
                     return -EFAULT;
 
                 legacy_sigaction legacy{};
+
                 if (!sys::copy_in(&legacy, span<u8>::bytes(next_range.value.address(),
                                                            sizeof(legacy))))
                     return -EFAULT;
@@ -80,6 +81,7 @@ namespace astia::proc::syscalls {
 
                 if (legacy_layout) {
                     owner->signals().set_legacy_abi();
+
                     next.handler  = legacy.handler;
                     next.mask     = {legacy.mask, 0};
                     next.flags    = legacy.flags;
