@@ -31,6 +31,9 @@ namespace astia::arch {
         paddr_t direct_map_root = 0;
         u64     direct_map_base = 0;
 
+        page_map kernel_map_storage;
+        page_map direct_map_storage;
+
         paddr_t table_frame(usz index) {
             return reinterpret_cast<paddr_t>(arena.entries[index]);
         }
@@ -104,6 +107,13 @@ namespace astia::arch {
                 return reinterpret_cast<u64*>(direct_map_base + phys);
 
             return reinterpret_cast<u64*>(phys);
+        }
+
+        paddr_t root_for(const page_map& map, vaddr_t virt) {
+            if (&map == &kernel_map_storage && virt >= policy::high_virtual_base)
+                return direct_map_root;
+
+            return map.root();
         }
 
         constexpr usz level0_index(vaddr_t virt) {
@@ -240,7 +250,11 @@ namespace astia::arch {
             if (!map.valid() || !policy::address_region_fits(virt))
                 return false;
 
-            const u64* level0 = table_pointer(map.root());
+            const paddr_t root = root_for(map, virt);
+            if (root == 0)
+                return false;
+
+            const u64* level0 = table_pointer(root);
 
             const u64 entry0 = level0[level0_index(virt)];
 
@@ -401,7 +415,10 @@ namespace astia::arch {
         }
 
         void tlbi_vae1is(vaddr_t virt) {
-            const u64 operand = virt >> 12;
+            // VAE1IS takes VA[55:12] in operand bits [43:0]. Keep the
+            // architectural operand width so sign extension from the high
+            // half cannot be interpreted as the fields above the VA.
+            const u64 operand = (virt >> 12) & 0x00000FFFFFFFFFFFULL;
 
             __asm__ volatile("tlbi vae1is, %0" : : "r"(operand) : "memory");
         }
@@ -414,9 +431,6 @@ namespace astia::arch {
         constexpr u64 sctlr_ee  = 1ull << 25;
 #endif
 
-        page_map kernel_map_storage;
-
-        page_map direct_map_storage;
     } // namespace
 
     void set_kernel_direct_map(paddr_t root, u64 base) {
@@ -427,6 +441,15 @@ namespace astia::arch {
     page_map* kernel_direct_map() {
         return &direct_map_storage;
     }
+
+    void* physical_frame_access(paddr_t physical) {
+        if (direct_map_root != 0)
+            return reinterpret_cast<void*>(direct_map_base + physical);
+
+        return reinterpret_cast<void*>(physical);
+    }
+
+    void enable_physical_frame_access() {}
 
     page_map::page_map(page_map&& other) noexcept
         : _root(other._root), _parent(other._parent) {
@@ -475,6 +498,13 @@ namespace astia::arch {
     }
 
     bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        constexpr usz large_pages = policy::block_size_2m / mm::page_size;
+
+        if (has_flag(flags, page_flags::large) && count >= large_pages &&
+            ((virt & (policy::block_size_2m - 1)) != 0 ||
+             (phys & (policy::block_size_2m - 1)) != 0))
+            return false;
+
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
@@ -482,7 +512,11 @@ namespace astia::arch {
         if (!valid() || !policy::page_fits(virt) || !policy::page_physical_fits(phys))
             return false;
 
-        u64* level0 = table_pointer(_root);
+        const paddr_t root = root_for(*this, virt);
+        if (root == 0)
+            return false;
+
+        u64* level0 = table_pointer(root);
         u64* level1 = ensure_table(level0[level0_index(virt)]);
         if (level1 == nullptr)
             return false;
@@ -514,7 +548,11 @@ namespace astia::arch {
         if (!valid() || !policy::block_fits(virt) || !policy::block_physical_fits(phys))
             return false;
 
-        u64* level0 = table_pointer(_root);
+        const paddr_t root = root_for(*this, virt);
+        if (root == 0)
+            return false;
+
+        u64* level0 = table_pointer(root);
         u64* level1 = ensure_table(level0[level0_index(virt)]);
         if (level1 == nullptr)
             return false;
@@ -549,7 +587,11 @@ namespace astia::arch {
         if (!find_leaf(*this, virt, leaf, level, root_absent))
             return false;
 
-        u64* level0 = table_pointer(_root);
+        const paddr_t root = root_for(*this, virt);
+        if (root == 0)
+            return false;
+
+        u64* level0 = table_pointer(root);
 
         const usz index0 = level0_index(virt);
 
@@ -656,7 +698,11 @@ namespace astia::arch {
             level != leaf_level::level3_page)
             return false;
 
-        const u64* level0 = table_pointer(_root);
+        const paddr_t root = root_for(*this, virt);
+        if (root == 0)
+            return false;
+
+        const u64* level0 = table_pointer(root);
 
         const u64 entry0 = level0[level0_index(virt)];
 

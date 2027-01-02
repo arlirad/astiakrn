@@ -218,7 +218,9 @@ namespace astia::arch {
     const u64 kernel_base = 0xFFFF000000000000ull;
 
     mmio_window_bounds mmio_window() {
-        return {kernel_base, kernel_base + 0x400000000000ull};
+        // Keep the allocator's MMIO range above the first 1 TiB, which is
+        // reserved for the TTBR1 direct physical map.
+        return {kernel_base + (1ull << 40), kernel_base + 0x400000000000ull};
     }
 
     // No high-BAR window yet (the port has no page_map or PCI host).

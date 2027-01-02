@@ -186,6 +186,31 @@ ASTIA_TEST(aarch64_page_map_unmap_returns_empty_tables) {
     ASTIA_CHECK(available_tables() == baseline);
 }
 
+ASTIA_TEST(aarch64_kernel_map_routes_high_half_to_ttbr1) {
+    astia::arch::set_kernel_direct_map(0, 0);
+    *astia::arch::kernel_page_map()   = page_map{};
+    *astia::arch::kernel_direct_map() = page_map{};
+
+    *astia::arch::kernel_page_map()   = page_map::create();
+    *astia::arch::kernel_direct_map() = page_map::create();
+
+    ASTIA_CHECK(astia::arch::kernel_page_map()->valid());
+    ASTIA_CHECK(astia::arch::kernel_direct_map()->valid());
+
+    constexpr astia::u64 virt = policy::high_virtual_base + 0x200000;
+    constexpr astia::u64 phys = 0x80000000ULL;
+
+    astia::arch::set_kernel_direct_map(astia::arch::kernel_direct_map()->root(), 0);
+
+    ASTIA_CHECK(astia::arch::kernel_page_map()->map(virt, phys, 1, normal_rw_nx));
+    ASTIA_CHECK(astia::arch::kernel_page_map()->translate(virt) == phys);
+    ASTIA_CHECK(astia::arch::kernel_direct_map()->translate(virt) == phys);
+
+    astia::arch::set_kernel_direct_map(0, 0);
+    *astia::arch::kernel_page_map()   = page_map{};
+    *astia::arch::kernel_direct_map() = page_map{};
+}
+
 ASTIA_TEST(aarch64_page_map_unmap_releases_every_level) {
     const astia::usz     baseline = available_tables();
     constexpr astia::usz pages    = 4;
