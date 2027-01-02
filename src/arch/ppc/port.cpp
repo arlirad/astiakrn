@@ -27,7 +27,9 @@
 #include "user_image.hpp"
 
 namespace astia::arch {
-    extern "C" u8 __stack_top[];
+    extern "C" u8           __stack_top[];
+    extern "C" volatile u32 ppc_wait_available;
+    extern "C" void         ppc_wait_site();
 
     const char* machine_name() {
         return "powerpc";
@@ -168,6 +170,8 @@ namespace astia::arch {
 
         self.should_yield     = false;
         self.kernel_stack_top = 0;
+
+        ppc_wait_available = 1;
 
         scheduler_online.store(1, memory_order::release);
 
@@ -652,14 +656,15 @@ namespace astia::arch {
         // spin loop there (e.g. the panic path).
         const u32 msr = ppc::read_msr();
 
-        if ((msr & ppc::msr_external_interrupt) != 0) {
+        if ((msr & ppc::msr_external_interrupt) != 0 && ppc_wait_available != 0) {
             asm volatile("mtmsr %0" : : "r"(msr | ppc::msr_wait));
             asm volatile("isync");
-            asm volatile("wait");
+            ppc_wait_site();
             asm volatile("mtmsr %0" : : "r"(msr));
             asm volatile("isync");
 
-            return;
+            if (ppc_wait_available != 0)
+                return;
         }
 
         while (true) {

@@ -28,6 +28,9 @@ namespace {
     extern "C" volatile astia::u32 ppc_rfmci_available;
     extern "C" astia::u32          ppc_rfmci_probe();
     extern "C" void                ppc_rfmci_probe_recovery();
+    extern "C" volatile astia::u32 ppc_wait_available;
+    extern "C" void                ppc_wait_site();
+    extern "C" void                ppc_wait_site_after();
 
     /// IVOR6 handler installed only while the rfmci probe runs: an
     /// unsupported rfmci is an illegal-instruction program exception at the
@@ -40,9 +43,11 @@ namespace {
     // Book E carries the data fault address/syndrome in DEAR/ESR (SPR
     // 61/62); DAR/DSISR are the classic-PowerPC registers and read as zero
     // on the e500.  ESR[ST] marks a store.
-    constexpr astia::u32 esr_store = 0x00800000;
-    constexpr astia::u32 spr_esr   = 62;
-    constexpr astia::u32 spr_dear  = 61;
+    constexpr astia::u32 esr_store           = 0x00800000;
+    constexpr astia::u32 esr_program_illegal = 0x08000000;
+    constexpr astia::u32 spr_esr             = 62;
+    constexpr astia::u32 spr_dear            = 61;
+
 } // namespace
 
 namespace astia::arch::ppc {
@@ -343,6 +348,20 @@ namespace astia::arch::ppc {
                 return;
         }
 #endif
+
+        // QEMU's e500v2 model reports an unimplemented `wait` as a program
+        // exception with ESR[PIL].  Handle only the exact kernel probe site;
+        // all other program exceptions continue through the normal handler
+        // and user-fault paths.
+        if (number == static_cast<u32>(exception_number::program) &&
+            (frame->srr1 & msr_problem_state) == 0 &&
+            frame->srr0 == reinterpret_cast<u32>(&ppc_wait_site) &&
+            (read_spr<spr_esr>() & esr_program_illegal) != 0) {
+            ppc_wait_available = 0;
+            frame->srr0        = reinterpret_cast<u32>(&ppc_wait_site_after);
+
+            return;
+        }
 
         if (number < ivor_count && handlers[number] != nullptr) {
             handlers[number](*frame);
