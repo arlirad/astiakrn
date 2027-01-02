@@ -121,16 +121,19 @@ namespace astia::arch {
     bool unregister_irq_callback(u8 irq, irq_callback& callback);
 
     /// Route a legacy PCI line through the IOAPIC: program redirection entry
-    /// `gsi` to the vector PIC dispatch uses for `irq` and mask the PIC line.
-    /// `ioapic_base` 0 selects the QEMU-compatible fallback.
+    /// `gsi` (masked until unmask_irq_handler) to the vector PIC dispatch
+    /// uses for `irq` and mask the PIC line.  `ioapic_base` 0 selects the
+    /// QEMU-compatible fallback.
     bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi);
 
-    /// Mask one claimed line at the PIC while keeping the claim. Safe in
-    /// callback context.  Dispatch also skips a masked line, so ports whose
-    /// controller cannot mask a line still gate the handler on the flag.
+    /// Mask one claimed line at the PIC (and its routed IOAPIC entry) while
+    /// keeping the claim. Safe in callback context.  Dispatch also skips a
+    /// masked line, so ports whose controller cannot mask a line still gate
+    /// the handler on the flag.
     bool mask_irq_handler(u8 irq);
 
-    /// Unmask a claimed line and reopen its handler table entry.
+    /// Unmask a claimed line, reopen its handler table entry, and open any
+    /// routed IOAPIC entry.
     bool unmask_irq_handler(u8 irq);
 
     /// Clear a claimed line's handler and guard pointers. Refuses while a
