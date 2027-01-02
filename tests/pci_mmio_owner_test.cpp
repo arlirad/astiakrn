@@ -92,7 +92,7 @@ namespace astia::arch {
         if (pages != 1)
             return false;
 
-        return map_4k(virt, phys, flags);
+        return map_base_page(virt, phys, flags);
     }
 
     bool page_map::unmap(vaddr_t virt) {
