@@ -318,9 +318,9 @@ namespace astia::elf::loader {
         // allocation to hand back for later unload.
         //
         // The block is split into two page-aligned permission groups:
-        // executable sections first, everything else after.  Modules execute
-        // straight out of the direct map, so the registry flips the text group
-        // to read-only executable once relocations are done.
+        // executable sections first, everything else after. Modules execute
+        // from the owned mapping, so the registry flips the text group to
+        // read-only executable once relocations are done.
         constexpr u64 permission_page = 4096;
 
         // Per-section base table, sized by the image instead of a fixed cap:

@@ -5,6 +5,7 @@
 #include <astia/mapping.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/kernel_mapping.hpp>
+#include <astia/mm/phys_window.hpp>
 
 #include "exec/hooks.hpp"
 #include "exec/permission.hpp"
@@ -916,6 +917,7 @@ namespace astia::proc {
             // Lazy payload pages are separate frames, so feed the file read
             // one page-sized window at a time instead of one contiguous span.
             u64 done = 0;
+            mm::phys_window window;
 
             const u64 lead      = arch::tls_thread_pointer_offset();
             const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
@@ -929,13 +931,13 @@ namespace astia::proc {
                 if (chunk > image.tls_filesz - done)
                     chunk = static_cast<usz>(image.tls_filesz - done);
 
-                auto* destination = static_cast<u8*>(region->page_direct(page));
-                if (destination == nullptr) {
+                if (!region->map_page(window, page)) {
                     cleanup();
 
                     co_return false;
                 }
 
+                auto* destination = static_cast<u8*>(window.address());
                 auto read = co_await file->read_exact(
                     astia::span<u8>(destination + offset, chunk), image.tls_offset + done,
                     token);

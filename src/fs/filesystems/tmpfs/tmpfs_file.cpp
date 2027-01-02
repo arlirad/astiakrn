@@ -1,6 +1,7 @@
 #include <astia/api/errno.h>
 #include <astia/atomic.hpp>
 #include <astia/mapping.hpp>
+#include <astia/mm/phys_window.hpp>
 
 #include "tmpfs.hpp"
 
@@ -115,6 +116,7 @@ namespace astia::fs::filesystems {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         u64 done = 0;
+        mm::phys_window source_window;
 
         while (done < count) {
             const u64 position = offset + done;
@@ -125,7 +127,9 @@ namespace astia::fs::filesystems {
                                      : (page_bytes - within);
 
             // A lazy page that was never written reads as zero.
-            const auto* source = static_cast<const u8*>(_storage->page_direct(page));
+            const auto* source = _storage->map_page(source_window, static_cast<usz>(page))
+                                     ? static_cast<const u8*>(source_window.address())
+                                     : nullptr;
 
             if (source == nullptr) {
                 for (u64 i = 0; i < chunk; ++i) {
@@ -170,6 +174,7 @@ namespace astia::fs::filesystems {
             return grown;
 
         const auto* source = static_cast<const u8*>(buffer);
+        mm::phys_window target_window;
 
         // A seek past the end leaves a hole; materialise and zero it so a
         // later read cannot observe stale frames.
@@ -183,11 +188,10 @@ namespace astia::fs::filesystems {
             if (!_storage->ensure_page(static_cast<usz>(page), true))
                 return -ENOMEM;
 
-            auto* target =
-                static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
-            if (target == nullptr)
+            if (!_storage->map_page(target_window, static_cast<usz>(page)))
                 return -EIO;
 
+            auto* target = static_cast<u8*>(target_window.address());
             for (u64 i = 0; i < chunk; ++i) {
                 target[within + i] = 0;
             }
@@ -208,11 +212,10 @@ namespace astia::fs::filesystems {
             if (!_storage->ensure_page(static_cast<usz>(page), true))
                 return -ENOMEM;
 
-            auto* target =
-                static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
-            if (target == nullptr)
+            if (!_storage->map_page(target_window, static_cast<usz>(page)))
                 return -EIO;
 
+            auto* target = static_cast<u8*>(target_window.address());
             for (u64 i = 0; i < chunk; ++i) {
                 target[within + i] = source[done + i];
             }
@@ -254,6 +257,8 @@ namespace astia::fs::filesystems {
         core::spinlock_guard guard(_lock);
 
         const u64 range_end = offset + length;
+        mm::phys_window source_window;
+        mm::phys_window target_window;
 
         for (u64 page_offset = 0; page_offset < length; page_offset += page_bytes) {
             const u64 current       = offset + page_offset;
@@ -264,14 +269,13 @@ namespace astia::fs::filesystems {
             if (!_storage->ensure_page(static_cast<usz>(current / page_bytes), true))
                 co_return -ENOMEM;
 
-            const auto* source = static_cast<const u8*>(
-                mapping->page_direct(static_cast<usz>(current / page_bytes)));
-            auto* target = static_cast<u8*>(
-                _storage->page_direct(static_cast<usz>(current / page_bytes)));
-
-            if (source == nullptr || target == nullptr)
+            const usz page = static_cast<usz>(current / page_bytes);
+            if (!mapping->map_page(source_window, page) ||
+                !_storage->map_page(target_window, page))
                 co_return -EIO;
 
+            const auto* source = static_cast<const u8*>(source_window.address());
+            auto* target = static_cast<u8*>(target_window.address());
             if (visible_start < visible_end) {
                 const u64 first = visible_start - current;
                 const u64 count = visible_end - visible_start;
@@ -322,6 +326,7 @@ namespace astia::fs::filesystems {
         // pages already read as zero, so only materialised frames need work.
         const u64 begin = length < _size ? length : _size;
         const u64 end   = length < _size ? _size : length;
+        mm::phys_window target_window;
 
         for (u64 position = begin; position < end;) {
             const u64 page   = position / page_bytes;
@@ -330,10 +335,8 @@ namespace astia::fs::filesystems {
                                    ? (end - position)
                                    : (page_bytes - within);
 
-            auto* target =
-                static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
-
-            if (target != nullptr) {
+            if (_storage->map_page(target_window, static_cast<usz>(page))) {
+                auto* target = static_cast<u8*>(target_window.address());
                 for (u64 i = 0; i < chunk; ++i) {
                     target[within + i] = 0;
                 }
@@ -423,25 +426,27 @@ namespace astia::fs::filesystems {
             return -ENOMEM;
 
         const usz page_bytes = mm::phys_region::frame_size;
+        mm::phys_window source_window;
+        mm::phys_window target_window;
 
         for (usz page = 0; page < _storage->pages(); ++page) {
-            const auto* source = static_cast<const u8*>(_storage->page_direct(page));
-            if (source == nullptr)
+            if (!_storage->map_page(source_window, page))
                 continue;
 
+            const auto* source = static_cast<const u8*>(source_window.address());
             if (!grown->ensure_page(page, false)) {
                 grown->release();
 
                 return -ENOMEM;
             }
 
-            auto* target = static_cast<u8*>(grown->page_direct(page));
-            if (target == nullptr) {
+            if (!grown->map_page(target_window, page)) {
                 grown->release();
 
                 return -EIO;
             }
 
+            auto* target = static_cast<u8*>(target_window.address());
             for (usz i = 0; i < page_bytes; ++i) {
                 target[i] = source[i];
             }

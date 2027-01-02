@@ -28,6 +28,9 @@ namespace astia::arch::ppc::tlb {
     /// Install one window in the next free TLB1 entry.
     bool map(const window& value);
 
+    /// Change the physical frame behind an existing 4 KiB TLB1 window.
+    bool remap(u64 effective, u64 physical, bool address_space_one = true);
+
     /// Install [effective, effective+size) -> [physical, physical+size) as a
     /// sequence of the largest aligned power-of-four windows.  `device`
     /// selects cache-inhibited, guarded WIMGE attributes.

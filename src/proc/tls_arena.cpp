@@ -1,5 +1,6 @@
 #include "tls_arena.hpp"
 
+#include <astia/mm/phys_window.hpp>
 #include <astia/proc/user_layout.hpp>
 
 namespace astia::proc {
@@ -48,6 +49,7 @@ namespace astia::proc {
     bool write_tls_payload(mm::phys_region& region, const tls_arena& layout, u64 offset,
                            span<const u8> source) {
         usz done = 0;
+        mm::phys_window window;
 
         while (done < source.size()) {
             const u64 within = layout.payload_offset + offset + done;
@@ -58,10 +60,10 @@ namespace astia::proc {
             if (page >= layout.total_pages)
                 return false;
 
-            auto* target = static_cast<u8*>(region.page_direct(page));
-            if (target == nullptr)
+            if (!region.map_page(window, page))
                 return false;
 
+            auto* target = static_cast<u8*>(window.address());
             usz chunk = mm::phys_region::frame_size - page_offset;
 
             if (chunk > source.size() - done)

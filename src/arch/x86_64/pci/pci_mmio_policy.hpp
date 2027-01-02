@@ -5,8 +5,8 @@
 #include <astia/arch/user_layout.hpp>
 
 namespace astia::arch::x86_64 {
-    /// The boot identity window [0, pci_identity_window_size) is mapped
-    /// write-back and aliases the same physical pages as the direct map.
+    /// The bootstrap identity window [0, pci_identity_window_size) is mapped
+    /// write-back and remains reserved for loader-owned RAM.
     inline constexpr u64 pci_identity_window_size = 1_gib;
 
     struct pci_mmio_va_limits {
@@ -62,10 +62,8 @@ namespace astia::arch::x86_64 {
                 reserved_floor == ~u64{0} ? 0 : reserved_floor};
     }
 
-    /// The page-rounded physical extent may use `kernel_base + physical` only
-    /// while the whole span stays canonical, inside the direct-map segment,
-    /// and below every reserved higher-half window. The contiguous bounds make
-    /// this an O(1) endpoint/boundary test rather than a per-page scan.
+    /// Legacy layout validation for callers that still describe a physical
+    /// alias. Runtime BAR mappings always use an owned virtual window.
     constexpr bool pci_mmio_range_fits_direct_map(u64 first, u64 last,
                                                   const pci_mmio_va_limits& limits) {
         if (limits.kernel_base == 0 || limits.direct_map_limit == 0 ||

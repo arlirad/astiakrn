@@ -67,12 +67,35 @@ namespace astia::arch {
             return kernel_map_storage().prepare_window(virt, pages);
         }
 
-        void* direct_access(u64 physical) {
-            return reinterpret_cast<void*>(kernel_base + physical);
+        constexpr u64 frame_metadata_virtual =
+            0xFFFF000000000000ull |
+            ((static_cast<u64>(509) << 39) + (1ull << 30));
+        u64 frame_metadata_physical = 0;
+        u64 frame_metadata_bytes    = 0;
+
+        void* frame_access(u64 physical) {
+            if (frame_metadata_bytes != 0 && physical >= frame_metadata_physical &&
+                physical - frame_metadata_physical < frame_metadata_bytes)
+                return reinterpret_cast<void*>(
+                    frame_metadata_virtual + physical - frame_metadata_physical);
+
+            return physical_frame_access(physical);
         }
 
-        u64 direct_physical(const void* address) {
-            return reinterpret_cast<u64>(address) - kernel_base;
+        bool map_frame_metadata() {
+            frame_metadata_physical = mm::kernel_frames().metadata_physical();
+            frame_metadata_bytes    = mm::kernel_frames().metadata_size();
+
+            if (frame_metadata_bytes == 0)
+                return false;
+
+            const usz pages =
+                static_cast<usz>((frame_metadata_bytes + mm::page_size - 1) /
+                                 mm::page_size);
+
+            return kernel_map_storage().map(
+                frame_metadata_virtual, frame_metadata_physical, pages,
+                page_flags::present | page_flags::writable | page_flags::no_execute);
         }
     } // namespace
 
@@ -135,53 +158,10 @@ namespace astia::arch::x86_64 {
                 co_return astia::error_t::eio;
         }
 
-        // Direct physical map: kernel_base + p -> p for every firmware-
-        // described range below the usable-RAM top, except explicitly
-        // unusable or disabled address space.  Undescribed holes stay
-        // unmapped: the PCI MMIO hole must remain free so a BAR placed there
-        // can be mapped uncached, and mapping the hole write-back is what
-        // made 4 GiB guests reject their NIC.  Region ends are clipped to the
-        // old contiguous extent so high reserved MMIO is not mapped.  The
-        // 2 MiB rounding can map a page shared with a hole; a BAR there is
-        // then refused by the alias check.
-        u64 usable_top = 0;
-
-        if (!mm::usable_top(ctx.info->memory, usable_top))
-            co_return astia::error_t::eio;
-
-        const u64 top = align_up(usable_top, two_m);
-
-        for (const auto& region : ctx.info->memory) {
-            // Direct-map only memory the kernel may hand out: usable RAM and
-            // ACPI reclaimable (released to the frame allocator later).
-            // Device MMIO is reached through its own uncached mappings, and
-            // leaving reserved ranges out means a BAR can never alias a
-            // write-back direct-map page.
-            if (region.type != mm::memory_type::usable &&
-                region.type != mm::memory_type::acpi_reclaimable)
-                continue;
-
-            u64 end = 0;
-
-            if (!mm::region_end(region, end))
-                co_return astia::error_t::eio;
-
-            const u64 first = region.base & ~(two_m - 1);
-            const u64 last  = align_up(end, two_m);
-            const u64 stop  = last < top ? last : top;
-
-            for (u64 p = first; p < stop; p += two_m) {
-                if (!map.map(kernel_base + p, p, two_m / mm::page_size,
-                             rw | page_flags::large))
-                    co_return astia::error_t::eio;
-            }
-        }
-
         // The firmware may place the boot image in memory it does not report
         // as usable: the UKI is an EFI allocation, and the initrd (with every
-        // boot module) lives inside it.  The kernel reads that image through
-        // the direct map, so map its range explicitly.  It is RAM the kernel
-        // owns during boot, never device MMIO.
+        // boot module) lives inside it. The bootstrap identity window must
+        // cover that RAM while the loader hands it to the kernel.
         if (ctx.info->initrd.paddr != 0 && ctx.info->initrd.size != 0) {
             const u64 base = ctx.info->initrd.paddr;
 
@@ -195,10 +175,8 @@ namespace astia::arch::x86_64 {
             if (end < first)
                 co_return astia::error_t::eio;
 
-            for (u64 p = first; p < end; p += mm::page_size) {
-                if (!map.map(kernel_base + p, p, 1, rw))
-                    co_return astia::error_t::eio;
-            }
+            (void) first;
+            (void) end;
         }
 
         if (ctx.info->framebuffer.valid()) {
@@ -214,10 +192,8 @@ namespace astia::arch::x86_64 {
             if (end < first)
                 co_return astia::error_t::eio;
 
-            for (u64 p = first; p < end; p += mm::page_size) {
-                if (!map.map(kernel_base + p, p, 1, rw | page_flags::cache_disable))
-                    co_return astia::error_t::eio;
-            }
+            (void) first;
+            (void) end;
         }
 
         // The kernel image is split into permission classes from the
@@ -251,11 +227,6 @@ namespace astia::arch::x86_64 {
         if (!map_kernel_image_segments(map, 0, segments, segment_count))
             co_return astia::error_t::eio;
 
-        // kernel_base + physical aliases the same frames; leaving it writable
-        // (or executable) would make the image window's W^X cosmetic.
-        if (!protect_kernel_image_direct_map(map, kernel_base, segments, segment_count))
-            co_return astia::error_t::eio;
-
         // Publish the heap window: it starts right after the image in the
         // image window and gets its frames + mappings in the heap step.
         const u64 heap_base = image_base + align_up(phys_end, mm::page_size);
@@ -269,7 +240,11 @@ namespace astia::arch::x86_64 {
 
         kernel_map_storage().activate();
         enable_write_protect();
-        mm::kernel_frames().configure_access(direct_access, direct_physical);
+        if (!map_frame_metadata())
+            co_return astia::error_t::eio;
+
+        mm::kernel_frames().configure_access(frame_access);
+        enable_physical_frame_access();
         // The boot identity window is always write-back; everything else is
         // checked page by page against the live page map.
         pci_mmio_owner_configure(pci_identity_window_size,

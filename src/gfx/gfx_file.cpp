@@ -6,6 +6,7 @@
 #include <astia/fs/ready.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/share.hpp>
 
@@ -75,12 +76,12 @@ namespace astia::gfx {
             const u64 page_bytes = mm::phys_region::frame_size;
             const usz first      = static_cast<usz>(offset / page_bytes);
             const usz pages = static_cast<usz>((length + page_bytes - 1) / page_bytes);
+            mm::phys_window window;
 
             for (usz index = first; index < first + pages && index < mapping->pages();
                  ++index) {
-                void* address = mapping->page_direct(index);
-                if (address != nullptr)
-                    detail::clean_display_cache(address, page_bytes);
+                if (mapping->map_page(window, index))
+                    detail::clean_display_cache(window.address(), page_bytes);
             }
         }
 
