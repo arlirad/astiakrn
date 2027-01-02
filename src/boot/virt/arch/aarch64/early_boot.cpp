@@ -31,7 +31,9 @@ namespace astia::boot::aarch64::virt::early {
         using astia::hw::pl011::pl011_uart;
 
         // TTBR1 window for the kernel direct map (TCR_EL1.T1SZ = 16).
-        constexpr u64 direct_map_base = astia::arch::kernel_base;
+        u64 direct_map_base() {
+            return astia::arch::direct_map_base;
+        }
 
         using astia::arch::page_flags;
         using astia::arch::page_map;
@@ -136,21 +138,21 @@ namespace astia::boot::aarch64::virt::early {
             u64 address = start;
 
             while (address < end && (address & (block_2m - 1)) != 0) {
-                if (!map.map_4k(direct_map_base + address, address, flags))
+                if (!map.map_4k(direct_map_base() + address, address, flags))
                     return false;
 
                 address += page_size;
             }
 
             while (end - address >= block_2m) {
-                if (!map.map_2m(direct_map_base + address, address, flags))
+                if (!map.map_2m(direct_map_base() + address, address, flags))
                     return false;
 
                 address += block_2m;
             }
 
             while (address < end) {
-                if (!map.map_4k(direct_map_base + address, address, flags))
+                if (!map.map_4k(direct_map_base() + address, address, flags))
                     return false;
 
                 address += page_size;
@@ -160,7 +162,7 @@ namespace astia::boot::aarch64::virt::early {
         }
 
         void* direct_access(u64 physical) {
-            return reinterpret_cast<void*>(direct_map_base + physical);
+            return reinterpret_cast<void*>(direct_map_base() + physical);
         }
 
         u64 direct_physical(const void* address) {
@@ -168,7 +170,7 @@ namespace astia::boot::aarch64::virt::early {
 
             // Kernel code and boot data stay at their low identity address;
             // only direct-map pointers need the high-half translation undone.
-            return value >= direct_map_base ? value - direct_map_base : value;
+            return value >= direct_map_base() ? value - direct_map_base() : value;
         }
 
         /// Identity-map [base, base+size) with 2 MiB blocks where possible and
@@ -414,7 +416,7 @@ namespace astia::boot::aarch64::virt::early {
             if (!map_direct_region(direct, dtb_base, dtb_size, ram_flags))
                 return false;
 
-            astia::arch::set_kernel_direct_map(direct.root(), direct_map_base);
+            astia::arch::set_kernel_direct_map(direct.root(), direct_map_base());
             astia::arch::kernel_page_map()->activate();
 
             mm::kernel_frames().configure_access(direct_access, direct_physical);

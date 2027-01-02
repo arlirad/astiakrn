@@ -209,9 +209,13 @@ namespace astia::io::aio::runner {
             static_cast<core::task<aio_result>&&>(operation),
             [state, slot_ptr = &slot, ring, sqe,
              completion_index](optional<aio_result> completed) {
+                detached_state* current = state.get();
+                if (current == nullptr)
+                    return;
+
                 u8 expected = 0;
 
-                if (!state->continuation_state.compare_exchange_strong(
+                if (!current->continuation_state.compare_exchange_strong(
                         expected, 1, astia::memory_order::acq_rel))
                     return;
 
@@ -223,17 +227,17 @@ namespace astia::io::aio::runner {
                         if (slot != nullptr && state != nullptr)
                             release_continuation(*slot, *state);
                     }
-                } lifetime{slot_ptr, state.get()};
+                } lifetime{slot_ptr, current};
 
-                if (state->abandoned.load(astia::memory_order::acquire))
+                if (current->abandoned.load(astia::memory_order::acquire))
                     return;
 
                 aio_result result =
                     completed ? completed.value : aio_result(completed.error);
-                const core::cltoken token = runner::token(state.get());
+                const core::cltoken token = runner::token(current);
 
                 if (token.canceled() &&
-                    !state->result_sealed.load(astia::memory_order::acquire))
+                    !current->result_sealed.load(astia::memory_order::acquire))
                     result = aio_result(-ECANCELED);
 
                 {
@@ -242,15 +246,15 @@ namespace astia::io::aio::runner {
                     // re-enters this ring.
                     ring::ring_guard guard(slot_ptr->lock);
 
-                    if (state->abandoned.load(astia::memory_order::acquire))
+                    if (current->abandoned.load(astia::memory_order::acquire))
                         return;
 
                     if (!slot_ptr->pending_detached[completion_index].used ||
                         slot_ptr->pending_detached[completion_index].generation !=
-                            state->pending_generation)
+                            current->pending_generation)
                         return;
 
-                    unlink(*slot_ptr, state.get());
+                    unlink(*slot_ptr, current);
                     guard.unlock();
 
                     bool posted = true;
@@ -263,7 +267,7 @@ namespace astia::io::aio::runner {
 
                     ring::ring_guard publish_guard(slot_ptr->lock);
 
-                    if (state->abandoned.load(astia::memory_order::acquire))
+                    if (current->abandoned.load(astia::memory_order::acquire))
                         return;
 
                     if (result.kind() == aio_result::state::complete && !posted)
@@ -275,8 +279,8 @@ namespace astia::io::aio::runner {
                     slot_ptr->detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
                 }
 
-                state->consumed.store(result.kind() != aio_result::state::retry,
-                                      astia::memory_order::release);
+                current->consumed.store(result.kind() != aio_result::state::retry,
+                                        astia::memory_order::release);
             });
 
         if (!driver.started) {
