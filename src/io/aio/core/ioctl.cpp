@@ -22,9 +22,58 @@ namespace astia::io::aio::operations {
             bool output = false;
         };
 
+        struct legacy_termios {
+            tcflag_t c_iflag;
+            tcflag_t c_oflag;
+            tcflag_t c_cflag;
+            tcflag_t c_lflag;
+            cc_t     c_line;
+            cc_t     c_cc[11];
+            speed_t  c_ispeed;
+            speed_t  c_ospeed;
+        };
+
+        static_assert(sizeof(legacy_termios) == 36);
+
+        bool is_termios_request(u64 request) {
+            return request == TCGETS || request == TCSETS || request == TCSETSW ||
+                   request == TCSETSF;
+        }
+
+        void expand_legacy_termios(struct termios&       destination,
+                                   const legacy_termios& source) {
+            destination         = {};
+            destination.c_iflag = source.c_iflag;
+            destination.c_oflag = source.c_oflag;
+            destination.c_cflag = source.c_cflag;
+            destination.c_lflag = source.c_lflag;
+            destination.c_line  = source.c_line;
+
+            for (usz i = 0; i < sizeof(source.c_cc); ++i)
+                destination.c_cc[i] = source.c_cc[i];
+
+            destination.c_ispeed = source.c_ispeed;
+            destination.c_ospeed = source.c_ospeed;
+        }
+
+        void shrink_legacy_termios(legacy_termios&       destination,
+                                   const struct termios& source) {
+            destination         = {};
+            destination.c_iflag = source.c_iflag;
+            destination.c_oflag = source.c_oflag;
+            destination.c_cflag = source.c_cflag;
+            destination.c_lflag = source.c_lflag;
+            destination.c_line  = source.c_line;
+
+            for (usz i = 0; i < sizeof(destination.c_cc); ++i)
+                destination.c_cc[i] = source.c_cc[i];
+
+            destination.c_ispeed = source.c_ispeed;
+            destination.c_ospeed = source.c_ospeed;
+        }
+
         bool builtin_layout(u64 request, request_layout& layout) {
-            if (request == TCGETS || request == TCSETS || request == TCSETSW ||
-                request == TCSETSF) {
+            if (is_termios_request(request)) {
                 layout.size   = sizeof(struct termios);
                 layout.input  = request != TCGETS;
                 layout.output = request == TCGETS;
@@ -215,7 +264,9 @@ namespace astia::io::aio::operations {
 
             request_layout layout{};
 
-            const bool builtin = builtin_layout(view.request(), layout);
+            const bool builtin               = builtin_layout(view.request(), layout);
+            const bool legacy_termios_layout = is_termios_request(view.request()) &&
+                                               view.size() == sizeof(legacy_termios);
 
             mm::shptr<fs::open_file> handle;
 
@@ -238,11 +289,13 @@ namespace astia::io::aio::operations {
             }
 
             const usz expected = layout.size;
+            const usz user_size =
+                legacy_termios_layout ? sizeof(legacy_termios) : expected;
 
             const auto argument =
-                memory::user_ptr<u8>(view.argument()).validate_for(current, expected);
+                memory::user_ptr<u8>(view.argument()).validate_for(current, user_size);
 
-            if (view.size() != expected || !argument)
+            if (view.size() != user_size || !argument)
                 co_return -EFAULT;
 
             if (!handle) {
@@ -255,9 +308,22 @@ namespace astia::io::aio::operations {
 
             alignas(8) u8 ioctl_storage[fs::max_ioctl_request_bytes]{};
 
-            if (layout.input && expected != 0 &&
-                !memory::copy_in(current, ioctl_storage, argument.value.bytes(expected)))
-                co_return -EFAULT;
+            if (layout.input && expected != 0) {
+                if (legacy_termios_layout) {
+                    legacy_termios legacy{};
+
+                    if (!memory::copy_in(current, &legacy,
+                                         argument.value.bytes(sizeof(legacy))))
+                        co_return -EFAULT;
+
+                    expand_legacy_termios(
+                        *reinterpret_cast<struct termios*>(ioctl_storage), legacy);
+                }
+                else if (!memory::copy_in(current, ioctl_storage,
+                                          argument.value.bytes(expected))) {
+                    co_return -EFAULT;
+                }
+            }
 
             void* kernel_arg =
                 expected == 0 ? nullptr : static_cast<void*>(ioctl_storage);
@@ -277,10 +343,21 @@ namespace astia::io::aio::operations {
             if (rc >= 0 && view.request() == TIOCSCTTY)
                 rc = proc::acquire_controlling_terminal(handle);
 
-            if (rc >= 0 && layout.output && expected != 0 &&
-                !memory::copy_out_for(current, argument.value.bytes(expected),
-                                      ioctl_storage))
-                co_return -EFAULT;
+            if (rc >= 0 && layout.output && expected != 0) {
+                if (legacy_termios_layout) {
+                    legacy_termios legacy{};
+                    shrink_legacy_termios(
+                        legacy, *reinterpret_cast<const struct termios*>(ioctl_storage));
+
+                    if (!memory::copy_out_for(
+                            current, argument.value.bytes(sizeof(legacy)), &legacy))
+                        co_return -EFAULT;
+                }
+                else if (!memory::copy_out_for(current, argument.value.bytes(expected),
+                                               ioctl_storage)) {
+                    co_return -EFAULT;
+                }
+            }
 
             astia::atomic_thread_fence(astia::memory_order::seq_cst);
 

@@ -188,6 +188,7 @@ ASTIA_TEST(aarch64_page_map_unmap_returns_empty_tables) {
 
 ASTIA_TEST(aarch64_kernel_map_routes_high_half_to_ttbr1) {
     astia::arch::set_kernel_direct_map(0, 0);
+
     *astia::arch::kernel_page_map()   = page_map{};
     *astia::arch::kernel_direct_map() = page_map{};
 
@@ -207,6 +208,7 @@ ASTIA_TEST(aarch64_kernel_map_routes_high_half_to_ttbr1) {
     ASTIA_CHECK(astia::arch::kernel_direct_map()->translate(virt) == phys);
 
     astia::arch::set_kernel_direct_map(0, 0);
+
     *astia::arch::kernel_page_map()   = page_map{};
     *astia::arch::kernel_direct_map() = page_map{};
 }

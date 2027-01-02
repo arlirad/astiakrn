@@ -241,10 +241,12 @@ astia_add_host_unit(
                 -fno-rtti -ffunction-sections -fdata-sections
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -DASTIA_HOST_TEST=1
                 
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/input/device.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp

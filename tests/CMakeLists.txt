@@ -2217,9 +2217,10 @@ astia_add_host_test(astia_module_lifecycle_test
          ${_intermodule_provider_fixture_cpp}
          ${_intermodule_consumer_fixture_cpp}
          ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_symbols.cpp
+         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_symbols.cpp
          ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/irq_route.cpp
          ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
+         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
          module_cxxabi_host_test.cpp
          ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
          support/resume_queue_host.cpp
@@ -2277,6 +2278,7 @@ astia_add_host_test(astia_module_syscall_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/syscalls/modclose.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/dispatch.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/syscall.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
