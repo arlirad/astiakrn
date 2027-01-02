@@ -1159,7 +1159,11 @@ ASTIA_TEST(gfx_same_buffer_flip_refreshes_scanout_pixels) {
 
     ASTIA_CHECK(region != nullptr);
 
-    auto* pixels = static_cast<u8*>(region->page_direct(0));
+    astia::mm::phys_window window;
+
+    ASTIA_CHECK(region->map_page(window, 0));
+
+    auto* pixels = static_cast<u8*>(window.address());
 
     ASTIA_CHECK(pixels != nullptr);
 

@@ -92,8 +92,9 @@ namespace astia::arch {
         // is arch::recursive_base). create() writes it after any parent copy,
         // and map/unmap refuse to operate inside the window.
         constexpr usz recursive_slot = 510;
-        // Slot 508 is reserved for per-map scratch pages. Slot 509 remains
-        // available to shared kernel windows such as frame metadata and PCI.
+        // Slot 508 is reserved for per-CPU scratch pages shared by every
+        // address space. Slot 509 remains available to shared kernel windows
+        // such as frame metadata and PCI.
         constexpr usz     scratch_pml4_slot     = 508;
         constexpr usz     scratch_cpu_limit     = 64;
         constexpr usz     scratch_slots_per_cpu = 8;
@@ -431,8 +432,16 @@ namespace astia::arch {
                         u64 entry) {
 #ifndef ASTIA_HOST_TEST
             if (paging_ready.load(astia::memory_order::relaxed) &&
-                owner.root() == installed_root())
-                return reinterpret_cast<u64*>(alias(level, virt));
+                owner.root() == installed_root()) {
+                const vaddr_t address = alias(level, virt);
+
+                // A newly published table entry can replace a cached
+                // non-present recursive translation. Drop that translation
+                // before dereferencing the alias.
+                page_map::invalidate(address);
+
+                return reinterpret_cast<u64*>(address);
+            }
 #else
             (void) virt;
 #endif
@@ -605,7 +614,8 @@ namespace astia::arch {
 
         const u64 scratch = root[scratch_pml4_slot];
 
-        if ((scratch & entry_present) != 0 && (scratch & entry_huge) == 0)
+        if ((scratch & entry_present) != 0 && (scratch & entry_huge) == 0 &&
+            !slot_is_shared(scratch_pml4_slot))
             release_table(*this, scratch & address_mask, 3);
 
         mm::kernel_frames().release(_root);
@@ -751,10 +761,8 @@ namespace astia::arch {
             interrupt_spinlock_guard guard(kernel_slot_lock);
             const u64*               src = scratch_frame(parent->root(), 5);
 
-            for (usz i = kernel_slot; i < 512; ++i) {
-                if (i != scratch_pml4_slot)
-                    dst[i] = src[i];
-            }
+            for (usz i = kernel_slot; i < 512; ++i)
+                dst[i] = src[i];
 
             auto* parent_map = const_cast<page_map*>(parent);
 
@@ -953,6 +961,12 @@ namespace astia::arch {
         if (pages > (~u64{0} - phys) / mm::page_size)
             return false;
 
+        constexpr usz large_pages = (2ull << 20) / mm::page_size;
+
+        if (has_flag(flags, page_flags::large) && pages >= large_pages &&
+            ((virt & ((2ull << 20) - 1)) != 0 || (phys & ((2ull << 20) - 1)) != 0))
+            return false;
+
         const u64 last_phys = phys + (static_cast<u64>(pages) - 1) * mm::page_size;
 
         if (!physical_encodable(last_phys))
@@ -972,16 +986,15 @@ namespace astia::arch {
             const vaddr_t current_virt = virt + static_cast<u64>(mapped) * mm::page_size;
             const paddr_t current_phys = phys + static_cast<u64>(mapped) * mm::page_size;
 
-            constexpr usz large_pages = (2ull << 20) / mm::page_size;
-
             if (has_flag(flags, page_flags::large) && pages - mapped >= large_pages &&
                 (current_virt & ((2ull << 20) - 1)) == 0 &&
                 (current_phys & ((2ull << 20) - 1)) == 0) {
-                if (map_large_page(current_virt, current_phys, flags)) {
-                    mapped += large_pages;
+                if (!map_large_page(current_virt, current_phys, flags))
+                    return false;
 
-                    continue;
-                }
+                mapped += large_pages;
+
+                continue;
             }
 
             const usz chunk_limit =
@@ -1100,8 +1113,8 @@ namespace astia::arch {
             u64& pde = pd[pd_index(virt)];
 
             const u64 previous = pde;
-            const u64 leaf     = with_kernel_global(slot, (phys & (~0ull << 21)) |
-                                                              to_leaf_2m(flags) | entry_huge);
+            const u64 leaf = with_kernel_global(slot, (phys & (~0ull << 21)) |
+                                                          to_leaf_2m(flags) | entry_huge);
 
             if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
                 return false; // a 4 KiB table already covers this 2 MiB slot.
