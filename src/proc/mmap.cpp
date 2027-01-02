@@ -767,9 +767,14 @@ namespace astia::proc {
         if (want > address_limit.current || _mapped_bytes > address_limit.current - want)
             return -ENOMEM;
 
-        auto* region = has(flags, map_flags::stack)
-                           ? mm::phys_region::create_lazy(pages)
-                           : mm::phys_region::create(pages, true);
+        // MAP_NORESERVE keeps the virtual range and its address-space
+        // accounting, but defers physical commitment until first use.  The
+        // same demand-zero backing already supports growing user stacks.
+        const bool lazy =
+            has(flags, map_flags::stack) || has(flags, map_flags::noreserve);
+
+        auto* region = lazy ? mm::phys_region::create_lazy(pages)
+                            : mm::phys_region::create(pages, true);
         if (region == nullptr)
             return -ENOMEM;
 

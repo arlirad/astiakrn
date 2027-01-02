@@ -42,6 +42,7 @@ namespace astia::proc {
         priv      = 0x02,
         fixed     = 0x10,
         anonymous = 0x20,
+        noreserve = 0x4000,
         stack     = 0x20000
     };
 
@@ -51,7 +52,7 @@ namespace astia::proc {
     inline constexpr u32 valid_map_flag_bits =
         static_cast<u32>(map_flags::shared) | static_cast<u32>(map_flags::priv) |
         static_cast<u32>(map_flags::fixed) | static_cast<u32>(map_flags::anonymous) |
-        static_cast<u32>(map_flags::stack);
+        static_cast<u32>(map_flags::noreserve) | static_cast<u32>(map_flags::stack);
     constexpr map_protection operator|(map_protection a, map_protection b) {
         return static_cast<map_protection>(static_cast<u32>(a) | static_cast<u32>(b));
     }

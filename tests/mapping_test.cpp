@@ -8,7 +8,9 @@
 #include "test.hpp"
 
 static_assert(MAP_STACK == 0x20000);
-static_assert((MAP_STACK & (MAP_SHARED | MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS)) == 0);
+static_assert(MAP_NORESERVE == 0x4000);
+static_assert((MAP_STACK & (MAP_SHARED | MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS |
+                            MAP_NORESERVE)) == 0);
 
 namespace {
     enum class flags : astia::u8 {
@@ -35,6 +37,14 @@ ASTIA_TEST(mapping_rejects_unknown_bits) {
 
     ASTIA_CHECK(!value.has_value);
     ASTIA_CHECK(value.error == astia::error_t::einval);
+}
+
+ASTIA_TEST(mapping_accepts_map_noreserve_compatibility_flag) {
+    const auto value = astia::mapper<astia::proc::map_flags>::from(
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE);
+
+    ASTIA_CHECK(value.has_value);
+    ASTIA_CHECK(astia::proc::has(value.value, astia::proc::map_flags::noreserve));
 }
 
 ASTIA_TEST(file_mode_mapping_preserves_type_and_permissions) {

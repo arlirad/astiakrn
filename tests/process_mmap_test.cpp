@@ -303,6 +303,31 @@ ASTIA_TEST(process_mmap_fault_retry_terminates) {
     ASTIA_CHECK(handled_or_clean(stack + page, true));
 }
 
+ASTIA_TEST(process_mmap_noreserve_defers_anonymous_frames) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 base =
+        p->map_anonymous(0, mm::phys_region::frame_size, read_write,
+                         map_flags::priv | map_flags::anonymous | map_flags::noreserve);
+
+    ASTIA_CHECK(base != 0);
+
+    auto* region = p->find_region(base);
+
+    ASTIA_CHECK(region != nullptr);
+    ASTIA_CHECK(region->backing != nullptr);
+    ASTIA_CHECK(region->backing->lazy());
+    ASTIA_CHECK(p->memory_space().translate(base) == mm::address_space::invalid);
+    ASTIA_CHECK(p->cow_fault(base, true));
+    ASTIA_CHECK(p->memory_space().translate(base) != mm::address_space::invalid);
+}
+
 ASTIA_TEST(process_mmap_protect_write_fault_interleaved) {
     using namespace astia;
 
