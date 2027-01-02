@@ -468,7 +468,7 @@ enum {
     MAP_SHARED    = 0x01,
     MAP_PRIVATE   = 0x02,
     MAP_FIXED     = 0x10,
-    MAP_ANONYMOUS = 0x20, /* fd = -1, offset = 0 */
+    MAP_ANONYMOUS = 0x20,   /* fd = -1, offset = 0 */
     MAP_NORESERVE = 0x4000, /* anonymous mappings defer physical frames */
     MAP_STACK     = 0x20000,
 };
