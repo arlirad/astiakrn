@@ -1044,12 +1044,16 @@ astia_add_host_test(astia_utsname_test utsname_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/utsname.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/sysvars/string.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/platform/identity.cpp)
-add_test(NAME astia_kernel_stack_usage_budget
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/stack_usage_budget.py
-                ${ASTIA_OBJDUMP} $<TARGET_FILE:astiakrn_runtime> 0x3000)
-set_tests_properties(astia_kernel_stack_usage_budget PROPERTIES
-        LABELS "build;kernel;deterministic")
+# astiakrn_runtime is defined by the x86_64 kernel graph only; other ARCH
+# selections still build the host unit tests without the budget check.
+if (TARGET astiakrn_runtime)
+    add_test(NAME astia_kernel_stack_usage_budget
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/stack_usage_budget.py
+                    ${ASTIA_OBJDUMP} $<TARGET_FILE:astiakrn_runtime> 0x3000)
+    set_tests_properties(astia_kernel_stack_usage_budget PROPERTIES
+            LABELS "build;kernel;deterministic")
+endif ()
 add_test(NAME astia_kernel_stack_usage_budget_fixtures
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/stack_usage_budget.py --fixture)
