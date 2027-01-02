@@ -17,6 +17,10 @@ include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 # ARM-mode soft-float ABI the kernel and userspace both use.
 if(ARCH STREQUAL "x86_64")
     set(ASTIA_MODULE_ARCH_FLAGS -mno-red-zone -mcmodel=large)
+elseif(ARCH STREQUAL "aarch64")
+    # Modules run from the kernel-mapping window, out of ADRP range of the
+    # kernel image; see cmake/AstiaCompile.cmake.
+    set(ASTIA_MODULE_ARCH_FLAGS -mcmodel=large)
 elseif(ARCH STREQUAL "armv7")
     set(ASTIA_MODULE_ARCH_FLAGS -march=armv7-a -marm -mfloat-abi=soft)
 else()

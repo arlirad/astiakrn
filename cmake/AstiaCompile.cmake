@@ -74,6 +74,13 @@ function(astia_add_module_object)
     if (NOT ARCH STREQUAL "x86_64" AND NOT ARCH STREQUAL "i686")
         list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(no-sse|no-mmx|general-regs-only)$")
     endif ()
+    if (ARCH STREQUAL "aarch64")
+        # AArch64: modules execute from the kernel-mapping window, far
+    # from the kernel image, so ADRP (+/-4 GiB) cannot reach kernel data.  The
+    # large model loads addresses from literal pools (R_AARCH64_ABS64); calls
+    # still use CALL26/JUMP26, which the loader routes through veneers.
+        list(APPEND M_COMPILE_OPTIONS -mcmodel=large)
+    endif ()
     # CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): a
     # module is kernel code for the same target as the kernel.  Split it back
     # into arguments - CMake keeps it as one space-separated string.
