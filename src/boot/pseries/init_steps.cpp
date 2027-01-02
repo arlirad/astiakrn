@@ -545,8 +545,10 @@ namespace astia::boot::pseries::early {
         }
 
         astia::mm::phys_window window;
+
         if (!window.map(base + offset, sizeof(astia::u64))) {
             astia::mm::kernel_frames().release(base, pages);
+
             co_return astia::error_t::eio;
         }
 

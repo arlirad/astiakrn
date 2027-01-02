@@ -45,11 +45,11 @@ namespace astia::proc {
         /// One PT_LOAD segment's physical run, recorded at map time so
         /// the load can file it as a VMA afterwards.
         struct mapped_segment {
-            u64  virt   = 0;
-            u64  frames = 0;
-            u64  pages  = 0;
-            bool used   = false;
-            bool mapped = false;
+            u64                virt   = 0;
+            u64                frames = 0;
+            u64                pages  = 0;
+            bool               used   = false;
+            bool               mapped = false;
             mm::kernel_mapping kernel_alias;
         };
 
@@ -135,6 +135,7 @@ namespace astia::proc {
                 return nullptr;
 
             auto& segment = image.segs[image.count];
+
             segment.virt   = base;
             segment.frames = frames;
             segment.pages  = pages;
@@ -234,8 +235,9 @@ namespace astia::proc {
                     length > span - (address - seg.virt))
                     continue;
 
-                destination = static_cast<u8*>(image.segs[i].kernel_alias.mapped_address()) +
-                              (address - seg.virt);
+                destination =
+                    static_cast<u8*>(image.segs[i].kernel_alias.mapped_address()) +
+                    (address - seg.virt);
 
                 return true;
             }
@@ -729,6 +731,7 @@ namespace astia::proc {
             }
 
             seg.kernel_alias.release();
+
             seg.mapped = false;
             seg.used   = false;
         }
@@ -917,6 +920,7 @@ namespace astia::proc {
             // Lazy payload pages are separate frames, so feed the file read
             // one page-sized window at a time instead of one contiguous span.
             u64 done = 0;
+
             mm::phys_window window;
 
             const u64 lead      = arch::tls_thread_pointer_offset();
@@ -938,7 +942,7 @@ namespace astia::proc {
                 }
 
                 auto* destination = static_cast<u8*>(window.address());
-                auto read = co_await file->read_exact(
+                auto  read        = co_await file->read_exact(
                     astia::span<u8>(destination + offset, chunk), image.tls_offset + done,
                     token);
                 if (!read) {

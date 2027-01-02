@@ -78,5 +78,4 @@ namespace astia::hw {
         usz          length_       = 0;
         mapping_kind kind_         = mapping_kind::none;
     };
-
 } // namespace astia::hw

@@ -89,18 +89,18 @@ namespace astia::mod {
 
         struct image_allocation;
 
-        inline constexpr u64 image_context_magic = 0x696d675f63747831ull;
+        inline constexpr u64 image_context_magic    = 0x696d675f63747831ull;
         inline constexpr u64 image_allocation_magic = 0x696d675f616c6c31ull;
 
         struct load_state {
-            u64                magic       = image_context_magic;
-            void*              dso         = nullptr;
-            image_allocation*  image       = nullptr;
-            image_allocation*  allocations = nullptr;
+            u64               magic       = image_context_magic;
+            void*             dso         = nullptr;
+            image_allocation* image       = nullptr;
+            image_allocation* allocations = nullptr;
         };
 
         struct image_allocation {
-            u64                magic    = image_allocation_magic;
+            u64                magic = image_allocation_magic;
             mm::kernel_mapping mapping{};
             u64                physical = 0;
             usz                frames   = 0;
@@ -109,7 +109,7 @@ namespace astia::mod {
 
         image_allocation* find_image_allocation(load_state& state, void* address) {
             for (image_allocation* current = state.allocations; current != nullptr;
-                 current                    = current->next) {
+                 current                   = current->next) {
                 if (current->mapping.mapped_address() == address)
                     return current;
             }
@@ -128,7 +128,8 @@ namespace astia::mod {
 
         void retain_only_image(load_state& state, image_allocation* retained) {
             image_allocation* current = state.allocations;
-            state.allocations         = nullptr;
+
+            state.allocations = nullptr;
 
             while (current != nullptr) {
                 image_allocation* next = current->next;
@@ -765,11 +766,12 @@ namespace astia::mod {
                 return nullptr;
 
             auto* allocation = new image_allocation{};
+
             if (allocation == nullptr ||
-                !allocation->mapping.map(
-                    phys, frames * fa::frame_size,
-                    mm::mapping_flags::present | mm::mapping_flags::writable |
-                        mm::mapping_flags::no_execute)) {
+                !allocation->mapping.map(phys, frames * fa::frame_size,
+                                         mm::mapping_flags::present |
+                                             mm::mapping_flags::writable |
+                                             mm::mapping_flags::no_execute)) {
                 delete allocation;
                 mm::kernel_frames().release(phys, frames);
 
@@ -781,7 +783,7 @@ namespace astia::mod {
             if (context != nullptr) {
                 auto* state = static_cast<load_state*>(context);
 
-                allocation->next = state->allocations;
+                allocation->next   = state->allocations;
                 state->allocations = allocation;
                 state->image       = allocation;
             }
@@ -805,7 +807,7 @@ namespace astia::mod {
                 return;
 
             if (*raw == image_context_magic) {
-                auto* state = static_cast<load_state*>(context);
+                auto*             state    = static_cast<load_state*>(context);
                 image_allocation* previous = nullptr;
                 image_allocation* current  = state->allocations;
 
@@ -835,6 +837,7 @@ namespace astia::mod {
                 return;
 
             auto* allocation = static_cast<image_allocation*>(context);
+
             release_image_allocation(allocation);
 #endif
         }
@@ -961,7 +964,8 @@ namespace astia::mod {
             module_error dependency_error = module_error::ok;
 
             bool success = false;
-            load_state*       load_context = nullptr;
+
+            load_state*       load_context   = nullptr;
             image_allocation* retained_image = nullptr;
 
             if (env.unmap == image_unmap && env.ctx != nullptr) {
@@ -1010,9 +1014,11 @@ namespace astia::mod {
                         void* loader_context = persistent_context;
 
                         if (load_context != nullptr) {
-                            loader_context          = retained_image;
+                            loader_context = retained_image;
+
                             retain_only_image(*load_context, retained_image);
-                            load_context->image     = nullptr;
+
+                            load_context->image = nullptr;
                         }
 
                         slot.module.loader_context    = loader_context;

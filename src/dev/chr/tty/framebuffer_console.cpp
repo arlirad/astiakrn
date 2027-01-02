@@ -153,7 +153,8 @@ namespace astia::dev {
         _scratch_frame  = frame;
         _scratch_pages  = pages;
         _scratch_canvas = {};
-        _scratch_canvas.pixels = static_cast<volatile void*>(_scratch_mapping.mapped_address());
+        _scratch_canvas.pixels =
+            static_cast<volatile void*>(_scratch_mapping.mapped_address());
         _scratch_canvas.width  = _info.width;
         _scratch_canvas.height = _info.height;
         _scratch_canvas.pitch  = _info.pitch;

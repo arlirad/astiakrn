@@ -161,8 +161,8 @@ ASTIA_TEST(address_space_validates_user_ranges_and_permissions) {
     ASTIA_CHECK(space.validate(0x400001, 0x100, astia::mm::access::read));
     ASTIA_CHECK(space.validate(0x400001, 0x100, astia::mm::access::write));
     ASTIA_CHECK(!space.validate(0x400001, 0x100, astia::mm::access::execute));
-    ASTIA_CHECK(space.protect(0x400000, 1, astia::mm::mapping_flags::present |
-                                              astia::mm::mapping_flags::user));
+    ASTIA_CHECK(space.protect(
+        0x400000, 1, astia::mm::mapping_flags::present | astia::mm::mapping_flags::user));
     ASTIA_CHECK(!space.validate(0x400000, 1, astia::mm::access::write));
 }
 

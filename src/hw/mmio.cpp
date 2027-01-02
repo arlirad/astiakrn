@@ -89,10 +89,9 @@ namespace astia::hw {
     }
 
     optional<mmio_mapping> mmio_mapping::map_framebuffer(u64 physical, usz length) {
-        const mm::mapping_flags flags =
-            neutral_flags(arch::write_combining_supported()
-                              ? arch::framebuffer_page_flags()
-                              : arch::mmio_device_page_flags());
+        const mm::mapping_flags flags = neutral_flags(
+            arch::write_combining_supported() ? arch::framebuffer_page_flags()
+                                              : arch::mmio_device_page_flags());
 
         return map_with_flags(physical, length, flags);
     }
@@ -107,10 +106,9 @@ namespace astia::hw {
     }
 
     optional<mmio_mapping> mmio_mapping::map_write_combining(u64 physical, usz length) {
-        const mm::mapping_flags flags =
-            neutral_flags(arch::write_combining_supported()
-                              ? arch::framebuffer_page_flags()
-                              : arch::mmio_device_page_flags());
+        const mm::mapping_flags flags = neutral_flags(
+            arch::write_combining_supported() ? arch::framebuffer_page_flags()
+                                              : arch::mmio_device_page_flags());
 
         return map_with_flags(physical, length, flags);
     }
@@ -134,6 +132,7 @@ namespace astia::hw {
             return error_t::erange;
 
         auto space = mm::address_space::kernel();
+
         if (!space.valid())
             return error_t::enosys;
 
@@ -282,7 +281,7 @@ namespace astia::hw {
             arch::pci_mmio_unmap(virtual_base_ + offset_, length_);
         }
         else if (kind_ == mapping_kind::generic) {
-            auto                            space = mm::address_space::kernel();
+            auto                           space = mm::address_space::kernel();
             arch::interrupt_spinlock_guard guard(mmio_lock);
 
             if (space.valid()) {

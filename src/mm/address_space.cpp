@@ -91,8 +91,8 @@ namespace astia::mm {
     }
 
     bool address_space::protect(vaddr_t virt, usz count, mapping_flags flags) {
-        return valid() &&
-               static_cast<arch::page_map*>(_native)->protect(virt, count, arch_flags(flags));
+        return valid() && static_cast<arch::page_map*>(_native)->protect(
+                              virt, count, arch_flags(flags));
     }
 
     paddr_t address_space::translate(vaddr_t virt) const {
@@ -187,13 +187,12 @@ namespace astia::mm {
 
     bool mapping_transaction::map(vaddr_t virt, paddr_t phys, usz count,
                                   mapping_flags flags) {
-        if (_finished || _space == nullptr || count == 0 ||
-            count > _pages - _mapped)
+        if (_finished || _space == nullptr || count == 0 || count > _pages - _mapped)
             return false;
 
         const u64 expected = _first + static_cast<u64>(_mapped) * page_size;
-        if (expected < _first || virt != expected ||
-            count > (~u64{0} - virt) / page_size)
+
+        if (expected < _first || virt != expected || count > (~u64{0} - virt) / page_size)
             return false;
 
         for (usz page = 0; page < count; ++page) {
@@ -222,13 +221,12 @@ namespace astia::mm {
     }
 
     bool mapping_transaction::skip(vaddr_t virt, usz count) {
-        if (_finished || _space == nullptr || count == 0 ||
-            count > _pages - _mapped)
+        if (_finished || _space == nullptr || count == 0 || count > _pages - _mapped)
             return false;
 
         const u64 expected = _first + static_cast<u64>(_mapped) * page_size;
-        if (expected < _first || virt != expected ||
-            count > (~u64{0} - virt) / page_size)
+
+        if (expected < _first || virt != expected || count > (~u64{0} - virt) / page_size)
             return false;
 
         _mapped += count;

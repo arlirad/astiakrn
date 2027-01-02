@@ -70,9 +70,9 @@ namespace astia::mod {
                 _bytes    = 0;
             }
 
-            u64 _physical = mm::allocator::invalid_frame;
-            usz _frames   = 0;
-            usz _bytes    = 0;
+            u64                _physical = mm::allocator::invalid_frame;
+            usz                _frames   = 0;
+            usz                _bytes    = 0;
             mm::kernel_mapping _mapping;
         };
 

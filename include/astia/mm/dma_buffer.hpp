@@ -61,8 +61,8 @@ namespace astia::mm {
 
         private:
         kernel_mapping _mapping;
-        u64   _physical = 0;
-        void* _address  = nullptr;
-        usz   _pages    = 0;
+        u64            _physical = 0;
+        void*          _address  = nullptr;
+        usz            _pages    = 0;
     };
 } // namespace astia::mm

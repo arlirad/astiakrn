@@ -231,6 +231,7 @@ namespace astia::dl {
 
             usz       offset     = static_cast<usz>(address - context.mapped);
             const usz page_bytes = mm::phys_region::frame_size;
+
             mm::phys_window window;
 
             while (length != 0) {
@@ -248,6 +249,7 @@ namespace astia::dl {
                     return false;
 
                 auto* destination = static_cast<u8*>(window.address());
+
                 memcpy(destination + within, source, take);
 
                 source += take;
@@ -303,6 +305,7 @@ namespace astia::dl {
             usz       position   = static_cast<usz>(address - context.mapped);
             const usz page_bytes = mm::phys_region::frame_size;
             usz       remaining  = length;
+
             mm::phys_window window;
 
             while (remaining != 0) {
@@ -320,7 +323,7 @@ namespace astia::dl {
                     co_return error_t::enomem;
 
                 auto* destination = static_cast<u8*>(window.address());
-                auto result = co_await context.file->read_exact(
+                auto  result      = co_await context.file->read_exact(
                     span<u8>(destination + within, take), offset, context.token);
                 if (!result)
                     co_return result.error;

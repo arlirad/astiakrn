@@ -298,6 +298,7 @@ namespace {
             return false;
 
         astia::mm::phys_window window;
+
         if (!window.map(frame, astia::mm::page_size))
             return false;
 

@@ -461,7 +461,8 @@ namespace astia::mod {
         const boot::module_info& ramdisk = ctx.info->initrd;
 
         if (ramdisk.paddr != 0 && ramdisk.size != 0) {
-            if (!initrd::load_boot_archive(ramdisk.paddr, static_cast<usz>(ramdisk.size))) {
+            if (!initrd::load_boot_archive(ramdisk.paddr,
+                                           static_cast<usz>(ramdisk.size))) {
                 initrd_logs::error(
                     "%s container failed: %s",
                     initrd::container_name(initrd::boot_archive_container()),
@@ -506,10 +507,12 @@ namespace astia::mod {
                 continue;
 
             mm::kernel_mapping mapping;
+
             if (!mapping.map(m.paddr, static_cast<usz>(m.size),
                              mm::mapping_flags::present | mm::mapping_flags::global |
                                  mm::mapping_flags::no_execute))
                 continue;
+
             const void*          data = mapping.mapped_address();
             const span<const u8> image(static_cast<const u8*>(data),
                                        static_cast<usz>(m.size));

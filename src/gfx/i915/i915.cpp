@@ -1000,12 +1000,10 @@ namespace astia::gfx {
                     _shadow_mapping.map(
                         frame, pages * page_bytes,
                         mm::mapping_flags::present | mm::mapping_flags::writable |
-                            mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+                            mm::mapping_flags::global | mm::mapping_flags::no_execute))
                     _shadow = static_cast<u8*>(_shadow_mapping.mapped_address());
-                }
-                else if (frame != mm::allocator::invalid_frame) {
+                else if (frame != mm::allocator::invalid_frame)
                     mm::kernel_frames().release(frame, pages);
-                }
 
                 return true;
             }

@@ -64,12 +64,14 @@ ASTIA_TEST(tls_arena_reserve_costs_no_frames_until_touched) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 1);
 
     astia::mm::phys_window window;
+
     for (astia::usz page = 0; page < layout.reserve_pages; ++page) {
         ASTIA_CHECK(region->page_base(page) == astia::mm::allocator::invalid_frame);
         ASTIA_CHECK(!region->map_page(window, page));
     }
 
     ASTIA_CHECK(region->map_page(window, layout.reserve_pages));
+
     const auto* payload = static_cast<const astia::u8*>(window.address());
 
     ASTIA_CHECK(payload != nullptr);
@@ -119,9 +121,11 @@ ASTIA_TEST(tls_arena_payload_copy_spans_lazy_pages) {
 
     astia::mm::phys_window first_window;
     astia::mm::phys_window second_window;
+
     ASTIA_CHECK(region->map_page(first_window, layout.reserve_pages));
     ASTIA_CHECK(region->map_page(second_window, layout.reserve_pages + 1));
-    const auto* first = static_cast<const astia::u8*>(first_window.address());
+
+    const auto* first  = static_cast<const astia::u8*>(first_window.address());
     const auto* second = static_cast<const astia::u8*>(second_window.address());
 
     ASTIA_CHECK(first != nullptr);

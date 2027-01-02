@@ -382,7 +382,8 @@ namespace astia::arch {
                 for (u64 address = kernel_base; address < kernel_base + direct_window;
                      address += block_bytes) {
                     (void) value.map_large_page(address, address - kernel_base,
-                                        page_flags::present | page_flags::writable);
+                                                page_flags::present |
+                                                    page_flags::writable);
                 }
             }
 

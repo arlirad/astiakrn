@@ -55,6 +55,7 @@ namespace astia::proc {
                 return false;
 
             const mm::address_space map = mm::address_space::kernel();
+
             if (map.valid() && map.translate(address) == mm::address_space::invalid)
                 return false;
 

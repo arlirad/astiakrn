@@ -68,16 +68,15 @@ namespace astia::arch {
         }
 
         constexpr u64 frame_metadata_virtual =
-            0xFFFF000000000000ull |
-            ((static_cast<u64>(509) << 39) + (1ull << 30));
+            0xFFFF000000000000ull | ((static_cast<u64>(509) << 39) + (1ull << 30));
         u64 frame_metadata_physical = 0;
         u64 frame_metadata_bytes    = 0;
 
         void* frame_access(u64 physical) {
             if (frame_metadata_bytes != 0 && physical >= frame_metadata_physical &&
                 physical - frame_metadata_physical < frame_metadata_bytes)
-                return reinterpret_cast<void*>(
-                    frame_metadata_virtual + physical - frame_metadata_physical);
+                return reinterpret_cast<void*>(frame_metadata_virtual + physical -
+                                               frame_metadata_physical);
 
             return physical_frame_access(physical);
         }
@@ -89,9 +88,8 @@ namespace astia::arch {
             if (frame_metadata_bytes == 0)
                 return false;
 
-            const usz pages =
-                static_cast<usz>((frame_metadata_bytes + mm::page_size - 1) /
-                                 mm::page_size);
+            const usz pages = static_cast<usz>(
+                (frame_metadata_bytes + mm::page_size - 1) / mm::page_size);
 
             return kernel_map_storage().map(
                 frame_metadata_virtual, frame_metadata_physical, pages,
@@ -240,6 +238,7 @@ namespace astia::arch::x86_64 {
 
         kernel_map_storage().activate();
         enable_write_protect();
+
         if (!map_frame_metadata())
             co_return astia::error_t::eio;
 
