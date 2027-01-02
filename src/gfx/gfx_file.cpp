@@ -1170,8 +1170,10 @@ namespace astia::gfx {
 
             _latch_buffer = static_cast<mm::shptr<gfx_buffer>&&>(_pending.buffer);
 
-            if (_current.get() != _latch_buffer.get())
-                _latching = true;
+            // Always run the latch path: even when the buffer object is the
+            // one already scanned out, CPU writes or external contents may
+            // have changed and software scanouts must copy them again.
+            _latching = true;
 
             retired  = static_cast<pending_flip&&>(_pending);
             _pending = {};

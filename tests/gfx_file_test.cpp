@@ -1142,7 +1142,50 @@ ASTIA_TEST(gfx_same_buffer_flip_paces_on_the_next_vblank) {
     ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_BLOCK, 0, &sequence) == 0);
     ASTIA_CHECK(sequence == 1);
     ASTIA_CHECK(f.device.vblank_calls == 1);
-    ASTIA_CHECK(f.device.blit_calls == blits_before);
+    ASTIA_CHECK(f.device.blit_calls == blits_before + 1);
+}
+
+ASTIA_TEST(gfx_same_buffer_flip_refreshes_scanout_pixels) {
+    fixture f;
+
+    take_master(f);
+
+    const gfx_buffer_info info = alloc(f);
+
+    ASTIA_CHECK(create_scanout(f, info) == 0);
+
+    astia::mm::phys_region* region = f.device.surface_region(info.handle);
+
+    ASTIA_CHECK(region != nullptr);
+
+    auto* pixels = static_cast<u8*>(region->page_direct(0));
+
+    ASTIA_CHECK(pixels != nullptr);
+
+    constexpr u32 bytes = test_pitch * test_height;
+
+    for (u32 index = 0; index < bytes; ++index) {
+        pixels[index] = static_cast<u8>(index + 1);
+
+        ASTIA_CHECK(f.device.scanout_pixels()[index] == 0);
+    }
+
+    ASTIA_CHECK(flip(f, info.handle, GFX_FLIP_EVENT) == 0);
+
+    const u32 blits_before = f.device.blit_calls;
+
+    f.display.vblank();
+
+    ASTIA_CHECK(f.device.blit_calls == blits_before + 1);
+
+    for (u32 index = 0; index < bytes; ++index) {
+        ASTIA_CHECK(f.device.scanout_pixels()[index] == static_cast<u8>(index + 1));
+    }
+
+    // Consume the completion event so it does not linger in the queue.
+    gfx_event events[2]{};
+
+    ASTIA_CHECK(read_events(f, events, 2) == static_cast<astia::i64>(sizeof(gfx_event)));
 }
 
 ASTIA_TEST(gfx_vblank_interrupt_defers_work_to_service) {
