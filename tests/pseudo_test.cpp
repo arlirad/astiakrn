@@ -1,10 +1,12 @@
 #include <astia/api/errno.h>
 #include <astia/crypto/csprng.hpp>
+#include <astia/log/klog.hpp>
 
 #include "chr/pseudo.hpp"
 #include "support/test.hpp"
 
 #include <cstring>
+#include <vector>
 
 ASTIA_TEST(dev_null_and_zero_semantics) {
     astia::dev::null_device null;
@@ -52,4 +54,53 @@ ASTIA_TEST(dev_urandom_chunks_large_reads) {
                 static_cast<long>(second.size()));
 
     ASTIA_CHECK(std::memcmp(first.data(), second.data(), first.size()) != 0);
+}
+
+ASTIA_TEST(dev_klog_ring_reads_and_wraps) {
+    ASTIA_CHECK(astia::log::klog_read(0, nullptr, 0) == 0);
+    ASTIA_CHECK(astia::log::klog_read(0, nullptr, 4) == -EFAULT);
+
+    astia::log::klog_append("hello", 5);
+    astia::log::klog_append(" world", 6);
+
+    char text[16]{};
+
+    ASTIA_CHECK(astia::log::klog_read(0, text, sizeof text) == 11);
+    ASTIA_CHECK(std::memcmp(text, "hello world", 11) == 0);
+    ASTIA_CHECK(astia::log::klog_read(6, text, sizeof text) == 5);
+    ASTIA_CHECK(std::memcmp(text, "world", 5) == 0);
+    ASTIA_CHECK(astia::log::klog_read(11, text, sizeof text) == 0);
+    ASTIA_CHECK(astia::log::klog_read(100, text, sizeof text) == 0);
+
+    const astia::u32  extra = astia::log::klog_capacity + 8;
+    std::vector<char> big(extra);
+
+    for (astia::u32 i = 0; i < extra; ++i) {
+        big[i] = static_cast<char>('a' + (i % 26));
+    }
+
+    astia::log::klog_append(big.data(), extra);
+
+    // 11 earlier bytes + extra = capacity + 19; the oldest retained byte is
+    // absolute offset 19, which is big[8].
+    char first[16]{};
+
+    ASTIA_CHECK(astia::log::klog_read(0, first, sizeof first) == sizeof first);
+
+    ASTIA_CHECK(astia::log::klog_oldest_offset() == 19);
+
+    for (astia::u32 i = 0; i < sizeof first; ++i) {
+        ASTIA_CHECK(first[i] == static_cast<char>('a' + ((8 + i) % 26)));
+    }
+
+    ASTIA_CHECK(
+        astia::log::klog_read(astia::log::klog_capacity + 19, first, sizeof first) == 0);
+    ASTIA_CHECK(astia::log::klog_read(astia::log::klog_capacity + 18, first, 1) == 1);
+    ASTIA_CHECK(first[0] == static_cast<char>('a' + ((extra - 1) % 26)));
+
+    astia::dev::klog_device device;
+
+    ASTIA_CHECK(device.read(nullptr, 0, 0) == 0);
+    ASTIA_CHECK(device.read(nullptr, 4, 0) == -EFAULT);
+    ASTIA_CHECK(device.write("x", 1, 0) == -EINVAL);
 }

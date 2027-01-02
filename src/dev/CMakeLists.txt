@@ -15,6 +15,7 @@ add_library(dev STATIC
         chr/tty/framebuffer_renderer.cpp
         chr/tty/framebuffer_console.cpp
         chr/pseudo.cpp
+        chr/pseudo_klog.cpp
         chr/pseudo_register.cpp
         chr/tty/uart16550_tty.cpp
         chr/tty/usb_acm.cpp

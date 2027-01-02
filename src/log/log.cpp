@@ -3,6 +3,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/log.hpp>
+#include <astia/log/klog.hpp>
 
 #include "../dev/console.hpp"
 #include "proc.hpp"
@@ -312,6 +313,8 @@ namespace astia::log::detail {
 
             return;
         }
+
+        klog_append(data, length);
 
         auto stream = stream_for(severity);
         if (!stream) {
