@@ -10,8 +10,11 @@ anyway.
 
 --skip-zero leaves out 4 KiB pages that are all zero. That relies on the
 target RAM starting zeroed, which holds for jpcsp but not for hardware.
---initrd FILE@ADDR appends a blob at ADDR behind a 16-byte header
-("ASTIAIRD", u32 size, u32 0), which the PSP generic kernel looks for.
+--initrd FILE appends a blob behind a 16-byte header ("ASTIAIRD", u32 size,
+u32 0) at the end of the image (p_vaddr + p_memsz of the last segment, so
+past .bss) rounded up to 64 KiB, which is where the PSP generic kernel looks
+for it. Keep it adjacent: jpcsp records every address of the loaded range
+in a HashSet, and a wide gap exhausts the Java heap.
 
 jpcsp's loader is reboot.java loadKbooti(). It reads at most 1024 blocks, and
 it only logs a bad CMAC, but real hardware rejects one, so the CMACs here are
@@ -60,7 +63,7 @@ def openssl_cmac(key: bytes, data: bytes) -> bytes:
 
 
 def load_elf(path: str):
-    """Return (entry, [(vaddr, bytes)]) from the PT_LOAD file contents."""
+    """Return (entry, [(vaddr, bytes)], memory end) from the PT_LOAD segments."""
     blob = open(path, "rb").read()
     if blob[:4] != b"\x7fELF":
         sys.exit(f"{path}: not an ELF file")
@@ -72,9 +75,12 @@ def load_elf(path: str):
         sys.exit(f"{path}: e_machine {e_machine} is not MIPS")
 
     segments = []
+    mem_end = 0
     for i in range(e_phnum):
         p_type, p_offset, p_vaddr, _, p_filesz, p_memsz, _, _ = struct.unpack_from(
             "<IIIIIIII", blob, e_phoff + i * e_phentsize)
+        if p_type == 1:
+            mem_end = max(mem_end, p_vaddr + p_memsz)
         if p_type == 1 and p_filesz:
             segments.append((p_vaddr, blob[p_offset:p_offset + p_filesz]))
     if not segments:
@@ -86,7 +92,7 @@ def load_elf(path: str):
     image = bytearray(end - base)
     for vaddr, data in segments:
         image[vaddr - base:vaddr - base + len(data)] = data
-    return e_entry, [(base, bytes(image))]
+    return e_entry, [(base, bytes(image))], mem_end
 
 
 def split_nonzero(base: int, image: bytes, page: int = 0x1000):
@@ -125,23 +131,16 @@ def pack_block(addr: int, data: bytes, entry: int, checksum: int, enc_keys: byte
     return block + b"\0" * (BLOCK_SIZE - len(block))
 
 
-def parse_initrd(text: str):
-    path, _, addr = text.rpartition("@")
-    if not path:
-        raise argparse.ArgumentTypeError("expected FILE@ADDR")
-    return path, int(addr, 0)
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("elf")
     ap.add_argument("output")
     ap.add_argument("--entry", type=lambda s: int(s, 0), help="override the ELF entry point")
     ap.add_argument("--skip-zero", action="store_true", help="drop all-zero 4 KiB pages")
-    ap.add_argument("--initrd", type=parse_initrd, metavar="FILE@ADDR")
+    ap.add_argument("--initrd", metavar="FILE")
     args = ap.parse_args()
 
-    entry, runs = load_elf(args.elf)
+    entry, runs, mem_end = load_elf(args.elf)
     if args.entry is not None:
         entry = args.entry
     if entry == 0:
@@ -151,12 +150,16 @@ def main():
         runs = [r for base, image in runs for r in split_nonzero(base, image)]
 
     if args.initrd is not None:
-        path, addr = args.initrd
-        blob = open(path, "rb").read()
+        addr = (mem_end + 0xFFFF) & ~0xFFFF
+        blob = open(args.initrd, "rb").read()
         runs.append((addr, b"ASTIAIRD" + struct.pack("<II", len(blob), 0) + blob))
 
     chunks = []  # (addr, data)
     for base, image in runs:
+        # jpcsp copies a block out of its decrypt buffer (MMIO space) word by
+        # word only when the length is a multiple of 4; otherwise it fails the
+        # copy and the block is silently missing.
+        image += b"\0" * (-len(image) % 4)
         for i in range(0, len(image), MAX_DATA):
             chunks.append((base + i, image[i:i + MAX_DATA]))
     # jpcsp ignores a kbooti.bin of one block or less.

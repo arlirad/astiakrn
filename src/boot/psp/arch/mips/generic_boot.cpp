@@ -3,7 +3,7 @@
 // The IPL loader (kbooti on jpcsp's --reboot path) copies the image to
 // 0x88000000 and jumps to _start with nothing useful in the argument
 // registers, so the memory layout is fixed here, and the initrd is found by a
-// header that scripts/psp/mkkbooti.py places at initrd_header_physical.
+// header that scripts/psp/mkkbooti.py places right after the image.
 #include "generic_boot.hpp"
 
 #include <astia/arch/cpu.hpp>
@@ -22,6 +22,7 @@
 #include "console.hpp"
 #include "cpu.hpp"
 #include "exception.hpp"
+#include "nommu.hpp"
 #include "psp_console.hpp"
 #include "psp_fb.hpp"
 #include "psp_intc.hpp"
@@ -74,37 +75,39 @@ namespace astia::boot::mips::psp {
             const u64 image_end_physical =
                 static_cast<u64>(reinterpret_cast<usz>(__image_end)) -
                 astia::arch::kernel_base;
+            const u64 initrd_header_physical =
+                (image_end_physical + initrd_alignment - 1) & ~(initrd_alignment - 1);
 
-            heap_physical = (image_end_physical + 0xffffull) & ~0xffffull;
-            heap_bytes =
-                kernel_region_end > heap_physical ? kernel_region_end - heap_physical : 0;
-            heap_virtual = astia::arch::kernel_base + heap_physical;
+            const auto& header = *reinterpret_cast<const initrd_header*>(
+                static_cast<usz>(astia::arch::kernel_base + initrd_header_physical));
+
+            u64 kernel_end = image_end_physical;
+
+            if (initrd_present(header)) {
+                storage.initrd.paddr = initrd_header_physical + sizeof(initrd_header);
+                storage.initrd.size  = header.size;
+
+                kernel_end = storage.initrd.paddr + header.size;
+            }
+
+            // The whole first 8 MiB stays reserved: the swap pager treats
+            // frames below the user window as kernel memory. Frames come
+            // from above the heap.
+            heap_physical = heap_base;
+            heap_bytes    = heap_size;
+            heap_virtual  = astia::arch::kernel_base + heap_physical;
+
+            if (kernel_end > kernel_region_end)
+                storage.initrd = {};
 
             (void) storage.memory.try_add(ram_physical, ram_bytes,
                                           mm::memory_type::usable);
-
-            // Kernel image, then the heap arena up to the user window, then
-            // the window itself, which the swap pager owns.
-            (void) storage.memory.try_add(ram_physical, heap_physical - ram_physical,
+            (void) storage.memory.try_add(ram_physical, kernel_region_end - ram_physical,
                                           mm::memory_type::reserved);
             (void) storage.memory.try_add(heap_physical, heap_bytes,
                                           mm::memory_type::reserved);
             (void) storage.memory.try_add(user_window_physical, user_window_bytes,
                                           mm::memory_type::reserved);
-
-            const auto& header = *reinterpret_cast<const initrd_header*>(
-                static_cast<usz>(astia::arch::kernel_base + initrd_header_physical));
-
-            if (initrd_present(header)) {
-                const u64 reserved = sizeof(initrd_header) + header.size;
-
-                (void) storage.memory.try_add(initrd_header_physical,
-                                              (reserved + 0xfffull) & ~0xfffull,
-                                              mm::memory_type::reserved);
-
-                storage.initrd.paddr = initrd_header_physical + sizeof(initrd_header);
-                storage.initrd.size  = header.size;
-            }
 
             storage.cmdline = "";
         }
@@ -303,6 +306,27 @@ namespace {
             frame->t9 = static_cast<u32>(epc);
     }
 
+    bool user_mode(const astia::arch::interrupt_frame& frame) {
+        return frame.epc < 0x80000000u && (frame.status & 0x18u) != 0;
+    }
+
+    /// Syncs kernel-backed user pages across the user/kernel boundary.
+    /// Runs its exit half after kernel_stack_guard_scope's check (declared
+    /// first, destroyed last), on whatever frame the thread returns with.
+    struct user_boundary_scope {
+        astia::arch::interrupt_frame* frame;
+
+        explicit user_boundary_scope(astia::arch::interrupt_frame* value) : frame(value) {
+            if (user_mode(*frame))
+                astia::arch::mips::nommu_user_entry();
+        }
+
+        ~user_boundary_scope() {
+            if (user_mode(*frame))
+                astia::arch::mips::nommu_user_exit();
+        }
+    };
+
     struct kernel_stack_guard_scope {
         ~kernel_stack_guard_scope() {
             if (auto* current = astia::proc::current_thread(); current != nullptr)
@@ -356,6 +380,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     if (frame == nullptr)
         return;
 
+    const user_boundary_scope      boundary(frame);
     const kernel_stack_guard_scope stack_guard;
 
     const astia::u32 cause = frame->cause;
@@ -378,9 +403,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     // the UART first: the log path may be what faulted.
     report_frame("EXC", code, *frame);
 
-    const bool from_user = frame->epc < 0x80000000u && (frame->status & 0x18u) != 0;
-
-    if (from_user && astia::arch::offer_user_fault(frame)) {
+    if (user_mode(*frame) && astia::arch::offer_user_fault(frame)) {
         astia::proc::terminate_current_if_killed();
 
         return;

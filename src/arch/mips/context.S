@@ -17,8 +17,23 @@
 .set noat
 .set mips32r2
 
+/* Boot markers go to the Malta FPGA UART. Allegrex has no such device, so
+   there they land in a scratch word and uart_hex prints nothing (it would
+   spin on the missing UART's status register). */
+#if defined(ASTIA_MIPS_ALLEGREX)
+.macro debug_uart_base reg
+    la \reg, astia_mips_debug_sink
+.endm
+
 .macro uart_hex reg
-    li $t0, 0xbf000900
+.endm
+#else
+.macro debug_uart_base reg
+    li \reg, 0xbf000900
+.endm
+
+.macro uart_hex reg
+    debug_uart_base $t0
     move $t1, \reg
     li $t2, 8
 1:
@@ -41,6 +56,7 @@
     bnez $t2, 1b
     nop
 .endm
+#endif
 
 .equ CONTEXT_S0, 0x00
 .equ CONTEXT_S1, 0x04
@@ -102,7 +118,7 @@ context_switch:
     sw $k0, 4($t2)
     lw $t3, CONTEXT_RA($k0)
     sw $t3, 8($t2)
-    li $t1, 0xbf000900
+    debug_uart_base $t1
     li $t2, 0x52
     sw $t2, 0($t1)
     lw $t0, CONTEXT_SP($k0)
@@ -153,7 +169,7 @@ astia_mips_user_bootstrap:
     la $t0, astia_mips_bootstrap_entered
     li $t1, 0xfeedb007
     sw $t1, 0($t0)
-    li $t0, 0xbf000900
+    debug_uart_base $t0
     li $t1, 0x42
     sw $t1, 0($t0)
     addiu $sp, $sp, -32
@@ -170,7 +186,7 @@ astia_mips_user_bootstrap:
     move $a0, $sp
     jal astia_mips_user_entry_prepare
     nop
-    li $t0, 0xbf000900
+    debug_uart_base $t0
     li $t1, 0x46
     sw $t1, 0($t0)
     li $t1, 0x53
@@ -217,7 +233,7 @@ astia_mips_user_bootstrap:
     sw $s2, 12($t2)
     sw $s3, 16($t2)
     sw $t0, 20($t2)
-    li $t0, 0xbf000900
+    debug_uart_base $t0
     li $t1, 0x47
     sw $t1, 0($t0)
     move $a0, $s2
@@ -335,3 +351,10 @@ astia_mips_user_fork_bootstrap:
 .equ USER_HANDOFF_S7, 28
 
 .set pop
+
+#if defined(ASTIA_MIPS_ALLEGREX)
+.section .bss, "aw", @nobits
+.align 2
+astia_mips_debug_sink:
+    .space 4
+#endif

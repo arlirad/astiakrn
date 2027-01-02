@@ -24,6 +24,7 @@
 
 #if defined(ASTIA_MIPS_ALLEGREX)
 #include "board.hpp"
+#include "nommu.hpp"
 #else
 #include "../../plat/malta/arch/mips/malta_uart.hpp"
 #endif
@@ -1092,6 +1093,8 @@ extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
 #if defined(ASTIA_MIPS_ALLEGREX)
     (void) entry;
     (void) user_stack_top;
+
+    astia::arch::mips::nommu_user_exit();
 #else
     astia::plat::mips_malta::malta_console uart =
         astia::plat::mips_malta::malta_console::probe();

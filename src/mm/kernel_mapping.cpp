@@ -1,6 +1,162 @@
 #include <astia/mm/kernel_mapping.hpp>
 
-#ifndef ASTIA_HOST_TEST
+#if defined(ASTIA_MIPS_ALLEGREX)
+// Allegrex has no TLB, so a kernel view of physical memory can only be its
+// KSEG0 alias: a mapping is contiguous only when the pages are. User backing
+// frames are resolved through the swap pager first, because while the owner
+// is resident its bytes live in the user window, not in the frame.
+#include "../arch/mips/nommu.hpp"
+
+namespace astia::mm {
+    namespace {
+        constexpr u64 kseg0 = 0x80000000ull;
+
+        u64 live_alias(paddr_t physical) {
+            return kseg0 + arch::mips::nommu_live_physical(physical);
+        }
+    } // namespace
+
+    kernel_mapping::~kernel_mapping() {
+        release();
+    }
+
+    kernel_mapping::kernel_mapping(kernel_mapping&& other) noexcept
+        : _base(other._base), _pages(other._pages), _mapped(other._mapped),
+          _offset(other._offset), _installed(nullptr) {
+        other._base   = 0;
+        other._pages  = 0;
+        other._mapped = 0;
+        other._offset = 0;
+    }
+
+    kernel_mapping& kernel_mapping::operator=(kernel_mapping&& other) noexcept {
+        if (this != &other) {
+            _base         = other._base;
+            _pages        = other._pages;
+            _mapped       = other._mapped;
+            _offset       = other._offset;
+            other._base   = 0;
+            other._pages  = 0;
+            other._mapped = 0;
+            other._offset = 0;
+        }
+
+        return *this;
+    }
+
+    bool kernel_mapping::reserve(usz pages) {
+        release();
+
+        if (pages == 0)
+            return false;
+
+        // A placeholder until install(0) knows the alias; valid() must hold
+        // between reserve() and install().
+        _base   = 1;
+        _pages  = pages;
+        _mapped = 0;
+        _offset = 0;
+
+        return true;
+    }
+
+    bool kernel_mapping::install(usz index, paddr_t physical, mapping_flags) {
+        if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
+            return false;
+
+        const u64 alias = live_alias(physical);
+
+        if (index == 0)
+            _base = alias;
+        else if (_mapped == 0 || alias != _base + static_cast<u64>(index) * page_size)
+            return false;
+
+        if (index == _mapped)
+            ++_mapped;
+
+        return true;
+    }
+
+    bool kernel_mapping::remap(usz index, paddr_t physical, mapping_flags flags) {
+        if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
+            return false;
+
+        if (index == 0 && _pages == 1) {
+            _base   = live_alias(physical);
+            _mapped = 1;
+
+            return true;
+        }
+
+        return install(index, physical, flags);
+    }
+
+    bool kernel_mapping::remap_exclusive(usz index, paddr_t physical,
+                                         mapping_flags flags) {
+        return remap(index, physical, flags);
+    }
+
+    bool kernel_mapping::map(paddr_t physical, usz bytes, mapping_flags) {
+        if (bytes == 0)
+            return false;
+
+        const u64 offset     = physical & page_mask;
+        const u64 page       = physical - offset;
+        const u64 span       = offset + bytes;
+        const u64 page_count = span / page_size + (span % page_size != 0);
+
+        if (span < offset || page_count == 0 || page_count > ~usz{0})
+            return false;
+
+        if (!reserve(static_cast<usz>(page_count)))
+            return false;
+
+        for (usz index = 0; index < _pages; ++index) {
+            if (!install(index, page + static_cast<u64>(index) * page_size)) {
+                release();
+
+                return false;
+            }
+        }
+
+        _offset = offset;
+
+        return true;
+    }
+
+    bool kernel_mapping::map_exclusive(paddr_t physical, usz bytes, mapping_flags flags) {
+        return map(physical, bytes, flags);
+    }
+
+    void kernel_mapping::release() {
+        _base   = 0;
+        _pages  = 0;
+        _mapped = 0;
+        _offset = 0;
+    }
+
+    void* kernel_mapping::address(usz index) const {
+        if (_base <= 1 || index >= _mapped)
+            return nullptr;
+
+        return reinterpret_cast<void*>(static_cast<usz>(_base + index * page_size));
+    }
+
+    void* kernel_mapping::mapped_address() const {
+        auto* base = address();
+
+        return base == nullptr ? nullptr : static_cast<u8*>(base) + _offset;
+    }
+
+    void kernel_mapping::swap(kernel_mapping& other) noexcept {
+        kernel_mapping held(static_cast<kernel_mapping&&>(other));
+
+        other = static_cast<kernel_mapping&&>(*this);
+        *this = static_cast<kernel_mapping&&>(held);
+    }
+} // namespace astia::mm
+
+#elif !defined(ASTIA_HOST_TEST)
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>

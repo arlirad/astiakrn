@@ -11,20 +11,25 @@ namespace astia::boot::mips::psp {
     inline constexpr u64 ram_bytes    = 0x04000000ull;
 
     // jpcsp only lets code in the first 8 MiB of RAM touch MMIO, so the
-    // kernel image and its heap stay below this.
+    // kernel image stays below this. Data can live anywhere.
     inline constexpr u64 kernel_region_end = 0x08800000ull;
+
+    // The kernel heap, above the user window. 12 MiB: the spawn path alone
+    // wants 512 KiB contiguous blocks for argument staging.
+    inline constexpr u64 heap_base = 0x0a000000ull;
+    inline constexpr u64 heap_size = 0x00c00000ull;
 
     // Every user process runs in this window (src/arch/mips/page_map_nommu.cpp).
     inline constexpr u64 user_window_physical = 0x08800000ull;
     inline constexpr u64 user_window_bytes    = 0x01800000ull;
 
-    // mkkbooti.py --initrd puts a 16-byte header here ("ASTIAIRD", size) and
-    // the cpio image right after it.
-    inline constexpr u64 initrd_header_physical = 0x0b000000ull;
-    inline constexpr u64 initrd_max_bytes       = 0x01000000ull;
+    // mkkbooti.py --initrd puts a 16-byte header ("ASTIAIRD", size) at the
+    // end of the image rounded up to this, and the cpio image right after.
+    inline constexpr u64 initrd_alignment = 0x10000ull;
+    inline constexpr u64 initrd_max_bytes = 0x00200000ull;
 
-    /// Kernel heap arena, from the end of the image to kernel_region_end,
-    /// reached through KSEG0. Set before kmain_entry.
+    /// Kernel heap arena (heap_base/heap_size), reached through KSEG0. Set
+    /// before kmain_entry.
     extern u64 heap_physical;
     extern u64 heap_bytes;
     extern u64 heap_virtual;

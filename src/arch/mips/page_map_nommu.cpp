@@ -2,6 +2,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/heap.hpp>
 
 #include "cpu.hpp"
 #include "page_table.hpp"
@@ -26,6 +27,14 @@
 // Two maps can't share a writable frame: on write-back, one would overwrite
 // the other's bytes. MAP_SHARED between processes and copy-on-write fork
 // don't work with this scheme.
+//
+// Pages backed by kernel memory (the image, or the heap, where the AIO rings
+// live inside ring_slot objects) are never owned. The kernel keeps writing them
+// through KSEG0 while the process holds its window copy, so the two are
+// synced at the user/kernel boundary instead: user_entry() copies the window
+// into the kernel page when an exception arrives from user mode, user_exit()
+// copies it back before the eret. With one CPU, the window copy is current
+// while the process runs and the kernel copy while the kernel does.
 namespace astia::arch {
     namespace {
         using namespace astia::arch::mips;
@@ -39,18 +48,28 @@ namespace astia::arch {
         constexpr u64 window_end   = 0x0a000000ull;
         constexpr u64 window_pages = (window_end - window_base) / mips::page_size;
 
-        constexpr usz max_maps = 32;
+        constexpr usz max_maps         = 32;
+        constexpr usz max_kernel_pages = 16;
+
+        struct kernel_page {
+            u64 address  = 0;
+            u64 physical = 0;
+        };
 
         struct map_entry {
-            page_table table{};
-            map_entry* parent      = nullptr;
-            u64        root_frame  = 0;
-            u32        root_frames = 0;
-            bool       used        = false;
+            page_table  table{};
+            map_entry*  parent      = nullptr;
+            u64         root_frame  = 0;
+            u32         root_frames = 0;
+            bool        used        = false;
+            kernel_page kernel_pages[max_kernel_pages]{};
+            usz         kernel_page_count = 0;
         };
 
         map_entry  map_entries[max_maps];
         map_entry* window_owner[window_pages]{};
+        // Backing frame of each resident window page, for live_physical().
+        u64        window_frame[window_pages]{};
         map_entry* active_entry = nullptr;
         // Set when map_4k wrote the window directly; the next activate()
         // flushes the icache even if it copies nothing.
@@ -93,11 +112,49 @@ namespace astia::arch {
             }
         }
 
+        /// Kernel image/initrd (below the window) or kernel heap: memory
+        /// the kernel keeps using through KSEG0 after mapping it to a user.
+        bool kernel_backed(u64 physical) {
+            return physical < window_base || astia::mm::heap::contains(kseg0(physical));
+        }
+
+        /// The map's own frame for a window page. Kernel-backed pages don't
+        /// count: they aren't paged through the window.
         bool frame_of(map_entry& entry, u64 address, u64& physical) {
             u64 flags = 0;
 
             return entry.table.translate(address & ~(mips::page_size - 1), physical,
-                                         flags);
+                                         flags) &&
+                   !kernel_backed(physical);
+        }
+
+        void forget_kernel_page(map_entry& entry, u64 address) {
+            for (usz index = 0; index < entry.kernel_page_count; ++index) {
+                if (entry.kernel_pages[index].address != address)
+                    continue;
+
+                entry.kernel_pages[index] = entry.kernel_pages[--entry.kernel_page_count];
+
+                return;
+            }
+        }
+
+        bool note_kernel_page(map_entry& entry, u64 address, u64 physical) {
+            forget_kernel_page(entry, address);
+
+            if (entry.kernel_page_count == max_kernel_pages)
+                return false;
+
+            entry.kernel_pages[entry.kernel_page_count++] = {address, physical};
+
+            return true;
+        }
+
+        void copy_kernel_pages_in(map_entry& entry) {
+            for (usz index = 0; index < entry.kernel_page_count; ++index) {
+                copy_page(entry.kernel_pages[index].address,
+                          entry.kernel_pages[index].physical);
+            }
         }
 
         /// Copy the owner's window page back to its frame and forget it.
@@ -115,6 +172,7 @@ namespace astia::arch {
                 copy_page(frame, address);
 
             window_owner[index] = nullptr;
+            window_frame[index] = 0;
         }
 
         /// Make entry's copy of the page at `address` resident. False if the
@@ -136,6 +194,7 @@ namespace astia::arch {
                 copy_page(address, frame);
 
             window_owner[index] = &entry;
+            window_frame[index] = frame;
 
             return true;
         }
@@ -220,9 +279,11 @@ namespace astia::arch {
 
         void release_root(map_entry& entry) {
             // The map is going away: its window copies are garbage now.
-            for (map_entry*& owner : window_owner) {
-                if (owner == &entry)
-                    owner = nullptr;
+            for (usz index = 0; index < window_pages; ++index) {
+                if (window_owner[index] == &entry) {
+                    window_owner[index] = nullptr;
+                    window_frame[index] = 0;
+                }
             }
 
             if (active_entry == &entry)
@@ -304,8 +365,21 @@ namespace astia::arch {
 
         // A new frame replaces the page: whatever the window held for this
         // map is stale. A protection change on the same frame keeps it.
-        if (window && !same_frame && window_owner[window_index(virt)] == entry)
+        if (window && !same_frame && window_owner[window_index(virt)] == entry) {
             window_owner[window_index(virt)] = nullptr;
+            window_frame[window_index(virt)] = 0;
+        }
+
+        if (window && kernel_backed(phys)) {
+            // Nobody else may keep a copy of this window page now.
+            evict(window_index(virt));
+
+            if (!note_kernel_page(*entry, virt, phys))
+                return false;
+        }
+        else if (window) {
+            forget_kernel_page(*entry, virt);
+        }
 
         if (!entry->table.map_4k(virt, phys, to_pte_flags(flags))) {
             astia::log::context<"arch">::child<"mips">::error(
@@ -317,7 +391,10 @@ namespace astia::arch {
         }
 
         if (window && entry == active_entry) {
-            (void) make_resident(*entry, virt);
+            if (kernel_backed(phys))
+                copy_page(virt, phys);
+            else
+                (void) make_resident(*entry, virt);
 
             icache_stale = true;
         }
@@ -352,6 +429,9 @@ namespace astia::arch {
         // (file write-back, a region copy) after unmapping it.
         if (user_window(virt) && window_owner[window_index(virt)] == entry)
             evict(window_index(virt));
+
+        if (user_window(virt))
+            forget_kernel_page(*entry, virt);
 
         return entry->table.unmap(virt);
     }
@@ -459,6 +539,8 @@ namespace astia::arch {
 
                 copied = true;
             }
+
+            copy_kernel_pages_in(*entry);
         }
 
         if (copied || icache_stale) {
@@ -487,6 +569,33 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::arch::mips {
+    void nommu_user_entry() {
+        if (active_entry == nullptr)
+            return;
+
+        for (usz index = 0; index < active_entry->kernel_page_count; ++index) {
+            copy_page(active_entry->kernel_pages[index].physical,
+                      active_entry->kernel_pages[index].address);
+        }
+    }
+
+    u64 nommu_live_physical(u64 physical) {
+        const u64 frame  = physical & ~(mips::page_size - 1);
+        const u64 offset = physical - frame;
+
+        for (usz index = 0; index < window_pages; ++index) {
+            if (window_owner[index] != nullptr && window_frame[index] == frame)
+                return window_base + static_cast<u64>(index) * mips::page_size + offset;
+        }
+
+        return physical;
+    }
+
+    void nommu_user_exit() {
+        if (active_entry != nullptr)
+            copy_kernel_pages_in(*active_entry);
+    }
+
     /// No TLB, so nothing is ever refilled.
     bool handle_tlb_refill(u32) {
         return false;
