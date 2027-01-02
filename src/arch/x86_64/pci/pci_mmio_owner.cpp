@@ -257,7 +257,7 @@ namespace astia::arch::x86_64 {
                 ok = map->unmap(virt);
 
             if (ok)
-                ok = map->map_4k(virt, page, flags);
+                ok = map->map(virt, page, 1, flags);
 
             if (!ok) {
                 for (u64 rollback = mapped_base;; rollback += mm::page_size) {
@@ -265,7 +265,7 @@ namespace astia::arch::x86_64 {
 
                     if (direct_alias) {
                         (void) map->unmap(rollback);
-                        (void) map->map_4k(rollback, rollback_phys, direct_flags);
+                        (void) map->map(rollback, rollback_phys, 1, direct_flags);
                     }
                     else if (rollback < virt) {
                         map->unmap(rollback);
@@ -331,8 +331,8 @@ namespace astia::arch::x86_64 {
             // Give a page taken over from the direct map its write-back
             // attributes back instead of leaving a hole.
             if (mapping->direct_alias)
-                (void) map->map_4k(virt, mapping->first + offset,
-                                   page_flags::present | page_flags::writable);
+                (void) map->map(virt, mapping->first + offset, 1,
+                                page_flags::present | page_flags::writable);
         }
 
         *mapping = {};

@@ -97,7 +97,7 @@ namespace astia::arch {
             if (map->translate(address) != page_map::invalid)
                 continue;
 
-            if (!map->map_4k(address, address, mmio_device_page_flags()))
+            if (!map->map(address, address, 1, mmio_device_page_flags()))
                 return false;
         }
 

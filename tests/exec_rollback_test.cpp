@@ -116,9 +116,9 @@ namespace {
                            astia::mm::mapping_flags::writable |
                            astia::mm::mapping_flags::user;
 
-        ASTIA_CHECK(value.space.map_4k(address, frames, flags));
-        ASTIA_CHECK(value.space.map_4k(address + astia::mm::page_size,
-                                       frames + astia::mm::page_size, flags));
+        ASTIA_CHECK(value.space.map(address, frames, 1, flags));
+        ASTIA_CHECK(value.space.map(address + astia::mm::page_size,
+                                    frames + astia::mm::page_size, 1, flags));
         ASTIA_CHECK(value.space.translate(address) == frames);
         ASTIA_CHECK(value.space.translate(address + astia::mm::page_size) ==
                     frames + astia::mm::page_size);

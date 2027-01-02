@@ -78,7 +78,7 @@ ASTIA_TEST(cow_break_reaches_other_cpus_tlb) {
     const auto phys   = astia_test::arena_base + 0x200000;
     const auto virt   = static_cast<astia::vaddr_t>(0xb00000);
 
-    ASTIA_CHECK(parent.map_4k(virt, phys, user_rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, user_rw));
 
     // Two CPUs run the parent and cache its writable translation.
     reset_tlb_model();
@@ -89,10 +89,10 @@ ASTIA_TEST(cow_break_reaches_other_cpus_tlb) {
 
     // fork(): the child gets a fresh read-only PTE (nothing cached to drop),
     // then the parent's existing writable PTE is narrowed.
-    ASTIA_CHECK(child.map_4k(virt, phys, user_read_only));
+    ASTIA_CHECK(child.map(virt, phys, 1, user_read_only));
     ASTIA_CHECK(modelled_invalidations == 0);
 
-    ASTIA_CHECK(parent.map_4k(virt, phys, user_read_only));
+    ASTIA_CHECK(parent.map(virt, phys, 1, user_read_only));
     ASTIA_CHECK(modelled_invalidations == 1);
     ASTIA_CHECK(!modelled_tlb[0].valid);
     ASTIA_CHECK(!modelled_tlb[1].valid);
@@ -110,7 +110,7 @@ ASTIA_TEST(protect_and_unmap_reach_other_cpus_tlb) {
     const auto phys   = astia_test::arena_base + 0x300000;
     const auto virt   = static_cast<astia::vaddr_t>(0xd00000);
 
-    ASTIA_CHECK(space.map_4k(virt, phys, user_rw));
+    ASTIA_CHECK(space.map(virt, phys, 1, user_rw));
 
     reset_tlb_model();
     fill_model_tlb(1, native, virt);
@@ -136,10 +136,10 @@ ASTIA_TEST(fresh_mapping_skips_remote_invalidation) {
 
     reset_tlb_model();
 
-    ASTIA_CHECK(space.map_4k(0xe00000, phys, user_rw));
+    ASTIA_CHECK(space.map(0xe00000, phys, 1, user_rw));
     ASTIA_CHECK(modelled_invalidations == 0);
 
-    ASTIA_CHECK(space.map_4k(0xe00000, phys, user_rw));
+    ASTIA_CHECK(space.map(0xe00000, phys, 1, user_rw));
     ASTIA_CHECK(modelled_invalidations == 0);
 }
 
@@ -157,7 +157,7 @@ ASTIA_TEST(address_space_validates_user_ranges_and_permissions) {
     ASTIA_CHECK(!space.valid_user_range(0x0001000000000000ull, 1));
     ASTIA_CHECK(!space.valid_user_range(~astia::u64{0} - 1, 4));
     ASTIA_CHECK(space.valid_user_range(0, 0));
-    ASTIA_CHECK(space.map_4k(0x400000, phys, user_rw));
+    ASTIA_CHECK(space.map(0x400000, phys, 1, user_rw));
     ASTIA_CHECK(space.validate(0x400001, 0x100, astia::mm::access::read));
     ASTIA_CHECK(space.validate(0x400001, 0x100, astia::mm::access::write));
     ASTIA_CHECK(!space.validate(0x400001, 0x100, astia::mm::access::execute));
@@ -206,7 +206,7 @@ ASTIA_TEST(address_space_transaction_preserves_existing_mapping_on_failure) {
     auto       space  = astia::mm::address_space::view(&native);
     const auto phys   = astia_test::arena_base + 0x600000;
 
-    ASTIA_CHECK(space.map_4k(0x800000, phys, user_rw));
+    ASTIA_CHECK(space.map(0x800000, phys, 1, user_rw));
 
     {
         astia::mm::mapping_transaction transaction(space, 0x800000, 2);
@@ -226,7 +226,7 @@ ASTIA_TEST(address_space_create_uses_parent_and_owns_backend) {
     const auto phys   = astia_test::arena_base + 0x500000;
 
     ASTIA_CHECK(child.valid());
-    ASTIA_CHECK(child.map_4k(0x700000, phys, user_rw));
+    ASTIA_CHECK(child.map(0x700000, phys, 1, user_rw));
     ASTIA_CHECK(child.translate(0x700000) == phys);
     ASTIA_CHECK(native.translate(0x700000) == astia::arch::page_map::invalid);
 }
@@ -238,8 +238,8 @@ ASTIA_TEST(address_space_fork_child_mapping_isolated_from_parent) {
     const auto parent_phys = astia_test::arena_base + 0x700000;
     const auto child_phys  = astia_test::arena_base + 0x701000;
 
-    ASTIA_CHECK(parent.map_4k(0x900000, parent_phys, user_rw));
-    ASTIA_CHECK(child.map_4k(0x900000, child_phys, user_rw));
+    ASTIA_CHECK(parent.map(0x900000, parent_phys, 1, user_rw));
+    ASTIA_CHECK(child.map(0x900000, child_phys, 1, user_rw));
     ASTIA_CHECK(parent.translate(0x900000) == parent_phys);
     ASTIA_CHECK(child.translate(0x900000) == child_phys);
     ASTIA_CHECK(child.unmap(0x900000));
@@ -255,7 +255,7 @@ ASTIA_TEST(address_space_unmap_releases_empty_tables) {
     const auto       virt     = static_cast<astia::vaddr_t>(0x0000400000000000ull);
     const astia::usz baseline = astia::mm::kernel_frames().available_frames();
 
-    ASTIA_CHECK(space.map_4k(virt, phys, user_rw));
+    ASTIA_CHECK(space.map(virt, phys, 1, user_rw));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
     ASTIA_CHECK(space.unmap(virt));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
@@ -270,11 +270,11 @@ ASTIA_TEST(address_space_child_unmap_keeps_parent_tables) {
     const auto child_phys  = astia_test::arena_base + 0x201000;
     const auto virt        = static_cast<astia::vaddr_t>(0x0000400000000000ull);
 
-    ASTIA_CHECK(parent.map_4k(virt, parent_phys, user_rw));
+    ASTIA_CHECK(parent.map(virt, parent_phys, 1, user_rw));
 
     const astia::usz child_base = astia::mm::kernel_frames().available_frames();
 
-    ASTIA_CHECK(child.map_4k(virt, child_phys, user_rw));
+    ASTIA_CHECK(child.map(virt, child_phys, 1, user_rw));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == child_base - 3);
     ASTIA_CHECK(child.unmap(virt));
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == child_base);
@@ -292,8 +292,8 @@ ASTIA_TEST(address_space_exec_replaces_image_without_aliasing) {
     const auto old_phys = astia_test::arena_base + 0x800000;
     const auto new_phys = astia_test::arena_base + 0x801000;
 
-    ASTIA_CHECK(old.map_4k(0xa00000, old_phys, user_rw));
-    ASTIA_CHECK(image.map_4k(0xa00000, new_phys, user_rw));
+    ASTIA_CHECK(old.map(0xa00000, old_phys, 1, user_rw));
+    ASTIA_CHECK(image.map(0xa00000, new_phys, 1, user_rw));
 
     old = static_cast<astia::mm::address_space&&>(image);
 

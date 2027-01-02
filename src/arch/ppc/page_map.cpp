@@ -153,6 +153,10 @@ namespace astia::arch {
         return result;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        return detail::map_pages(*this, virt, phys, count, flags);
+    }
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         constexpr u64 page_size = 4096;
 

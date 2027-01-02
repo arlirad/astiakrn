@@ -734,8 +734,8 @@ namespace astia::mod {
 #else
                 const u64 virt = phys + offset;
 #endif
-                if (!astia::arch::kernel_page_map()->map_4k(
-                        virt, phys + offset,
+                if (!astia::arch::kernel_page_map()->map(
+                        virt, phys + offset, 1,
                         astia::arch::page_flags::present |
                             astia::arch::page_flags::writable)) {
                     mm::kernel_frames().release(phys, frames);
@@ -795,7 +795,6 @@ namespace astia::mod {
                 return reinterpret_cast<u64>(static_cast<load_state*>(context)->dso);
 
             const u64 kernel = resolve(name);
-
             if (kernel != 0)
                 return kernel;
 

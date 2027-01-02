@@ -32,8 +32,8 @@ namespace astia::arch::i686 {
         }
 
         bool map_heap_page(u64 virt, u64 phys) {
-            return kernel_map().map_4k(virt, phys,
-                                       page_flags::present | page_flags::writable);
+            return kernel_map().map(virt, phys, 1,
+                                    page_flags::present | page_flags::writable);
         }
 
         u64 align_down_2m(u64 value) {
@@ -64,7 +64,7 @@ namespace astia::arch::i686 {
             u64 page = first;
 
             for (; page < last; page += mm::page_size) {
-                if (kernel_map().map_4k(page, page, flags))
+                if (kernel_map().map(page, page, 1, flags))
                     continue;
 
                 for (u64 undo = first; undo < page; undo += mm::page_size) {
@@ -121,7 +121,8 @@ namespace astia::arch::i686 {
             // image, the Multiboot structures, the frame bitmaps and the
             // direct map itself.
             for (u64 physical = 0; physical < top; physical += block_2m) {
-                if (!map.map_2m(physical, physical, rw))
+                if (!map.map(physical, physical, block_2m / mm::page_size,
+                             rw | page_flags::large))
                     co_return error_t::eio;
             }
 

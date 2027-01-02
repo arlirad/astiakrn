@@ -594,6 +594,13 @@ namespace astia::arch {
         return fake_page_map_ready && fake_map_calls < fake_map_fail_on_call;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz pages, page_flags flags) {
+        if (pages != 1)
+            return false;
+
+        return map_4k(virt, phys, flags);
+    }
+
     bool page_map::unmap(vaddr_t) {
         ++fake_unmap_count;
 

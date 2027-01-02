@@ -474,6 +474,10 @@ namespace astia::arch {
         return map;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        return detail::map_pages(*this, virt, phys, count, flags);
+    }
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !policy::page_fits(virt) || !policy::page_physical_fits(phys))
             return false;

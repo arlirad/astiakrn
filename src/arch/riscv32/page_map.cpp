@@ -594,6 +594,10 @@ namespace astia::arch {
         }
     } // namespace
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        return detail::map_pages(*this, virt, phys, count, flags);
+    }
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || virt > max_virtual_address || phys > max_physical_address)
             return false;

@@ -710,6 +710,10 @@ namespace astia::arch {
         return _lock;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        return detail::map_pages(*this, virt, phys, count, flags);
+    }
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (_root == 0 || htab_bits == 0) {
             last_hash_status = 0xffff0001;

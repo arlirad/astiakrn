@@ -2,7 +2,6 @@
 
 #ifndef ASTIA_HOST_TEST
 #include <astia/arch/mmio.hpp>
-#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/heap.hpp>
@@ -166,20 +165,19 @@ namespace astia::mm {
         return true;
     }
 
-    bool kernel_mapping::install(usz index, paddr_t physical) {
+    bool kernel_mapping::install(usz index, paddr_t physical, mapping_flags flags) {
         if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
             return false;
 
         if (_installed[index] != 0)
             return true;
 
-        auto* map = arch::kernel_page_map();
-        if (map == nullptr)
+        auto space = address_space::kernel();
+
+        if (!space.valid())
             return false;
 
-        if (!map->map_4k(_base + static_cast<u64>(index) * page_size, physical,
-                         arch::page_flags::present | arch::page_flags::writable |
-                             arch::page_flags::global | arch::page_flags::no_execute))
+        if (!space.map(_base + static_cast<u64>(index) * page_size, physical, 1, flags))
             return false;
 
         _installed[index] = 1;
@@ -189,7 +187,58 @@ namespace astia::mm {
         return true;
     }
 
-    bool kernel_mapping::map(paddr_t physical, usz bytes) {
+    bool kernel_mapping::remap(usz index, paddr_t physical, mapping_flags flags) {
+        if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
+            return false;
+
+        auto space = address_space::kernel();
+
+        if (!space.valid())
+            return false;
+
+        if (!space.map(_base + static_cast<u64>(index) * page_size, physical, 1, flags))
+            return false;
+
+        if (_installed[index] == 0) {
+            _installed[index] = 1;
+
+            ++_mapped;
+        }
+
+        return true;
+    }
+
+    bool kernel_mapping::remap_exclusive(usz index, paddr_t physical,
+                                         mapping_flags flags) {
+        if (_base == 0 || index >= _pages || (physical & page_mask) != 0)
+            return false;
+
+        auto space = address_space::kernel();
+
+        if (!space.valid() ||
+            !space.map_exclusive(_base + static_cast<u64>(index) * page_size, physical, 1,
+                                 flags))
+            return false;
+
+        if (_installed[index] == 0) {
+            _installed[index] = 1;
+
+            ++_mapped;
+        }
+
+        return true;
+    }
+
+    bool kernel_mapping::map(paddr_t physical, usz bytes, mapping_flags flags) {
+        return map_impl(physical, bytes, flags, false);
+    }
+
+    bool kernel_mapping::map_exclusive(paddr_t physical, usz bytes, mapping_flags flags) {
+        return map_impl(physical, bytes, flags, true);
+    }
+
+    bool kernel_mapping::map_impl(paddr_t physical, usz bytes, mapping_flags flags,
+                                  bool exclusive) {
         if (bytes == 0)
             return false;
 
@@ -210,16 +259,36 @@ namespace astia::mm {
         if (!reserve(pages))
             return false;
 
-        for (usz index = 0; index < pages; ++index) {
-            const u64 delta = static_cast<u64>(index) * page_size;
+        auto space = address_space::kernel();
 
-            if (page > ~u64{0} - delta || !install(index, page + delta)) {
-                release();
+        if (!space.valid()) {
+            release();
 
-                return false;
-            }
+            return false;
         }
 
+        const bool mapped = exclusive ? space.map_exclusive(_base, page, pages, flags)
+                                      : space.map(_base, page, pages, flags);
+        if (!mapped) {
+            // page_map::map may have installed a prefix before reporting an
+            // allocation failure. Mark every slot so release() tears down any
+            // partial mapping; unmapping an absent slot is harmless.
+            for (usz index = 0; index < pages; ++index) {
+                _installed[index] = 1;
+            }
+
+            _mapped = pages;
+
+            release();
+
+            return false;
+        }
+
+        for (usz index = 0; index < pages; ++index) {
+            _installed[index] = 1;
+        }
+
+        _mapped = pages;
         _offset = offset;
 
         return true;
@@ -229,13 +298,13 @@ namespace astia::mm {
         if (_base == 0)
             return;
 
-        auto*                          map = arch::kernel_page_map();
+        auto                           space = address_space::kernel();
         arch::interrupt_spinlock_guard guard(window_lock);
 
-        if (map != nullptr) {
+        if (space.valid()) {
             for (usz i = 0; i < _pages; ++i) {
                 if (_installed[i] != 0)
-                    (void) map->unmap(_base + static_cast<u64>(i) * page_size);
+                    (void) space.unmap(_base + static_cast<u64>(i) * page_size);
             }
         }
 
@@ -325,7 +394,7 @@ namespace astia::mm {
         return pages != 0;
     }
 
-    bool kernel_mapping::install(usz index, paddr_t) {
+    bool kernel_mapping::install(usz index, paddr_t, mapping_flags) {
         if (_base == 0 || index != _mapped || index >= _pages)
             return false;
 
@@ -334,7 +403,16 @@ namespace astia::mm {
         return true;
     }
 
-    bool kernel_mapping::map(paddr_t physical, usz bytes) {
+    bool kernel_mapping::remap(usz index, paddr_t, mapping_flags) {
+        return _base != 0 && index < _pages;
+    }
+
+    bool kernel_mapping::remap_exclusive(usz index, paddr_t physical,
+                                         mapping_flags flags) {
+        return remap(index, physical, flags);
+    }
+
+    bool kernel_mapping::map(paddr_t physical, usz bytes, mapping_flags) {
         if (bytes == 0)
             return false;
 
@@ -361,6 +439,10 @@ namespace astia::mm {
         _offset = offset;
 
         return true;
+    }
+
+    bool kernel_mapping::map_exclusive(paddr_t physical, usz bytes, mapping_flags flags) {
+        return map(physical, bytes, flags);
     }
 
     void kernel_mapping::release() {

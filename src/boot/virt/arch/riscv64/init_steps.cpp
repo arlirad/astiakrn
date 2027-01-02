@@ -28,8 +28,8 @@ namespace astia::boot::riscv64::virt::early {
         /// Heap backing pages are freshly allocated frames mapped into the
         /// kernel identity map at their physical address.
         bool heap_map(astia::u64 virt, astia::u64 phys) {
-            return astia::arch::kernel_page_map()->map_4k(
-                virt, phys,
+            return astia::arch::kernel_page_map()->map(
+                virt, phys, 1,
                 astia::arch::page_flags::present | astia::arch::page_flags::writable |
                     astia::arch::page_flags::no_execute);
         }
@@ -61,10 +61,10 @@ namespace astia::boot::riscv64::virt::early {
                 astia::arch::page_map::create(astia::arch::kernel_page_map());
 
             if (!map.valid() ||
-                !map.map_4k(0xFFFFFFC080000000ULL + round * 0x2000ULL, 0x88000000ULL,
-                            astia::arch::page_flags::present |
-                                astia::arch::page_flags::writable |
-                                astia::arch::page_flags::user))
+                !map.map(0xFFFFFFC080000000ULL + round * 0x2000ULL, 0x88000000ULL, 1,
+                         astia::arch::page_flags::present |
+                             astia::arch::page_flags::writable |
+                             astia::arch::page_flags::user))
                 co_return astia::error_t::eio;
         }
 

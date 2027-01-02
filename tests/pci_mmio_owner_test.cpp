@@ -88,6 +88,13 @@ namespace astia::arch {
         return true;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz pages, page_flags flags) {
+        if (pages != 1)
+            return false;
+
+        return map_4k(virt, phys, flags);
+    }
+
     bool page_map::unmap(vaddr_t virt) {
         ++fake_unmap_calls;
 

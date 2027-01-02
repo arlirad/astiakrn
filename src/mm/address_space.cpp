@@ -70,9 +70,20 @@ namespace astia::mm {
         return attached() && static_cast<const arch::page_map*>(_native)->valid();
     }
 
-    bool address_space::map_4k(vaddr_t virt, paddr_t phys, mapping_flags flags) {
-        return valid() && static_cast<arch::page_map*>(_native)->map_4k(
-                              virt, phys, arch_flags(flags));
+    bool address_space::map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags) {
+        return valid() && static_cast<arch::page_map*>(_native)->map(virt, phys, count,
+                                                                     arch_flags(flags));
+    }
+
+    bool address_space::map_exclusive(vaddr_t virt, paddr_t phys, usz count,
+                                      mapping_flags flags) {
+        u64 value = static_cast<u64>(flags);
+
+        value &= ~static_cast<u64>(mapping_flags::global);
+        value |= static_cast<u64>(arch::page_flags::local);
+
+        return valid() && static_cast<arch::page_map*>(_native)->map(
+                              virt, phys, count, static_cast<arch::page_flags>(value));
     }
 
     bool address_space::unmap(vaddr_t virt) {
@@ -182,7 +193,7 @@ namespace astia::mm {
         if (_space->translate(virt) != address_space::invalid)
             return false;
 
-        if (!_space->map_4k(virt, phys, flags))
+        if (!_space->map(virt, phys, 1, flags))
             return false;
 
         ++_mapped;

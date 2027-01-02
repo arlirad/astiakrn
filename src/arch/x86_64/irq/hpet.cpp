@@ -40,9 +40,9 @@ namespace astia::arch::hpet {
 
         const u64 virt = kernel_base + physical_base;
 
-        if (!map->map_4k(virt, physical_base,
-                         page_flags::present | page_flags::writable |
-                             page_flags::cache_disable))
+        if (!map->map(virt, physical_base, 1,
+                      page_flags::present | page_flags::writable |
+                          page_flags::cache_disable))
             return false;
 
         auto* block = reinterpret_cast<volatile u64*>(virt);

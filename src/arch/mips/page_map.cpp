@@ -323,6 +323,10 @@ namespace astia::arch {
         return page_map(entry->table.root(), parent);
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        return detail::map_pages(*this, virt, phys, count, flags);
+    }
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (direct_mapped(virt))
             return phys == direct_physical(virt);

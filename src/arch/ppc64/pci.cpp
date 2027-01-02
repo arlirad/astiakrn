@@ -270,7 +270,7 @@ namespace astia::arch {
                 // translation before installing the new one.
                 page_map::invalidate(virtual_base + mapped);
 
-                if (!map->map_4k(virtual_base + mapped, physical_base + mapped, flags))
+                if (!map->map(virtual_base + mapped, physical_base + mapped, 1, flags))
                     break;
             }
 

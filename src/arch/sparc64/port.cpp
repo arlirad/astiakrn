@@ -412,8 +412,8 @@ namespace astia::arch {
             return false;
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
-            if (!map->map_4k(virtual_base + page, cpu_base + page,
-                             mmio_device_page_flags())) {
+            if (!map->map(virtual_base + page, cpu_base + page, 1,
+                          mmio_device_page_flags())) {
                 for (u64 done = 0; done < page; done += mm::page_size) {
                     (void) map->unmap(virtual_base + done);
                 }

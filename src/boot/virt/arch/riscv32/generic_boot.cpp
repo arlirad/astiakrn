@@ -125,21 +125,22 @@ namespace {
         astia::u64 address = start;
 
         while (address < end && (address % block_2m) != 0 && end - address >= 4096) {
-            if (!map->map_4k(address, address, flags))
+            if (!map->map(address, address, 1, flags))
                 return false;
 
             address += 4096;
         }
 
         while (address < end && end - address >= block_2m) {
-            if (!map->map_2m(address, address, flags))
+            if (!map->map(address, address, block_2m / astia::mm::page_size,
+                          flags | astia::arch::page_flags::large))
                 return false;
 
             address += block_2m;
         }
 
         while (address < end) {
-            if (!map->map_4k(address, address, flags))
+            if (!map->map(address, address, 1, flags))
                 return false;
 
             address += 4096;

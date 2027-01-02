@@ -1029,6 +1029,10 @@ namespace astia::arch {
         return result;
     }
 
+    bool page_map::map(vaddr_t virt, paddr_t phys, usz count, page_flags flags) {
+        return detail::map_pages(*this, virt, phys, count, flags);
+    }
+
     bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || !is_canonical(virt))
             return false;

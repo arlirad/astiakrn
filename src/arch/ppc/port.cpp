@@ -622,7 +622,7 @@ namespace astia::arch {
             return false;
 
         for (u64 address = physical; address < physical + size; address += page_bytes) {
-            if (!map->map_4k(address, address, mmio_device_page_flags()))
+            if (!map->map(address, address, 1, mmio_device_page_flags()))
                 return false;
         }
 

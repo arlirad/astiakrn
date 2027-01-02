@@ -227,7 +227,7 @@ namespace astia::arch {
             if (covering(mapped, nullptr) != nullptr)
                 continue;
 
-            if (!map->map_4k(mapped, mapped, flags))
+            if (!map->map(mapped, mapped, 1, flags))
                 break;
         }
 

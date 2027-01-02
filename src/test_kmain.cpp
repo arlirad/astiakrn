@@ -17,6 +17,9 @@ using logs = astia::log::context<"test">::child<"lifecycle">;
 #include "proc.hpp"
 #include "scheduler.hpp"
 #include "selftest.hpp"
+#if defined(ASTIA_PAGE_MAP_BENCH)
+#include "test/page_map_bench.hpp"
+#endif
 
 #ifndef ASTIA_RUN_SELFTEST
 #define ASTIA_RUN_SELFTEST 1
@@ -289,6 +292,11 @@ namespace {
             if (!late_step.done() || late_step.failed())
                 astia::core::kpanic("late init failed");
         }
+
+#if defined(ASTIA_PAGE_MAP_BENCH)
+        if (!init_ok || !astia::test::run_page_map_bench())
+            astia::core::kpanic("page map benchmark failed");
+#endif
 
         if (init_ok) {
             auto selftests = co_await astia::mod::run_selftests();
