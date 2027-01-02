@@ -60,9 +60,9 @@ namespace {
     bool page_is(phys_region& region, astia::usz index, astia::u8 value,
                  astia::usz skip = page_bytes) {
         astia::mm::phys_window window;
-        const auto*            bytes = region.map_page(window, index)
-                                           ? static_cast<const astia::u8*>(window.address())
-                                           : nullptr;
+        const auto* bytes = region.map_page(window, index)
+                                ? static_cast<const astia::u8*>(window.address())
+                                : nullptr;
         if (bytes == nullptr)
             return false;
 
@@ -81,9 +81,9 @@ namespace {
         astia::u64 value = 0;
 
         astia::mm::phys_window window;
-        const auto*            bytes = region.map_page(window, index)
-                                           ? static_cast<const astia::u8*>(window.address())
-                                           : nullptr;
+        const auto* bytes = region.map_page(window, index)
+                                ? static_cast<const astia::u8*>(window.address())
+                                : nullptr;
 
         if (bytes != nullptr)
             __builtin_memcpy(&value, bytes + offset, sizeof(value));

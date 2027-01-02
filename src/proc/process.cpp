@@ -2705,7 +2705,7 @@ namespace astia::proc {
         if (thread* creator = current_thread(); creator != nullptr) {
             constexpr u64 admission_lead = scheduler::fork_admission_lead_ticks *
                                            static_cast<u64>(scheduler::nice_charge_scale);
-            const u64 parent_credit = creator->vruntime();
+            const u64     parent_credit  = creator->vruntime();
 
             value->charge_runtime(
                 parent_credit > admission_lead ? parent_credit - admission_lead : 0);

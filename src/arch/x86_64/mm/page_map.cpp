@@ -1114,8 +1114,8 @@ namespace astia::arch {
             u64& pde = pd[pd_index(virt)];
 
             const u64 previous = pde;
-            const u64 leaf     = with_kernel_global(slot, (phys & (~0ull << 21)) |
-                                                              to_leaf_2m(flags) | entry_huge);
+            const u64 leaf = with_kernel_global(slot, (phys & (~0ull << 21)) |
+                                                          to_leaf_2m(flags) | entry_huge);
 
             if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
                 return false; // a 4 KiB table already covers this 2 MiB slot.

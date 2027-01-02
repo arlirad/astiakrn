@@ -29,9 +29,9 @@ namespace astia::arch {
                               u64&, u64&, u64*, u64&, u64&, i64);
 }
 
-extern "C" astia::i64          astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
-                                                      astia::u64, astia::u64, astia::u64,
-                                                      astia::u64, astia::arch::syscall_return*);
+extern "C" astia::i64 astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
+                                             astia::u64, astia::u64, astia::u64,
+                                             astia::u64, astia::arch::syscall_return*);
 extern "C" volatile astia::u32 astia_mips_prepare_snapshot[4];
 extern "C" volatile astia::u32 astia_mips_eret_snapshot[6];
 extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5];

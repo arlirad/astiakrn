@@ -31,8 +31,8 @@ namespace astia::arch::x86_64 {
         if (!pci_mmio_va_is_canonical(first) || !pci_mmio_va_is_canonical(last_end))
             return false;
 
-        const bool low_half = first < pci_mmio_canonical_low_limit &&
-                              last_end < pci_mmio_canonical_low_limit;
+        const bool low_half  = first < pci_mmio_canonical_low_limit &&
+                               last_end < pci_mmio_canonical_low_limit;
         const bool high_half = first >= pci_mmio_canonical_high_base &&
                                last_end >= pci_mmio_canonical_high_base;
 
