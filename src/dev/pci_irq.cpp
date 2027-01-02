@@ -55,9 +55,13 @@ namespace astia::dev {
             // Snapshot under the IRQ-safe lock and release it before invoking
             // arbitrary driver code: a callback may re-enter attach/detach or
             // wait for IRQ progress without deadlocking on _listeners_lock.
+            // Linked listeners keep running while a lifecycle operation is
+            // closing: a pending level-triggered line must be acknowledged
+            // even when it fires while attach is opening the gate, or the
+            // device keeps asserting it and the interrupt storms forever.
             astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-            if (_closing || !_active.load())
+            if (!_active.load() || _listener_count == 0)
                 return;
 
             count = _listener_count;
@@ -136,11 +140,13 @@ namespace astia::dev {
 
         // All-or-nothing: the listener is linked before the gate opens (so
         // the interrupt finds it), and a refused unmask unwinds the attach.
-        // _closing stays set until the gate is open, so a dispatch cannot
-        // reach the listener while attach can still fail and the caller may
-        // destroy it.
+        // An interrupt that fires while unmask opens the gate dispatches the
+        // linked listener; if unmask then fails, removal waits for that
+        // dispatch to drain before the caller may destroy the listener.
         const bool opened = unmask();
         if (!opened) {
+            bool draining = false;
+
             {
                 astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
@@ -156,6 +162,16 @@ namespace astia::dev {
 
                     break;
                 }
+
+                draining = _dispatch_in_flight != 0;
+            }
+
+            while (draining) {
+                astia::arch::cpu::relax();
+
+                astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
+
+                draining = _dispatch_in_flight != 0;
             }
 
             if (first)
