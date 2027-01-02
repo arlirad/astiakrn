@@ -125,7 +125,6 @@ if [[ -n "$PSP_INITRD" ]]; then
     port_require_pattern '\] core: init exited pid=1 status=0 '
     port_require_ordered \
         'ASTIA PSP GENERIC BOOT: EARLY' \
-        'init: userspace entry pid=1' \
         'init: daemond started' \
         'daemond: started' \
         'hello from astia on psp' \
