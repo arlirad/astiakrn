@@ -1,7 +1,7 @@
 #pragma once
 
-#include <astia/mm/address_space.hpp>
 #include <astia/common.hpp>
+#include <astia/mm/address_space.hpp>
 
 namespace astia::mm {
     /// Owns a cacheable kernel virtual mapping of physical pages.
@@ -33,18 +33,16 @@ namespace astia::mm {
                                          mapping_flags::writable |
                                          mapping_flags::no_execute);
         bool remap_exclusive(usz index, paddr_t physical,
-                            mapping_flags flags = mapping_flags::present |
-                                                  mapping_flags::writable |
-                                                  mapping_flags::no_execute);
+                             mapping_flags flags = mapping_flags::present |
+                                                   mapping_flags::writable |
+                                                   mapping_flags::no_execute);
         bool map(paddr_t physical, usz bytes,
-                 mapping_flags flags = mapping_flags::present |
-                                       mapping_flags::writable |
-                                       mapping_flags::global |
-                                       mapping_flags::no_execute);
+                 mapping_flags flags = mapping_flags::present | mapping_flags::writable |
+                                       mapping_flags::global | mapping_flags::no_execute);
         bool map_exclusive(paddr_t physical, usz bytes,
-                          mapping_flags flags = mapping_flags::present |
-                                                mapping_flags::writable |
-                                                mapping_flags::no_execute);
+                           mapping_flags flags = mapping_flags::present |
+                                                 mapping_flags::writable |
+                                                 mapping_flags::no_execute);
         void release();
 
         void* address(usz index = 0) const;

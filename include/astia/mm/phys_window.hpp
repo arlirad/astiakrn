@@ -56,9 +56,8 @@ namespace astia::mm {
             return _mapping.pages();
         }
 
-        static constexpr mapping_flags default_flags = mapping_flags::present |
-                                                       mapping_flags::writable |
-                                                       mapping_flags::no_execute;
+        static constexpr mapping_flags default_flags =
+            mapping_flags::present | mapping_flags::writable | mapping_flags::no_execute;
 
         private:
         kernel_mapping _mapping;

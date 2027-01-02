@@ -32,8 +32,8 @@ namespace astia::arch::i686 {
         }
 
         bool map_heap_page(u64 virt, u64 phys) {
-            return kernel_map().map(
-                virt, phys, 1, page_flags::present | page_flags::writable);
+            return kernel_map().map(virt, phys, 1,
+                                    page_flags::present | page_flags::writable);
         }
 
         u64 align_down_2m(u64 value) {

@@ -76,8 +76,8 @@ namespace astia::boot::pseries::early {
                 return;
 
             if (!map->map(user_stack, reinterpret_cast<astia::u64>(user_stack_page), 1,
-                          page_flags::present | page_flags::user |
-                              page_flags::writable | page_flags::no_execute))
+                          page_flags::present | page_flags::user | page_flags::writable |
+                              page_flags::no_execute))
                 return;
 
             user_map.activate();

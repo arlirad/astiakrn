@@ -83,7 +83,7 @@ namespace astia::mm {
         value |= static_cast<u64>(arch::page_flags::local);
 
         return valid() && static_cast<arch::page_map*>(_native)->map(
-                               virt, phys, count, static_cast<arch::page_flags>(value));
+                              virt, phys, count, static_cast<arch::page_flags>(value));
     }
 
     bool address_space::unmap(vaddr_t virt) {

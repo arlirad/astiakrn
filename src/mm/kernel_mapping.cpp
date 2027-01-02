@@ -298,7 +298,7 @@ namespace astia::mm {
         if (_base == 0)
             return;
 
-        auto                            space = address_space::kernel();
+        auto                           space = address_space::kernel();
         arch::interrupt_spinlock_guard guard(window_lock);
 
         if (space.valid()) {
@@ -407,7 +407,8 @@ namespace astia::mm {
         return _base != 0 && index < _pages;
     }
 
-    bool kernel_mapping::remap_exclusive(usz index, paddr_t physical, mapping_flags flags) {
+    bool kernel_mapping::remap_exclusive(usz index, paddr_t physical,
+                                         mapping_flags flags) {
         return remap(index, physical, flags);
     }
 

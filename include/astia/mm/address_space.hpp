@@ -52,12 +52,11 @@ namespace astia::mm {
         bool attached() const;
         bool valid() const;
 
-        bool    map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
+        bool map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         /// Map pages owned exclusively by the current lease holder. The
         /// caller must prevent other CPUs and interrupt paths from using the
         /// range while it is remapped.
-        bool    map_exclusive(vaddr_t virt, paddr_t phys, usz count,
-                              mapping_flags flags);
+        bool    map_exclusive(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         bool    unmap(vaddr_t virt);
         bool    protect_4k(vaddr_t virt, mapping_flags flags);
         paddr_t translate(vaddr_t virt) const;

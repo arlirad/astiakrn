@@ -652,19 +652,19 @@ namespace astia::arch {
                 // A local physical-window lease owns this slot exclusively.
                 // Its leaf keeps the hierarchy alive, so the remap can avoid
                 // the global kernel-slot lock and interrupt masking.
-                u64* pml4  = root_table(*this);
+                u64* pml4 = root_table(*this);
 
-                u64  pml4e = pml4[slot];
+                u64 pml4e = pml4[slot];
 
                 if ((pml4e & entry_present) != 0 && (pml4e & entry_huge) == 0) {
                     u64* pdpt = reinterpret_cast<u64*>(alias(table_level::pdpt, virt));
 
-                    u64  pdpe = pdpt[pdpt_index(virt)];
+                    u64 pdpe = pdpt[pdpt_index(virt)];
 
                     if ((pdpe & entry_present) != 0 && (pdpe & entry_huge) == 0) {
-                        u64* pd  = reinterpret_cast<u64*>(alias(table_level::pd, virt));
+                        u64* pd = reinterpret_cast<u64*>(alias(table_level::pd, virt));
 
-                        u64  pde = pd[pd_index(virt)];
+                        u64 pde = pd[pd_index(virt)];
 
                         if ((pde & entry_present) != 0 && (pde & entry_huge) == 0) {
                             u64* pt =
@@ -690,19 +690,19 @@ namespace astia::arch {
             {
                 interrupt_spinlock_guard guard(table_lock(slot));
 
-                u64* pml4  = root_table(*this);
+                u64* pml4 = root_table(*this);
 
-                u64  pml4e = pml4[slot];
+                u64 pml4e = pml4[slot];
 
                 if ((pml4e & entry_present) != 0 && (pml4e & entry_huge) == 0) {
                     u64* pdpt = reinterpret_cast<u64*>(alias(table_level::pdpt, virt));
 
-                    u64  pdpe = pdpt[pdpt_index(virt)];
+                    u64 pdpe = pdpt[pdpt_index(virt)];
 
                     if ((pdpe & entry_present) != 0 && (pdpe & entry_huge) == 0) {
-                        u64* pd  = reinterpret_cast<u64*>(alias(table_level::pd, virt));
+                        u64* pd = reinterpret_cast<u64*>(alias(table_level::pd, virt));
 
-                        u64  pde = pd[pd_index(virt)];
+                        u64 pde = pd[pd_index(virt)];
 
                         if ((pde & entry_present) != 0 && (pde & entry_huge) == 0) {
                             u64* pt =
@@ -813,7 +813,7 @@ namespace astia::arch {
             const vaddr_t current_virt = virt + static_cast<u64>(mapped) * mm::page_size;
             const paddr_t current_phys = phys + static_cast<u64>(mapped) * mm::page_size;
 
-            constexpr usz large_pages  = (2ull << 20) / mm::page_size;
+            constexpr usz large_pages = (2ull << 20) / mm::page_size;
 
             if (has_flag(flags, page_flags::large) && pages - mapped >= large_pages &&
                 (current_virt & ((2ull << 20) - 1)) == 0 &&
@@ -833,7 +833,7 @@ namespace astia::arch {
             bool      split = false;
 
             {
-                const usz                slot = pml4_index(current_virt);
+                const usz slot = pml4_index(current_virt);
 
                 interrupt_spinlock_guard guard(table_lock(slot));
                 u64*                     pml4 = root_table(*this);
@@ -941,8 +941,8 @@ namespace astia::arch {
             u64& pde = pd[pd_index(virt)];
 
             const u64 previous = pde;
-            const u64 leaf = with_kernel_global(slot, (phys & (~0ull << 21)) |
-                                                          to_leaf_2m(flags) | entry_huge);
+            const u64 leaf     = with_kernel_global(slot, (phys & (~0ull << 21)) |
+                                                              to_leaf_2m(flags) | entry_huge);
 
             if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
                 return false; // a 4 KiB table already covers this 2 MiB slot.
