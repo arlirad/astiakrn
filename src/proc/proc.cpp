@@ -43,7 +43,7 @@ namespace astia::proc {
         alignas(process_registry) u8 registry_storage[sizeof(process_registry)];
         process_registry* registry = nullptr;
 
-        bool is_live(const process* value) {
+        bool is_valid_process_pointer(const process* value) {
             if (value == nullptr)
                 return false;
 
@@ -59,7 +59,21 @@ namespace astia::proc {
             if (map.valid() && map.translate(address) == mm::address_space::invalid)
                 return false;
 
-            return value->state() != process_state::zombie &&
+            return true;
+        }
+
+        bool is_live(const process* value) {
+            return is_valid_process_pointer(value) &&
+                   value->state() != process_state::zombie &&
+                   value->state() != process_state::dead;
+        }
+
+        /// A zombie keeps its process group until it is reaped, as on Linux
+        /// and the BSDs.  A shell's pipeline relies on this: the first
+        /// command may exit before the later ones join its group and make
+        /// it the terminal's foreground group.
+        bool is_group_member(const process* value) {
+            return is_valid_process_pointer(value) &&
                    value->state() != process_state::dead;
         }
 
@@ -501,7 +515,7 @@ namespace astia::proc {
         registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
             process* value = entry.get();
 
-            if (is_live(value) && value->process_group() == group &&
+            if (is_group_member(value) && value->process_group() == group &&
                 value->session() == session)
                 found = true;
         });
@@ -674,21 +688,9 @@ namespace astia::proc {
         if (is_process_group_leader(target) && target->session() == target->pid())
             return -EPERM;
 
-        if (pgid != pgrp_from_raw(raw_id(target->pid()))) {
-            bool group_exists = false;
-
-            if (registry != nullptr)
-                registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
-                    process* value = entry.get();
-
-                    if (is_live(value) && value->process_group() == pgid &&
-                        value->session() == caller->session())
-                        group_exists = true;
-                });
-
-            if (!group_exists)
-                return -EPERM;
-        }
+        if (pgid != pgrp_from_raw(raw_id(target->pid())) &&
+            !process_group_exists(pgid, caller->session()))
+            return -EPERM;
 
         target->process_group(pgid);
 
