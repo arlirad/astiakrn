@@ -16,8 +16,9 @@ namespace astia::plat::psp::uart {
     }
 
     void write(const char* text) {
-        while (*text != '\0')
+        while (*text != '\0') {
             putc(*text++);
+        }
     }
 
     void write_line(const char* text) {

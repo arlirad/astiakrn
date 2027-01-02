@@ -24,6 +24,7 @@ namespace {
             say("irq: systimer0 tick=0x");
             say_hex(astia_psp_timer_ticks);
             say("\n");
+
             return;
         }
 
@@ -41,6 +42,7 @@ extern "C" void astia_psp_exception_dispatch(exception_frame* frame) {
 
     if (code == cp0::exc_interrupt) {
         handle_interrupt(*frame);
+
         return;
     }
 
@@ -50,6 +52,7 @@ extern "C" void astia_psp_exception_dispatch(exception_frame* frame) {
 
         // EPC names the syscall (or the branch before it); resume after it.
         frame->epc = frame->epc + (cp0::in_delay_slot(frame->cause) ? 8u : 4u);
+
         return;
     }
 

@@ -18,6 +18,7 @@ namespace astia::proc {
     inline constexpr u64 user_tls_base      = user_layout_policy::tls_base;
     inline constexpr u64 process_tls_first  = user_layout_policy::process_tls_first;
     inline constexpr u64 process_tls_stride = user_layout_policy::process_tls_stride;
+
     /// Main-thread stack address-space reservation.  Stack mappings are
     /// lazy (phys_region::create_lazy) and grow through the fault path, but
     /// a port whose kernel can touch them without fault handling

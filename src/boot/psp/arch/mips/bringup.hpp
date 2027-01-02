@@ -12,6 +12,7 @@ namespace astia::boot::psp {
         u32 status;
         u32 cause;
     };
+
     static_assert(sizeof(exception_frame) == 36 * 4, "vectors.S frame layout");
 
     /// Writes to both the UART and the framebuffer console.

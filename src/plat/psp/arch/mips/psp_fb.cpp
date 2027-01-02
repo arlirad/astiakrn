@@ -29,10 +29,12 @@ namespace astia::plat::psp::fb {
             for (u32 y = 0; y < glyph_height; ++y) {
                 volatile u32* line =
                     pixel_row(row * glyph_height + y) + col * glyph_width;
+
                 const u8 bits = glyph[y];
 
-                for (u32 x = 0; x < glyph_width; ++x)
+                for (u32 x = 0; x < glyph_width; ++x) {
                     line[x] = (bits & (0x80u >> x)) != 0 ? foreground : background;
+                }
             }
         }
 
@@ -40,8 +42,9 @@ namespace astia::plat::psp::fb {
             for (u32 y = first * glyph_height; y < (first + count) * glyph_height; ++y) {
                 volatile u32* line = pixel_row(y);
 
-                for (u32 x = 0; x < screen_width; ++x)
+                for (u32 x = 0; x < screen_width; ++x) {
                     line[x] = background;
+                }
             }
         }
 
@@ -50,8 +53,9 @@ namespace astia::plat::psp::fb {
                 volatile u32*       to   = pixel_row(y);
                 const volatile u32* from = pixel_row(y + glyph_height);
 
-                for (u32 x = 0; x < screen_width; ++x)
+                for (u32 x = 0; x < screen_width; ++x) {
                     to[x] = from[x];
+                }
             }
 
             clear_rows(rows - 1, 1);
@@ -62,6 +66,7 @@ namespace astia::plat::psp::fb {
 
             if (++cursor_row == rows) {
                 scroll();
+
                 cursor_row = rows - 1;
             }
         }
@@ -94,6 +99,7 @@ namespace astia::plat::psp::fb {
 
         if (c == '\n') {
             newline();
+
             return;
         }
 
@@ -107,7 +113,8 @@ namespace astia::plat::psp::fb {
     }
 
     void write(const char* text) {
-        while (*text != '\0')
+        while (*text != '\0') {
             putc(*text++);
+        }
     }
 } // namespace astia::plat::psp::fb

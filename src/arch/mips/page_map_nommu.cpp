@@ -160,7 +160,6 @@ namespace astia::arch {
         /// Copy the owner's window page back to its frame and forget it.
         void evict(usz index) {
             map_entry* owner = window_owner[index];
-
             if (owner == nullptr)
                 return;
 
@@ -512,7 +511,6 @@ namespace astia::arch {
 
     void page_map::activate() const {
         map_entry* entry = entry_of(_root);
-
         if (entry == active_entry)
             return;
 

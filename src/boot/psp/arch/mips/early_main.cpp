@@ -24,6 +24,7 @@ namespace astia::boot::psp {
             buffer[index] =
                 static_cast<char>(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
         }
+
         buffer[8] = '\0';
 
         say(buffer);
@@ -82,9 +83,11 @@ extern "C" [[noreturn]] void astia_psp_early_main(u32 a0, u32 a1, u32, u32) {
     say_line("ASTIA PSP BOOT: TIMER ARMED");
 
     const u32 status = cp0::status();
+
     cp0::set_status(status | (1u << status_im2_bit) | cp0::status_ie);
 
     const u32 started = now_us();
+
     while (astia_psp_timer_ticks < wanted_ticks && now_us() - started < 2000000) {
     }
 
@@ -92,6 +95,7 @@ extern "C" [[noreturn]] void astia_psp_early_main(u32 a0, u32 a1, u32, u32) {
     stop_systimer0();
 
     const u32 elapsed = now_us() - started;
+
     say("timer: delivered=0x");
     say_hex(astia_psp_timer_ticks);
     say(" elapsed_us=0x");
@@ -99,11 +103,14 @@ extern "C" [[noreturn]] void astia_psp_early_main(u32 a0, u32 a1, u32, u32) {
     say("\n");
 
     const bool timer_ok = astia_psp_timer_ticks >= wanted_ticks;
+
     say_line(timer_ok ? "ASTIA PSP BOOT: TIMER TICK OK"
                       : "ASTIA PSP BOOT: TIMER TIMEOUT");
 
     say_line("ASTIA PSP BOOT: SYSCALL PROBE");
+
     u32 syscall_at;
+
     __asm__ volatile(".set push\n\t.set noreorder\n\t"
                      "la %0, 1f\n\t"
                      "1: syscall 0x123\n\t"
@@ -121,6 +128,7 @@ extern "C" [[noreturn]] void astia_psp_early_main(u32 a0, u32 a1, u32, u32) {
     say("\n");
 
     const bool syscall_ok = astia_psp_syscall_epc == syscall_at;
+
     say_line(syscall_ok ? "ASTIA PSP BOOT: SYSCALL RETURNED"
                         : "ASTIA PSP BOOT: SYSCALL EPC MISMATCH");
 
@@ -129,6 +137,7 @@ extern "C" [[noreturn]] void astia_psp_early_main(u32 a0, u32 a1, u32, u32) {
     // Keep the console on screen long enough for the smoke script's
     // screenshot before jpcsp exits.
     const u32 hold_from = now_us();
+
     while (now_us() - hold_from < 3000000) {
     }
 

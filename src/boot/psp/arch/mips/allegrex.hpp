@@ -19,24 +19,31 @@ namespace astia::boot::psp::cp0 {
     inline u32 status() {
         return ASTIA_PSP_MFC0(12);
     }
+
     inline void set_status(u32 value) {
         ASTIA_PSP_MTC0(12, value);
     }
+
     inline u32 cause() {
         return ASTIA_PSP_MFC0(13);
     }
+
     inline u32 epc() {
         return ASTIA_PSP_MFC0(14);
     }
+
     inline u32 prid() {
         return ASTIA_PSP_MFC0(15);
     }
+
     inline u32 syscall_code() {
         return ASTIA_PSP_MFC0(21);
     }
+
     inline u32 ebase() {
         return ASTIA_PSP_MFC0(25);
     }
+
     inline void set_ebase(u32 value) {
         ASTIA_PSP_MTC0(25, value);
     }

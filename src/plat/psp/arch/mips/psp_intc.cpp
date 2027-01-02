@@ -33,7 +33,6 @@ namespace astia::plat::psp::intc {
     u32 next_pending() {
         for (u32 bank = 0; bank < 2; ++bank) {
             const u32 pending = read32(intc_base + bank * 0x10u + intc_pending0);
-
             if (pending != 0)
                 return bank * 32 + static_cast<u32>(__builtin_ctz(pending));
         }

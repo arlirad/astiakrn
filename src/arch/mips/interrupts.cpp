@@ -65,7 +65,6 @@ namespace astia::arch {
         // only (x86_64's reference runs callbacks instead of the handler).
         if (route.handler != nullptr) {
             const bool accepted = route.enter == nullptr || route.enter(route.context);
-
             if (accepted) {
                 route.handler();
 
