@@ -96,7 +96,6 @@ namespace astia::fs {
         virtual long      acquire_controlling_terminal(i32 group);
         virtual long      size() const;
         virtual u32       block_size() const;
-        virtual u32       max_transfer() const;
         virtual u64       inode() const;
         virtual u32       nlink() const;
         virtual file_mode mode() const;
@@ -198,6 +197,7 @@ namespace astia::fs {
             return -ENOSYS;
         }
 
+        protected:
         /// The generic device-facing vector engine.  A backend that parks
         /// in submit() returns these tasks; the completion resumes them in
         /// task context.  `call_context` is opaque to the engine and reaches

@@ -106,19 +106,24 @@ namespace astia::hw {
 
     bool pci_msi_route::request(pci_device&                    device,
                                 arch::interrupt_vector_handler handler, void* context) {
+        const pci_interrupt_info* info = pci_msi_capability(device);
+
+        return info != nullptr && request(device, *info, handler, context);
+    }
+
+    bool pci_msi_route::request(pci_device& device, const pci_interrupt_info& capability,
+                                arch::interrupt_vector_handler handler, void* context) {
         if (_registered || _vector.valid() || handler == nullptr)
             return false;
 
-        const pci_interrupt_info* info = pci_msi_capability(device);
-
-        if (info == nullptr || !info->present || info->msix || info->vector_count == 0 ||
-            info->capability == 0)
+        if (!capability.present || capability.msix || capability.vector_count == 0 ||
+            capability.capability == 0)
             return false;
 
         // A malformed descriptor marked invalid by the PCI parser is not
         // routable.  A valid MSI capability remains usable as a fallback even
         // if the primary MSI-X descriptor is invalid or its table unmapped.
-        if (info == &device.interrupt &&
+        if (&capability == &device.interrupt &&
             device.interrupt_blocker == hw::pci_interrupt_blocker::invalid_capability)
             return false;
 
@@ -129,9 +134,9 @@ namespace astia::hw {
 
         _device          = &device;
         _vector          = vector;
-        _capability      = info->capability;
-        _is_64bit        = info->is_64bit;
-        _per_vector_mask = info->per_vector_mask;
+        _capability      = capability.capability;
+        _is_64bit        = capability.is_64bit;
+        _per_vector_mask = capability.per_vector_mask;
         _registered      = true;
         _programmed      = false;
         _vector_masked   = false;

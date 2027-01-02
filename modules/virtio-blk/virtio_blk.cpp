@@ -1516,17 +1516,26 @@ namespace {
             : blkdev("vblk", owner.capacity * 512, owner.block_size), _owner(owner) {}
 
         long ioctl(astia::u64 request, void* argp, astia::usz size) override {
+            if (request == astia::dev::blk::ioctl_blk_scan) {
+                (void) argp;
+                (void) size;
+
+                return notify_partscan() ? 0 : -EIO;
+            }
+
+            if (request == astia::dev::blk::ioctl_blk_max_transfer) {
+                if (argp == nullptr || size != sizeof(astia::u32))
+                    return -EINVAL;
+
+                *static_cast<astia::u32*>(argp) = astia_virtio_blk::max_transfer;
+
+                return 0;
+            }
+
             (void) argp;
             (void) size;
 
-            if (request == astia::dev::blk::ioctl_blk_scan)
-                return notify_partscan() ? 0 : -EIO;
-
             return -ENOTTY;
-        }
-
-        astia::u32 max_transfer() const override {
-            return astia_virtio_blk::max_transfer;
         }
 
         long submit(astia::io::request& request) override {

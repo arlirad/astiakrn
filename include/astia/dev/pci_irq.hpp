@@ -25,7 +25,12 @@ namespace astia::dev {
 
         pci_irq() = default;
 
-        explicit pci_irq(astia::hw::pci_device& device) : _device(&device) {}
+        explicit pci_irq(astia::hw::pci_device&               device,
+                         const astia::hw::pci_interrupt_info* msi_capability = nullptr)
+            : _device(&device),
+              _msi_capability(msi_capability != nullptr
+                                  ? msi_capability
+                                  : astia::hw::pci_msi_capability(device)) {}
 
         ~pci_irq() override;
 
@@ -36,8 +41,9 @@ namespace astia::dev {
         /// cleared before the source is torn down, and releasing a message
         /// route still needs the device's config space and BAR state.
         void reset(const astia::mm::shptr<astia::hw::pci_device_info>& device) {
-            _device_ref = device;
-            _device     = device ? &device->mutable_device() : nullptr;
+            _device_ref     = device;
+            _device         = device ? &device->mutable_device() : nullptr;
+            _msi_capability = device ? astia::hw::pci_msi_capability(*device) : nullptr;
         }
 
         bool attach(irqable& listener) override;
@@ -99,15 +105,6 @@ namespace astia::dev {
         /// listener cannot be destroyed while a callback snapshot uses it.
         u32 _dispatch_in_flight = 0;
 
-        /// One attached listener and how many dispatch snapshots currently
-        /// hold it.  Snapshots are refused for a slot removed by a failed
-        /// attach, so waiting for only this listener's count cannot deadlock
-        /// against a dispatch that never referenced it.
-        struct listener_slot {
-            irqable* listener  = nullptr;
-            u32      in_flight = 0;
-        };
-
         /// Strong reference to the device the slot is bound to.  It keeps
         /// _device valid across a registry clear: teardown of the old source
         /// runs against the live object, and only then is the reference
@@ -115,10 +112,9 @@ namespace astia::dev {
         astia::mm::shptr<astia::hw::pci_device_info> _device_ref{};
         astia::hw::pci_device*                       _device = nullptr;
         astia::hw::pci_msix_route                    _route{};
-        astia::hw::pci_msi_route                     _msi_route{};
         astia::arch::irq_callback                    _callback{};
         polled_irq                                   _polled{};
-        listener_slot                                _listeners[max_listeners]{};
+        irqable*                                     _listeners[max_listeners]{};
         u32                                          _listener_count = 0;
         u32                                          _line           = 0;
         u32                                          _intid          = 0;
@@ -133,6 +129,12 @@ namespace astia::dev {
         /// Read from dispatch and the public accessors, written while
         /// _closing is set, so it is atomic rather than lock-guarded.
         astia::atomic<bool> _active{false};
+
+        /// Appended after the published fields: the MSI route and the cached
+        /// capability descriptor must not shift any pre-existing member.
+        astia::hw::pci_msi_route             _msi_route{};
+        const astia::hw::pci_interrupt_info* _msi_capability = nullptr;
+        u32                                  _listener_in_flight[max_listeners]{};
     };
 
     /// The shared interrupt handle of a PCI function, owned by the layer that

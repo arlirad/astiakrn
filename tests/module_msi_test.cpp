@@ -388,7 +388,8 @@ ASTIA_TEST(msi_route_uses_secondary_capability_when_msix_is_primary) {
 
     auto pci = device();
 
-    pci.msi_interrupt          = pci.interrupt;
+    astia::hw::pci_interrupt_info msi = pci.interrupt;
+
     pci.interrupt.msix         = true;
     pci.interrupt.capability   = 0x60;
     pci.interrupt.vector_count = 1;
@@ -396,7 +397,7 @@ ASTIA_TEST(msi_route_uses_secondary_capability_when_msix_is_primary) {
 
     astia::hw::pci_msi_route route;
 
-    ASTIA_CHECK(route.request(pci, noop_interrupt, nullptr));
+    ASTIA_CHECK(route.request(pci, msi, noop_interrupt, nullptr));
     ASTIA_CHECK(route.program());
     ASTIA_CHECK(route.enable());
     ASTIA_CHECK(state.address_low == 0xfee00000u);

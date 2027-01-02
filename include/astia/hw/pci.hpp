@@ -116,30 +116,14 @@ namespace astia::hw {
         pci_capability capabilities[resource_limits::abi::pci_capability_count]{};
         pci_extended_capability
             extended_capabilities[resource_limits::abi::pci_extended_capability_count]{};
-        pci_interrupt_info interrupt{};
-        /// MSI capability information kept even when MSI-X is the preferred
-        /// primary capability in `interrupt`, so a failed MSI-X route can
-        /// fall back to MSI on the same function.
-        pci_interrupt_info    msi_interrupt{};
+        pci_interrupt_info    interrupt{};
         pci_interrupt_blocker interrupt_blocker = pci_interrupt_blocker::no_capability;
     };
-
-    /// The function's MSI capability, independent of whether MSI-X is also
-    /// present.  Manually constructed test devices that only fill in
-    /// `interrupt` are accepted when that descriptor itself describes MSI.
-    inline const pci_interrupt_info* pci_msi_capability(const pci_device& device) {
-        if (device.msi_interrupt.present)
-            return &device.msi_interrupt;
-
-        if (device.interrupt.present && !device.interrupt.msix)
-            return &device.interrupt;
-
-        return nullptr;
-    }
 
     class pci_device_info final : public hw::device {
         public:
         explicit pci_device_info(const pci_device& value);
+        pci_device_info(const pci_device& value, const pci_interrupt_info& msi_interrupt);
 
         pci_device_info(const pci_device_info&)            = delete;
         pci_device_info& operator=(const pci_device_info&) = delete;
@@ -173,6 +157,13 @@ namespace astia::hw {
             _driver_data = value;
         }
 
+        /// MSI capability information kept even when MSI-X is the preferred
+        /// primary capability in `device().interrupt`, so a failed MSI-X route
+        /// can fall back to MSI on the same function.
+        const pci_interrupt_info& msi_interrupt() const {
+            return _msi_interrupt;
+        }
+
         static const pci_device_info* get(const hw::device_info& value);
 
         static const void* tag() {
@@ -182,9 +173,27 @@ namespace astia::hw {
         }
 
         private:
-        mutable pci_device value_;
-        mutable void*      _driver_data = nullptr;
+        mutable pci_device         value_;
+        mutable void*              _driver_data = nullptr;
+        mutable pci_interrupt_info _msi_interrupt{};
     };
+
+    /// The function's MSI capability, independent of whether MSI-X is also
+    /// present.  Manually constructed test devices that only fill in
+    /// `interrupt` are accepted when that descriptor itself describes MSI.
+    inline const pci_interrupt_info* pci_msi_capability(const pci_device& device) {
+        if (device.interrupt.present && !device.interrupt.msix)
+            return &device.interrupt;
+
+        return nullptr;
+    }
+
+    inline const pci_interrupt_info* pci_msi_capability(const pci_device_info& device) {
+        if (device.msi_interrupt().present)
+            return &device.msi_interrupt();
+
+        return pci_msi_capability(device.device());
+    }
 
     class pci_registry {
         public:
@@ -195,6 +204,8 @@ namespace astia::hw {
         /// Add one function.  The registry owns the node; the caller may keep
         /// a shared reference and attach it to a bus.
         mm::shptr<pci_device_info> add_shared(const pci_device& value);
+        mm::shptr<pci_device_info> add_shared(const pci_device&         value,
+                                              const pci_interrupt_info& msi_interrupt);
 
         /// Convenience raw pointer for tests that only inspect the registry.
         pci_device_info* add(const pci_device& value);
@@ -349,6 +360,8 @@ namespace astia::hw {
 
         bool request(pci_device& device, arch::interrupt_vector_handler handler,
                      void* context);
+        bool request(pci_device& device, const pci_interrupt_info& msi_capability,
+                     arch::interrupt_vector_handler handler, void* context);
         bool program();
         bool enable();
         bool unmask();

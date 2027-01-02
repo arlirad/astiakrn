@@ -90,7 +90,6 @@ namespace astia::dev {
         long            acquire_controlling_terminal(i32 group) override;
         long            size() const override;
         u32             block_size() const override;
-        u32             max_transfer() const override;
 
         fs::file_mode mode() const override {
             device*    value = begin_operation();

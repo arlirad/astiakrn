@@ -1441,6 +1441,9 @@ astia_add_test_label(astia_device_test "sanitizer-host-partial")
 
 astia_add_host_test(astia_pci_mmio_region_test pci_mmio_region_test.cpp)
 
+astia_add_host_test(astia_module_abi_layout_test module_abi_layout_test.cpp)
+target_compile_options(astia_module_abi_layout_test PRIVATE -Wno-invalid-offsetof)
+
 astia_add_host_test(astia_pci_core_test
         pci_core_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
