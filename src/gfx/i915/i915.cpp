@@ -408,8 +408,8 @@ namespace astia::gfx {
 
                 const u32 current = *_surf_register;
 
-                *_surf_register   = (slot->info.gpu_address & pte_address_mask) |
-                                    (current & ~pte_address_mask);
+                *_surf_register = (slot->info.gpu_address & pte_address_mask) |
+                                  (current & ~pte_address_mask);
                 *_offset_register = 0;
                 _flipped          = true;
 
@@ -426,10 +426,10 @@ namespace astia::gfx {
                 _vblank_handler = handler;
                 _vblank_context = context;
 
-                *_pipe_imr   = *_pipe_imr & ~gen8_pipe_vblank;
-                *_pipe_ier   = gen8_pipe_vblank;
-                *_pipe_stat  = (*_pipe_stat & pipestat_enable_mask) | pipe_vblank_enable |
-                               pipe_vblank_status;
+                *_pipe_imr  = *_pipe_imr & ~gen8_pipe_vblank;
+                *_pipe_ier  = gen8_pipe_vblank;
+                *_pipe_stat = (*_pipe_stat & pipestat_enable_mask) | pipe_vblank_enable |
+                              pipe_vblank_status;
                 *_master_irq = master_irq_control;
 
                 astia::arch::cpu::full_fence();
@@ -456,8 +456,8 @@ namespace astia::gfx {
                     _offset_register != nullptr) {
                     const u32 current = *_surf_register;
 
-                    *_surf_register   = (_scanout_base & pte_address_mask) |
-                                        (current & ~pte_address_mask);
+                    *_surf_register = (_scanout_base & pte_address_mask) |
+                                      (current & ~pte_address_mask);
                     *_offset_register = 0;
                     _flipped          = false;
                 }

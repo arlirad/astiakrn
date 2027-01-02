@@ -994,7 +994,8 @@ namespace astia::elf::loader {
 
                         i64 words = delta >> 2;
 
-                        const bool in_range = words >= -(1LL << 25) && words < (1LL << 25);
+                        const bool in_range =
+                            words >= -(1LL << 25) && words < (1LL << 25);
 
 #if defined(ASTIA_ELF_AARCH64)
                         // Out of reach: branch to a veneer that loads the

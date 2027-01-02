@@ -48,7 +48,7 @@ namespace {
     astia::u64 resolve_symbol(void*, const char* name) {
         if (std::strcmp(name, "_Znwm") == 0)
             return reinterpret_cast<astia::u64>(
-                static_cast<void* (*)(astia::usz)>(&::operator new));
+                static_cast<void* (*) (astia::usz)>(&::operator new));
 
         if (std::strcmp(name, "_ZdlPv") == 0)
             return reinterpret_cast<astia::u64>(

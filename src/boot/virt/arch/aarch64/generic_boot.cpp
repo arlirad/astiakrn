@@ -64,7 +64,8 @@ astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame* frame
     }
 }
 
-extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_frame* frame) {
+extern "C" void
+astia_aarch64_irq_entry(const astia::arch::aarch64::exception_frame* frame) {
     namespace aarch64 = astia::arch::aarch64;
 
     astia::arch::cpu::interrupt_enter();

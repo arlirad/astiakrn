@@ -60,7 +60,7 @@ namespace astia::proc::syscalls {
             if (!next_ptr.null()) {
                 const auto next_range = next_ptr.validate();
 
-                struct astia_sigaction next{};
+                struct astia_sigaction next {};
 
                 if (!next_range || !sys::copy_in(&next, next_range.value.bytes()))
                     return -EFAULT;

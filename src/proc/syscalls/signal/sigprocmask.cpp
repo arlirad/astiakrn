@@ -25,9 +25,9 @@ namespace astia::proc::syscalls {
             if (!operation)
                 return -EINVAL;
 
-            auto*          owner      = current_process();
+            auto* owner = current_process();
 
-            const bool     legacy_abi = owner != nullptr && owner->signals().legacy_abi();
+            const bool legacy_abi = owner != nullptr && owner->signals().legacy_abi();
 
             astia_sigset_t set{};
 

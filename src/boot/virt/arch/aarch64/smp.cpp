@@ -31,8 +31,8 @@ namespace astia::boot::aarch64::virt::smp {
         /// The boot CPU cleans this structure to the point of coherency before
         /// CPU_ON so the caches-off entry path reads real memory.
         struct secondary_context {
-            u64 stack_top    = 0; ///< Offset 0: read by smp_entry.S.
-            u64 ttbr0        = 0;
+            u64 stack_top = 0; ///< Offset 0: read by smp_entry.S.
+            u64 ttbr0     = 0;
             /// The boot CPU's TCR enables TTBR1 walks once the high-half
             /// direct map exists, so a secondary must install the same TTBR1
             /// root or every high-half access walks an UNKNOWN table.

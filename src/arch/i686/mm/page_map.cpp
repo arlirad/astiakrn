@@ -660,7 +660,7 @@ namespace astia::arch {
         /// Caller holds the slot lock and has made the PD private.
         bool split_2m(page_map& map, vaddr_t virt, u64& pde) {
             const u64 base = pde & address_mask_2m;
-            u64 inherited = pde & (entry_writable | entry_user | entry_write_through |
+            u64 inherited  = pde & (entry_writable | entry_user | entry_write_through |
                                    entry_cache_disable | entry_global | entry_no_execute);
 
             // A 2 MiB PDE keeps PAT at bit 12 (bit 7 is PS there); the 4 KiB

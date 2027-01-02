@@ -1246,7 +1246,7 @@ namespace astia::arch {
 
             const u64 first = physical & ~(astia::mm::page_size - 1);
             const u64 end   = (physical + size + astia::mm::page_size - 1) &
-                              ~(astia::mm::page_size - 1);
+                            ~(astia::mm::page_size - 1);
 
             interrupt_spinlock_guard guard(direct_lock);
 
