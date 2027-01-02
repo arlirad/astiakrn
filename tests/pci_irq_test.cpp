@@ -7,6 +7,9 @@
 
 #include "test.hpp"
 
+#include <atomic>
+#include <thread>
+
 namespace {
     astia::arch::irq_callback* line_callbacks = nullptr;
     astia::u32                 route_claims   = 0;
@@ -14,6 +17,10 @@ namespace {
     astia::u16                 last_command   = 0;
     unsigned                   route_calls    = 0;
     unsigned                   release_calls  = 0;
+    bool                       unmask_result  = true;
+    void (*unmask_hook)()                     = nullptr;
+    std::atomic<bool> dispatch_entered{false};
+    std::atomic<bool> release_dispatch{false};
 
     struct route_state {
         bool     msix_request_result = false;
@@ -85,7 +92,13 @@ namespace {
         last_command   = 0;
         route_calls    = 0;
         release_calls  = 0;
-        route          = {};
+        unmask_result  = true;
+        unmask_hook    = nullptr;
+
+        dispatch_entered.store(false, std::memory_order_relaxed);
+        release_dispatch.store(false, std::memory_order_relaxed);
+
+        route = {};
 
         astia::arch::pci_intx_ops ops{};
 
@@ -140,6 +153,23 @@ namespace {
 
         detach_result = listener.source()->detach(listener);
         source_active = listener.source()->active();
+    }
+
+    void blocking_dispatch_callback(dispatch_listener&) {
+        dispatch_entered.store(true, std::memory_order_release);
+
+        while (!release_dispatch.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+    }
+
+    void reentrant_attach_failure_callback(dispatch_listener& listener) {
+        if (listener.calls != 1)
+            return;
+
+        unmask_result = false;
+        attach_result = active_second->claim();
+        unmask_result = true;
     }
 } // namespace
 
@@ -210,7 +240,13 @@ namespace astia::arch {
     }
 
     bool unmask_irq_handler(u8) {
-        return line_callbacks != nullptr;
+        if (line_callbacks == nullptr)
+            return false;
+
+        if (unmask_hook != nullptr)
+            unmask_hook();
+
+        return unmask_result;
     }
 
     bool route_gsi(u8, u64, u8) {
@@ -554,6 +590,105 @@ ASTIA_TEST(pci_irq_dispatch_allows_reentrant_attach_and_refuses_detach) {
     ASTIA_CHECK(route_claims == 0);
     ASTIA_CHECK(route_calls == 1);
     ASTIA_CHECK(release_calls == 1);
+}
+
+ASTIA_TEST(pci_irq_attach_dispatches_pending_level_interrupt_while_unmasking) {
+    reset_fixture();
+
+    astia::hw::pci_device device{};
+
+    device.interrupt_pin  = 1;
+    device.interrupt_line = 11;
+
+    astia::dev::pci_irq source{device};
+    dispatch_listener   listener{};
+
+    listener.use(source);
+
+    unmask_hook = [] { deliver_line(5); };
+
+    ASTIA_CHECK(source.attach(listener));
+
+    unmask_hook = nullptr;
+
+    ASTIA_CHECK(listener.calls == 1);
+    ASTIA_CHECK(source.active());
+    ASTIA_CHECK(source.detach(listener));
+    ASTIA_CHECK(!source.active());
+    ASTIA_CHECK(route_claims == 0);
+    ASTIA_CHECK(route_calls == 1);
+    ASTIA_CHECK(release_calls == 1);
+}
+
+ASTIA_TEST(pci_irq_failed_attach_does_not_wait_for_other_listener_dispatch) {
+    reset_fixture();
+
+    astia::hw::pci_device device{};
+
+    device.interrupt_pin  = 1;
+    device.interrupt_line = 11;
+
+    astia::dev::pci_irq source{device};
+    dispatch_listener   first{};
+    dispatch_listener   failed{};
+
+    first.use(source);
+    failed.use(source);
+
+    first.hook = &blocking_dispatch_callback;
+
+    ASTIA_CHECK(source.attach(first));
+
+    std::thread dispatch([&] { deliver_line(5); });
+
+    while (!dispatch_entered.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
+    unmask_result = false;
+
+    const bool attached = source.attach(failed);
+
+    unmask_result = true;
+
+    release_dispatch.store(true, std::memory_order_release);
+    dispatch.join();
+
+    ASTIA_CHECK(!attached);
+    ASTIA_CHECK(first.calls == 1);
+    ASTIA_CHECK(failed.calls == 0);
+    ASTIA_CHECK(source.detach(first));
+    ASTIA_CHECK(!source.active());
+}
+
+ASTIA_TEST(pci_irq_reentrant_attach_failure_from_callback_does_not_deadlock) {
+    reset_fixture();
+
+    astia::hw::pci_device device{};
+
+    device.interrupt_pin  = 1;
+    device.interrupt_line = 11;
+
+    astia::dev::pci_irq source{device};
+    dispatch_listener   first{};
+    dispatch_listener   second{};
+
+    first.use(source);
+    second.use(source);
+
+    first.hook    = &reentrant_attach_failure_callback;
+    active_second = &second;
+    attach_result = true;
+
+    ASTIA_CHECK(source.attach(first));
+    deliver_line(5);
+
+    ASTIA_CHECK(!attach_result);
+    ASTIA_CHECK(first.calls == 1);
+    ASTIA_CHECK(second.calls == 0);
+    ASTIA_CHECK(source.detach(first));
+    ASTIA_CHECK(!source.active());
+    ASTIA_CHECK(route_claims == 0);
 }
 
 ASTIA_TEST(pci_irq_dispatch_refuses_last_listener_detach_until_drained) {

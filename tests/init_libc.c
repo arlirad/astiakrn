@@ -6635,7 +6635,14 @@ int main(int argc, char** argv) {
             sched_yield();
         }
 
-        if (!libc_detached_done || munmap(custom_stack, 32 * 1024) != 0)
+        if (!libc_detached_done)
+            return 74;
+
+        for (unsigned int i = 0; i < 10000 && pthread_kill(worker, 0) == 0; ++i) {
+            sched_yield();
+        }
+
+        if (pthread_kill(worker, 0) != ESRCH || munmap(custom_stack, 32 * 1024) != 0)
             return 74;
 
         if (pthread_attr_destroy(&attr) != 0)

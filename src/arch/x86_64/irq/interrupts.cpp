@@ -514,6 +514,14 @@ namespace astia::arch {
         constinit u32                      ioapic_entries     = 0;
         constinit u64                      ioapic_mapped_base = 0;
 
+        struct routed_line {
+            bool used     = false;
+            u8   gsi      = 0;
+            u64  physical = 0;
+        };
+
+        constinit routed_line routed_lines[16]{};
+
         // route_gsi() is reached from every PCI driver's legacy-INTx claim,
         // not from one known boot thread, so the lazily created mapping
         // (ioapic_ready) and the redirection update are serialized here.
@@ -549,6 +557,45 @@ namespace astia::arch {
 
             return ioapic_entries != 0;
         }
+
+        bool write_route_locked(u8 irq, u8 gsi, bool masked) {
+            if (gsi >= ioapic_entries)
+                return false;
+
+            // Physical destination, fixed delivery, level-triggered active-low
+            // (PCI INTx); masked keeps a pending line quiet until its listener
+            // is linked and the source is ready to dispatch it.
+            const x86::redirection_entry entry = x86::fixed_redirection(
+                static_cast<u8>(x86_64::pic::irq_base + irq), 0, true, true, masked);
+
+            return x86::ioapic_route(ioapic, gsi, entry);
+        }
+
+        enum class routed_mask_result { none, updated, failed };
+
+        routed_mask_result set_routed_line_mask(u8 irq, bool masked) {
+            interrupt_spinlock_guard guard(ioapic_lock);
+
+            routed_line& route = routed_lines[irq];
+
+            if (!route.used)
+                return routed_mask_result::none;
+
+            // route_gsi() mapped the IOAPIC under this lock; mask/unmask may
+            // run in interrupt context, so never remap pages here.
+            if (ioapic == nullptr || ioapic_mapped_base != route.physical)
+                return routed_mask_result::failed;
+
+            return write_route_locked(irq, route.gsi, masked)
+                       ? routed_mask_result::updated
+                       : routed_mask_result::failed;
+        }
+
+        void forget_routed_line(u8 irq) {
+            interrupt_spinlock_guard guard(ioapic_lock);
+
+            routed_lines[irq] = {};
+        }
     } // namespace
 
     bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi) {
@@ -559,16 +606,10 @@ namespace astia::arch {
 
         interrupt_spinlock_guard guard(ioapic_lock);
 
-        if (!ioapic_ready(physical) || gsi >= ioapic_entries)
+        if (!ioapic_ready(physical) || !write_route_locked(irq, gsi, true))
             return false;
 
-        // Physical destination, fixed delivery, level-triggered active-low
-        // (PCI INTx), unmasked.
-        const x86::redirection_entry entry = x86::fixed_redirection(
-            static_cast<u8>(x86_64::pic::irq_base + irq), 0, true, true);
-
-        if (!x86::ioapic_route(ioapic, gsi, entry))
-            return false;
+        routed_lines[irq] = {true, gsi, physical};
 
         // The same line must not arrive through the PIC as well.
         x86_64::pic::mask(irq);
@@ -650,6 +691,9 @@ namespace astia::arch {
                 *link         = callback.next;
                 callback.next = nullptr;
 
+                if (binding.handler == nullptr && binding.callbacks == nullptr)
+                    forget_routed_line(irq);
+
                 return true;
             }
 
@@ -663,36 +707,40 @@ namespace astia::arch {
         if (irq >= 16)
             return false;
 
-        {
-            interrupt_spinlock_guard guard(irq_lock);
+        interrupt_spinlock_guard guard(irq_lock);
 
-            irq_binding& binding = irq_handlers[irq];
+        irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr && binding.callbacks == nullptr)
-                return false;
+        if (binding.handler == nullptr && binding.callbacks == nullptr)
+            return false;
 
-            binding.masked = true;
-        }
+        binding.masked = true;
+
+        const routed_mask_result route = set_routed_line_mask(irq, true);
 
         x86_64::pic::mask(irq);
 
-        return true;
+        return route != routed_mask_result::failed;
     }
 
     bool unmask_irq_handler(u8 irq) {
         if (irq >= 16)
             return false;
 
-        {
-            interrupt_spinlock_guard guard(irq_lock);
+        interrupt_spinlock_guard guard(irq_lock);
 
-            irq_binding& binding = irq_handlers[irq];
+        irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr && binding.callbacks == nullptr)
-                return false;
+        if (binding.handler == nullptr && binding.callbacks == nullptr)
+            return false;
 
-            binding.masked = false;
+        if (set_routed_line_mask(irq, false) == routed_mask_result::failed) {
+            x86_64::pic::mask(irq);
+
+            return false;
         }
+
+        binding.masked = false;
 
         x86_64::pic::unmask(irq);
 
@@ -715,8 +763,11 @@ namespace astia::arch {
         binding.leave   = nullptr;
         binding.context = nullptr;
 
-        if (binding.callbacks == nullptr)
+        if (binding.callbacks == nullptr) {
             binding.masked = false;
+
+            forget_routed_line(irq);
+        }
 
         return true;
     }

@@ -105,6 +105,15 @@ namespace astia::dev {
         /// listener cannot be destroyed while a callback snapshot uses it.
         u32 _dispatch_in_flight = 0;
 
+        /// One attached listener and how many dispatch snapshots currently
+        /// hold it.  Snapshots are refused for a slot removed by a failed
+        /// attach, so waiting for only this listener's count cannot deadlock
+        /// against a dispatch that never referenced it.
+        struct listener_slot {
+            irqable* listener  = nullptr;
+            u32      in_flight = 0;
+        };
+
         /// Strong reference to the device the slot is bound to.  It keeps
         /// _device valid across a registry clear: teardown of the old source
         /// runs against the live object, and only then is the reference
@@ -114,7 +123,7 @@ namespace astia::dev {
         astia::hw::pci_msix_route                    _route{};
         astia::arch::irq_callback                    _callback{};
         polled_irq                                   _polled{};
-        irqable*                                     _listeners[max_listeners]{};
+        listener_slot                                _listeners[max_listeners]{};
         u32                                          _listener_count = 0;
         u32                                          _line           = 0;
         u32                                          _intid          = 0;
@@ -122,8 +131,9 @@ namespace astia::dev {
         bool                                         _platform_line  = false;
         bool                                         _polled_mode    = false;
         bool                                         _prefer_polled  = false;
-        /// A process-context operation owns the source lifecycle; dispatch
-        /// skips the list while it is set.
+        /// Serialises source lifecycle operations (attach, detach, rebind).
+        /// Dispatch still runs linked listeners while it is set, so a pending
+        /// level-triggered line can be acknowledged while attach unmask runs.
         bool _closing = false;
         /// Read from dispatch and the public accessors, written while
         /// _closing is set, so it is atomic rather than lock-guarded.
