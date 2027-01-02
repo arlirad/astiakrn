@@ -67,13 +67,13 @@ namespace astia::dev {
                 return;
 
             for (u32 index = 0; index < _listener_count; ++index) {
-                if (_listeners[index].listener == nullptr)
+                if (_listeners[index] == nullptr)
                     continue;
 
                 slots[count]    = index;
-                snapshot[count] = _listeners[index].listener;
+                snapshot[count] = _listeners[index];
 
-                ++_listeners[index].in_flight;
+                ++_listener_in_flight[index];
                 ++count;
             }
 
@@ -92,8 +92,8 @@ namespace astia::dev {
             astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
             for (u32 index = 0; index < count; ++index) {
-                if (_listeners[slots[index]].in_flight != 0)
-                    --_listeners[slots[index]].in_flight;
+                if (_listener_in_flight[slots[index]] != 0)
+                    --_listener_in_flight[slots[index]];
             }
 
             if (_dispatch_in_flight != 0)
@@ -129,7 +129,7 @@ namespace astia::dev {
                 return false;
 
             for (u32 index = 0; index < _listener_count; ++index) {
-                if (_listeners[index].listener == &listener)
+                if (_listeners[index] == &listener)
                     return false;
             }
 
@@ -152,9 +152,9 @@ namespace astia::dev {
         {
             astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-            slot                       = _listener_count++;
-            _listeners[slot].listener  = &listener;
-            _listeners[slot].in_flight = 0;
+            slot                      = _listener_count++;
+            _listeners[slot]          = &listener;
+            _listener_in_flight[slot] = 0;
         }
 
         // All-or-nothing: the listener is linked before the gate opens (so
@@ -174,11 +174,11 @@ namespace astia::dev {
 
                 // _closing serialises every other array mutation, so this
                 // attach's slot is still the last live entry.
-                _listeners[slot].listener = nullptr;
+                _listeners[slot] = nullptr;
 
                 --_listener_count;
 
-                draining = _listeners[slot].in_flight != 0;
+                draining = _listener_in_flight[slot] != 0;
             }
 
             while (draining) {
@@ -186,7 +186,7 @@ namespace astia::dev {
 
                 astia::arch::interrupt_spinlock_guard guard(_listeners_lock);
 
-                draining = _listeners[slot].in_flight != 0;
+                draining = _listener_in_flight[slot] != 0;
             }
 
             if (first)
@@ -214,7 +214,7 @@ namespace astia::dev {
 
             u32 index = 0;
 
-            while (index < _listener_count && _listeners[index].listener != &listener) {
+            while (index < _listener_count && _listeners[index] != &listener) {
                 ++index;
             }
 
@@ -225,10 +225,14 @@ namespace astia::dev {
             // the lock, with no dispatch snapshot in flight to observe it.
             if (_listener_count != 1) {
                 for (u32 next = index + 1; next < _listener_count; ++next) {
-                    _listeners[next - 1] = _listeners[next];
+                    _listeners[next - 1]          = _listeners[next];
+                    _listener_in_flight[next - 1] = _listener_in_flight[next];
                 }
 
-                _listeners[--_listener_count] = {};
+                --_listener_count;
+
+                _listeners[_listener_count]          = nullptr;
+                _listener_in_flight[_listener_count] = 0;
 
                 return true;
             }
@@ -247,8 +251,9 @@ namespace astia::dev {
             _closing = false;
 
             if (released) {
-                _listeners[0]   = {};
-                _listener_count = 0;
+                _listeners[0]          = nullptr;
+                _listener_in_flight[0] = 0;
+                _listener_count        = 0;
             }
         }
 
