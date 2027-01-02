@@ -5,7 +5,8 @@
 #include <astia/di/inject.hpp>
 
 namespace astia::dev::blk {
-    inline constexpr u64 ioctl_blk_scan = 0x125F;
+    inline constexpr u64 ioctl_blk_scan         = 0x125F;
+    inline constexpr u64 ioctl_blk_max_transfer = 0x1260;
 
     class blkdev;
 
@@ -77,14 +78,6 @@ namespace astia::dev::blk {
         virtual long read_blocks(void* buffer, u32 length, u64 offset) = 0;
         virtual long write_blocks(const void* buffer, u32 length, u64 offset);
 
-        public:
-        /// Largest single transfer the backend accepts, or 0 when callers
-        /// should stay within one block.
-        virtual u32 max_transfer() const {
-            return 0;
-        }
-
-        protected:
         /// Bounds and block alignment, as a device needs them.
         long validate_request(const io::request& request) const {
             return validate(request.buffer() != nullptr || request.has_physical()

@@ -519,20 +519,6 @@ namespace astia::dev {
         return result;
     }
 
-    u32 device_file::max_transfer() const {
-        device* value = begin_operation();
-        if (value == nullptr)
-            return 0;
-
-        const u32 result = (value->flags() & dv_block) != 0
-                               ? static_cast<const blk::blkdev*>(value)->max_transfer()
-                               : 0;
-
-        end_operation();
-
-        return result;
-    }
-
     mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
                                             hw::owner_id             owner) {
         auto file = mm::share<device_file>(device);

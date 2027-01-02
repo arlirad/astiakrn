@@ -197,9 +197,6 @@ namespace astia::fs {
             return -ENOSYS;
         }
 
-        public:
-        virtual u32 max_transfer() const;
-
         protected:
         /// The generic device-facing vector engine.  A backend that parks
         /// in submit() returns these tasks; the completion resumes them in

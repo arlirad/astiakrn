@@ -7,6 +7,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/dev/blk/blkdev.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/vector.hpp>
@@ -3250,6 +3251,25 @@ namespace astia::fs {
         auto result = detail::await_now(contract->ioctl(request, argp, size, {}));
 
         return result ? static_cast<long>(result.value) : error_errno(result.error);
+    }
+
+    u32 open_file::max_transfer() const {
+        if (!_parent)
+            return 0;
+
+        auto contract = _parent->as_ioctlable();
+        if (!contract)
+            return 0;
+
+        u32 value = 0;
+
+        auto result = detail::await_now(contract->ioctl(
+            astia::dev::blk::ioctl_blk_max_transfer, &value, sizeof value, {}));
+
+        if (!result || result.value != 0)
+            return 0;
+
+        return value;
     }
 
     bool open_file::ioctl_layout(u64 request, struct ioctl_layout& layout) const {
