@@ -14,6 +14,12 @@
 #include "exception.hpp"
 #include "timer.hpp"
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+#include "psp_intc.hpp"
+
+extern "C" char __mips_tlb_refill_vector[];
+#endif
+
 namespace astia::arch {
     namespace {
         constexpr usz max_irq_routes = 256;
@@ -120,6 +126,16 @@ namespace astia::arch {
         return true;
     }
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+    void load_interrupts() {
+        // Allegrex vectors every exception to EBase + 0, which is the refill
+        // slot of exception.S.  It has no PageGrain and no Cause.IV.
+        mips::cpu::write_ebase(
+            static_cast<u32>(reinterpret_cast<usz>(&__mips_tlb_refill_vector)));
+        mips::cpu::write_status(
+            mips::exception::status_without_bev(mips::cpu::read_status()));
+    }
+#else
     void load_interrupts() {
         // EntryLo.XI is only writable when PageGrain.XIE is set; the write is
         // ignored on implementations without the Release 3 protection bits.
@@ -134,6 +150,7 @@ namespace astia::arch {
         mips::cpu::write_status(
             mips::exception::status_without_bev(mips::cpu::read_status()));
     }
+#endif
 
     bool offer_user_fault(interrupt_frame* frame) {
         if (frame == nullptr)
@@ -260,8 +277,14 @@ namespace astia::arch {
         // dispatch skips it.  The exception vector also clears the bit in
         // the saved frame status, so a mask taken inside a handler survives
         // the eret that restores status.
+#if defined(ASTIA_MIPS_ALLEGREX)
+        // Device lines sit behind the PSP interrupt controller, not in
+        // Status.IM, so gate them there.
+        astia::plat::psp::intc::set_enabled(irq, false);
+#else
         astia::arch::mips::cp0::write_status(astia::arch::mips::cp0::read_status() &
                                              ~astia::arch::mips::cp0::status_im(irq));
+#endif
 
         return true;
     }
@@ -272,8 +295,12 @@ namespace astia::arch {
 
         irq_routes[irq].masked = false;
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+        astia::plat::psp::intc::set_enabled(irq, true);
+#else
         astia::arch::mips::cp0::write_status(astia::arch::mips::cp0::read_status() |
                                              astia::arch::mips::cp0::status_im(irq));
+#endif
 
         return true;
     }

@@ -44,3 +44,27 @@ add_custom_command(TARGET astia_psp_bringup POST_BUILD
         COMMAND ${Python3_EXECUTABLE} ${ASTIA_KERNEL_SOURCE_DIR}/scripts/psp/mkkbooti.py
                 $<TARGET_FILE:astia_psp_bringup> $<TARGET_FILE:astia_psp_bringup>.kbooti
         VERBATIM)
+
+# Generic kernel graph entry: src/arch/mips/start.S enters
+# astia_mips_early_main, which fixes the memory layout, registers the PSP init
+# steps and calls kmain_entry.
+if (ASTIA_MIPS_GENERIC)
+    add_library(boot_mips_psp STATIC
+            generic_boot.cpp
+            init_steps.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../init.cpp
+    )
+
+    target_include_directories(boot_mips_psp PUBLIC
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/psp/arch/mips
+    )
+
+    target_include_directories(boot_mips_psp PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips
+    )
+
+    target_link_libraries(boot_mips_psp PUBLIC libcore hw_serial)
+endif ()

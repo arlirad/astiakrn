@@ -22,7 +22,11 @@
 #include <astia/dbg/panic_report.hpp>
 #include <astia/mm/heap.hpp>
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+#include "board.hpp"
+#else
 #include "../../plat/malta/arch/mips/malta_uart.hpp"
+#endif
 #include "context.hpp"
 #include "cpu.hpp"
 #include "timer.hpp"
@@ -89,9 +93,14 @@ namespace astia::arch {
 
     // MIPS KSEG0: virtual 0x8000_0000 + physical for the low 512 MiB.  The
     // kernel image links at 0x8010_0000, which is physical 0x0010_0000.
-    const u64 kernel_base      = 0x80000000ull;
-    const u64 direct_map_base  = kernel_base;
-    const u64 image_base       = 0x80100000ull;
+    const u64 kernel_base     = 0x80000000ull;
+    const u64 direct_map_base = kernel_base;
+#if defined(ASTIA_MIPS_ALLEGREX)
+    // PSP RAM starts at physical 0x08000000 and the image links at its base.
+    const u64 image_base = 0x88000000ull;
+#else
+    const u64 image_base = 0x80100000ull;
+#endif
     const u64 recursive_base   = 0;
     const u64 direct_map_limit = 0x20000000ull;
 
@@ -359,6 +368,32 @@ namespace astia::arch {
         return true;
     }
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+    // ------------------------------------------------------------ entropy
+    u32 hardware_random(u64*, u32) {
+        return 0;
+    }
+
+    u64 cycle_counter() {
+        return plat::psp::read32(plat::psp::systime_base);
+    }
+
+    bool wall_clock(u64& stamp) {
+        // There is no syscon RTC driver yet. Count from a fixed epoch
+        // (2027-01-01T00:00:00Z) plus the time since reset, so the clock is
+        // monotonic and plausible, but not the real date.
+        constexpr u64 epoch = 1798761600ull;
+
+        stamp = epoch + mips::timer::now_ns() / 1'000'000'000ull;
+
+        return true;
+    }
+
+    bool set_wall_clock(u64) {
+        return false;
+    }
+
+#else
     // ------------------------------------------------------------ entropy
     namespace {
         // PIIX4 CMOS RTC through the GT64120 ISA I/O window (KSEG1 alias).
@@ -512,6 +547,8 @@ namespace astia::arch {
         return false;
     }
 
+#endif
+
     // ------------------------------------------------------------- port IO
     // Malta has no programmed-I/O bus; devices are memory mapped.  The shared
     // 16550 driver only touches these when the platform publishes a valid PIO
@@ -534,6 +571,18 @@ namespace astia::arch {
 
     void pio::write32(u16, u32) {}
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+    // ------------------------------------------------------- PCI config
+    // No PCI on the PSP: every function reads as absent.
+    u32 pci_config_read32(pci_bdf, u16) {
+        return 0xffffffffu;
+    }
+
+    void pci_config_write32(pci_bdf, u16, u32) {}
+
+    void pci_config_write8(pci_bdf, u16, u8) {}
+
+#else
     // ------------------------------------------------------- PCI config
     // Malta routes PCI configuration through the GT64120 controller: QEMU's
     // bootloader moves its registers to physical 0x1be0_0000 and uses the
@@ -593,6 +642,8 @@ namespace astia::arch {
 
         pci_config_write32(address, offset & ~3u, word);
     }
+
+#endif
 
     // -------------------------------------------------------------- HPET
     // No HPET on Malta; the ACPI step only calls these when a table exists.
@@ -773,6 +824,7 @@ namespace astia::arch {
         astia_mips_prepare_snapshot[2] = static_cast<u32>(argument0);
         astia_mips_prepare_snapshot[3] = static_cast<u32>(argument1);
 
+#if !defined(ASTIA_MIPS_ALLEGREX)
         astia::plat::mips_malta::malta_console uart =
             astia::plat::mips_malta::malta_console::probe();
 
@@ -784,24 +836,25 @@ namespace astia::arch {
         uart.write(" kernel_sp=0x");
         uart.write_hex(kernel_stack_top, 8);
         uart.write_line("");
+#endif
 
         return true;
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,
                               const user_context* image) {
-        // The bootstrap in context.S hand-decodes these slots; on this
-        // big-endian target the 32-bit O32 register is the low word of the
-        // u64 slot, i.e. offset + 4.  Keep both sides pinned.
-        static_assert(__builtin_offsetof(user_image, epc) + 4 == 0x4c);
-        static_assert(__builtin_offsetof(user_image, status) + 4 == 0x54);
-        static_assert(__builtin_offsetof(user_image, sp) + 4 == 0x5c);
-        static_assert(__builtin_offsetof(user_image, callee) + 4 == 0x64);
-        static_assert(__builtin_offsetof(user_image, ra) + 4 == 0xac);
-        static_assert(__builtin_offsetof(user_image, gp) + 4 == 0xb4);
-        static_assert(__builtin_offsetof(user_image, at) + 4 == 0xcc);
-        static_assert(__builtin_offsetof(user_image, t) + 4 == 0xd4);
-        static_assert(__builtin_offsetof(user_image, t) + 9 * 8 + 4 == 0x11c);
+        // The bootstrap in context.S hand-decodes these u64 slots (it adds
+        // the offset of the low word for the target's byte order).  Keep
+        // both sides pinned.
+        static_assert(__builtin_offsetof(user_image, epc) == 0x48);
+        static_assert(__builtin_offsetof(user_image, status) == 0x50);
+        static_assert(__builtin_offsetof(user_image, sp) == 0x58);
+        static_assert(__builtin_offsetof(user_image, callee) == 0x60);
+        static_assert(__builtin_offsetof(user_image, ra) == 0xa8);
+        static_assert(__builtin_offsetof(user_image, gp) == 0xb0);
+        static_assert(__builtin_offsetof(user_image, at) == 0xc8);
+        static_assert(__builtin_offsetof(user_image, t) == 0xd0);
+        static_assert(__builtin_offsetof(user_image, t) + 9 * 8 == 0x118);
 
         if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
             return false;
@@ -1036,6 +1089,10 @@ extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
     astia::arch::mips::cpu::enable_user_local();
     astia::arch::mips::cpu::write_user_local(user_local);
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+    (void) entry;
+    (void) user_stack_top;
+#else
     astia::plat::mips_malta::malta_console uart =
         astia::plat::mips_malta::malta_console::probe();
 
@@ -1059,6 +1116,7 @@ extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
     uart.write(" status=0x");
     uart.write_hex(astia::arch::mips::cpu::read_status(), 8);
     uart.write_line("");
+#endif
 }
 
 extern "C" void astia_mips_context_start(void (*function)(void*), void* argument) {

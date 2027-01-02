@@ -30,5 +30,9 @@ __kernel_end = __image_end - 0x80000000;
 
 ASSERT(__image_end <= 0x88800000,
        "PSP kernel image must end below 0x88800000 (jpcsp MMIO window)")
-ASSERT((__psp_exception_vector & 0xFFF) == 0,
+/* The bring-up image has its own vector; the generic kernel uses the
+   refill slot of src/arch/mips/exception.S, which Allegrex enters for every
+   exception. */
+ASSERT(DEFINED(__psp_exception_vector) ? (__psp_exception_vector & 0xFFF) == 0
+                                       : (__mips_tlb_refill_vector & 0xFFF) == 0,
        "PSP exception vector must be page aligned (it is EBase)")

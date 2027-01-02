@@ -482,16 +482,18 @@ if (ARCH STREQUAL "mips")
     option(ASTIA_MIPS_GENERIC
             "Build the generic kernel graph for MIPS (link work in progress)" OFF)
 
+    # Allegrex (PSP) differs from MIPS32r2 in the shared arch code: EBase is
+    # CP0 25, there is no TLB, no `wait`, no UserLocal/rdhwr.
+    if (PLATFORM STREQUAL "psp")
+        add_compile_definitions(ASTIA_MIPS_ALLEGREX=1)
+    endif ()
+
     add_subdirectory(arch)
     add_subdirectory(plat/${PLATFORM})
     add_subdirectory(boot/${BOOT})
 
     if (NOT ASTIA_MIPS_GENERIC)
         return()
-    endif ()
-
-    if (PLATFORM STREQUAL "psp")
-        message(FATAL_ERROR "ASTIA_MIPS_GENERIC is not supported for PLATFORM=psp yet")
     endif ()
 
     # Generic kernel graph for MIPS32 Malta.  The port keeps the KSEG0
@@ -543,9 +545,9 @@ if (ARCH STREQUAL "mips")
             elf
             initrd
             mod
-            boot_mips_malta
+            boot_mips_${BOOT}
             acpi
-            plat_mips_malta
+            plat_mips_${PLATFORM}
             util
             libcore
             libcore_freestanding

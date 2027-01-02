@@ -18,3 +18,13 @@ add_library(plat_mips_psp STATIC
 target_include_directories(plat_mips_psp PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include)
+
+# Pieces only the generic kernel graph needs.
+if (ASTIA_MIPS_GENERIC)
+    target_sources(plat_mips_psp PRIVATE
+            psp_console.cpp
+            psp_intc.cpp
+            platform.cpp)
+    target_include_directories(plat_mips_psp PUBLIC
+            ${ASTIA_KERNEL_SOURCE_DIR}/src)
+endif ()

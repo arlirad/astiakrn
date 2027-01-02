@@ -232,42 +232,48 @@ astia_mips_user_bootstrap:
  * user image (src/arch/mips/port.cpp user_image) near the top of this kernel
  * stack and set s0 to its base.  Restore the image and eret to user mode.
  *
- * The image fields are u64 slots but O32 registers are 32-bit: on this
- * big-endian target the low word of a slot at offset O is at O+4.
+ * The image fields are u64 slots but O32 registers are 32-bit: the low word
+ * of a slot at offset O is at O+4 on big-endian Malta and at O on
+ * little-endian Allegrex.
  */
-.equ IMAGE_V0, 0x0c
-.equ IMAGE_V1, 0x14
-.equ IMAGE_A0, 0x1c
-.equ IMAGE_A1, 0x24
-.equ IMAGE_A2, 0x2c
-.equ IMAGE_A3, 0x34
-.equ IMAGE_EPC, 0x4c
-.equ IMAGE_STATUS, 0x54
-.equ IMAGE_SP, 0x5c
-.equ IMAGE_S0, 0x64
-.equ IMAGE_S1, 0x6c
-.equ IMAGE_S2, 0x74
-.equ IMAGE_S3, 0x7c
-.equ IMAGE_S4, 0x84
-.equ IMAGE_S5, 0x8c
-.equ IMAGE_S6, 0x94
-.equ IMAGE_S7, 0x9c
-.equ IMAGE_FP, 0xa4
-.equ IMAGE_RA, 0xac
-.equ IMAGE_GP, 0xb4
-.equ IMAGE_HI, 0xbc
-.equ IMAGE_LO, 0xc4
-.equ IMAGE_AT, 0xcc
-.equ IMAGE_T0, 0xd4
-.equ IMAGE_T1, 0xdc
-.equ IMAGE_T2, 0xe4
-.equ IMAGE_T3, 0xec
-.equ IMAGE_T4, 0xf4
-.equ IMAGE_T5, 0xfc
-.equ IMAGE_T6, 0x104
-.equ IMAGE_T7, 0x10c
-.equ IMAGE_T8, 0x114
-.equ IMAGE_T9, 0x11c
+#if defined(__MIPSEL__)
+.equ IMAGE_LOW, 0
+#else
+.equ IMAGE_LOW, 4
+#endif
+.equ IMAGE_V0, 0x08 + IMAGE_LOW
+.equ IMAGE_V1, 0x10 + IMAGE_LOW
+.equ IMAGE_A0, 0x18 + IMAGE_LOW
+.equ IMAGE_A1, 0x20 + IMAGE_LOW
+.equ IMAGE_A2, 0x28 + IMAGE_LOW
+.equ IMAGE_A3, 0x30 + IMAGE_LOW
+.equ IMAGE_EPC, 0x48 + IMAGE_LOW
+.equ IMAGE_STATUS, 0x50 + IMAGE_LOW
+.equ IMAGE_SP, 0x58 + IMAGE_LOW
+.equ IMAGE_S0, 0x60 + IMAGE_LOW
+.equ IMAGE_S1, 0x68 + IMAGE_LOW
+.equ IMAGE_S2, 0x70 + IMAGE_LOW
+.equ IMAGE_S3, 0x78 + IMAGE_LOW
+.equ IMAGE_S4, 0x80 + IMAGE_LOW
+.equ IMAGE_S5, 0x88 + IMAGE_LOW
+.equ IMAGE_S6, 0x90 + IMAGE_LOW
+.equ IMAGE_S7, 0x98 + IMAGE_LOW
+.equ IMAGE_FP, 0xa0 + IMAGE_LOW
+.equ IMAGE_RA, 0xa8 + IMAGE_LOW
+.equ IMAGE_GP, 0xb0 + IMAGE_LOW
+.equ IMAGE_HI, 0xb8 + IMAGE_LOW
+.equ IMAGE_LO, 0xc0 + IMAGE_LOW
+.equ IMAGE_AT, 0xc8 + IMAGE_LOW
+.equ IMAGE_T0, 0xd0 + IMAGE_LOW
+.equ IMAGE_T1, 0xd8 + IMAGE_LOW
+.equ IMAGE_T2, 0xe0 + IMAGE_LOW
+.equ IMAGE_T3, 0xe8 + IMAGE_LOW
+.equ IMAGE_T4, 0xf0 + IMAGE_LOW
+.equ IMAGE_T5, 0xf8 + IMAGE_LOW
+.equ IMAGE_T6, 0x100 + IMAGE_LOW
+.equ IMAGE_T7, 0x108 + IMAGE_LOW
+.equ IMAGE_T8, 0x110 + IMAGE_LOW
+.equ IMAGE_T9, 0x118 + IMAGE_LOW
 
 .align 2
 .global astia_mips_user_fork_bootstrap

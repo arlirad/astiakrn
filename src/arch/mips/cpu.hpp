@@ -109,6 +109,25 @@ namespace astia::arch::mips::cpu {
         return value;
     }
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+    // Allegrex keeps EBase in CP0 register 25 and has one vector at EBase
+    // + 0.  Its mfc0/mtc0 have no select field, and `wait` is `halt`.
+    inline u32 read_ebase() {
+        u32 value = 0;
+
+        __asm__ volatile("mfc0 %0, $25" : "=r"(value) : : "memory");
+
+        return value;
+    }
+
+    inline void write_ebase(u32 value) {
+        __asm__ volatile("mtc0 %0, $25\n\tsync" : : "r"(value) : "memory");
+    }
+
+    inline void wait_instruction() {
+        __asm__ volatile(".word 0x70000000" ::: "memory"); // halt
+    }
+#else
     inline u32 read_ebase() {
         u32 value = 0;
 
@@ -131,10 +150,19 @@ namespace astia::arch::mips::cpu {
         __asm__ volatile(".set push\n\t.set mips32r2\n\twait\n\t.set pop" ::: "memory");
     }
 
+#endif
+
     inline void exception_return() {
         __asm__ volatile(".set push\n\t.set mips32r2\n\teret\n\t.set pop" ::: "memory");
     }
 
+#if defined(ASTIA_MIPS_ALLEGREX)
+    // No UserLocal and no rdhwr on Allegrex.  PSP userspace uses emulated
+    // TLS for now, so the thread pointer is not published anywhere.
+    inline void write_user_local(u32) {}
+
+    inline void enable_user_local() {}
+#else
     inline void write_user_local(u32 value) {
         __asm__ volatile(".set push\n\t.set mips32r2\n\tmtc0 %0, $4, 2\n\t.set pop"
                          :
@@ -155,6 +183,8 @@ namespace astia::arch::mips::cpu {
                          : "r"(value)
                          : "memory");
     }
+
+#endif
 
     inline u32 read_page_mask() {
         u32 value = 0;

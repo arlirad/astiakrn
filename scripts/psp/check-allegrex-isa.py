@@ -12,8 +12,11 @@ Checks raw encodings in executable sections. Data embedded in .text (jump
 tables, literal pools) could produce false positives; the MIPS back end
 doesn't put any there for o32 -mno-abicalls.
 
-The cache op whitelist matches jpcsp's decoder (Decoder.java table_11): ops
-0x00-0x03 and 0x0C-0x13 are not Allegrex operations.
+The cache op whitelist is what the PSP firmware uses, as jpcsp decodes it
+(Decoder.java table_11): 0x01/0x03 are the two halves of the firmware's
+icache invalidate-all loop, 0x04-0x0B the icache index/hit/fill ops,
+0x14-0x1F the dcache ones. The remaining encodings decode to jpcsp's generic
+ICACHE/DCACHE stubs and do nothing there; nothing known uses them.
 """
 
 import struct
@@ -21,7 +24,7 @@ import sys
 
 SHF_EXECINSTR = 0x4
 
-ALLEGREX_CACHE_OPS = set(range(0x04, 0x0C)) | set(range(0x14, 0x20))
+ALLEGREX_CACHE_OPS = {0x01, 0x03} | set(range(0x04, 0x0C)) | set(range(0x14, 0x20))
 
 
 def check_word(w: int):

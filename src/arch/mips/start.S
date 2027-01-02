@@ -16,6 +16,14 @@
 .global _start
 .type _start, @function
 _start:
+#if defined(ASTIA_MIPS_ALLEGREX)
+    /* The PSP IPL enters with Status.ERL set, and Allegrex (jpcsp too)
+       takes no interrupts while it is. Clear ERL, EXL, IE and BEV. */
+    mfc0 $t0, $12
+    li $t1, ~0x00400007
+    and $t0, $t0, $t1
+    mtc0 $t0, $12
+#endif
     move $s0, $a0
     move $s1, $a1
     move $s2, $a2
@@ -65,7 +73,11 @@ _start:
     nop
 
 3:
+#if defined(ASTIA_MIPS_ALLEGREX)
+    .word 0x70000000 /* halt: Allegrex has no wait */
+#else
     wait
+#endif
     b 3b
     nop
 .size _start, . - _start

@@ -4,8 +4,14 @@
 Each 4 KiB block is a KIRK CMD1 envelope. Its payload decrypts to
     u32 addr, u32 length, u32 entry, u32 checksum, data[length]
 The loader copies data to addr and stops after the first block whose entry
-is nonzero, so only the last block carries the entry point. Blocks must be
-address-contiguous.
+is nonzero, so only the last block carries the entry point. The pre-IPL
+expects address-contiguous blocks; jpcsp only logs a gap and loads the block
+anyway.
+
+--skip-zero leaves out 4 KiB pages that are all zero. That relies on the
+target RAM starting zeroed, which holds for jpcsp but not for hardware.
+--initrd FILE@ADDR appends a blob at ADDR behind a 16-byte header
+("ASTIAIRD", u32 size, u32 0), which the PSP generic kernel looks for.
 
 jpcsp's loader is reboot.java loadKbooti(). It reads at most 1024 blocks, and
 it only logs a bad CMAC, but real hardware rejects one, so the CMACs here are
@@ -54,7 +60,7 @@ def openssl_cmac(key: bytes, data: bytes) -> bytes:
 
 
 def load_elf(path: str):
-    """Return (entry, base, flat image) from the PT_LOAD file contents."""
+    """Return (entry, [(vaddr, bytes)]) from the PT_LOAD file contents."""
     blob = open(path, "rb").read()
     if blob[:4] != b"\x7fELF":
         sys.exit(f"{path}: not an ELF file")
@@ -80,7 +86,24 @@ def load_elf(path: str):
     image = bytearray(end - base)
     for vaddr, data in segments:
         image[vaddr - base:vaddr - base + len(data)] = data
-    return e_entry, base, bytes(image)
+    return e_entry, [(base, bytes(image))]
+
+
+def split_nonzero(base: int, image: bytes, page: int = 0x1000):
+    """Split an image into runs, dropping page-aligned all-zero pages."""
+    runs = []
+    start = None
+    for offset in range(0, len(image), page):
+        chunk = image[offset:offset + page]
+        if any(chunk):
+            if start is None:
+                start = offset
+        elif start is not None:
+            runs.append((base + start, image[start:offset]))
+            start = None
+    if start is not None:
+        runs.append((base + start, image[start:]))
+    return runs
 
 
 def pack_block(addr: int, data: bytes, entry: int, checksum: int, enc_keys: bytes) -> bytes:
@@ -102,42 +125,64 @@ def pack_block(addr: int, data: bytes, entry: int, checksum: int, enc_keys: byte
     return block + b"\0" * (BLOCK_SIZE - len(block))
 
 
+def parse_initrd(text: str):
+    path, _, addr = text.rpartition("@")
+    if not path:
+        raise argparse.ArgumentTypeError("expected FILE@ADDR")
+    return path, int(addr, 0)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("elf")
     ap.add_argument("output")
     ap.add_argument("--entry", type=lambda s: int(s, 0), help="override the ELF entry point")
+    ap.add_argument("--skip-zero", action="store_true", help="drop all-zero 4 KiB pages")
+    ap.add_argument("--initrd", type=parse_initrd, metavar="FILE@ADDR")
     args = ap.parse_args()
 
-    entry, base, image = load_elf(args.elf)
+    entry, runs = load_elf(args.elf)
     if args.entry is not None:
         entry = args.entry
     if entry == 0:
         sys.exit("entry point is 0, and the loader treats 0 as 'more blocks follow'")
 
-    chunks = [image[i:i + MAX_DATA] for i in range(0, len(image), MAX_DATA)]
+    if args.skip_zero:
+        runs = [r for base, image in runs for r in split_nonzero(base, image)]
+
+    if args.initrd is not None:
+        path, addr = args.initrd
+        blob = open(path, "rb").read()
+        runs.append((addr, b"ASTIAIRD" + struct.pack("<II", len(blob), 0) + blob))
+
+    chunks = []  # (addr, data)
+    for base, image in runs:
+        for i in range(0, len(image), MAX_DATA):
+            chunks.append((base + i, image[i:i + MAX_DATA]))
     # jpcsp ignores a kbooti.bin of one block or less.
     if len(chunks) == 1:
+        addr, image = chunks[0]
         half = (len(image) // 2 + 3) & ~3
-        chunks = [image[:half], image[half:]]
+        chunks = [(addr, image[:half]), (addr + half, image[half:])]
     if len(chunks) > MAX_BLOCKS:
-        sys.exit(f"image is {len(image):#x} bytes, {len(chunks)} blocks; the loader reads at most "
+        total = sum(len(c) for _, c in chunks)
+        sys.exit(f"payload is {total:#x} bytes, {len(chunks)} blocks; the loader reads at most "
                  f"{MAX_BLOCKS} ({MAX_BLOCKS * MAX_DATA:#x} bytes)")
 
     enc_keys = openssl_cbc(KIRK1_KEY, AES_KEY + CMAC_KEY)
     out = bytearray()
-    addr = base
     checksum = 0
-    for index, chunk in enumerate(chunks):
+    for index, (addr, chunk) in enumerate(chunks):
         last = index == len(chunks) - 1
         out += pack_block(addr, chunk, entry if last else 0, checksum, enc_keys)
         padded = chunk + b"\0" * (-len(chunk) % 4)
         checksum = sum(struct.unpack(f"<{len(padded) // 4}I", padded)) & 0xFFFFFFFF
-        addr += len(chunk)
 
     with open(args.output, "wb") as f:
         f.write(out)
-    print(f"{args.output}: {len(chunks)} blocks, {base:#010x}-{base + len(image):#010x}, entry {entry:#010x}")
+    lo = min(a for a, _ in chunks)
+    hi = max(a + len(c) for a, c in chunks)
+    print(f"{args.output}: {len(chunks)} blocks, {lo:#010x}-{hi:#010x}, entry {entry:#010x}")
 
 
 if __name__ == "__main__":
