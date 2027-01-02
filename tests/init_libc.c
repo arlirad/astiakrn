@@ -9852,6 +9852,58 @@ int main(int argc, char** argv) {
         mark("astia: setpgid exec ok\n");
     }
 
+    /* A zombie stays in its process group until it is reaped.  dash's
+       pipeline depends on it: `echo a | tr` puts tr into the group echo
+       created, and echo has usually exited by then. */
+    {
+        const struct timespec settle = {0, 50 * 1000 * 1000};
+
+        int  exit_pipe[2];
+        int  status = 0;
+        char byte   = 0;
+
+        if (pipe(exit_pipe) != 0)
+            return 713;
+
+        const pid_t leader = fork();
+        if (leader < 0)
+            return 714;
+
+        if (leader == 0) {
+            close(exit_pipe[0]);
+            _Exit(setpgid(0, 0) == 0 ? 0 : 1);
+        }
+
+        close(exit_pipe[1]);
+
+        /* EOF once the leader's descriptors are gone; left unreaped. */
+        if (read(exit_pipe[0], &byte, 1) != 0)
+            return 715;
+
+        close(exit_pipe[0]);
+        (void) nanosleep(&settle, NULL);
+
+        const pid_t member = fork();
+        if (member < 0)
+            return 716;
+
+        if (member == 0)
+            _Exit(setpgid(0, leader) == 0 && getpgrp() == leader ? 0 : 1);
+
+        if (waitpid(member, &status, 0) != member || !WIFEXITED(status) ||
+            WEXITSTATUS(status) != 0) {
+            (void) waitpid(leader, NULL, 0);
+
+            return 717;
+        }
+
+        if (waitpid(leader, &status, 0) != leader || !WIFEXITED(status) ||
+            WEXITSTATUS(status) != 0)
+            return 718;
+
+        mark("astia: setpgid zombie group ok\n");
+    }
+
     /* 54: open(O_CREAT) and mkdir honor the process umask. */
     {
         static const char file[] = "/tmp/umask_create_file";
