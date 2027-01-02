@@ -2584,9 +2584,22 @@ namespace astia::ext4 {
 
         const u32 max_entry_bytes = _io.max_transfer >= size ? _io.max_transfer : size;
 
-        if (_io.read_batch == nullptr) {
+        bool staged = false;
+
+        if (_hooks.active != nullptr && _hooks.has_staged != nullptr &&
+            _hooks.active(_hooks.context)) {
             for (u32 i = 0; i < count; ++i) {
-                if (!task_ok(co_await read_home_block_async(
+                if (_hooks.has_staged(_hooks.context, blocks[i])) {
+                    staged = true;
+
+                    break;
+                }
+            }
+        }
+
+        if (_io.read_batch == nullptr || staged) {
+            for (u32 i = 0; i < count; ++i) {
+                if (!task_ok(co_await read_block_async(
                         blocks[i], output + static_cast<usz>(i) * size, token)))
                     co_return false;
             }
