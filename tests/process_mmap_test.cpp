@@ -319,6 +319,7 @@ ASTIA_TEST(process_mmap_noreserve_defers_anonymous_frames) {
     ASTIA_CHECK(base != 0);
 
     auto* region = p->find_region(base);
+
     ASTIA_CHECK(region != nullptr);
     ASTIA_CHECK(region->backing != nullptr);
     ASTIA_CHECK(region->backing->lazy());

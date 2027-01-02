@@ -772,6 +772,7 @@ namespace astia::proc {
         // same demand-zero backing already supports growing user stacks.
         const bool lazy =
             has(flags, map_flags::stack) || has(flags, map_flags::noreserve);
+
         auto* region = lazy ? mm::phys_region::create_lazy(pages)
                             : mm::phys_region::create(pages, true);
         if (region == nullptr)
