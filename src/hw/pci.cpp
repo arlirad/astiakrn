@@ -39,7 +39,12 @@ namespace astia::hw {
         }
     } // namespace
 
-    pci_device_info::pci_device_info(const pci_device& value) : value_(value) {
+    pci_device_info::pci_device_info(const pci_device& value)
+        : pci_device_info(value, {}) {}
+
+    pci_device_info::pci_device_info(const pci_device&         value,
+                                     const pci_interrupt_info& msi_interrupt)
+        : value_(value), _msi_interrupt(msi_interrupt) {
         char name[node::max_name];
 
         format_pci_name(value, name);
@@ -755,7 +760,9 @@ namespace astia::hw {
             return true;
         }
 
-        void parse_interrupt_capability(pci_device& device, const pci_capability& cap) {
+        void parse_interrupt_capability(pci_device&           device,
+                                        pci_interrupt_info&   msi_interrupt,
+                                        const pci_capability& cap) {
             if (cap.id == capability_msi) {
                 u16 control = 0;
 
@@ -786,7 +793,7 @@ namespace astia::hw {
                 // Keep the MSI capability even when MSI-X is also present:
                 // the shared IRQ layer falls back to MSI if MSI-X cannot be
                 // routed.  MSI-X remains the primary descriptor when found.
-                device.msi_interrupt = info;
+                msi_interrupt = info;
 
                 if (!device.interrupt.present || !device.interrupt.msix) {
                     device.interrupt         = info;
@@ -817,11 +824,11 @@ namespace astia::hw {
             }
         }
 
-        bool describe_caps(pci_device& device) {
+        bool describe_caps(pci_device& device, pci_interrupt_info& msi_interrupt) {
             device.capability_count  = 0;
             device.extended_count    = 0;
             device.interrupt         = {};
-            device.msi_interrupt     = {};
+            msi_interrupt            = {};
             device.interrupt_blocker = pci_interrupt_blocker::no_capability;
 
             if ((device.status & capability_bit) != 0) {
@@ -859,7 +866,8 @@ namespace astia::hw {
                         device.capabilities[device.capability_count++] = {id, pointer,
                                                                           next};
 
-                    parse_interrupt_capability(device, {id, pointer, next});
+                    parse_interrupt_capability(device, msi_interrupt,
+                                               {id, pointer, next});
 
                     pointer = next;
                 }
@@ -942,8 +950,10 @@ namespace astia::hw {
             return true;
         }
 
-        bool describe(pci_bdf address, pci_device& result) {
+        bool describe(pci_bdf address, pci_device& result,
+                      pci_interrupt_info& msi_interrupt) {
             result          = pci_device{};
+            msi_interrupt   = {};
             result.bdf      = address;
             result.bus      = address.bus;
             result.device   = address.device;
@@ -971,7 +981,7 @@ namespace astia::hw {
             result.bus_master_enabled = (result.command & command_bus_master) != 0;
             result.memory_enabled     = (result.command & command_memory) != 0;
 
-            return describe_bars(result) && describe_caps(result);
+            return describe_bars(result) && describe_caps(result, msi_interrupt);
         }
     }
 
@@ -1113,9 +1123,15 @@ namespace astia::hw {
     }
 
     mm::shptr<pci_device_info> pci_registry::add_shared(const pci_device& value) {
+        return add_shared(value, {});
+    }
+
+    mm::shptr<pci_device_info>
+    pci_registry::add_shared(const pci_device&         value,
+                             const pci_interrupt_info& msi_interrupt) {
         // Allocate before taking the lock: the heap may block, the lock may
         // not be held across it.
-        mm::shptr<pci_device_info> node(new pci_device_info(value));
+        mm::shptr<pci_device_info> node(new pci_device_info(value, msi_interrupt));
 
         if (!node)
             return {};
@@ -1241,9 +1257,10 @@ namespace astia::hw {
                         current_vendor == 0xffffu)
                         continue;
 
-                    pci_device described{};
+                    pci_device         described{};
+                    pci_interrupt_info msi_interrupt{};
 
-                    if (!describe(address, described) ||
+                    if (!describe(address, described, msi_interrupt) ||
                         (filter != nullptr && !filter(described)))
                         continue;
 
@@ -1255,7 +1272,8 @@ namespace astia::hw {
                         continue;
 
                     mm::shptr<pci_device_info> added =
-                        di::current().resolve<pci_registry>()->add_shared(described);
+                        di::current().resolve<pci_registry>()->add_shared(described,
+                                                                          msi_interrupt);
                     if (!added) {
                         release_device_resources(described.bdf);
 
@@ -1462,7 +1480,9 @@ namespace astia::hw {
     }
 
     bool pci_refresh_capabilities(pci_device& device) {
-        return describe_caps(device);
+        pci_interrupt_info ignored{};
+
+        return describe_caps(device, ignored);
     }
 
     pci_interrupt_capability pci_interrupt_capability_of(const pci_device& device) {

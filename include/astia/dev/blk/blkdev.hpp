@@ -44,12 +44,6 @@ namespace astia::dev::blk {
             return _block_size;
         }
 
-        /// Largest single transfer the backend accepts, or 0 when callers
-        /// should stay within one block.
-        virtual u32 max_transfer() const {
-            return 0;
-        }
-
         /// Where an offset really lives: the device that performs the I/O
         /// and the offset within it.  A window device adds its shift, so cache
         /// keys and limits apply once, at the physical device.
@@ -82,6 +76,13 @@ namespace astia::dev::blk {
         protected:
         virtual long read_blocks(void* buffer, u32 length, u64 offset) = 0;
         virtual long write_blocks(const void* buffer, u32 length, u64 offset);
+
+        public:
+        /// Largest single transfer the backend accepts, or 0 when callers
+        /// should stay within one block.
+        virtual u32 max_transfer() const {
+            return 0;
+        }
 
         protected:
         /// Bounds and block alignment, as a device needs them.

@@ -384,10 +384,10 @@ namespace astia::dev {
     }
 
     bool pci_irq::claim_msi() {
-        if (_device == nullptr || astia::hw::pci_msi_capability(*_device) == nullptr)
+        if (_device == nullptr || _msi_capability == nullptr)
             return false;
 
-        if (!_msi_route.request(*_device, &pci_irq::vector_entry, this))
+        if (!_msi_route.request(*_device, *_msi_capability, &pci_irq::vector_entry, this))
             return false;
 
         if (!_msi_route.program() || !_msi_route.enable()) {
@@ -532,7 +532,8 @@ namespace astia::dev {
                 return false;
 
             if (_device == &device) {
-                _device_ref = info;
+                _device_ref     = info;
+                _msi_capability = astia::hw::pci_msi_capability(*info);
 
                 return true;
             }
@@ -556,9 +557,10 @@ namespace astia::dev {
             if (!released)
                 return false;
 
-            retired     = _device_ref;
-            _device_ref = info;
-            _device     = &device;
+            retired         = _device_ref;
+            _device_ref     = info;
+            _device         = &device;
+            _msi_capability = astia::hw::pci_msi_capability(*info);
 
             _prefer_polled = false;
         }

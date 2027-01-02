@@ -406,8 +406,9 @@ namespace astia::hw {
         return *this;
     }
 
-    bool pci_msi_route::request(pci_device&                    device,
+    bool pci_msi_route::request(pci_device& device, const pci_interrupt_info& capability,
                                 arch::interrupt_vector_handler handler, void* context) {
+        (void) capability;
         ++route.msi_request_calls;
 
         if (!route.msi_request_result)
@@ -647,17 +648,21 @@ ASTIA_TEST(pci_irq_falls_back_from_msix_to_msi) {
 
     astia::hw::pci_device device{};
 
-    device.interrupt.present          = true;
-    device.interrupt.msix             = true;
-    device.interrupt.vector_count     = 1;
-    device.interrupt.capability       = 0x60;
-    device.msi_interrupt.present      = true;
-    device.msi_interrupt.msix         = false;
-    device.msi_interrupt.vector_count = 1;
-    device.msi_interrupt.capability   = 0x50;
+    device.interrupt.present      = true;
+    device.interrupt.msix         = true;
+    device.interrupt.vector_count = 1;
+    device.interrupt.capability   = 0x60;
 
-    astia::dev::pci_irq source{device};
-    dispatch_listener   listener{};
+    astia::hw::pci_interrupt_info msi{};
+
+    msi.present      = true;
+    msi.msix         = false;
+    msi.vector_count = 1;
+    msi.capability   = 0x50;
+
+    astia::dev::pci_irq source{device, &msi};
+
+    dispatch_listener listener{};
 
     listener.use(source);
 
