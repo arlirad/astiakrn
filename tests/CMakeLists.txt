@@ -1110,6 +1110,8 @@ target_compile_options(astia_clock_syscalls_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_clock_syscalls_test PRIVATE -Wl,--gc-sections)
 astia_add_test_label(astia_clock_syscalls_test "deterministic;sys")
+astia_add_host_test(astia_getcpu_syscall_test getcpu_syscall_test.cpp)
+astia_add_test_label(astia_getcpu_syscall_test "deterministic;sys;proc")
 astia_add_host_test(astia_times_syscall_test times_syscall_test.cpp)
 target_compile_options(astia_times_syscall_test PRIVATE
         -ffunction-sections -fdata-sections)
