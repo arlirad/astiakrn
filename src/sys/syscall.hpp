@@ -117,11 +117,12 @@ namespace astia::sys {
         madvise               = 96,
         sigqueue              = 97,
         sysctl                = 98,
+        getcpu                = 99,
     };
 
     /// The highest assigned id: the dispatch selftest probes one past it, so
     /// every new syscall must move this forward together with the enum.
-    inline constexpr syscall_id last_assigned_syscall = syscall_id::sysctl;
+    inline constexpr syscall_id last_assigned_syscall = syscall_id::getcpu;
 
     /// How many registers the ABI hands every trap — and so the most
     /// arguments any handler can be given.
