@@ -11,6 +11,7 @@
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/address_space.hpp>
 
 #include "task_host.hpp"
 #include "test.hpp"
@@ -607,6 +608,33 @@ namespace astia::arch {
         return fake_page_map_ready;
     }
 } // namespace astia::arch
+
+namespace astia::mm {
+    address_space::~address_space() = default;
+
+    address_space address_space::kernel() {
+        return address_space(astia::arch::kernel_page_map(), false);
+    }
+
+    bool address_space::attached() const {
+        return _native != nullptr;
+    }
+
+    bool address_space::valid() const {
+        return attached();
+    }
+
+    bool address_space::map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags) {
+        return valid() &&
+               static_cast<astia::arch::page_map*>(_native)->map(
+                   virt, phys, count,
+                   static_cast<astia::arch::page_flags>(static_cast<u64>(flags)));
+    }
+
+    bool address_space::unmap(vaddr_t virt) {
+        return valid() && static_cast<astia::arch::page_map*>(_native)->unmap(virt);
+    }
+} // namespace astia::mm
 
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, astia::u32) {}
