@@ -13,15 +13,19 @@ namespace astia::proc::syscalls {
             (void) cache;
 
             if (!cpu.null()) {
-                const u32  cpu_value = arch::cpu::current_index();
+                const u32 cpu_value = arch::cpu::current_index();
+
                 const auto validated = cpu.validate();
+
                 if (!validated || !sys::copy_out(validated.value.bytes(), &cpu_value))
                     return -EFAULT;
             }
 
             if (!node.null()) {
-                const u32  numa_node = 0;
+                const u32 numa_node = 0;
+
                 const auto validated = node.validate();
+
                 if (!validated || !sys::copy_out(validated.value.bytes(), &numa_node))
                     return -EFAULT;
             }
