@@ -49,6 +49,10 @@ elseif (ARCH STREQUAL "ppc64")
     list(APPEND _gfx_sources
             ppc64_stub.cpp)
     set(_astia_gfx_backend ppc64_stub.cpp)
+elseif (ARCH STREQUAL "riscv64")
+    list(APPEND _gfx_sources
+            riscv64_stub.cpp)
+    set(_astia_gfx_backend riscv64_stub.cpp)
 endif ()
 
 # Every port must select a backend.  A merge that drops a branch is otherwise
