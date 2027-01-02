@@ -2,8 +2,8 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/mm/phys_region.hpp>
-#include <astia/mm/pinned_buffer.hpp>
 #include <astia/mm/phys_window.hpp>
+#include <astia/mm/pinned_buffer.hpp>
 
 #include "mm_arena.hpp"
 #include "test.hpp"
@@ -124,7 +124,9 @@ ASTIA_TEST(phys_region_lazy_allocates_pages_on_demand) {
     ASTIA_CHECK(region != nullptr);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
     ASTIA_CHECK(region->page_base(0) == astia::mm::allocator::invalid_frame);
+
     astia::mm::phys_window window;
+
     ASTIA_CHECK(page_address(*region, 0, window) == nullptr);
 
     bool created = false;
@@ -209,6 +211,7 @@ ASTIA_TEST(phys_region_copy_page_is_reversible) {
     ASTIA_CHECK(region != nullptr);
 
     astia::mm::phys_window window;
+
     static_cast<astia::u8*>(page_address(*region, 0, window))[0] = 0x5a;
 
     auto* copy = region->copy_page(0);

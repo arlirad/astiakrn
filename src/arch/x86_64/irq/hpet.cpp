@@ -20,13 +20,13 @@ namespace astia::arch::hpet {
         constexpr u64 config_enable    = 1ull << 0;
         constexpr u64 config_legacy_rt = 1ull << 1;
 
-        volatile u64* regs             = nullptr;
-        u64           hz               = 0;
-        u64           period_fs        = 0;
-        u32           comparator_count = 0;
-        bool          wide_counter     = false;
-        u64           start_counter    = 0;
-        mm::kernel_mapping* mapping   = nullptr;
+        volatile u64*       regs             = nullptr;
+        u64                 hz               = 0;
+        u64                 period_fs        = 0;
+        u32                 comparator_count = 0;
+        bool                wide_counter     = false;
+        u64                 start_counter    = 0;
+        mm::kernel_mapping* mapping          = nullptr;
     } // namespace
 
     bool initialize(u64 physical_base) {
@@ -37,12 +37,14 @@ namespace astia::arch::hpet {
             return false;
 
         auto* owned_mapping = new mm::kernel_mapping{};
+
         if (owned_mapping == nullptr ||
-            !owned_mapping->map(
-                physical_base, mm::page_size,
-                mm::mapping_flags::present | mm::mapping_flags::writable |
-                    mm::mapping_flags::cache_disable | mm::mapping_flags::no_execute)) {
+            !owned_mapping->map(physical_base, mm::page_size,
+                                mm::mapping_flags::present | mm::mapping_flags::writable |
+                                    mm::mapping_flags::cache_disable |
+                                    mm::mapping_flags::no_execute)) {
             delete owned_mapping;
+
             return false;
         }
 

@@ -111,13 +111,13 @@ namespace astia::gfx {
         u64         _hostmem_physical  = 0;
         u64         _hostmem_length    = 0;
 
-        u64  _queue_frame  = 0;
+        u64                _queue_frame = 0;
         mm::kernel_mapping _queue_mapping;
-        u8*  _queue_memory = nullptr;
-        u16  _queue_size   = 0;
-        u16  _avail_index  = 0;
-        u16  _used_index   = 0;
-        bool _present      = false;
+        u8*                _queue_memory = nullptr;
+        u16                _queue_size   = 0;
+        u16                _avail_index  = 0;
+        u16                _used_index   = 0;
+        bool               _present      = false;
 
         static constexpr u32 max_capsets = 8;
         static constexpr u32 max_objects = 256;

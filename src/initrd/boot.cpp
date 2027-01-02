@@ -8,23 +8,23 @@
 namespace astia::initrd {
     namespace {
         struct boot_state {
-            bool              attempted = false;
-            bool              ready     = false;
-            bool              owned     = false;
-            u64               physical  = 0;
-            usz               frames    = 0;
+            bool               attempted = false;
+            bool               ready     = false;
+            bool               owned     = false;
+            u64                physical  = 0;
+            usz                frames    = 0;
             mm::kernel_mapping source_mapping;
             mm::kernel_mapping storage_mapping;
-            archive_container container = archive_container::raw;
-            decode_error      error     = decode_error::ok;
-            archive           value{};
-            usz               source_size = 0;
-            usz               stored_size = 0;
+            archive_container  container = archive_container::raw;
+            decode_error       error     = decode_error::ok;
+            archive            value{};
+            usz                source_size = 0;
+            usz                stored_size = 0;
         };
 
         boot_state& state() {
             alignas(boot_state) static u8 storage[sizeof(boot_state)];
-            static boot_state* value = nullptr;
+            static boot_state*            value = nullptr;
 
             if (value == nullptr)
                 value = new (storage) boot_state{};
@@ -80,6 +80,7 @@ namespace astia::initrd {
                     mm::mapping_flags::present | mm::mapping_flags::writable |
                         mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
                 mm::kernel_frames().release(physical, frames);
+
                 boot.error = decode_error::allocation;
 
                 return false;
@@ -132,17 +133,17 @@ namespace astia::initrd {
             return false;
         }
 
-        if (!boot.source_mapping.map(
-                physical, length,
-                mm::mapping_flags::present | mm::mapping_flags::global |
-                    mm::mapping_flags::no_execute)) {
+        if (!boot.source_mapping.map(physical, length,
+                                     mm::mapping_flags::present |
+                                         mm::mapping_flags::global |
+                                         mm::mapping_flags::no_execute)) {
             boot.error = decode_error::allocation;
 
             return false;
         }
 
-        const span<const u8> bytes(static_cast<const u8*>(boot.source_mapping.mapped_address()),
-                                   length);
+        const span<const u8> bytes(
+            static_cast<const u8*>(boot.source_mapping.mapped_address()), length);
 
         boot.container   = detect_container(bytes);
         boot.source_size = length;

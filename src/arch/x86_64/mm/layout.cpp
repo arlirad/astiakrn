@@ -25,6 +25,7 @@ namespace astia::arch {
     bool direct_map_contains(u64 physical, u64 size) {
         (void) physical;
         (void) size;
+
         return false;
     }
 

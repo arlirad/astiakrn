@@ -49,6 +49,7 @@ namespace astia::proc {
     bool write_tls_payload(mm::phys_region& region, const tls_arena& layout, u64 offset,
                            span<const u8> source) {
         usz done = 0;
+
         mm::phys_window window;
 
         while (done < source.size()) {
@@ -64,6 +65,7 @@ namespace astia::proc {
                 return false;
 
             auto* target = static_cast<u8*>(window.address());
+
             usz chunk = mm::phys_region::frame_size - page_offset;
 
             if (chunk > source.size() - done)

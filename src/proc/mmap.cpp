@@ -343,8 +343,8 @@ namespace astia::proc {
         out.identity = static_cast<mm::shptr<mm::phys_region_identity>&&>(identity);
         out.offset   = static_cast<usz>(addr & (page_bytes - 1));
         out.page     = page;
-        out.word     = reinterpret_cast<u32*>(
-            static_cast<u8*>(out.mapping.address()) + out.offset);
+        out.word =
+            reinterpret_cast<u32*>(static_cast<u8*>(out.mapping.address()) + out.offset);
 
         return 0;
     }
@@ -602,9 +602,8 @@ namespace astia::proc {
                 continue;
             }
 
-            if (!transaction.map(
-                    base + page * page_bytes, frame, 1,
-                    mm::mapping_flags_from_bits(static_cast<u64>(flags4)))) {
+            if (!transaction.map(base + page * page_bytes, frame, 1,
+                                 mm::mapping_flags_from_bits(static_cast<u64>(flags4)))) {
                 {
                     arch::interrupt_spinlock_guard guard(_mmap_lock);
                     mmap_region**                  link = &_mmap_regions;
@@ -1020,6 +1019,7 @@ namespace astia::proc {
                 co_return -ENOMEM;
 
             bool io_ok = true;
+
             mm::phys_window window;
 
             for (u64 page = 0; page < valid && io_ok; ++page) {
@@ -1029,12 +1029,13 @@ namespace astia::proc {
 
                 if (!region->map_page(window, static_cast<usz>(page))) {
                     io_ok = false;
+
                     break;
                 }
 
                 auto got = co_await file->read(
-                    span<u8>(static_cast<u8*>(window.address()), static_cast<usz>(chunk)), at,
-                    {});
+                    span<u8>(static_cast<u8*>(window.address()), static_cast<usz>(chunk)),
+                    at, {});
 
                 io_ok = got && got.value >= 0 && static_cast<u64>(got.value) == chunk;
             }

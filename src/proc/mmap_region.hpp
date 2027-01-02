@@ -22,6 +22,7 @@ namespace astia::proc {
             backing  = nullptr;
             identity = {};
             word     = nullptr;
+
             mapping.release();
 
             if (region != nullptr)

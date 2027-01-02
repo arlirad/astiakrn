@@ -142,8 +142,8 @@ ASTIA_TEST(i686_page_map_new_user_slot_is_user_accessible) {
     // carry the user bit, not only the PTE - the CPU checks U/S at every
     // level, so a supervisor upper entry faults the first ring-3 access even
     // though the PTE is user.
-    ASTIA_CHECK(
-        map.map(0x10000000, 0x00200000, 1, page_flags::present | page_flags::writable | page_flags::user));
+    ASTIA_CHECK(map.map(0x10000000, 0x00200000, 1,
+                        page_flags::present | page_flags::writable | page_flags::user));
     ASTIA_CHECK(map.user_accessible(0x10000000));
 }
 
@@ -157,8 +157,8 @@ ASTIA_TEST(i686_page_map_protect_upgrades_user_pde) {
 
     // Making the page user must upgrade every level too, or ring 3 still
     // faults.
-    ASTIA_CHECK(map.protect(0x10000000, 1, page_flags::present | page_flags::writable |
-                                           page_flags::user));
+    ASTIA_CHECK(map.protect(
+        0x10000000, 1, page_flags::present | page_flags::writable | page_flags::user));
     ASTIA_CHECK(map.user_accessible(0x10000000));
 }
 

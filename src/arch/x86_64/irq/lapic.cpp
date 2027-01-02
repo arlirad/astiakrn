@@ -47,7 +47,7 @@ namespace astia::arch::x86_64 {
         constexpr u32 icr_all_init_deassert = 0x000C0500;
         constexpr u32 icr_all_startup       = 0x000C4600;
 
-        volatile u32* lapic_regs = nullptr; // null until start() maps it
+        volatile u32*       lapic_regs    = nullptr; // null until start() maps it
         mm::kernel_mapping* lapic_mapping = nullptr;
 
         void reg_write(u64 reg, u32 value) {
@@ -127,12 +127,14 @@ namespace astia::arch::x86_64 {
         const u64 base = base_msr & 0xFFFFF000ull;
 
         auto* mapping = new mm::kernel_mapping{};
+
         if (mapping == nullptr ||
             !mapping->map(base, mm::page_size,
                           mm::mapping_flags::present | mm::mapping_flags::writable |
                               mm::mapping_flags::cache_disable |
                               mm::mapping_flags::no_execute)) {
             delete mapping;
+
             return false;
         }
 
@@ -143,8 +145,9 @@ namespace astia::arch::x86_64 {
 
         const u64 measured = calibrate();
         if (measured == 0) {
-            lapic_regs = nullptr;
+            lapic_regs    = nullptr;
             lapic_mapping = nullptr;
+
             delete mapping;
 
             return false;

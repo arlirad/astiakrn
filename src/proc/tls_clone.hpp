@@ -1,8 +1,8 @@
 #pragma once
 
-#include "mmap_region.hpp"
-
 #include <astia/mm/phys_window.hpp>
+
+#include "mmap_region.hpp"
 
 namespace astia::proc {
     /// Two page-index spaces meet at a VMA, and they are not interchangeable:
@@ -102,6 +102,7 @@ namespace astia::proc {
             return false;
 
         auto* page = static_cast<u8*>(copy_window.address());
+
         // The thread pointer is aligned to the image's p_align, which may be
         // smaller than a u64; write the self reference bytewise so the store
         // stays defined for an unaligned TP.

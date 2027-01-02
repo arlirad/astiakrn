@@ -429,7 +429,7 @@ namespace astia::proc {
 
         bool write_user(process* owner, u64 base, u64 top, u64 vaddr, const void* src,
                         usz length) {
-            const auto* bytes = static_cast<const u8*>(src);
+            const auto*     bytes = static_cast<const u8*>(src);
             mm::phys_window window;
 
             if (!window.reserve(1))

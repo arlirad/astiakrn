@@ -426,7 +426,7 @@ namespace astia::sys {
                     break;
             }
 
-            const auto* from = static_cast<const u8*>(source);
+            const auto*     from = static_cast<const u8*>(source);
             mm::phys_window window;
 
             usz copied = 0;
@@ -439,6 +439,7 @@ namespace astia::sys {
                     return false;
 
                 auto* target = static_cast<u8*>(window.mapped_address());
+
                 const usz within = static_cast<usz>(address - page);
                 usz       chunk  = mm::page_size - within;
 

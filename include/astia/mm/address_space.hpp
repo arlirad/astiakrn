@@ -4,17 +4,17 @@
 
 namespace astia::mm {
     enum class mapping_flags : u64 {
-        none          = 0,
-        present       = 1ull << 0,
-        writable      = 1ull << 1,
-        user          = 1ull << 2,
-        write_through = 1ull << 3,
-        cache_disable = 1ull << 4,
-        global        = 1ull << 5,
-        no_execute    = 1ull << 6,
-        device        = 1ull << 7,
+        none            = 0,
+        present         = 1ull << 0,
+        writable        = 1ull << 1,
+        user            = 1ull << 2,
+        write_through   = 1ull << 3,
+        cache_disable   = 1ull << 4,
+        global          = 1ull << 5,
+        no_execute      = 1ull << 6,
+        device          = 1ull << 7,
         write_combining = 1ull << 8,
-        large         = 1ull << 9,
+        large           = 1ull << 9,
     };
 
     constexpr mapping_flags operator|(mapping_flags a, mapping_flags b) {

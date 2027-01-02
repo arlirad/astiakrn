@@ -163,7 +163,8 @@ ASTIA_TEST(page_map_map_large_page_moves_pat_to_bit_12) {
     auto                 pm   = make_map();
     const astia::paddr_t phys = astia_test::arena_base + 0x400000; // 2 MiB aligned
 
-    ASTIA_CHECK(pm.map(0x200000, phys, 512, (rw | page_flags::write_combining) | page_flags::large));
+    ASTIA_CHECK(pm.map(0x200000, phys, 512,
+                       (rw | page_flags::write_combining) | page_flags::large));
 
     // Walk PML4 -> PDPT -> PD for 0x200000.  Host tests can dereference the
     // table physical addresses because the arena is identity-mapped.
@@ -313,7 +314,8 @@ ASTIA_TEST(page_map_map_large_page_refuses_existing_table) {
     ASTIA_CHECK(pm.map(0x300000, astia_test::arena_base + 0x300000, 1, rw));
     // 0x200000..0x400000 already has a page table, so a 2 MiB leaf cannot
     // replace it.
-    ASTIA_CHECK(!pm.map(0x200000, astia_test::arena_base + 0x800000, 512, (rw) | page_flags::large));
+    ASTIA_CHECK(!pm.map(0x200000, astia_test::arena_base + 0x800000, 512,
+                        (rw) | page_flags::large));
 }
 
 ASTIA_TEST(page_map_maps_higher_half) {
@@ -343,7 +345,8 @@ ASTIA_TEST(page_map_rejects_misaligned_and_non_canonical) {
 
     ASTIA_CHECK(!pm.map(0x1234, astia_test::arena_base + 0x900000, 1, rw));
     ASTIA_CHECK(!pm.map(0x600000, astia_test::arena_base + 0x1234, 1, rw));
-    ASTIA_CHECK(!pm.map(0x200000, astia_test::arena_base + 0x1000, 512, (rw) | page_flags::large));
+    ASTIA_CHECK(!pm.map(0x200000, astia_test::arena_base + 0x1000, 512,
+                        (rw) | page_flags::large));
 
     const astia::u64 non_canonical = 0x0001000000000000ull;
 
@@ -411,8 +414,9 @@ ASTIA_TEST(page_map_device_flag_is_noop_on_x86_64) {
     ASTIA_CHECK(pm.executable(virt));
 
     // device must not stop no_execute from taking effect.
-    ASTIA_CHECK(pm.protect(virt, 1, page_flags::present | page_flags::user |
-                                       page_flags::device | page_flags::no_execute));
+    ASTIA_CHECK(pm.protect(virt, 1,
+                           page_flags::present | page_flags::user | page_flags::device |
+                               page_flags::no_execute));
     ASTIA_CHECK(!pm.writable(virt));
     ASTIA_CHECK(pm.user_accessible(virt));
     ASTIA_CHECK(!pm.executable(virt));
@@ -557,8 +561,11 @@ ASTIA_TEST(page_map_recursive_window_is_reserved) {
     auto pm = make_map();
 
     // Nothing may be mapped on top of the self-referencing slot...
-    ASTIA_CHECK(!pm.map(astia::arch::recursive_base + 0x1000, astia_test::arena_base + 0x200000, 1, rw));
-    ASTIA_CHECK(!pm.map(astia::arch::recursive_base + 0x200000, astia_test::arena_base + 0x400000, 512, (rw) | page_flags::large));
+    ASTIA_CHECK(!pm.map(astia::arch::recursive_base + 0x1000,
+                        astia_test::arena_base + 0x200000, 1, rw));
+    ASTIA_CHECK(!pm.map(astia::arch::recursive_base + 0x200000,
+                        astia_test::arena_base + 0x400000, 512,
+                        (rw) | page_flags::large));
     ASTIA_CHECK(!pm.unmap(recursive_self()));
 
     // ...but the window still translates through the self-entry: the

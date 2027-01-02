@@ -152,8 +152,7 @@ namespace astia::arch::x86_64 {
             return false;
         }
 
-        const u64 mapped_base =
-            allocate_high_va(span.last - span.first + mm::page_size);
+        const u64 mapped_base = allocate_high_va(span.last - span.first + mm::page_size);
         if (mapped_base == 0) {
             logs::error("PCI BAR refused: phys=%llx size=%llx "
                         "no space left in the high MMIO window",
@@ -194,12 +193,10 @@ namespace astia::arch::x86_64 {
         for (u64 page = span.first, virt = mapped_base;;
              page += mm::page_size, virt += mm::page_size) {
             const bool ok = map->map(virt, page, 1, flags);
-
             if (!ok) {
                 for (u64 rollback = mapped_base;; rollback += mm::page_size) {
-                    if (rollback < virt) {
+                    if (rollback < virt)
                         map->unmap(rollback);
-                    }
 
                     if (rollback == virt)
                         break;
@@ -218,8 +215,8 @@ namespace astia::arch::x86_64 {
         // first page; only the page-aligned base is mapped.
         const u64 visible = mapped_base + (physical - span.first);
 
-        *slot = {span.first, span.last,   mapped_base,
-                 visible,    size,        mmio_reservation_owner::pci,
+        *slot = {span.first, span.last, mapped_base,
+                 visible,    size,      mmio_reservation_owner::pci,
                  true};
 
         mapping.physical        = physical;
@@ -258,7 +255,6 @@ namespace astia::arch::x86_64 {
             const u64 virt = mapping->mapped_base + offset;
 
             (void) map->unmap(virt);
-
         }
 
         *mapping = {};

@@ -33,8 +33,8 @@ namespace astia::acpi::detail {
 #if defined(__x86_64__)
         // x86_64 has no permanent physical alias. Reads above the bootstrap
         // identity window go through an owned temporary MMIO mapping.
-        reader = {
-            identity_limit, 0, ~u64{0}, 0, read_through_mapping, nullptr, nullptr, nullptr};
+        reader = {identity_limit,       0,       ~u64{0}, 0,
+                  read_through_mapping, nullptr, nullptr, nullptr};
 #else
         u64 window = 0;
 

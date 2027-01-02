@@ -43,9 +43,9 @@ namespace {
         ASTIA_CHECK(region.ensure_page(index, true));
 
         astia::mm::phys_window window;
-        auto* bytes = region.map_page(window, index)
-                          ? static_cast<astia::u8*>(window.address())
-                          : nullptr;
+        auto*                  bytes = region.map_page(window, index)
+                                           ? static_cast<astia::u8*>(window.address())
+                                           : nullptr;
 
         ASTIA_CHECK(bytes != nullptr);
 
@@ -60,9 +60,9 @@ namespace {
     bool page_is(phys_region& region, astia::usz index, astia::u8 value,
                  astia::usz skip = page_bytes) {
         astia::mm::phys_window window;
-        const auto* bytes = region.map_page(window, index)
-                                ? static_cast<const astia::u8*>(window.address())
-                                : nullptr;
+        const auto*            bytes = region.map_page(window, index)
+                                           ? static_cast<const astia::u8*>(window.address())
+                                           : nullptr;
         if (bytes == nullptr)
             return false;
 
@@ -81,9 +81,9 @@ namespace {
         astia::u64 value = 0;
 
         astia::mm::phys_window window;
-        const auto* bytes = region.map_page(window, index)
-                                ? static_cast<const astia::u8*>(window.address())
-                                : nullptr;
+        const auto*            bytes = region.map_page(window, index)
+                                           ? static_cast<const astia::u8*>(window.address())
+                                           : nullptr;
 
         if (bytes != nullptr)
             __builtin_memcpy(&value, bytes + offset, sizeof(value));
@@ -303,7 +303,9 @@ ASTIA_TEST(tls_clone_materialises_an_untouched_thread_pointer_page) {
         ASTIA_CHECK(
             astia::proc::clone_tls_image(source, *copy, tp, 0xb00000 + 2 * page_bytes));
         ASTIA_CHECK(page_is(*copy, 0, 0x31));
+
         astia::mm::phys_window window;
+
         ASTIA_CHECK(!copy->map_page(window, 1));
         ASTIA_CHECK(copy->map_page(window, 2));
         ASTIA_CHECK(page_is(*copy, 2, 0x00, 0));

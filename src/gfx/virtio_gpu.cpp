@@ -316,11 +316,13 @@ namespace astia::gfx {
         if (_queue_frame == astia::mm::allocator::invalid_frame)
             return false;
 
-        if (!_queue_mapping.map(
-                _queue_frame, astia::mm::page_size,
-                astia::mm::mapping_flags::present | astia::mm::mapping_flags::writable |
-                    astia::mm::mapping_flags::global | astia::mm::mapping_flags::no_execute)) {
+        if (!_queue_mapping.map(_queue_frame, astia::mm::page_size,
+                                astia::mm::mapping_flags::present |
+                                    astia::mm::mapping_flags::writable |
+                                    astia::mm::mapping_flags::global |
+                                    astia::mm::mapping_flags::no_execute)) {
             astia::mm::kernel_frames().release(_queue_frame, 1);
+
             _queue_frame = astia::mm::allocator::invalid_frame;
 
             return false;
@@ -383,7 +385,7 @@ namespace astia::gfx {
 
         astia::mm::kernel_mapping request_mapping;
         astia::mm::kernel_mapping response_mapping;
-        constexpr auto buffer_flags =
+        constexpr auto            buffer_flags =
             astia::mm::mapping_flags::present | astia::mm::mapping_flags::writable |
             astia::mm::mapping_flags::global | astia::mm::mapping_flags::no_execute;
 
@@ -399,7 +401,7 @@ namespace astia::gfx {
             return false;
         }
 
-        auto* request_memory = static_cast<u8*>(request_mapping.mapped_address());
+        auto* request_memory  = static_cast<u8*>(request_mapping.mapped_address());
         auto* response_memory = static_cast<u8*>(response_mapping.mapped_address());
 
         write_u32(request_memory, 0, type);
@@ -1244,14 +1246,17 @@ namespace astia::gfx {
             return false;
 
         astia::mm::kernel_mapping response_mapping;
-        if (!response_mapping.map(
-                response_frame, response_pages * astia::mm::page_size,
-                astia::mm::mapping_flags::present | astia::mm::mapping_flags::writable |
-                    astia::mm::mapping_flags::global | astia::mm::mapping_flags::no_execute)) {
+
+        if (!response_mapping.map(response_frame, response_pages * astia::mm::page_size,
+                                  astia::mm::mapping_flags::present |
+                                      astia::mm::mapping_flags::writable |
+                                      astia::mm::mapping_flags::global |
+                                      astia::mm::mapping_flags::no_execute)) {
             astia::mm::kernel_frames().release(response_frame, response_pages);
 
             return false;
         }
+
         auto* response = static_cast<u8*>(response_mapping.mapped_address());
 
         u8 payload[8]{};

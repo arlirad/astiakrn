@@ -94,9 +94,9 @@ namespace astia::arch {
         constexpr usz recursive_slot = 510;
         // Slot 508 is reserved for per-map scratch pages. Slot 509 remains
         // available to shared kernel windows such as frame metadata and PCI.
-        constexpr usz scratch_pml4_slot = 508;
-        constexpr usz scratch_cpu_limit = 64;
-        constexpr usz scratch_slots_per_cpu = 8;
+        constexpr usz     scratch_pml4_slot     = 508;
+        constexpr usz     scratch_cpu_limit     = 64;
+        constexpr usz     scratch_slots_per_cpu = 8;
         constexpr vaddr_t table_scratch =
             0xFFFF000000000000ull | (static_cast<vaddr_t>(scratch_pml4_slot) << 39);
 
@@ -250,6 +250,7 @@ namespace astia::arch {
 #ifndef ASTIA_HOST_TEST
         usz scratch_cpu() {
             const u32 index = cpu::current_index();
+
             return index < scratch_cpu_limit ? index : 0;
         }
 
@@ -277,21 +278,23 @@ namespace astia::arch {
         u64& scratch_pte(usz index) {
             const vaddr_t address = scratch_address(index);
 
-            return reinterpret_cast<u64*>(alias(table_level::pt, address))[
-                pt_index(address)];
+            return reinterpret_cast<u64*>(
+                alias(table_level::pt, address))[pt_index(address)];
         }
 #endif
 
         u64* scratch_frame(paddr_t phys, usz index) {
 #ifdef ASTIA_HOST_TEST
             (void) index;
+
             return reinterpret_cast<u64*>(phys);
 #else
             if (!paging_ready.load(astia::memory_order::relaxed))
                 return reinterpret_cast<u64*>(phys);
 
-            scratch_pte(index) = (phys & address_mask) | entry_present |
-                                 entry_writable | entry_no_execute;
+            scratch_pte(index) =
+                (phys & address_mask) | entry_present | entry_writable | entry_no_execute;
+
             page_map::invalidate(scratch_address(index));
 
             return reinterpret_cast<u64*>(scratch_address(index));
@@ -304,6 +307,7 @@ namespace astia::arch {
 #ifdef ASTIA_HOST_TEST
             (void) owner;
             (void) level;
+
             return reinterpret_cast<u64*>(phys);
 #else
             if (paging_ready.load(astia::memory_order::relaxed) &&
@@ -323,12 +327,13 @@ namespace astia::arch {
         bool prepare_scratch_path(page_map& map) {
 #ifdef ASTIA_HOST_TEST
             (void) map;
+
             return true;
 #else
             const bool ready = paging_ready.load(astia::memory_order::relaxed);
-            u64*       root =
-                ready ? scratch_frame(map.root(), 4)
-                      : reinterpret_cast<u64*>(map.root());
+
+            u64* root =
+                ready ? scratch_frame(map.root(), 4) : reinterpret_cast<u64*>(map.root());
 
             if (root == nullptr)
                 return false;
@@ -338,28 +343,32 @@ namespace astia::arch {
 
             const u64 pdpt_frame = alloc_table_frame();
             const u64 pd_frame   = pdpt_frame == mm::allocator::invalid_frame
-                                     ? mm::allocator::invalid_frame
-                                     : alloc_table_frame();
+                                       ? mm::allocator::invalid_frame
+                                       : alloc_table_frame();
             const u64 pt_frame   = pd_frame == mm::allocator::invalid_frame
-                                     ? mm::allocator::invalid_frame
-                                     : alloc_table_frame();
+                                       ? mm::allocator::invalid_frame
+                                       : alloc_table_frame();
 
             if (pdpt_frame == mm::allocator::invalid_frame ||
                 pd_frame == mm::allocator::invalid_frame ||
                 pt_frame == mm::allocator::invalid_frame) {
                 if (pt_frame != mm::allocator::invalid_frame)
                     mm::kernel_frames().release(pt_frame);
+
                 if (pd_frame != mm::allocator::invalid_frame)
                     mm::kernel_frames().release(pd_frame);
+
                 if (pdpt_frame != mm::allocator::invalid_frame)
                     mm::kernel_frames().release(pdpt_frame);
+
                 return false;
             }
 
-            u64* pdpt = ready ? scratch_frame(pdpt_frame, 5)
-                              : reinterpret_cast<u64*>(pdpt_frame);
-            u64* pd   = ready ? scratch_frame(pd_frame, 6)
-                            : reinterpret_cast<u64*>(pd_frame);
+            u64* pdpt =
+                ready ? scratch_frame(pdpt_frame, 5) : reinterpret_cast<u64*>(pdpt_frame);
+            u64* pd =
+                ready ? scratch_frame(pd_frame, 6) : reinterpret_cast<u64*>(pd_frame);
+
             root[scratch_pml4_slot] = pdpt_frame | entry_present | entry_writable;
             pdpt[0]                 = pd_frame | entry_present | entry_writable;
             pd[0]                   = pt_frame | entry_present | entry_writable;
@@ -405,8 +414,7 @@ namespace astia::arch {
                 const paddr_t phys = parent->translate(virt);
 
                 if (phys == page_map::invalid ||
-                    !map.map(virt, phys, 1,
-                             page_flags::present | page_flags::writable))
+                    !map.map(virt, phys, 1, page_flags::present | page_flags::writable))
                     return false;
 
                 if (virt == last)
@@ -524,10 +532,10 @@ namespace astia::arch {
         }
 
         void release_table(page_map& owner, paddr_t frame, u32 level) {
-            const table_level table =
-                level == 3 ? table_level::pdpt
-                           : level == 2 ? table_level::pd : table_level::pt;
-            auto* entries = table_ptr(owner, frame, table);
+            const table_level table   = level == 3   ? table_level::pdpt
+                                        : level == 2 ? table_level::pd
+                                                     : table_level::pt;
+            auto*             entries = table_ptr(owner, frame, table);
 
             if (entries == nullptr)
                 return;
@@ -596,6 +604,7 @@ namespace astia::arch {
         }
 
         const u64 scratch = root[scratch_pml4_slot];
+
         if ((scratch & entry_present) != 0 && (scratch & entry_huge) == 0)
             release_table(*this, scratch & address_mask, 3);
 
@@ -755,6 +764,7 @@ namespace astia::arch {
 
         if (!prepare_scratch_path(map)) {
             mm::kernel_frames().release(frame);
+
             return page_map{};
         }
 
@@ -950,6 +960,7 @@ namespace astia::arch {
 
         const usz first_slot = pml4_index(virt);
         const usz last_slot  = pml4_index(last_virt);
+
         if ((first_slot <= recursive_slot && recursive_slot <= last_slot) ||
             (first_slot <= scratch_pml4_slot && scratch_pml4_slot <= last_slot))
             return false;
@@ -1272,6 +1283,7 @@ namespace astia::arch {
 
         for (vaddr_t virt = first; virt < last; virt += block) {
             const usz slot = pml4_index(virt);
+
             if (slot == recursive_slot || slot == scratch_pml4_slot)
                 return false;
 

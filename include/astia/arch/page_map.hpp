@@ -8,8 +8,7 @@
 namespace astia::arch {
     namespace detail {
         template <typename Map>
-        bool map_pages(Map& map, vaddr_t virt, paddr_t phys, usz count,
-                       page_flags flags);
+        bool map_pages(Map& map, vaddr_t virt, paddr_t phys, usz count, page_flags flags);
     } // namespace detail
 
     /// One address space: one root table, one arch "load this" value.
@@ -95,8 +94,7 @@ namespace astia::arch {
 
         /// Rewrite permissions on count base pages.
         bool protect(vaddr_t virt, usz count, page_flags flags) {
-            if (count == 0 ||
-                count - 1 > (~u64{0} - virt) / mm::page_size)
+            if (count == 0 || count - 1 > (~u64{0} - virt) / mm::page_size)
                 return false;
 
             for (usz offset = 0; offset < count; ++offset) {
@@ -183,9 +181,9 @@ namespace astia::arch {
         bool slot_is_shared(usz slot) const;
         template <typename Map>
         friend bool detail::map_pages(Map&, vaddr_t, paddr_t, usz, page_flags);
-        bool map_base_page(vaddr_t virt, paddr_t phys, page_flags flags);
-        bool map_large_page(vaddr_t virt, paddr_t phys, page_flags flags);
-        bool protect_page(vaddr_t virt, page_flags flags);
+        bool        map_base_page(vaddr_t virt, paddr_t phys, page_flags flags);
+        bool        map_large_page(vaddr_t virt, paddr_t phys, page_flags flags);
+        bool        protect_page(vaddr_t virt, page_flags flags);
 
         /// Serialises this map's own (user-half) tables.  The kernel half is
         /// shared between maps through the parent/child registry, so it keeps

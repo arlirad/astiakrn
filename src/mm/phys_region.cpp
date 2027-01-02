@@ -494,9 +494,9 @@ namespace astia::mm {
         const auto* source = map_page(source_window, index)
                                  ? static_cast<const u8*>(source_window.address())
                                  : nullptr;
-        auto* target = copy->map_page(target_window, 0)
-                           ? static_cast<u8*>(target_window.address())
-                           : nullptr;
+        auto*       target = copy->map_page(target_window, 0)
+                                 ? static_cast<u8*>(target_window.address())
+                                 : nullptr;
 
         if (source == nullptr || target == nullptr) {
             (void) unmap_range(index, 1);

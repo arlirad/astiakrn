@@ -375,7 +375,8 @@ namespace {
                             for (astia::usz i = 0; i < per_thread; ++i) {
                                 const astia::usz index = t * per_thread + i;
 
-                                map.map(user_window + index * frame_size, phys(index), 1, rw);
+                                map.map(user_window + index * frame_size, phys(index), 1,
+                                        rw);
                             }
                         });
                     }
