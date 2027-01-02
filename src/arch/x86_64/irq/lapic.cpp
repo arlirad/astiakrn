@@ -4,6 +4,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/x86_64/tsc.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 #include "io.hpp"
 #include "pit.hpp"
@@ -46,7 +47,8 @@ namespace astia::arch::x86_64 {
         constexpr u32 icr_all_init_deassert = 0x000C0500;
         constexpr u32 icr_all_startup       = 0x000C4600;
 
-        volatile u32* lapic_regs = nullptr; // null until start() maps it
+        volatile u32*       lapic_regs    = nullptr; // null until start() maps it
+        mm::kernel_mapping* lapic_mapping = nullptr;
 
         void reg_write(u64 reg, u32 value) {
             lapic_regs[reg] = value;
@@ -124,27 +126,29 @@ namespace astia::arch::x86_64 {
 
         const u64 base = base_msr & 0xFFFFF000ull;
 
-        // The LAPIC window is reserved MMIO, never covered by the direct
-        // map, so map it ourselves — in the *shared kernel half*
-        // (kernel_base + p), not at the raw physical address: the low
-        // identity half is process-private in child address spaces, and
-        // a timer EOI from ring-3 context would fault there.
-        auto* map = kernel_page_map();
+        auto* mapping = new mm::kernel_mapping{};
 
-        const u64 virt = kernel_base + base;
+        if (mapping == nullptr ||
+            !mapping->map(base, mm::page_size,
+                          mm::mapping_flags::present | mm::mapping_flags::writable |
+                              mm::mapping_flags::cache_disable |
+                              mm::mapping_flags::no_execute)) {
+            delete mapping;
 
-        if (map == nullptr || !map->map(virt, base, 1,
-                                        page_flags::present | page_flags::writable |
-                                            page_flags::cache_disable))
             return false;
+        }
 
-        lapic_regs = reinterpret_cast<volatile u32*>(virt);
+        lapic_mapping = mapping;
+        lapic_regs    = static_cast<volatile u32*>(mapping->mapped_address());
 
         reg_write(reg_svr, 0x1FF); // software-enable + spurious vec 0xFF
 
         const u64 measured = calibrate();
         if (measured == 0) {
-            lapic_regs = nullptr;
+            lapic_regs    = nullptr;
+            lapic_mapping = nullptr;
+
+            delete mapping;
 
             return false;
         }

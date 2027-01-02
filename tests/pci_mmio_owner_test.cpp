@@ -77,7 +77,7 @@ namespace astia::arch {
 
     page_map::~page_map() {}
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags) {
         ++fake_map_calls;
 
         if (fake_map_calls == fake_fail_on_map_call)
@@ -92,7 +92,7 @@ namespace astia::arch {
         if (pages != 1)
             return false;
 
-        return map_4k(virt, phys, flags);
+        return map_base_page(virt, phys, flags);
     }
 
     bool page_map::unmap(vaddr_t virt) {

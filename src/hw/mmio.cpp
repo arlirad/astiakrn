@@ -1,7 +1,6 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
-#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/common.hpp>
 #include <astia/di/context.hpp>
@@ -10,6 +9,7 @@
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
 // Hardware-layer implementation.
@@ -18,6 +18,10 @@ namespace astia::hw {
         using logs = astia::log::context<"hw">::child<"mmio">;
 
         core::spinlock mmio_lock;
+
+        constexpr mm::mapping_flags neutral_flags(arch::page_flags flags) {
+            return mm::mapping_flags_from_bits(static_cast<u64>(flags));
+        }
 
         /// The window allocator, configured from the arch layout on first use.
         /// Callers hold `mmio_lock`.
@@ -80,36 +84,37 @@ namespace astia::hw {
     }
 
     optional<mmio_mapping> mmio_mapping::map(u64 physical, usz length) {
-        return map_with_flags(physical, length, arch::mmio_device_page_flags());
+        return map_with_flags(physical, length,
+                              neutral_flags(arch::mmio_device_page_flags()));
     }
 
     optional<mmio_mapping> mmio_mapping::map_framebuffer(u64 physical, usz length) {
-        const arch::page_flags flags = arch::write_combining_supported()
-                                           ? arch::framebuffer_page_flags()
-                                           : arch::mmio_device_page_flags();
+        const mm::mapping_flags flags = neutral_flags(
+            arch::write_combining_supported() ? arch::framebuffer_page_flags()
+                                              : arch::mmio_device_page_flags());
 
         return map_with_flags(physical, length, flags);
     }
 
     optional<mmio_mapping> mmio_mapping::map_framebuffer_cached(u64 physical,
                                                                 usz length) {
-        const arch::page_flags flags = arch::page_flags::present |
-                                       arch::page_flags::writable |
-                                       arch::page_flags::no_execute;
+        const mm::mapping_flags flags = mm::mapping_flags::present |
+                                        mm::mapping_flags::writable |
+                                        mm::mapping_flags::no_execute;
 
         return map_with_flags(physical, length, flags);
     }
 
     optional<mmio_mapping> mmio_mapping::map_write_combining(u64 physical, usz length) {
-        const arch::page_flags flags = arch::write_combining_supported()
-                                           ? arch::framebuffer_page_flags()
-                                           : arch::mmio_device_page_flags();
+        const mm::mapping_flags flags = neutral_flags(
+            arch::write_combining_supported() ? arch::framebuffer_page_flags()
+                                              : arch::mmio_device_page_flags());
 
         return map_with_flags(physical, length, flags);
     }
 
     optional<mmio_mapping> mmio_mapping::map_with_flags(u64 physical, usz length,
-                                                        arch::page_flags leaf_flags) {
+                                                        mm::mapping_flags leaf_flags) {
         if (length == 0 || physical == mm::allocator::invalid_frame ||
             physical > ~u64{0} - static_cast<u64>(length))
             return error_t::einval;
@@ -126,8 +131,9 @@ namespace astia::hw {
         if (mapped_bytes > static_cast<u64>(~usz{0}))
             return error_t::erange;
 
-        auto* page_map = arch::kernel_page_map();
-        if (page_map == nullptr)
+        auto space = mm::address_space::kernel();
+
+        if (!space.valid())
             return error_t::enosys;
 
         mmio_mapping                   result;
@@ -187,13 +193,13 @@ namespace astia::hw {
         }
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
-            if (!page_map->map(virtual_base + page, base + page, 1, leaf_flags)) {
+            if (!space.map(virtual_base + page, base + page, 1, leaf_flags)) {
                 logs::error("MMIO map failed: va=%llx phys=%llx",
                             static_cast<unsigned long long>(virtual_base + page),
                             static_cast<unsigned long long>(base + page));
 
                 for (u64 done = 0; done < page; done += mm::page_size) {
-                    (void) page_map->unmap(virtual_base + done);
+                    (void) space.unmap(virtual_base + done);
                 }
 
                 if (arch::mmio_release_generic(virtual_base, mapped_bytes))
@@ -243,8 +249,12 @@ namespace astia::hw {
         // kernel_base + phys), but the addresses it reports must agree.
         if (mapping.virtual_address == 0 || mapping.mapped_base == 0 ||
             (mapping.virtual_address & mm::page_mask) != offset ||
-            mapping.mapped_base > mapping.virtual_address)
+            mapping.mapped_base > mapping.virtual_address) {
+            if (mapping.virtual_address != 0 && mapping.size != 0)
+                arch::pci_mmio_unmap(mapping.virtual_address, mapping.size);
+
             return error_t::erange;
+        }
 
         virtual_address = mapping.virtual_address;
 
@@ -271,12 +281,12 @@ namespace astia::hw {
             arch::pci_mmio_unmap(virtual_base_ + offset_, length_);
         }
         else if (kind_ == mapping_kind::generic) {
-            auto*                          page_map = arch::kernel_page_map();
+            auto                           space = mm::address_space::kernel();
             arch::interrupt_spinlock_guard guard(mmio_lock);
 
-            if (page_map != nullptr) {
+            if (space.valid()) {
                 for (usz page = 0; page < mapped_bytes_; page += mm::page_size) {
-                    (void) page_map->unmap(virtual_base_ + page);
+                    (void) space.unmap(virtual_base_ + page);
                 }
             }
 

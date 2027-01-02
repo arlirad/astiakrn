@@ -1,26 +1,35 @@
 #include "boot.hpp"
 
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/kernel_mapping.hpp>
+
+#include <new>
 
 namespace astia::initrd {
     namespace {
         struct boot_state {
-            bool              attempted = false;
-            bool              ready     = false;
-            bool              owned     = false;
-            u64               physical  = 0;
-            usz               frames    = 0;
-            archive_container container = archive_container::raw;
-            decode_error      error     = decode_error::ok;
-            archive           value{};
-            usz               source_size = 0;
-            usz               stored_size = 0;
+            bool               attempted = false;
+            bool               ready     = false;
+            bool               owned     = false;
+            u64                physical  = 0;
+            usz                frames    = 0;
+            mm::kernel_mapping source_mapping;
+            mm::kernel_mapping storage_mapping;
+            archive_container  container = archive_container::raw;
+            decode_error       error     = decode_error::ok;
+            archive            value{};
+            usz                source_size = 0;
+            usz                stored_size = 0;
         };
 
-        boot_state g_state{};
-
         boot_state& state() {
-            return g_state;
+            alignas(boot_state) static u8 storage[sizeof(boot_state)];
+            static boot_state*            value = nullptr;
+
+            if (value == nullptr)
+                value = new (storage) boot_state{};
+
+            return *value;
         }
 
         bool publish_raw(boot_state& boot, span<const u8> image) {
@@ -66,11 +75,23 @@ namespace astia::initrd {
                 return false;
             }
 
-            auto* const storage = static_cast<u8*>(mm::kernel_frames().to_virt(physical));
+            if (!boot.storage_mapping.map(
+                    physical, frames * frame_size,
+                    mm::mapping_flags::present | mm::mapping_flags::writable |
+                        mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+                mm::kernel_frames().release(physical, frames);
+
+                boot.error = decode_error::allocation;
+
+                return false;
+            }
+
+            auto* const storage = static_cast<u8*>(boot.storage_mapping.mapped_address());
 
             boot.error = decode(boot.container, image, span<u8>(storage, size), limits);
 
             if (boot.error != decode_error::ok) {
+                boot.storage_mapping.release();
                 mm::kernel_frames().release(physical, frames);
 
                 return false;
@@ -79,6 +100,7 @@ namespace astia::initrd {
             archive value;
 
             if (!open(span<const u8>(storage, size), value) || !validate(value)) {
+                boot.storage_mapping.release();
                 mm::kernel_frames().release(physical, frames);
 
                 boot.error = decode_error::malformed;
@@ -97,7 +119,7 @@ namespace astia::initrd {
         }
     } // namespace
 
-    bool load_boot_archive(const void* image, usz length) {
+    bool load_boot_archive(u64 physical, usz length) {
         boot_state& boot = state();
 
         if (boot.attempted)
@@ -105,21 +127,35 @@ namespace astia::initrd {
 
         boot.attempted = true;
 
-        if (image == nullptr || length == 0) {
+        if (physical == 0 || length == 0) {
             boot.error = decode_error::malformed;
 
             return false;
         }
 
-        const span<const u8> bytes(static_cast<const u8*>(image), length);
+        if (!boot.source_mapping.map(physical, length,
+                                     mm::mapping_flags::present |
+                                         mm::mapping_flags::global |
+                                         mm::mapping_flags::no_execute)) {
+            boot.error = decode_error::allocation;
+
+            return false;
+        }
+
+        const span<const u8> bytes(
+            static_cast<const u8*>(boot.source_mapping.mapped_address()), length);
 
         boot.container   = detect_container(bytes);
         boot.source_size = length;
 
-        if (boot.container == archive_container::raw)
-            return publish_raw(boot, bytes);
+        const bool published = boot.container == archive_container::raw
+                                   ? publish_raw(boot, bytes)
+                                   : publish_compressed(boot, bytes);
 
-        return publish_compressed(boot, bytes);
+        if (!published)
+            boot.source_mapping.release();
+
+        return published;
     }
 
     bool boot_archive_ready() {

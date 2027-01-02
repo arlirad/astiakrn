@@ -25,9 +25,16 @@ namespace astia::proc::syscalls {
             if (!operation)
                 return -EINVAL;
 
+            auto* owner = current_process();
+
+            const bool legacy_abi = owner != nullptr && owner->signals().legacy_abi();
+
             astia_sigset_t set{};
 
-            if (!set_ptr.null()) {
+            if (legacy_abi) {
+                set.mask = static_cast<u32>(set_ptr.address());
+            }
+            else if (!set_ptr.null()) {
                 const auto set_range = set_ptr.validate();
 
                 if (!set_range || !sys::copy_in(&set, set_range.value.bytes()))
@@ -44,8 +51,16 @@ namespace astia::proc::syscalls {
                 old.mask    = self->signals().blocked();
                 old.rt_mask = self->signals().rt_blocked();
 
-                if (!old_range || !sys::copy_out(old_range.value.bytes(), &old))
+                if (legacy_abi) {
+                    const auto bytes =
+                        span<u8>::bytes(old_ptr.address(), sizeof(old.mask));
+
+                    if (!sys::user_span_ok(bytes) || !sys::copy_out(bytes, &old.mask))
+                        return -EFAULT;
+                }
+                else if (!old_range || !sys::copy_out(old_range.value.bytes(), &old)) {
                     return -EFAULT;
+                }
             }
 
             switch (operation.value) {

@@ -2,6 +2,7 @@
 
 #include <astia/memory.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/tree.hpp>
 #include <astia/rcu/vector.hpp>
@@ -231,6 +232,8 @@ namespace astia::dl {
             usz       offset     = static_cast<usz>(address - context.mapped);
             const usz page_bytes = mm::phys_region::frame_size;
 
+            mm::phys_window window;
+
             while (length != 0) {
                 const usz page   = offset / page_bytes;
                 const usz within = offset % page_bytes;
@@ -242,9 +245,10 @@ namespace astia::dl {
                 if (!context.region->ensure_page(page, true))
                     return false;
 
-                auto* destination = static_cast<u8*>(context.region->page_direct(page));
-                if (destination == nullptr)
+                if (!context.region->map_page(window, page))
                     return false;
+
+                auto* destination = static_cast<u8*>(window.address());
 
                 memcpy(destination + within, source, take);
 
@@ -302,6 +306,8 @@ namespace astia::dl {
             const usz page_bytes = mm::phys_region::frame_size;
             usz       remaining  = length;
 
+            mm::phys_window window;
+
             while (remaining != 0) {
                 const usz page   = position / page_bytes;
                 const usz within = position % page_bytes;
@@ -313,11 +319,11 @@ namespace astia::dl {
                 if (!context.region->ensure_page(page, true))
                     co_return error_t::enomem;
 
-                auto* destination = static_cast<u8*>(context.region->page_direct(page));
-                if (destination == nullptr)
+                if (!context.region->map_page(window, page))
                     co_return error_t::enomem;
 
-                auto result = co_await context.file->read_exact(
+                auto* destination = static_cast<u8*>(window.address());
+                auto  result      = co_await context.file->read_exact(
                     span<u8>(destination + within, take), offset, context.token);
                 if (!result)
                     co_return result.error;

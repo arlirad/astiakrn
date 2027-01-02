@@ -3,6 +3,7 @@
 #include <astia/common.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/address_space.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -10,6 +11,7 @@ namespace astia::proc {
     struct shared_futex_mapping {
         mm::phys_region*                    backing = nullptr;
         mm::shptr<mm::phys_region_identity> identity;
+        mm::kernel_mapping                  mapping;
         u32*                                word   = nullptr;
         usz                                 page   = 0;
         usz                                 offset = 0;
@@ -20,6 +22,8 @@ namespace astia::proc {
             backing  = nullptr;
             identity = {};
             word     = nullptr;
+
+            mapping.release();
 
             if (region != nullptr)
                 region->release_range(page, 1);

@@ -102,12 +102,6 @@ namespace astia::mm {
     paddr_t address_space::translate(vaddr_t) const {
         return invalid;
     }
-
-    allocator& kernel_frames() {
-        static allocator allocator;
-
-        return allocator;
-    }
 } // namespace astia::mm
 
 namespace astia::proc {

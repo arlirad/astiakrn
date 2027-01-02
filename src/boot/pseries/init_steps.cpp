@@ -16,6 +16,7 @@
 #include <astia/memory.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/registry.hpp>
 
@@ -543,14 +544,20 @@ namespace astia::boot::pseries::early {
             co_return astia::error_t::enone;
         }
 
-        volatile astia::u64* probe = static_cast<volatile astia::u64*>(
-            astia::mm::kernel_frames().to_virt(base + offset));
+        astia::mm::phys_window window;
+
+        if (!window.map(base + offset, sizeof(astia::u64))) {
+            astia::mm::kernel_frames().release(base, pages);
+
+            co_return astia::error_t::eio;
+        }
+
+        volatile astia::u64* probe =
+            static_cast<volatile astia::u64*>(window.mapped_address());
 
         *probe = probe_value;
 
-        const bool ok =
-            *probe == probe_value && astia::mm::kernel_frames().to_phys(
-                                         const_cast<astia::u64*>(probe)) == base + offset;
+        const bool ok = *probe == probe_value;
 
         output.write("ppc64-init: direct-map probe base=0x");
         output.write_hex(base, 16);

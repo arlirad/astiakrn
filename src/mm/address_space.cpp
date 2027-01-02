@@ -90,9 +90,9 @@ namespace astia::mm {
         return valid() && static_cast<arch::page_map*>(_native)->unmap(virt);
     }
 
-    bool address_space::protect_4k(vaddr_t virt, mapping_flags flags) {
-        return valid() &&
-               static_cast<arch::page_map*>(_native)->protect_4k(virt, arch_flags(flags));
+    bool address_space::protect(vaddr_t virt, usz count, mapping_flags flags) {
+        return valid() && static_cast<arch::page_map*>(_native)->protect(
+                              virt, count, arch_flags(flags));
     }
 
     paddr_t address_space::translate(vaddr_t virt) const {
@@ -185,28 +185,51 @@ namespace astia::mm {
             rollback();
     }
 
-    bool mapping_transaction::map_4k(vaddr_t virt, paddr_t phys, mapping_flags flags) {
-        if (_finished || _space == nullptr || _mapped >= _pages ||
-            virt != _first + _mapped * page_size || _first + _mapped * page_size < _first)
+    bool mapping_transaction::map(vaddr_t virt, paddr_t phys, usz count,
+                                  mapping_flags flags) {
+        if (_finished || _space == nullptr || count == 0 || count > _pages - _mapped)
             return false;
 
-        if (_space->translate(virt) != address_space::invalid)
+        const u64 expected = _first + static_cast<u64>(_mapped) * page_size;
+
+        if (expected < _first || virt != expected || count > (~u64{0} - virt) / page_size)
             return false;
 
-        if (!_space->map(virt, phys, 1, flags))
-            return false;
+        for (usz page = 0; page < count; ++page) {
+            const vaddr_t address = virt + static_cast<u64>(page) * page_size;
 
-        ++_mapped;
+            if (_space->translate(address) != address_space::invalid)
+                return false;
+        }
+
+        if (!_space->map(virt, phys, count, flags)) {
+            for (usz page = 0; page < count; ++page) {
+                const vaddr_t address = virt + static_cast<u64>(page) * page_size;
+
+                if (_space->translate(address) != address_space::invalid) {
+                    (void) _space->unmap(address);
+                    address_space::invalidate(address);
+                }
+            }
+
+            return false;
+        }
+
+        _mapped += count;
 
         return true;
     }
 
-    bool mapping_transaction::skip_4k(vaddr_t virt) {
-        if (_finished || _space == nullptr || _mapped >= _pages ||
-            virt != _first + _mapped * page_size || _first + _mapped * page_size < _first)
+    bool mapping_transaction::skip(vaddr_t virt, usz count) {
+        if (_finished || _space == nullptr || count == 0 || count > _pages - _mapped)
             return false;
 
-        ++_mapped;
+        const u64 expected = _first + static_cast<u64>(_mapped) * page_size;
+
+        if (expected < _first || virt != expected || count > (~u64{0} - virt) / page_size)
+            return false;
+
+        _mapped += count;
 
         return true;
     }

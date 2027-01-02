@@ -6,7 +6,11 @@ set(_astia_mod_arch_flags)
 if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
-    set(_astia_mod_arch_flags -mno-outline-atomics)
+    # The resident module is loaded like any other: modules execute from the kernel-mapping window, far
+    # from the kernel image, so ADRP (+/-4 GiB) cannot reach kernel data.  The
+    # large model loads addresses from literal pools (R_AARCH64_ABS64); calls
+    # still use CALL26/JUMP26, which the loader routes through veneers.
+    set(_astia_mod_arch_flags -mno-outline-atomics -mcmodel=large)
 elseif (ARCH STREQUAL "sparc")
     # The module command invokes the compiler directly, so the target
     # identity comes from the port flags rather than CMake's compile rule.

@@ -5,6 +5,9 @@
 #include <astia/mm/shptr.hpp>
 
 namespace astia::mm {
+    class kernel_mapping;
+    class phys_window;
+
     struct phys_region_identity {};
 
     /// A contiguous run of physical frames, with exact per-page mapping
@@ -123,9 +126,14 @@ namespace astia::mm {
             return _identity;
         }
 
-        /// Direct-map address of page `index`: the window through
-        /// which CoW copies read and write page bytes.
-        void* page_direct(usz index);
+        /// Map page `index` through a caller-owned temporary physical window.
+        /// The returned address remains valid until `window` is remapped or
+        /// released.
+        bool map_page(phys_window& window, usz index) const;
+
+        /// Map page `index` through a caller-owned stable kernel mapping.
+        /// The returned address remains valid while `mapping` owns the slot.
+        bool map_page(kernel_mapping& mapping, usz index) const;
 
         /// Copy page `index` into a fresh single-page child region and
         /// record the child against this parent.  The caller maps the

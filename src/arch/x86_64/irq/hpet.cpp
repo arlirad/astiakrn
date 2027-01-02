@@ -2,6 +2,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 // ACPI HPET block: a free-running main counter with a femtosecond period in
 // its capabilities register.  The counter is used as a calibration source
@@ -19,12 +20,13 @@ namespace astia::arch::hpet {
         constexpr u64 config_enable    = 1ull << 0;
         constexpr u64 config_legacy_rt = 1ull << 1;
 
-        volatile u64* regs             = nullptr;
-        u64           hz               = 0;
-        u64           period_fs        = 0;
-        u32           comparator_count = 0;
-        bool          wide_counter     = false;
-        u64           start_counter    = 0;
+        volatile u64*       regs             = nullptr;
+        u64                 hz               = 0;
+        u64                 period_fs        = 0;
+        u32                 comparator_count = 0;
+        bool                wide_counter     = false;
+        u64                 start_counter    = 0;
+        mm::kernel_mapping* mapping          = nullptr;
     } // namespace
 
     bool initialize(u64 physical_base) {
@@ -34,29 +36,36 @@ namespace astia::arch::hpet {
         if (physical_base == 0)
             return false;
 
-        auto* map = kernel_page_map();
-        if (map == nullptr)
+        auto* owned_mapping = new mm::kernel_mapping{};
+
+        if (owned_mapping == nullptr ||
+            !owned_mapping->map(physical_base, mm::page_size,
+                                mm::mapping_flags::present | mm::mapping_flags::writable |
+                                    mm::mapping_flags::cache_disable |
+                                    mm::mapping_flags::no_execute)) {
+            delete owned_mapping;
+
             return false;
+        }
 
-        const u64 virt = kernel_base + physical_base;
-
-        if (!map->map(virt, physical_base, 1,
-                      page_flags::present | page_flags::writable |
-                          page_flags::cache_disable))
-            return false;
-
-        auto* block = reinterpret_cast<volatile u64*>(virt);
+        auto* block = static_cast<volatile u64*>(owned_mapping->mapped_address());
 
         const u64 capabilities = block[reg_capabilities];
 
         period_fs = capabilities >> 32;
 
-        if (period_fs == 0 || period_fs > 1'000'000'000'000'000ull)
+        if (period_fs == 0 || period_fs > 1'000'000'000'000'000ull) {
+            delete owned_mapping;
+
             return false;
+        }
 
         hz = 1'000'000'000'000'000ull / period_fs;
-        if (hz == 0)
+        if (hz == 0) {
+            delete owned_mapping;
+
             return false;
+        }
 
         comparator_count = static_cast<u32>(((capabilities >> 8) & 0x1F) + 1);
         wide_counter     = ((capabilities >> 13) & 1) != 0;
@@ -69,6 +78,7 @@ namespace astia::arch::hpet {
 
         asm volatile("mfence" ::: "memory");
 
+        mapping       = owned_mapping;
         regs          = block;
         start_counter = read_counter();
 

@@ -4,6 +4,7 @@
 #include <astia/core/timer.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/mm/share.hpp>
 
 #include "gfx_file.hpp"
@@ -1158,7 +1159,11 @@ ASTIA_TEST(gfx_same_buffer_flip_refreshes_scanout_pixels) {
 
     ASTIA_CHECK(region != nullptr);
 
-    auto* pixels = static_cast<u8*>(region->page_direct(0));
+    astia::mm::phys_window window;
+
+    ASTIA_CHECK(region->map_page(window, 0));
+
+    auto* pixels = static_cast<u8*>(window.address());
 
     ASTIA_CHECK(pixels != nullptr);
 
@@ -1600,7 +1605,10 @@ ASTIA_TEST(gfx_mapping_reference_outlives_the_scanout) {
     // drops its buffer.
     ASTIA_CHECK(ioctl_none(f, GFX_IOCTL_DESTROY_SCANOUT) == 0);
     ASTIA_CHECK(region->references() >= 1);
-    ASTIA_CHECK(region->page_direct(0) != nullptr);
+
+    astia::mm::phys_window window;
+
+    ASTIA_CHECK(region->map_page(window, 0));
 
     region->release_ref();
 
@@ -1868,7 +1876,11 @@ ASTIA_TEST(gfx_import_dmabuf_flips_external_pixels) {
 
     astia::gfx::set_descriptor_ops(ops);
 
-    auto* pixels = static_cast<u8*>(region->page_direct(0));
+    astia::mm::phys_window window;
+
+    ASTIA_CHECK(region->map_page(window, 0));
+
+    auto* pixels = static_cast<u8*>(window.address());
 
     ASTIA_CHECK(pixels != nullptr);
 

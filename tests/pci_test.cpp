@@ -11,6 +11,7 @@
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/address_space.hpp>
 
 #include "task_host.hpp"
 #include "test.hpp"
@@ -586,7 +587,7 @@ namespace astia::arch {
 
     void cpu::relax() noexcept {}
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t, page_flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t, page_flags) {
         ++fake_map_calls;
 
         fake_last_map_va = virt;
@@ -598,7 +599,7 @@ namespace astia::arch {
         if (pages != 1)
             return false;
 
-        return map_4k(virt, phys, flags);
+        return map_base_page(virt, phys, flags);
     }
 
     bool page_map::unmap(vaddr_t) {
@@ -607,6 +608,33 @@ namespace astia::arch {
         return fake_page_map_ready;
     }
 } // namespace astia::arch
+
+namespace astia::mm {
+    address_space::~address_space() = default;
+
+    address_space address_space::kernel() {
+        return address_space(astia::arch::kernel_page_map(), false);
+    }
+
+    bool address_space::attached() const {
+        return _native != nullptr;
+    }
+
+    bool address_space::valid() const {
+        return attached();
+    }
+
+    bool address_space::map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags) {
+        return valid() &&
+               static_cast<astia::arch::page_map*>(_native)->map(
+                   virt, phys, count,
+                   static_cast<astia::arch::page_flags>(static_cast<u64>(flags)));
+    }
+
+    bool address_space::unmap(vaddr_t virt) {
+        return valid() && static_cast<astia::arch::page_map*>(_native)->unmap(virt);
+    }
+} // namespace astia::mm
 
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, astia::u32) {}

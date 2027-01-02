@@ -2,6 +2,7 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/mm/phys_region.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/mm/pinned_buffer.hpp>
 
 #include "mm_arena.hpp"
@@ -10,6 +11,11 @@
 namespace {
     using astia::mm::phys_region;
     using astia_test::init_mm_world;
+
+    void* page_address(phys_region& region, astia::usz index,
+                       astia::mm::phys_window& window) {
+        return region.map_page(window, index) ? window.address() : nullptr;
+    }
 } // namespace
 
 ASTIA_TEST(phys_region_create_adopts_frames) {
@@ -118,14 +124,17 @@ ASTIA_TEST(phys_region_lazy_allocates_pages_on_demand) {
     ASTIA_CHECK(region != nullptr);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
     ASTIA_CHECK(region->page_base(0) == astia::mm::allocator::invalid_frame);
-    ASTIA_CHECK(region->page_direct(0) == nullptr);
+
+    astia::mm::phys_window window;
+
+    ASTIA_CHECK(page_address(*region, 0, window) == nullptr);
 
     bool created = false;
 
     ASTIA_CHECK(region->ensure_page(2, true, &created));
     ASTIA_CHECK(created);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 1);
-    ASTIA_CHECK(region->page_direct(2) != nullptr);
+    ASTIA_CHECK(page_address(*region, 2, window) != nullptr);
     ASTIA_CHECK(region->ensure_page(2, true, &created));
     ASTIA_CHECK(!created);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 1);
@@ -156,7 +165,8 @@ ASTIA_TEST(phys_region_split_page_copies_and_tracks) {
 
     ASTIA_CHECK(region != nullptr);
 
-    auto* bytes = static_cast<astia::u8*>(region->page_direct(1));
+    astia::mm::phys_window window;
+    auto* bytes = static_cast<astia::u8*>(page_address(*region, 1, window));
 
     for (astia::usz b = 0; b < phys_region::frame_size; ++b) {
         bytes[b] = static_cast<astia::u8>(b & 0xFF);
@@ -170,7 +180,7 @@ ASTIA_TEST(phys_region_split_page_copies_and_tracks) {
     ASTIA_CHECK(child->pages() == 1);
     ASTIA_CHECK(child->references() == 1);
 
-    const auto* copy = static_cast<const astia::u8*>(child->page_direct(0));
+    const auto* copy = static_cast<const astia::u8*>(page_address(*child, 0, window));
 
     ASTIA_CHECK(copy[0] == 0 && copy[17] == 17 && copy[4095] == 255);
     // The copier now maps the child, not the parent page: one sharer
@@ -200,13 +210,15 @@ ASTIA_TEST(phys_region_copy_page_is_reversible) {
 
     ASTIA_CHECK(region != nullptr);
 
-    static_cast<astia::u8*>(region->page_direct(0))[0] = 0x5a;
+    astia::mm::phys_window window;
+
+    static_cast<astia::u8*>(page_address(*region, 0, window))[0] = 0x5a;
 
     auto* copy = region->copy_page(0);
 
     ASTIA_CHECK(copy != nullptr);
     ASTIA_CHECK(region->uniquely_held(0));
-    ASTIA_CHECK(static_cast<astia::u8*>(copy->page_direct(0))[0] == 0x5a);
+    ASTIA_CHECK(static_cast<astia::u8*>(page_address(*copy, 0, window))[0] == 0x5a);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 2);
 
     copy->release();
@@ -298,7 +310,8 @@ ASTIA_TEST(phys_region_parent_death_detaches_children) {
 
     // The child owns its own frames and needs no parent: it must stay // fully usable,
     // and able to CoW again.
-    auto* byte = static_cast<astia::u8*>(child->page_direct(0));
+    astia::mm::phys_window window;
+    auto* byte = static_cast<astia::u8*>(page_address(*child, 0, window));
 
     byte[0] = 0x77;
 

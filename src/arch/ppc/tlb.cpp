@@ -44,6 +44,7 @@ namespace astia::arch::ppc::tlb {
 
         constexpr u32 minimum_size_log2 = 12;
         constexpr u32 maximum_size_log2 = 30;
+        constexpr u32 mas1_tsize_4k     = 2;
 
         /// Software mirror of the entries this port wrote.  The e500 TLB has
         /// no portable way to walk it back, so the registry is the authority
@@ -141,6 +142,33 @@ namespace astia::arch::ppc::tlb {
         installed_used[entry] = true;
 
         return true;
+    }
+
+    bool remap(u64 effective, u64 physical, bool address_space_one) {
+        for (u32 index = 0; index < entry_count; ++index) {
+            if (!installed_used[index] || installed[index].effective != effective ||
+                installed[index].size != 4096 ||
+                installed[index].address_space_one != address_space_one)
+                continue;
+
+            const mapping old = installed[index];
+
+            write_spr<624>(mas0_tlbsel_tlb1 | (index << mas0_esel_shift));
+            write_spr<625>(mas1_valid | (address_space_one ? mas1_translation_space : 0) |
+                           (mas1_tsize_4k << mas1_tsize_shift));
+            write_spr<626>(static_cast<u32>(effective) | (old.device ? mas2_device : 0));
+            write_spr<627>(static_cast<u32>(physical) |
+                           mas3_permissions(old.user, old.user_write, old.user_exec));
+            write_spr<944>(static_cast<u32>(physical >> 32));
+
+            asm volatile("tlbwe" : : : "memory");
+
+            installed[index].physical = physical;
+
+            return true;
+        }
+
+        return false;
     }
 
     bool map_region(u64 effective, u64 physical, u64 size, bool device,
@@ -311,7 +339,6 @@ namespace astia::arch::ppc::tlb {
         constexpr u32 mmucsr0_tlb0fi = 0x4;
 
         constexpr u32 mas1_tid_shift = 16;
-        constexpr u32 mas1_tsize_4k  = 2; // 4 KiB = 1024 << 2
 
         /// Round-robin victim per set.  e500v2 has 512 entries / 4 ways.
         constexpr u32 max_tlb0_sets = 128;

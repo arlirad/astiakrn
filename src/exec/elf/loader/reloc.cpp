@@ -318,9 +318,9 @@ namespace astia::elf::loader {
         // allocation to hand back for later unload.
         //
         // The block is split into two page-aligned permission groups:
-        // executable sections first, everything else after.  Modules execute
-        // straight out of the direct map, so the registry flips the text group
-        // to read-only executable once relocations are done.
+        // executable sections first, everything else after. Modules execute
+        // from the owned mapping, so the registry flips the text group to
+        // read-only executable once relocations are done.
         constexpr u64 permission_page = 4096;
 
         // Per-section base table, sized by the image instead of a fixed cap:
@@ -362,7 +362,7 @@ namespace astia::elf::loader {
         // modules may use either) and the same `.TOC.` exclusion.  Counting
         // more than needed only wastes stub space; counting less would let
         // the apply pass run past the reservation.
-        u64 external_rel24_count = 0;
+        u64 branch_stub_count = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
             const u32 section_type = sh_type(v, i);
@@ -413,11 +413,54 @@ namespace astia::elf::loader {
                 if (symbol_name(v, symbol_index, name) && str_eq(name, ".TOC."))
                     continue;
 
-                ++external_rel24_count;
+                ++branch_stub_count;
+            }
+        }
+#elif defined(ASTIA_ELF_AARCH64)
+        // A module executes from the kernel-mapping window, which is nowhere
+        // near the kernel image, so a CALL26/JUMP26 (+/-128 MiB) to a kernel
+        // symbol usually cannot reach.  Reserve one veneer per external
+        // branch; the apply pass only routes a branch through it when the
+        // direct encoding is out of range.  Internal branches stay inside the
+        // single image block and never need one.
+        u64 branch_stub_count = 0;
+
+        for (u16 i = 0; i < v.shnum; ++i) {
+            if (sh_type(v, i) != sht_rela)
+                continue;
+
+            if (sh_info(v, i) >= v.shnum ||
+                (sh_flags(v, static_cast<u16>(sh_info(v, i))) & shf_alloc) == 0)
+                continue;
+
+            const usz entry_size = rela_entsize(v);
+
+            if (sh_size(v, i) % entry_size != 0 ||
+                !in_bounds(sh_offset(v, i), sh_size(v, i), len))
+                continue;
+
+            const u8* entries = v.base + sh_offset(v, i);
+
+            const usz count = sh_size(v, i) / entry_size;
+
+            for (usz k = 0; k < count; ++k) {
+                const u8* entry = entries + k * entry_size;
+
+                const u32 type = rela_type(v, entry);
+
+                if (type != r_aarch64_call26 && type != r_aarch64_jump26)
+                    continue;
+
+                const u32 symbol_index = rela_symbol(v, entry);
+
+                if (symbol_index >= v.symcount || sym_shndx(v, symbol_index) != shn_undef)
+                    continue;
+
+                ++branch_stub_count;
             }
         }
 #else
-        constexpr u64 external_rel24_count = 0;
+        constexpr u64 branch_stub_count = 0;
 #endif
 
         u64  offset      = 0;
@@ -463,13 +506,13 @@ namespace astia::elf::loader {
                 if (!checked_align_up(offset, 16, offset))
                     return false;
 
-#if defined(ASTIA_ELF_PPC)
+#if defined(ASTIA_ELF_PPC) || defined(ASTIA_ELF_AARCH64)
                 stub_offset = offset;
 
-                if (!checked_add(offset, external_rel24_count * 16, offset))
+                if (!checked_add(offset, branch_stub_count * 16, offset))
                     return false;
 #else
-                (void) external_rel24_count;
+                (void) branch_stub_count;
 #endif
 
                 if (!checked_align_up(offset, permission_page, offset))
@@ -942,13 +985,50 @@ namespace astia::elf::loader {
                     }
                     case r_aarch64_call26:
                     case r_aarch64_jump26: {
-                        const i64 delta = static_cast<i64>(s + static_cast<u64>(a)) -
-                                          static_cast<i64>(p);
+                        const u64 destination = s + static_cast<u64>(a);
+
+                        i64 delta = static_cast<i64>(destination) - static_cast<i64>(p);
 
                         if ((delta & 3) != 0)
                             return false;
 
-                        const i64 words = delta >> 2;
+                        i64 words = delta >> 2;
+
+                        const bool in_range =
+                            words >= -(1LL << 25) && words < (1LL << 25);
+
+#if defined(ASTIA_ELF_AARCH64)
+                        // Out of reach: branch to a veneer that loads the
+                        // full destination and jumps through IP0 (x16),
+                        // which AAPCS64 reserves for veneers.  BR keeps LR,
+                        // so a BL still returns to its call site.  The
+                        // counting pass reserved one veneer per external
+                        // branch; the veneer block sits in the executable
+                        // group, well inside the +/-128 MiB window.
+                        if (!in_range && symbol_shndx == shn_undef) {
+                            if (next_stub >= branch_stub_count)
+                                return false;
+
+                            u8* stub =
+                                static_cast<u8*>(block) + stub_offset + next_stub * 16;
+
+                            ++next_stub;
+
+                            write_u32(stub + 0, 0x58000050u); // ldr x16, #8
+                            write_u32(stub + 4, 0xd61f0200u); // br  x16
+                            write_u64(stub + 8, destination);
+
+                            delta = static_cast<i64>(reinterpret_cast<u64>(stub)) -
+                                    static_cast<i64>(p);
+                            words = delta >> 2;
+                        }
+                        else if (!in_range) {
+                            return false;
+                        }
+#else
+                        if (!in_range)
+                            return false;
+#endif
 
                         if (words < -(1LL << 25) || words >= (1LL << 25))
                             return false;
@@ -1020,7 +1100,7 @@ namespace astia::elf::loader {
                             if (target < 0 || target > 0xffffffffLL)
                                 return false;
 
-                            if (next_stub >= external_rel24_count)
+                            if (next_stub >= branch_stub_count)
                                 return false;
 
                             u8* stub =
@@ -1115,7 +1195,7 @@ namespace astia::elf::loader {
                             if (stub_value > 0xffffffffull)
                                 return false;
 
-                            if (next_stub >= external_rel24_count)
+                            if (next_stub >= branch_stub_count)
                                 return false;
 
                             u8* stub =

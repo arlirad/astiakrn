@@ -4,6 +4,7 @@
 #include <astia/gfx/device.hpp>
 #include <astia/hw/mmio.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 namespace astia::gfx {
     /// Modern virtio-gpu transport: PCI capability discovery, feature
@@ -110,12 +111,13 @@ namespace astia::gfx {
         u64         _hostmem_physical  = 0;
         u64         _hostmem_length    = 0;
 
-        u64  _queue_frame  = 0;
-        u8*  _queue_memory = nullptr;
-        u16  _queue_size   = 0;
-        u16  _avail_index  = 0;
-        u16  _used_index   = 0;
-        bool _present      = false;
+        u64                _queue_frame = 0;
+        mm::kernel_mapping _queue_mapping;
+        u8*                _queue_memory = nullptr;
+        u16                _queue_size   = 0;
+        u16                _avail_index  = 0;
+        u16                _used_index   = 0;
+        bool               _present      = false;
 
         static constexpr u32 max_capsets = 8;
         static constexpr u32 max_objects = 256;

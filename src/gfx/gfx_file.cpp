@@ -7,6 +7,7 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/phys_region.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/mm/share.hpp>
 
 namespace astia::gfx {
@@ -76,11 +77,12 @@ namespace astia::gfx {
             const usz first      = static_cast<usz>(offset / page_bytes);
             const usz pages = static_cast<usz>((length + page_bytes - 1) / page_bytes);
 
+            mm::phys_window window;
+
             for (usz index = first; index < first + pages && index < mapping->pages();
                  ++index) {
-                void* address = mapping->page_direct(index);
-                if (address != nullptr)
-                    detail::clean_display_cache(address, page_bytes);
+                if (mapping->map_page(window, index))
+                    detail::clean_display_cache(window.address(), page_bytes);
             }
         }
 
@@ -1346,8 +1348,7 @@ namespace astia::gfx {
 #ifndef ASTIA_HOST_TEST
         // Device host-visible memory has no kernel direct map.  Map the
         // contiguous run once so the software fallback can read it.
-        if (_region != nullptr && _region->pages() != 0 &&
-            _region->page_direct(0) == nullptr) {
+        if (_external && _region != nullptr && _region->pages() != 0) {
             auto mapped = hw::mmio_mapping::map(
                 _region->base(),
                 _region->pages() * static_cast<usz>(mm::phys_region::frame_size));
@@ -1367,11 +1368,13 @@ namespace astia::gfx {
             return false;
 
 #ifndef ASTIA_HOST_TEST
-        if (_external_mapping.valid())
-            return true;
+        if (_external)
+            return _external_mapping.valid();
 #endif
 
-        return _region->page_direct(0) != nullptr;
+        mm::phys_window window;
+
+        return _region->map_page(window, 0);
     }
 
     bool gfx_buffer::read_bytes(u64 offset, void* destination, usz bytes) const {
@@ -1402,6 +1405,8 @@ namespace astia::gfx {
         }
 #endif
 
+        mm::phys_window window;
+
         while (bytes != 0) {
             const usz page   = static_cast<usz>(offset / mm::phys_region::frame_size);
             const usz within = static_cast<usz>(offset % mm::phys_region::frame_size);
@@ -1409,9 +1414,10 @@ namespace astia::gfx {
                                    ? bytes
                                    : mm::phys_region::frame_size - within;
 
-            const auto* source = static_cast<const u8*>(_region->page_direct(page));
-            if (source == nullptr)
+            if (!_region->map_page(window, page))
                 return false;
+
+            const auto* source = static_cast<const u8*>(window.address());
 
             for (usz index = 0; index < chunk; ++index) {
                 out[index] = source[within + index];

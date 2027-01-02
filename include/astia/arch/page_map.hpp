@@ -6,6 +6,11 @@
 #include <astia/core/spinlock.hpp>
 
 namespace astia::arch {
+    namespace detail {
+        template <typename Map>
+        bool map_pages(Map& map, vaddr_t virt, paddr_t phys, usz count, page_flags flags);
+    } // namespace detail
+
     /// One address space: one root table, one arch "load this" value.
     ///
     /// The *declaration* is the arch abstraction: layout, flags and semantics
@@ -23,7 +28,7 @@ namespace astia::arch {
     ///     map has no entry at all for an address (e.g. the kernel filled in
     ///     a slot after the child was created). User mappings are never
     ///     inherited from the parent.
-    /// map_4k/map_2m/unmap only ever touch *this* map's tables — kernel
+    /// map/unmap only ever touch *this* map's tables — kernel
     /// mappings are made on the kernel map, not on a process map.
     ///
     /// The one top-level entry that is never shared is the arch's recursive
@@ -76,16 +81,10 @@ namespace astia::arch {
             return _parent;
         }
 
-        /// Map one 4 KiB page. Splits a 2 MiB page if one is in the way.
-        bool map_4k(vaddr_t virt, paddr_t phys, page_flags flags);
-
         /// Map count base pages (`mm::page_size` bytes each). `large` asks the
         /// backend to use larger leaf mappings where its hardware and the
         /// range alignment permit it.
         bool map(vaddr_t virt, paddr_t phys, usz count, page_flags flags);
-
-        /// Map one 2 MiB page. Fails if a 4 KiB table already covers `virt`.
-        bool map_2m(vaddr_t virt, paddr_t phys, page_flags flags);
 
         /// Remove the mapping covering `virt` from *this* map: a 4 KiB page,
         /// or a whole 2 MiB/1 GiB block when `virt` is block-aligned.  A page
@@ -93,7 +92,18 @@ namespace astia::arch {
         /// never touched.
         bool unmap(vaddr_t virt);
 
-        bool protect_4k(vaddr_t virt, page_flags flags);
+        /// Rewrite permissions on count base pages.
+        bool protect(vaddr_t virt, usz count, page_flags flags) {
+            if (count == 0 || count - 1 > (~u64{0} - virt) / mm::page_size)
+                return false;
+
+            for (usz offset = 0; offset < count; ++offset) {
+                if (!protect_page(virt + static_cast<u64>(offset) * mm::page_size, flags))
+                    return false;
+            }
+
+            return true;
+        }
 
         /// Outcome of install_leaf().
         enum class leaf_install : u8 {
@@ -169,6 +179,11 @@ namespace astia::arch {
         void publish_kernel_entry(usz slot, u64 entry);
         void publish_kernel_entry_locked(usz slot, u64 entry);
         bool slot_is_shared(usz slot) const;
+        template <typename Map>
+        friend bool detail::map_pages(Map&, vaddr_t, paddr_t, usz, page_flags);
+        bool        map_base_page(vaddr_t virt, paddr_t phys, page_flags flags);
+        bool        map_large_page(vaddr_t virt, paddr_t phys, page_flags flags);
+        bool        protect_page(vaddr_t virt, page_flags flags);
 
         /// Serialises this map's own (user-half) tables.  The kernel half is
         /// shared between maps through the parent/child registry, so it keeps
@@ -203,6 +218,12 @@ namespace astia::arch {
     /// The kernel's own address space, installed by the arch paging init
     /// step; nullptr until then. Provided per arch.
     page_map* kernel_page_map();
+
+    /// Reach one physical frame through the architecture's low level scratch
+    /// mapping. The returned pointer is valid for the current CPU until the
+    /// next physical frame access on that CPU.
+    void* physical_frame_access(paddr_t physical);
+    void  enable_physical_frame_access();
 
     /// The kernel's high-half direct map of physical memory (aarch64 TTBR1
     /// window). The boot paging step fills it in and calls
@@ -243,13 +264,13 @@ namespace astia::arch {
                 if (has_flag(flags, page_flags::large) && count - offset >= large_pages &&
                     (current_virt & ((2ull << 20) - 1)) == 0 &&
                     (current_phys & ((2ull << 20) - 1)) == 0 &&
-                    map.map_2m(current_virt, current_phys, flags)) {
+                    map.map_large_page(current_virt, current_phys, flags)) {
                     offset += large_pages;
 
                     continue;
                 }
 
-                if (!map.map_4k(current_virt, current_phys, flags))
+                if (!map.map_base_page(current_virt, current_phys, flags))
                     return false;
 
                 ++offset;

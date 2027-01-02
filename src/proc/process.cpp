@@ -11,6 +11,7 @@
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/mm/share.hpp>
 
 #include "../fs/locks.hpp"
@@ -428,7 +429,11 @@ namespace astia::proc {
 
         bool write_user(process* owner, u64 base, u64 top, u64 vaddr, const void* src,
                         usz length) {
-            const auto* bytes = static_cast<const u8*>(src);
+            const auto*     bytes = static_cast<const u8*>(src);
+            mm::phys_window window;
+
+            if (!window.reserve(1))
+                return false;
 
             while (length != 0) {
 #if defined(__mips__)
@@ -455,7 +460,10 @@ namespace astia::proc {
 
                 const u64 phys = owner->address_space()->translate(page);
 
-                auto* target = static_cast<u8*>(mm::kernel_frames().to_virt(phys));
+                if (!window.remap(0, phys))
+                    return false;
+
+                auto* target = static_cast<u8*>(window.address());
                 if (target == nullptr) {
 #if defined(__mips__)
                     logs::error("user stack phys invalid page=%llx phys=%llx", page,

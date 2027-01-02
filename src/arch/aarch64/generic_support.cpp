@@ -20,6 +20,13 @@
 // bring-up stage had not needed yet.  The panic/MMIO paths are complete; the
 // IRQ/vector tables and the user-context builders are deliberate bring-up
 // placeholders until the GIC SPI router and EL0 entry land.
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread when a signal marked it.
+    /// Weak: the bring-up image links this arch library without the process
+    /// layer.
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
 namespace astia::arch {
     const char* panic_arch_name() {
         return "aarch64";
@@ -768,9 +775,16 @@ namespace astia::arch {
         if (user_fault_hook != nullptr && user_fault_hook(far, write))
             return;
 
+        // A fatal fault signal only marks the thread for kill.  Nothing else
+        // on the way back to EL0 acts on that mark, so without this the
+        // faulting instruction is retried forever.
         if (user_fault_signal_hook != nullptr &&
-            user_fault_signal_hook(frame, far, frame->esr_el1))
+            user_fault_signal_hook(frame, far, frame->esr_el1)) {
+            if (astia::proc::terminate_current_if_killed != nullptr)
+                astia::proc::terminate_current_if_killed();
+
             return;
+        }
 
         astia::arch::platform::debug_exit(1);
     }

@@ -14,6 +14,15 @@
 
 namespace astia::proc::syscalls {
     namespace {
+        struct legacy_sigaction {
+            uintptr_t handler;
+            u32       mask;
+            u32       flags;
+            uintptr_t restorer;
+        };
+
+        static_assert(sizeof(legacy_sigaction) == 24);
+
         uintptr_t user_handler_value(const signal_disposition& disposition) {
             switch (disposition.action) {
             case signal_action::ignore:
@@ -56,6 +65,29 @@ namespace astia::proc::syscalls {
                 if (!next_range || !sys::copy_in(&next, next_range.value.bytes()))
                     return -EFAULT;
 
+                legacy_sigaction legacy{};
+
+                if (!sys::copy_in(&legacy, span<u8>::bytes(next_range.value.address(),
+                                                           sizeof(legacy))))
+                    return -EFAULT;
+
+                const bool current_restorer_valid =
+                    next.restorer != 0 && sys::user_code_ptr_ok(next.restorer);
+                const bool legacy_restorer_valid =
+                    legacy.restorer != 0 && sys::user_code_ptr_ok(legacy.restorer);
+                const bool legacy_layout =
+                    owner->signals().legacy_abi() ||
+                    (!current_restorer_valid && legacy_restorer_valid);
+
+                if (legacy_layout) {
+                    owner->signals().set_legacy_abi();
+
+                    next.handler  = legacy.handler;
+                    next.mask     = {legacy.mask, 0};
+                    next.flags    = legacy.flags;
+                    next.restorer = legacy.restorer;
+                }
+
                 if (next.handler == ASTIA_SIG_IGN) {
                     next_disposition.action = signal_action::ignore;
                 }
@@ -90,8 +122,25 @@ namespace astia::proc::syscalls {
                 out.flags    = old.flags;
                 out.restorer = old.restorer;
 
-                if (!old_range || !sys::copy_out(old_range.value.bytes(), &out))
+                if (!old_range)
                     return -EFAULT;
+
+                if (owner->signals().legacy_abi()) {
+                    legacy_sigaction legacy{
+                        .handler  = out.handler,
+                        .mask     = out.mask.mask,
+                        .flags    = out.flags,
+                        .restorer = out.restorer,
+                    };
+
+                    if (!sys::copy_out(
+                            span<u8>::bytes(old_range.value.address(), sizeof(legacy)),
+                            &legacy))
+                        return -EFAULT;
+                }
+                else if (!sys::copy_out(old_range.value.bytes(), &out)) {
+                    return -EFAULT;
+                }
             }
 
             if (!next_ptr.null() &&

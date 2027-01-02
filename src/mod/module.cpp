@@ -10,7 +10,6 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/layout.hpp>
-#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
@@ -20,7 +19,9 @@
 #include <astia/di/context.hpp>
 #include <astia/elf.hpp>
 #include <astia/log.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/module.hpp>
 #include <astia/span.hpp>
 
@@ -86,9 +87,61 @@ namespace astia::mod {
             bool          close_owner = false;
         };
 
+        struct image_allocation;
+
+        inline constexpr u64 image_context_magic    = 0x696d675f63747831ull;
+        inline constexpr u64 image_allocation_magic = 0x696d675f616c6c31ull;
+
         struct load_state {
-            void* dso = nullptr;
+            u64               magic       = image_context_magic;
+            void*             dso         = nullptr;
+            image_allocation* image       = nullptr;
+            image_allocation* allocations = nullptr;
         };
+
+        struct image_allocation {
+            u64                magic = image_allocation_magic;
+            mm::kernel_mapping mapping{};
+            u64                physical = 0;
+            usz                frames   = 0;
+            image_allocation*  next     = nullptr;
+        };
+
+        image_allocation* find_image_allocation(load_state& state, void* address) {
+            for (image_allocation* current = state.allocations; current != nullptr;
+                 current                   = current->next) {
+                if (current->mapping.mapped_address() == address)
+                    return current;
+            }
+
+            return nullptr;
+        }
+
+        void release_image_allocation(image_allocation* allocation) {
+            if (allocation == nullptr)
+                return;
+
+            allocation->mapping.release();
+            mm::kernel_frames().release(allocation->physical, allocation->frames);
+            delete allocation;
+        }
+
+        void retain_only_image(load_state& state, image_allocation* retained) {
+            image_allocation* current = state.allocations;
+
+            state.allocations = nullptr;
+
+            while (current != nullptr) {
+                image_allocation* next = current->next;
+
+                if (current == retained)
+                    current->next = nullptr;
+                else
+                    release_image_allocation(current);
+
+                current = next;
+            }
+        }
 
         /// Records where the ELF loader placed each allocated section, so the
         /// symbol registry can compute real symbol addresses.
@@ -634,10 +687,9 @@ namespace astia::mod {
         /// Modules are ET_REL, so the loader always maps relocatably (fixed is
         /// never set). Frames are handed out 4 KiB-aligned, which satisfies any
         /// section alignment a compiler actually emits (<= 4096). The image is
-        /// addressed through the kernel direct map, which every address space
-        /// shares, so module text stays executable while a process CR3 is
-        /// active. Never return the low identity alias: only [0, 1 GiB) is
-        /// identity-mapped in the kernel map and none of it is shared.
+        /// addressed through an owned kernel mapping, so module text stays
+        /// executable while a process CR3 is active and the physical frames
+        /// have no permanent virtual alias.
         void* image_map(void* context, u64 /*hint*/, usz size, usz align, bool fixed) {
             using fa = mm::allocator;
 
@@ -713,54 +765,31 @@ namespace astia::mod {
             if (phys == fa::invalid_frame)
                 return nullptr;
 
-#if !defined(__mips__)
-            // The early RAM mapping is non-executable; module text must be
-            // executable (and data writable) for the entry call and code.
-            constexpr u64 image_page = 4096;
+            auto* allocation = new image_allocation{};
 
-            // MIPS executes the image through the KSEG0 direct alias, which is
-            // already mapped and executable; the low identity window belongs
-            // to the early boot map and cannot be remapped here.
-            for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
-#if defined(__mips__)
-                // MIPS reaches RAM through the KSEG0 direct window: an
-                // identity mapping is outside it and fails in the page table.
-                const u64 virt =
-                    reinterpret_cast<u64>(mm::kernel_frames().to_virt(phys + offset));
-#elif defined(__sparc64__)
-                // SPARC64 reaches RAM through the direct map at kernel_base;
-                // the identity window is not mapped by the port.
-                const u64 virt = astia::arch::kernel_base + phys + offset;
-#else
-                const u64 virt = phys + offset;
-#endif
-                if (!astia::arch::kernel_page_map()->map(
-                        virt, phys + offset, 1,
-                        astia::arch::page_flags::present |
-                            astia::arch::page_flags::writable)) {
-                    mm::kernel_frames().release(phys, frames);
-
-                    return nullptr;
-                }
-            }
-#endif
-
-            // Module text executes from this identity mapping (made
-            // executable just above), so the image address handed to the
-            // loader stays the identity address, not the high-half alias.
-#if defined(__aarch64__)
-            void* image = reinterpret_cast<void*>(phys);
-#else
-            // Other ports have no kernel direct map tied to the identity
-            // window: the canonical RAM mapping is the only alias valid in
-            // every address space.
-            void* image = mm::kernel_frames().to_virt(phys);
-#endif
-            if (image == nullptr) {
+            if (allocation == nullptr ||
+                !allocation->mapping.map(phys, frames * fa::frame_size,
+                                         mm::mapping_flags::present |
+                                             mm::mapping_flags::writable |
+                                             mm::mapping_flags::no_execute)) {
+                delete allocation;
                 mm::kernel_frames().release(phys, frames);
 
                 return nullptr;
             }
+
+            void* image = allocation->mapping.mapped_address();
+
+            if (context != nullptr) {
+                auto* state = static_cast<load_state*>(context);
+
+                allocation->next   = state->allocations;
+                state->allocations = allocation;
+                state->image       = allocation;
+            }
+
+            allocation->physical = phys;
+            allocation->frames   = frames;
 
             if (context != nullptr)
                 static_cast<load_state*>(context)->dso = image;
@@ -769,21 +798,47 @@ namespace astia::mod {
 #endif
         }
 
-        void image_unmap(void*, void* address, usz size) {
+        void image_unmap(void* context, void* address, usz) {
 #if defined(__arm__)
-            (void) address;
-            (void) size;
+            (void) context;
 #else
-            using fa = mm::allocator;
+            auto* raw = static_cast<u64*>(context);
+            if (raw == nullptr)
+                return;
 
-            usz frames = (size + fa::frame_size - 1) / fa::frame_size;
-            u64 phys   = mm::kernel_frames().to_phys(address);
+            if (*raw == image_context_magic) {
+                auto*             state    = static_cast<load_state*>(context);
+                image_allocation* previous = nullptr;
+                image_allocation* current  = state->allocations;
 
-            // The direct-map alias keeps pointing at these frames after they
-            // are released.  Resident modules are never unloaded, but a port
-            // that unloads must quarantine the frames (never re-hand them out
-            // while the stale alias is executable).
-            mm::kernel_frames().release(phys, frames);
+                while (current != nullptr) {
+                    if (current->mapping.mapped_address() == address) {
+                        if (previous == nullptr)
+                            state->allocations = current->next;
+                        else
+                            previous->next = current->next;
+
+                        if (state->image == current)
+                            state->image = nullptr;
+
+                        release_image_allocation(current);
+
+                        return;
+                    }
+
+                    previous = current;
+                    current  = current->next;
+                }
+
+                return;
+            }
+
+            if (*raw != image_allocation_magic)
+                return;
+
+            auto* allocation = static_cast<image_allocation*>(context);
+
+            release_image_allocation(allocation);
 #endif
         }
 
@@ -874,30 +929,27 @@ namespace astia::mod {
             }
 
 #if defined(__mips__)
-            // The image was written through the cacheable KSEG0 alias and
+            // The image was written through the cacheable KSEG0 window and
             // executes from it: make the instruction cache observe the new
             // text before the entrypoint can run.
             astia::arch::sync_instruction_cache(loaded.base, loaded.size);
 #endif
 
-#if !defined(ASTIA_MODULE_HOST_TEST) && defined(__aarch64__)
-            // The text group was loaded writable so the relocations could
-            // patch it.  On AArch64 the direct map is the identity, so these
-            // are the pages the module executes from: make them read-only
-            // executable before the image is published.  The x86_64 direct
-            // map is a separate alias over huge pages and keeps the current
-            // writable mapping.
+#if !defined(ASTIA_MODULE_HOST_TEST) && (defined(__aarch64__) || defined(__x86_64__))
+            // The text group was loaded writable so relocations could patch
+            // it. Make the owned text mapping read-only and executable before
+            // publishing the image.
             if (loaded.exec_size != 0) {
-                arch::page_map* map = arch::kernel_page_map();
+                auto map = mm::address_space::kernel();
 
                 const u64 text = reinterpret_cast<u64>(loaded.base) + loaded.exec_offset;
 
-                bool protected_text = map != nullptr && map->valid();
+                bool protected_text = map.valid();
 
                 for (u64 page = 0; protected_text && page < loaded.exec_size;
                      page += mm::page_size) {
                     protected_text =
-                        map->protect_4k(text + page, arch::page_flags::present);
+                        map.protect(text + page, 1, mm::mapping_flags::present);
                 }
 
                 if (!protected_text) {
@@ -913,6 +965,14 @@ namespace astia::mod {
 
             bool success = false;
 
+            load_state*       load_context   = nullptr;
+            image_allocation* retained_image = nullptr;
+
+            if (env.unmap == image_unmap && env.ctx != nullptr) {
+                load_context   = static_cast<load_state*>(env.ctx);
+                retained_image = find_image_allocation(*load_context, loaded.base);
+            }
+
             {
                 arch::interrupt_spinlock_guard guard(registry_lock);
 
@@ -920,6 +980,9 @@ namespace astia::mod {
 
                 if (slot.state == module_state::loading && slot.module.id == id) {
                     dependency_error = pin_dependencies_locked(id, options.dependencies);
+
+                    if (load_context != nullptr && retained_image == nullptr)
+                        dependency_error = module_error::load_failed;
 
                     if (dependency_error == module_error::ok) {
                         if (options.name[0] != '\0') {
@@ -948,7 +1011,17 @@ namespace astia::mod {
                             slot.module.fini_array[i] = loaded.fini_array[i];
                         }
 
-                        slot.module.loader_context    = persistent_context;
+                        void* loader_context = persistent_context;
+
+                        if (load_context != nullptr) {
+                            loader_context = retained_image;
+
+                            retain_only_image(*load_context, retained_image);
+
+                            load_context->image = nullptr;
+                        }
+
+                        slot.module.loader_context    = loader_context;
                         slot.module.loader_unmap      = env.unmap;
                         slot.module.dso_identity      = loaded.base;
                         slot.module.resident          = options.resident;

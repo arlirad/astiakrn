@@ -598,7 +598,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (!valid() || virt > max_virtual_address || phys > max_physical_address)
             return false;
 
@@ -643,7 +643,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         constexpr u64 block = 0x200000;
 
         if (!valid() || virt > max_virtual_address || phys > max_physical_address ||
@@ -656,7 +656,7 @@ namespace astia::arch {
         // Sv32 has no 2 MiB leaf; the shared API contract is satisfied by
         // mapping the 512 base pages the block covers.
         for (u64 offset = 0; offset < block; offset += mm::page_size) {
-            if (!map_4k(virt + offset, phys + offset, flags))
+            if (!map_base_page(virt + offset, phys + offset, flags))
                 return false;
         }
 
@@ -729,7 +729,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         if (!valid() || virt > max_virtual_address || (virt & (mm::page_size - 1)) != 0)
             return false;
 

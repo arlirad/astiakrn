@@ -16,6 +16,10 @@ extern "C" void kmain_entry(void* start_info);
 // dispatch left a reschedule pending.
 extern "C" void astia_reschedule_if_needed() __attribute__((weak));
 
+namespace astia::proc {
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
 // AArch64 early entry from arch/aarch64/start.S.  The bring-up stage owns its
 // own entry; the production image prepares the identity map and boot info,
 // then enters the generic kernel.
@@ -60,7 +64,8 @@ astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame* frame
     }
 }
 
-extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_frame*) {
+extern "C" void
+astia_aarch64_irq_entry(const astia::arch::aarch64::exception_frame* frame) {
     namespace aarch64 = astia::arch::aarch64;
 
     astia::arch::cpu::interrupt_enter();
@@ -79,6 +84,12 @@ extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_fr
     astia::arch::cpu::interrupt_exit();
 
     (void) aarch64::irq::run_handoff();
+
+    // SPSR.M[3:0] == 0 is EL0t.  A kill sent to a thread spinning in user
+    // code (no syscalls) is only noticed here.
+    if (frame != nullptr && (frame->spsr_el1 & 0xf) == 0 &&
+        astia::proc::terminate_current_if_killed != nullptr)
+        astia::proc::terminate_current_if_killed();
 
     // The ISR boundary is the only place a reschedule requested during
     // dispatch (timer tick, IPI, wake) may switch stacks.

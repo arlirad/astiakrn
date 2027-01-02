@@ -327,7 +327,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (direct_mapped(virt))
             return phys == direct_physical(virt);
 
@@ -349,7 +349,7 @@ namespace astia::arch {
 
         if (!mapped)
             astia::log::context<"arch">::child<"mips">::error(
-                "map_4k failed virt=%llx phys=%llx root=%llx",
+                "base page map failed virt=%llx phys=%llx root=%llx",
                 static_cast<unsigned long long>(virt),
                 static_cast<unsigned long long>(phys),
                 static_cast<unsigned long long>(entry->table.root()));
@@ -357,7 +357,7 @@ namespace astia::arch {
         return mapped;
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         if (direct_mapped(virt))
             return phys == direct_physical(virt);
 
@@ -382,14 +382,14 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         map_entry* entry = entry_of(_root);
         if (entry == nullptr)
             return false;
 
         // Update the PTE in place: no unmap/remap window that could leave the
         // page unmapped when an allocation fails.  page_table::protect also
-        // tolerates an unaligned virt, which map_4k rejects.
+        // tolerates an unaligned virt, which the base page helper rejects.
         if (!entry->table.protect(virt, to_pte_flags(flags)))
             return false;
 

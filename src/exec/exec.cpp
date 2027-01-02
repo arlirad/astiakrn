@@ -4,6 +4,8 @@
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/kernel_mapping.hpp>
+#include <astia/mm/phys_window.hpp>
 
 #include "exec/hooks.hpp"
 #include "exec/permission.hpp"
@@ -43,11 +45,12 @@ namespace astia::proc {
         /// One PT_LOAD segment's physical run, recorded at map time so
         /// the load can file it as a VMA afterwards.
         struct mapped_segment {
-            u64  virt   = 0;
-            u64  frames = 0;
-            u64  pages  = 0;
-            bool used   = false;
-            bool mapped = false;
+            u64                virt   = 0;
+            u64                frames = 0;
+            u64                pages  = 0;
+            bool               used   = false;
+            bool               mapped = false;
+            mm::kernel_mapping kernel_alias;
         };
 
         struct image_map {
@@ -84,6 +87,7 @@ namespace astia::proc {
                     seg.mapped = false;
                 }
 
+                seg.kernel_alias.release();
                 mm::kernel_frames().release(seg.frames, seg.pages);
 
                 seg.used = false;
@@ -130,6 +134,22 @@ namespace astia::proc {
             if (frames == mm::allocator::invalid_frame)
                 return nullptr;
 
+            auto& segment = image.segs[image.count];
+
+            segment.virt   = base;
+            segment.frames = frames;
+            segment.pages  = pages;
+            segment.used   = true;
+
+            if (!segment.kernel_alias.map(
+                    frames, pages * elf::loader::page_size,
+                    mm::mapping_flags::present | mm::mapping_flags::writable |
+                        mm::mapping_flags::global | mm::mapping_flags::no_execute)) {
+                mm::kernel_frames().release(frames, pages);
+
+                return nullptr;
+            }
+
             for (u64 page = 0; page < pages; ++page) {
                 if (!image.map->map(
                         base + page * elf::loader::page_size,
@@ -137,13 +157,14 @@ namespace astia::proc {
                         mm::mapping_flags::present | mm::mapping_flags::writable |
                             mm::mapping_flags::user | mm::mapping_flags::no_execute)) {
                     unmap_run(*image.map, base, page);
+                    segment.kernel_alias.release();
                     mm::kernel_frames().release(frames, pages);
 
                     return nullptr;
                 }
             }
 
-            image.segs[image.count] = mapped_segment{base, frames, pages, true, true};
+            segment.mapped = true;
 
             ++image.count;
 
@@ -164,8 +185,7 @@ namespace astia::proc {
                         seg.pages * elf::loader::page_size - (address - seg.virt))
                     continue;
 
-                auto* destination =
-                    static_cast<u8*>(mm::kernel_frames().to_virt(seg.frames));
+                auto* destination = static_cast<u8*>(seg.kernel_alias.mapped_address());
 
                 u8* const written = destination + (address - seg.virt);
 
@@ -215,8 +235,9 @@ namespace astia::proc {
                     length > span - (address - seg.virt))
                     continue;
 
-                destination = static_cast<u8*>(mm::kernel_frames().to_virt(seg.frames)) +
-                              (address - seg.virt);
+                destination =
+                    static_cast<u8*>(image.segs[i].kernel_alias.mapped_address()) +
+                    (address - seg.virt);
 
                 return true;
             }
@@ -236,6 +257,7 @@ namespace astia::proc {
 
                     segment.mapped = false;
 
+                    segment.kernel_alias.release();
                     mm::kernel_frames().release(segment.frames, segment.pages);
 
                     segment.used = false;
@@ -537,7 +559,7 @@ namespace astia::proc {
                 const auto flags = pte_flags(prot);
 
                 for (u64 address = cursor; address < run_end; address += page) {
-                    if (!_address_space.protect_4k(address, flags)) {
+                    if (!_address_space.protect(address, 1, flags)) {
                         if (!registered)
                             region->release();
 
@@ -707,6 +729,8 @@ namespace astia::proc {
 
                 return false;
             }
+
+            seg.kernel_alias.release();
 
             seg.mapped = false;
             seg.used   = false;
@@ -897,6 +921,8 @@ namespace astia::proc {
             // one page-sized window at a time instead of one contiguous span.
             u64 done = 0;
 
+            mm::phys_window window;
+
             const u64 lead      = arch::tls_thread_pointer_offset();
             const u64 tp_offset = arch::tls_tp_offset(lead, tls_span);
 
@@ -909,14 +935,14 @@ namespace astia::proc {
                 if (chunk > image.tls_filesz - done)
                     chunk = static_cast<usz>(image.tls_filesz - done);
 
-                auto* destination = static_cast<u8*>(region->page_direct(page));
-                if (destination == nullptr) {
+                if (!region->map_page(window, page)) {
                     cleanup();
 
                     co_return false;
                 }
 
-                auto read = co_await file->read_exact(
+                auto* destination = static_cast<u8*>(window.address());
+                auto  read        = co_await file->read_exact(
                     astia::span<u8>(destination + offset, chunk), image.tls_offset + done,
                     token);
                 if (!read) {

@@ -186,8 +186,22 @@ namespace astia {
                                         : signal_disposition{};
         }
 
+        bool legacy_abi() const {
+            signal_lock_guard guard(_lock);
+
+            return _legacy_abi;
+        }
+
+        void set_legacy_abi() {
+            signal_lock_guard guard(_lock);
+
+            _legacy_abi = true;
+        }
+
         void inherit_dispositions_from(const signal_state& source) {
             signal_disposition inherited[slot_count]{};
+
+            bool legacy_abi = false;
 
             {
                 signal_lock_guard guard(source._lock);
@@ -195,6 +209,8 @@ namespace astia {
                 for (u32 value = 0; value < slot_count; ++value) {
                     inherited[value] = source._dispositions[value];
                 }
+
+                legacy_abi = source._legacy_abi;
             }
 
             {
@@ -203,6 +219,8 @@ namespace astia {
                 for (u32 value = 0; value < slot_count; ++value) {
                     _dispositions[value] = inherited[value];
                 }
+
+                _legacy_abi = legacy_abi;
             }
         }
 
@@ -592,6 +610,7 @@ namespace astia {
         signal_mask            _blocked        = 0;
         rt_signal_mask         _rt_pending     = 0;
         rt_signal_mask         _rt_blocked     = 0;
+        bool                   _legacy_abi     = false;
         mutable core::spinlock _lock{};
     };
 } // namespace astia

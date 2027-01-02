@@ -7,6 +7,7 @@
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/mm/phys_window.hpp>
 
 #include "mmap_chunk.hpp"
 #include "mmap_place.hpp"
@@ -330,10 +331,9 @@ namespace astia::proc {
         if (page >= vma->backing->pages() || !vma->backing->share_range(page, 1))
             return -EFAULT;
 
-        auto  identity = vma->backing->identity();
-        auto* direct   = static_cast<u8*>(vma->backing->page_direct(page));
+        auto identity = vma->backing->identity();
 
-        if (!identity || direct == nullptr) {
+        if (!identity || !vma->backing->map_page(out.mapping, page)) {
             (void) vma->backing->release_range(page, 1);
 
             return -EFAULT;
@@ -343,7 +343,8 @@ namespace astia::proc {
         out.identity = static_cast<mm::shptr<mm::phys_region_identity>&&>(identity);
         out.offset   = static_cast<usz>(addr & (page_bytes - 1));
         out.page     = page;
-        out.word     = reinterpret_cast<u32*>(direct + out.offset);
+        out.word =
+            reinterpret_cast<u32*>(static_cast<u8*>(out.mapping.address()) + out.offset);
 
         return 0;
     }
@@ -576,7 +577,7 @@ namespace astia::proc {
             const u64 frame = region->page_base(region_page + page);
 
             if (frame == mm::allocator::invalid_frame) {
-                if (!transaction.skip_4k(base + page * page_bytes)) {
+                if (!transaction.skip(base + page * page_bytes, 1)) {
                     transaction.rollback();
 
                     {
@@ -601,9 +602,8 @@ namespace astia::proc {
                 continue;
             }
 
-            if (!transaction.map_4k(
-                    base + page * page_bytes, frame,
-                    mm::mapping_flags_from_bits(static_cast<u64>(flags4)))) {
+            if (!transaction.map(base + page * page_bytes, frame, 1,
+                                 mm::mapping_flags_from_bits(static_cast<u64>(flags4)))) {
                 {
                     arch::interrupt_spinlock_guard guard(_mmap_lock);
                     mmap_region**                  link = &_mmap_regions;
@@ -1020,15 +1020,21 @@ namespace astia::proc {
 
             bool io_ok = true;
 
+            mm::phys_window window;
+
             for (u64 page = 0; page < valid && io_ok; ++page) {
                 const u64 at    = off + page * page_bytes;
                 const u64 left  = remaining - page * page_bytes;
                 const u64 chunk = left < page_bytes ? left : page_bytes;
 
+                if (!region->map_page(window, static_cast<usz>(page))) {
+                    io_ok = false;
+
+                    break;
+                }
+
                 auto got = co_await file->read(
-                    span<u8>(
-                        static_cast<u8*>(region->page_direct(static_cast<usz>(page))),
-                        static_cast<usz>(chunk)),
+                    span<u8>(static_cast<u8*>(window.address()), static_cast<usz>(chunk)),
                     at, {});
 
                 io_ok = got && got.value >= 0 && static_cast<u64>(got.value) == chunk;
@@ -1594,7 +1600,7 @@ namespace astia::proc {
                                 static_cast<u64>(flags) &
                                 ~static_cast<u64>(mm::mapping_flags::writable));
 
-                        if (!_address_space.protect_4k(virt, flags)) {
+                        if (!_address_space.protect(virt, 1, flags)) {
                             status = -ENOMEM;
 
                             return;
@@ -2088,7 +2094,7 @@ namespace astia::proc {
         }
 
         // #886 guard: a child VMA that shares a page with its neighbour maps
-        // the same virtual page twice, so the second map_4k fails.  The list is
+        // the same virtual page twice, so the second base page map fails.  The list is
         // sorted by base, so adjacent ranges are the only overlap candidates;
         // name both ranges instead of failing with just a virtual address.
         {
@@ -2165,7 +2171,7 @@ namespace astia::proc {
                             saved_writable[saved_count++] = writable ? 1 : 0;
 
                             if (writable &&
-                                !_address_space.protect_4k(virt, child_flags)) {
+                                !_address_space.protect(virt, 1, child_flags)) {
                                 failed = true;
 
                                 break;

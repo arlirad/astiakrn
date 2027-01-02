@@ -3,6 +3,7 @@
 #include <astia/boot.hpp>
 #include <astia/dev/mmio.hpp>
 #include <astia/gfx/device.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 
 #include "framebuffer_renderer.hpp"
 #include "psf_font.hpp"
@@ -49,6 +50,7 @@ namespace astia::dev {
         psf_font               _font{};
         boot::framebuffer_info _info{};
         gfx::canvas            _scratch_canvas{};
+        mm::kernel_mapping     _scratch_mapping{};
         u64                    _scratch_frame  = 0;
         usz                    _scratch_pages  = 0;
         u32                    _visible_height = 0;

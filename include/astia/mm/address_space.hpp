@@ -4,15 +4,17 @@
 
 namespace astia::mm {
     enum class mapping_flags : u64 {
-        none          = 0,
-        present       = 1ull << 0,
-        writable      = 1ull << 1,
-        user          = 1ull << 2,
-        write_through = 1ull << 3,
-        cache_disable = 1ull << 4,
-        global        = 1ull << 5,
-        no_execute    = 1ull << 6,
-        large         = 1ull << 9,
+        none            = 0,
+        present         = 1ull << 0,
+        writable        = 1ull << 1,
+        user            = 1ull << 2,
+        write_through   = 1ull << 3,
+        cache_disable   = 1ull << 4,
+        global          = 1ull << 5,
+        no_execute      = 1ull << 6,
+        device          = 1ull << 7,
+        write_combining = 1ull << 8,
+        large           = 1ull << 9,
     };
 
     constexpr mapping_flags operator|(mapping_flags a, mapping_flags b) {
@@ -58,7 +60,7 @@ namespace astia::mm {
         /// range while it is remapped.
         bool    map_exclusive(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         bool    unmap(vaddr_t virt);
-        bool    protect_4k(vaddr_t virt, mapping_flags flags);
+        bool    protect(vaddr_t virt, usz count, mapping_flags flags);
         paddr_t translate(vaddr_t virt) const;
         bool    writable(vaddr_t virt) const;
         bool    user_accessible(vaddr_t virt) const;
@@ -90,11 +92,11 @@ namespace astia::mm {
         mapping_transaction(const mapping_transaction&)            = delete;
         mapping_transaction& operator=(const mapping_transaction&) = delete;
 
-        bool map_4k(vaddr_t virt, paddr_t phys, mapping_flags flags);
+        bool map(vaddr_t virt, paddr_t phys, usz count, mapping_flags flags);
         /// Advance the cursor over a page that is intentionally left absent
         /// (a lazy backing page).  Rollback treats it like a mapped page; the
         /// unmap of an absent page is a no-op.
-        bool skip_4k(vaddr_t virt);
+        bool skip(vaddr_t virt, usz count);
         void commit();
         void rollback();
 

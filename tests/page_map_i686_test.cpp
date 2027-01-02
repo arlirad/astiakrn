@@ -81,7 +81,7 @@ ASTIA_TEST(i686_page_map_child_sees_parent) {
     page_map parent = make_map();
 
     ASTIA_CHECK(parent.valid());
-    ASTIA_CHECK(parent.map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(parent.map(0x00100000, 0x00200000, 1, rw));
 
     page_map child = make_map(&parent);
 
@@ -104,7 +104,7 @@ ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_grandchildren) {
 
     ASTIA_CHECK(root_entry(grandchild, slot) == 0);
 
-    ASTIA_CHECK(root.map_4k(virt, phys, rw));
+    ASTIA_CHECK(root.map(virt, phys, 1, rw));
 
     // The publish walk reaches every level that still inherits the slot.
     ASTIA_CHECK(root_entry(root, slot) != 0);
@@ -121,13 +121,13 @@ ASTIA_TEST(i686_page_map_publish_stops_at_private_child_table) {
     const astia::u64     root_phys  = astia_test::arena_base + 0x800000;
 
     // The child clones the slot for its own mapping first.
-    ASTIA_CHECK(child.map_4k(virt, child_phys, rw));
+    ASTIA_CHECK(child.map(virt, child_phys, 1, rw));
 
     const astia::u64 private_entry = root_entry(child, slot);
 
     ASTIA_CHECK(private_entry != 0);
 
-    ASTIA_CHECK(root.map_4k(virt, root_phys, rw));
+    ASTIA_CHECK(root.map(virt, root_phys, 1, rw));
 
     // The publish walk stops at the child's private table instead of
     // overwriting its mapping.
@@ -142,9 +142,8 @@ ASTIA_TEST(i686_page_map_new_user_slot_is_user_accessible) {
     // carry the user bit, not only the PTE - the CPU checks U/S at every
     // level, so a supervisor upper entry faults the first ring-3 access even
     // though the PTE is user.
-    ASTIA_CHECK(
-        map.map_4k(0x10000000, 0x00200000,
-                   page_flags::present | page_flags::writable | page_flags::user));
+    ASTIA_CHECK(map.map(0x10000000, 0x00200000, 1,
+                        page_flags::present | page_flags::writable | page_flags::user));
     ASTIA_CHECK(map.user_accessible(0x10000000));
 }
 
@@ -153,13 +152,13 @@ ASTIA_TEST(i686_page_map_protect_upgrades_user_pde) {
 
     // A supervisor mapping first: the fresh upper entries carry no user bit.
     ASTIA_CHECK(
-        map.map_4k(0x10000000, 0x00200000, page_flags::present | page_flags::writable));
+        map.map(0x10000000, 0x00200000, 1, page_flags::present | page_flags::writable));
     ASTIA_CHECK(!map.user_accessible(0x10000000));
 
     // Making the page user must upgrade every level too, or ring 3 still
     // faults.
-    ASTIA_CHECK(map.protect_4k(0x10000000, page_flags::present | page_flags::writable |
-                                               page_flags::user));
+    ASTIA_CHECK(map.protect(
+        0x10000000, 1, page_flags::present | page_flags::writable | page_flags::user));
     ASTIA_CHECK(map.user_accessible(0x10000000));
 }
 
@@ -178,7 +177,7 @@ ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_existing_children) {
 
     ASTIA_CHECK(root_entry(child, slot) == 0);
 
-    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+    ASTIA_CHECK(parent.map(virt, phys, 1, rw));
 
     // The child's own root points at the new table: the hardware walk, not
     // just translate()'s parent fallback, resolves the mapping.
@@ -190,11 +189,11 @@ ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_existing_children) {
 ASTIA_TEST(i686_page_map_write_clones) {
     page_map parent = make_map();
 
-    ASTIA_CHECK(parent.map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(parent.map(0x00100000, 0x00200000, 1, rw));
 
     page_map child = make_map(&parent);
 
-    ASTIA_CHECK(child.map_4k(0x00100000, 0x00300000, rw));
+    ASTIA_CHECK(child.map(0x00100000, 0x00300000, 1, rw));
 
     ASTIA_CHECK(child.translate(0x00100000) == 0x00300000);
     ASTIA_CHECK(parent.translate(0x00100000) == 0x00200000);
@@ -204,7 +203,7 @@ ASTIA_TEST(i686_page_map_pdpt_clone_isolates_sibling_slot) {
     page_map parent = make_map();
 
     // Two mappings in one 1 GiB PDPT slot but different PD indices.
-    ASTIA_CHECK(parent.map_4k(0x40100000, 0x00200000, rw));
+    ASTIA_CHECK(parent.map(0x40100000, 0x00200000, 1, rw));
 
     page_map child = make_map(&parent);
 
@@ -216,7 +215,7 @@ ASTIA_TEST(i686_page_map_pdpt_clone_isolates_sibling_slot) {
     // The child writes elsewhere in the same PDPT slot: it must clone the
     // page directory (and the page table on its path), never edit the
     // parent's.
-    ASTIA_CHECK(child.map_4k(0x40200000, 0x00300000, rw));
+    ASTIA_CHECK(child.map(0x40200000, 0x00300000, 1, rw));
 
     ASTIA_CHECK(root_entry(child, 1) != root_entry(parent, 1));
     ASTIA_CHECK(parent.translate(0x40100000) == 0x00200000);
@@ -228,12 +227,12 @@ ASTIA_TEST(i686_page_map_pdpt_clone_isolates_sibling_slot) {
 ASTIA_TEST(i686_page_map_split_2m) {
     page_map map = make_map();
 
-    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, rw));
+    ASTIA_CHECK(map.map(0x40000000, 0x01000000, 512, (rw) | page_flags::large));
     ASTIA_CHECK(map.translate(0x40000000) == 0x01000000);
     ASTIA_CHECK(map.translate(0x40100000) == 0x01100000);
 
     // A 4 KiB mapping inside the block splits it and keeps the rest.
-    ASTIA_CHECK(map.map_4k(0x40100000, 0x02000000, rw));
+    ASTIA_CHECK(map.map(0x40100000, 0x02000000, 1, rw));
 
     ASTIA_CHECK(map.translate(0x40000000) == 0x01000000);
     ASTIA_CHECK(map.translate(0x40100000) == 0x02000000);
@@ -241,10 +240,10 @@ ASTIA_TEST(i686_page_map_split_2m) {
     ASTIA_CHECK(map.translate(0x401FF000) == 0x011FF000);
 }
 
-ASTIA_TEST(i686_page_map_unmap_2m_block) {
+ASTIA_TEST(i686_page_map_unmap_large_block) {
     page_map map = make_map();
 
-    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, rw));
+    ASTIA_CHECK(map.map(0x40000000, 0x01000000, 512, (rw) | page_flags::large));
     ASTIA_CHECK(map.translate(0x40100000) == 0x01100000);
 
     // Block-aligned: the whole 2 MiB leaf goes away.
@@ -256,7 +255,7 @@ ASTIA_TEST(i686_page_map_unmap_2m_block) {
 ASTIA_TEST(i686_page_map_unmap_inside_2m_splits) {
     page_map map = make_map();
 
-    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, rw));
+    ASTIA_CHECK(map.map(0x40000000, 0x01000000, 512, (rw) | page_flags::large));
 
     // Unaligned: the block splits and only the requested 4 KiB page goes.
     ASTIA_CHECK(map.unmap(0x40100000));
@@ -269,21 +268,21 @@ ASTIA_TEST(i686_page_map_unmap_inside_2m_splits) {
 ASTIA_TEST(i686_page_map_protect_inside_2m_splits) {
     page_map map = make_map();
 
-    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, rw));
+    ASTIA_CHECK(map.map(0x40000000, 0x01000000, 512, (rw) | page_flags::large));
 
-    ASTIA_CHECK(map.protect_4k(0x40100000, page_flags::present));
+    ASTIA_CHECK(map.protect(0x40100000, 1, page_flags::present));
     ASTIA_CHECK(!map.writable(0x40100000));
     ASTIA_CHECK(map.writable(0x40000000));
     ASTIA_CHECK(map.writable(0x401FF000));
     ASTIA_CHECK(map.translate(0x40100000) == 0x01100000);
 }
 
-ASTIA_TEST(i686_page_map_2m_pat_moves_on_split) {
+ASTIA_TEST(i686_page_map_large_page_pat_moves_on_split) {
     page_map map = make_map();
 
     constexpr page_flags wc = rw | page_flags::write_combining;
 
-    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, wc));
+    ASTIA_CHECK(map.map(0x40000000, 0x01000000, 512, (wc) | page_flags::large));
 
     // On a 2 MiB leaf PS is bit 7 and PAT is bit 12.
     const astia::u64 pde = pd_entry(map, 0x40000000);
@@ -292,7 +291,7 @@ ASTIA_TEST(i686_page_map_2m_pat_moves_on_split) {
     ASTIA_CHECK((pde & (1ull << 12)) != 0);
 
     // Splitting must translate PAT back to bit 7 of the 4 KiB leaves.
-    ASTIA_CHECK(map.map_4k(0x40100000, 0x02000000, rw));
+    ASTIA_CHECK(map.map(0x40100000, 0x02000000, 1, rw));
 
     ASTIA_CHECK((pt_entry(map, 0x400FF000) & (1ull << 7)) != 0);
 }
@@ -304,21 +303,21 @@ ASTIA_TEST(i686_page_map_nx_is_dropped_without_cpu_support) {
 
     constexpr page_flags nx = rw | page_flags::no_execute;
 
-    ASTIA_CHECK(map.map_4k(0x00100000, 0x00200000, nx));
+    ASTIA_CHECK(map.map(0x00100000, 0x00200000, 1, nx));
     ASTIA_CHECK((pt_entry(map, 0x00100000) & (1ull << 63)) == 0);
 
-    // map_2m used to encode NX without checking the CPU.
-    ASTIA_CHECK(map.map_2m(0x40000000, 0x01000000, nx));
+    // A large mapping encodes NX only when the CPU supports it.
+    ASTIA_CHECK(map.map(0x40000000, 0x01000000, 512, (nx) | page_flags::large));
     ASTIA_CHECK((pd_entry(map, 0x40000000) & (1ull << 63)) == 0);
 
     // Split inherits the (absent) NX bit.
-    ASTIA_CHECK(map.map_4k(0x40100000, 0x02000000, rw));
+    ASTIA_CHECK(map.map(0x40100000, 0x02000000, 1, rw));
     ASTIA_CHECK((pt_entry(map, 0x401FF000) & (1ull << 63)) == 0);
 
     // With NX available the bit is encoded.
     astia::arch::astia_host_nx_override = 1;
 
-    ASTIA_CHECK(map.map_4k(0x00300000, 0x00400000, nx));
+    ASTIA_CHECK(map.map(0x00300000, 0x00400000, 1, nx));
     ASTIA_CHECK((pt_entry(map, 0x00300000) & (1ull << 63)) != 0);
 
     astia::arch::astia_host_nx_override = -1;
@@ -352,7 +351,7 @@ ASTIA_TEST(i686_page_map_child_outlives_parent) {
     auto*                              parent = new (storage) page_map(make_map());
 
     ASTIA_CHECK(parent->valid());
-    ASTIA_CHECK(parent->map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(parent->map(0x00100000, 0x00200000, 1, rw));
 
     page_map child = make_map(parent);
 
@@ -363,14 +362,14 @@ ASTIA_TEST(i686_page_map_child_outlives_parent) {
     parent->~page_map();
 
     ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
-    ASTIA_CHECK(child.map_4k(0x00200000, 0x00400000, rw));
+    ASTIA_CHECK(child.map(0x00200000, 0x00400000, 1, rw));
     ASTIA_CHECK(child.translate(0x00200000) == 0x00400000);
 }
 
 ASTIA_TEST(i686_page_map_direct_child_is_protected) {
     page_map parent = make_map();
 
-    ASTIA_CHECK(parent.map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(parent.map(0x00100000, 0x00200000, 1, rw));
 
     page_map child = make_map(&parent);
 
@@ -385,7 +384,7 @@ ASTIA_TEST(i686_page_map_direct_child_is_protected) {
 ASTIA_TEST(i686_page_map_reparented_child_is_protected) {
     page_map grandparent = make_map();
 
-    ASTIA_CHECK(grandparent.map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(grandparent.map(0x00100000, 0x00200000, 1, rw));
 
     alignas(page_map) static astia::u8 storage[sizeof(page_map)];
     auto* parent = new (storage) page_map(make_map(&grandparent));
@@ -410,17 +409,17 @@ ASTIA_TEST(i686_page_map_reparented_child_is_protected) {
 ASTIA_TEST(i686_page_map_writable_flag) {
     page_map map = make_map();
 
-    ASTIA_CHECK(map.map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(map.map(0x00100000, 0x00200000, 1, rw));
     ASTIA_CHECK(map.writable(0x00100000));
 
-    ASTIA_CHECK(map.protect_4k(0x00100000, page_flags::present));
+    ASTIA_CHECK(map.protect(0x00100000, 1, page_flags::present));
     ASTIA_CHECK(!map.writable(0x00100000));
 }
 
 ASTIA_TEST(i686_page_map_unmap) {
     page_map map = make_map();
 
-    ASTIA_CHECK(map.map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(map.map(0x00100000, 0x00200000, 1, rw));
     ASTIA_CHECK(map.unmap(0x00100000));
     ASTIA_CHECK(map.translate(0x00100000) == page_map::invalid);
 }
@@ -439,7 +438,7 @@ ASTIA_TEST(i686_page_map_record_registry_grows) {
         ASTIA_CHECK(map.valid());
     }
 
-    ASTIA_CHECK(maps[count - 1].map_4k(0x00100000, 0x00200000, rw));
+    ASTIA_CHECK(maps[count - 1].map(0x00100000, 0x00200000, 1, rw));
     ASTIA_CHECK(maps[count - 1].translate(0x00100000) == 0x00200000);
 }
 

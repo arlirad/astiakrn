@@ -8,10 +8,9 @@
 // ppc32 page_map over the e500 MMU.
 //
 // Two translation databases back this map:
-//   - TLB1: 16 fully-associative entries for large supervisor windows.  The
-//     kernel direct map lives here (installed by the early boot stage), and
-//     map_4k/map_2m still install supervisor mappings here when they cannot
-//     be promoted.
+//   - TLB1: 16 fully-associative entries for large supervisor windows. Early
+//     boot owns the initial identity windows; page-table frames are accessed
+//     later through a temporary 4 KiB TLB1 window.
 //   - TLB0: 4-way set-associative 4 KiB entries tagged by PID.  Every user
 //     mapping (page_flags::user) is recorded in a software two-level page
 //     table owned by this map and installed in TLB0 lazily by the IVOR13/14
@@ -22,7 +21,7 @@
 // The software table is a plain two-level array: 1024 level-1 entries (one
 // per 4 MiB) pointing at 1024-entry second-level tables of 4 KiB PTEs.  Both
 // levels come from the kernel frame allocator and are accessed through the
-// identity map.
+// temporary TLB window.
 namespace astia::arch {
     namespace {
         page_map kernel_map_storage{};
@@ -74,6 +73,8 @@ namespace astia::arch {
             return value;
         }
 
+        constexpr vaddr_t table_access_address = 0xf0000000u;
+
         /// Slot of `virt` in a two-level table, or nullptr when absent.
         u32* pte_slot(u32* root, vaddr_t virt) {
             if (root == nullptr)
@@ -84,18 +85,34 @@ namespace astia::arch {
             if ((first & pte_present) == 0)
                 return nullptr;
 
-            auto* second =
-                static_cast<u32*>(mm::kernel_frames().to_virt(first & pte_page));
+            auto* second = static_cast<u32*>(physical_frame_access(first & pte_page));
 
             return &second[(virt >> 12) & (table_entries - 1)];
         }
     } // namespace
 
+    void* physical_frame_access(paddr_t physical) {
+        ppc::tlb::mapping current{};
+
+        if (ppc::tlb::lookup(table_access_address, current)) {
+            if (!ppc::tlb::remap(table_access_address, physical))
+                return nullptr;
+        }
+        else if (!ppc::tlb::map({table_access_address, physical, 4096, false, true, false,
+                                 true, false})) {
+            return nullptr;
+        }
+
+        return reinterpret_cast<void*>(static_cast<usz>(table_access_address));
+    }
+
+    void enable_physical_frame_access() {}
+
     page_map::~page_map() {
         if (_table == 0)
             return;
 
-        auto* root = static_cast<u32*>(mm::kernel_frames().to_virt(_table));
+        auto* root = static_cast<u32*>(physical_frame_access(_table));
 
         for (u32 index = 0; index < table_entries; ++index) {
             if ((root[index] & pte_present) != 0)
@@ -157,7 +174,7 @@ namespace astia::arch {
         return detail::map_pages(*this, virt, phys, count, flags);
     }
 
-    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_base_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         constexpr u64 page_size = 4096;
 
         if ((virt & (page_size - 1)) != 0 || (phys & (page_size - 1)) != 0)
@@ -184,9 +201,8 @@ namespace astia::arch {
 
             core::spinlock_guard guard(_lock);
 
-            auto* root = _table == 0
-                             ? nullptr
-                             : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
+            auto* root =
+                _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
 
             if (root == nullptr) {
                 const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
@@ -195,7 +211,7 @@ namespace astia::arch {
                     return false;
 
                 _table = frame;
-                root   = static_cast<u32*>(mm::kernel_frames().to_virt(frame));
+                root   = static_cast<u32*>(physical_frame_access(frame));
             }
 
             const u32 first_index = (virt >> 22) & (table_entries - 1);
@@ -210,8 +226,8 @@ namespace astia::arch {
                 root[first_index] = static_cast<u32>(frame) | pte_present;
             }
 
-            auto* second = static_cast<u32*>(
-                mm::kernel_frames().to_virt(root[first_index] & pte_page));
+            auto* second =
+                static_cast<u32*>(physical_frame_access(root[first_index] & pte_page));
 
             u32& pte = second[(virt >> 12) & (table_entries - 1)];
 
@@ -244,7 +260,7 @@ namespace astia::arch {
         return ppc::tlb::map({virt, phys, page_size, device, true, user, write, exec});
     }
 
-    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+    bool page_map::map_large_page(vaddr_t virt, paddr_t phys, page_flags flags) {
         constexpr u64 block_size  = 2 * 1024 * 1024;
         constexpr u64 window_size = 4 * 1024 * 1024;
 
@@ -295,9 +311,9 @@ namespace astia::arch {
 
         core::spinlock_guard guard(_lock);
 
-        auto* root = _table == 0 ? nullptr
-                                 : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
-        u32*  pte  = pte_slot(root, virt);
+        auto* root =
+            _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
+        u32* pte = pte_slot(root, virt);
 
         if (pte == nullptr || (*pte & pte_present) == 0)
             return false;
@@ -309,7 +325,7 @@ namespace astia::arch {
         return true;
     }
 
-    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+    bool page_map::protect_page(vaddr_t virt, page_flags flags) {
         ppc::tlb::mapping existing{};
 
         if (ppc::tlb::lookup(virt, existing)) {
@@ -328,9 +344,9 @@ namespace astia::arch {
 
         core::spinlock_guard guard(_lock);
 
-        auto* root = _table == 0 ? nullptr
-                                 : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
-        u32*  pte  = pte_slot(root, virt);
+        auto* root =
+            _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
+        u32* pte = pte_slot(root, virt);
 
         if (pte == nullptr || (*pte & pte_present) == 0)
             return false;
@@ -348,9 +364,9 @@ namespace astia::arch {
         if (ppc::tlb::lookup(virt, existing))
             return existing.physical + (virt - existing.effective);
 
-        auto*      root = _table == 0 ? nullptr
-                                      : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
-        const u32* pte  = pte_slot(root, virt);
+        auto* root =
+            _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
+        const u32* pte = pte_slot(root, virt);
 
         if (pte != nullptr && (*pte & pte_present) != 0)
             return *pte & pte_page;
@@ -367,9 +383,9 @@ namespace astia::arch {
         if (ppc::tlb::lookup(virt, existing))
             return !existing.device && (!existing.user || existing.user_write);
 
-        auto*      root = _table == 0 ? nullptr
-                                      : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
-        const u32* pte  = pte_slot(root, virt);
+        auto* root =
+            _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
+        const u32* pte = pte_slot(root, virt);
 
         if (pte != nullptr && (*pte & pte_present) != 0)
             return (*pte & pte_writable) != 0;
@@ -383,9 +399,9 @@ namespace astia::arch {
         if (ppc::tlb::lookup(virt, existing))
             return existing.user;
 
-        auto*      root = _table == 0 ? nullptr
-                                      : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
-        const u32* pte  = pte_slot(root, virt);
+        auto* root =
+            _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
+        const u32* pte = pte_slot(root, virt);
 
         if (pte != nullptr && (*pte & pte_present) != 0)
             return (*pte & pte_user) != 0;
@@ -399,9 +415,9 @@ namespace astia::arch {
         if (ppc::tlb::lookup(virt, existing))
             return !existing.device && (!existing.user || existing.user_exec);
 
-        auto*      root = _table == 0 ? nullptr
-                                      : static_cast<u32*>(mm::kernel_frames().to_virt(_table));
-        const u32* pte  = pte_slot(root, virt);
+        auto* root =
+            _table == 0 ? nullptr : static_cast<u32*>(physical_frame_access(_table));
+        const u32* pte = pte_slot(root, virt);
 
         if (pte != nullptr && (*pte & pte_present) != 0)
             return (*pte & pte_exec) != 0;

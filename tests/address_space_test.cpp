@@ -115,7 +115,7 @@ ASTIA_TEST(protect_and_unmap_reach_other_cpus_tlb) {
     reset_tlb_model();
     fill_model_tlb(1, native, virt);
 
-    ASTIA_CHECK(space.protect_4k(virt, user_read_only));
+    ASTIA_CHECK(space.protect(virt, 1, user_read_only));
     ASTIA_CHECK(modelled_invalidations == 1);
     ASTIA_CHECK(!modelled_tlb[1].valid);
 
@@ -161,8 +161,8 @@ ASTIA_TEST(address_space_validates_user_ranges_and_permissions) {
     ASTIA_CHECK(space.validate(0x400001, 0x100, astia::mm::access::read));
     ASTIA_CHECK(space.validate(0x400001, 0x100, astia::mm::access::write));
     ASTIA_CHECK(!space.validate(0x400001, 0x100, astia::mm::access::execute));
-    ASTIA_CHECK(space.protect_4k(0x400000, astia::mm::mapping_flags::present |
-                                               astia::mm::mapping_flags::user));
+    ASTIA_CHECK(space.protect(
+        0x400000, 1, astia::mm::mapping_flags::present | astia::mm::mapping_flags::user));
     ASTIA_CHECK(!space.validate(0x400000, 1, astia::mm::access::write));
 }
 
@@ -174,8 +174,8 @@ ASTIA_TEST(address_space_transaction_rolls_back_partial_mapping) {
     {
         astia::mm::mapping_transaction transaction(space, 0x500000, 2);
 
-        ASTIA_CHECK(transaction.map_4k(0x500000, phys, user_rw));
-        ASTIA_CHECK(!transaction.map_4k(0x501000, phys + 1, user_rw));
+        ASTIA_CHECK(transaction.map(0x500000, phys, 1, user_rw));
+        ASTIA_CHECK(!transaction.map(0x501000, phys + 1, 1, user_rw));
     }
 
     ASTIA_CHECK(space.translate(0x500000) == astia::mm::address_space::invalid);
@@ -190,8 +190,8 @@ ASTIA_TEST(address_space_transaction_commit_keeps_mappings) {
     {
         astia::mm::mapping_transaction transaction(space, 0x600000, 2);
 
-        ASTIA_CHECK(transaction.map_4k(0x600000, phys, user_rw));
-        ASTIA_CHECK(transaction.map_4k(0x601000, phys + 0x1000, user_rw));
+        ASTIA_CHECK(transaction.map(0x600000, phys, 1, user_rw));
+        ASTIA_CHECK(transaction.map(0x601000, phys + 0x1000, 1, user_rw));
         transaction.commit();
     }
 
@@ -211,7 +211,7 @@ ASTIA_TEST(address_space_transaction_preserves_existing_mapping_on_failure) {
     {
         astia::mm::mapping_transaction transaction(space, 0x800000, 2);
 
-        ASTIA_CHECK(!transaction.map_4k(0x800000, phys + 0x1000, user_rw));
+        ASTIA_CHECK(!transaction.map(0x800000, phys + 0x1000, 1, user_rw));
     }
 
     ASTIA_CHECK(space.translate(0x800000) == phys);

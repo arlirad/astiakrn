@@ -684,8 +684,14 @@ namespace astia::mm {
             return invalid_frame;
         }
 
-        if (has_flag(flags, frame_flags::zeroed))
-            fill_zero(to_virt(frame * frame_size), count * frame_size);
+        if (has_flag(flags, frame_flags::zeroed)) {
+            // A frame accessor may be a one-page scratch mapping. Zero each
+            // page through a fresh access instead of assuming the returned
+            // pointer spans the whole physical run.
+            for (usz index = 0; index < count; ++index) {
+                fill_zero(to_virt((frame + index) * frame_size), frame_size);
+            }
+        }
 
         return frame * frame_size;
     }

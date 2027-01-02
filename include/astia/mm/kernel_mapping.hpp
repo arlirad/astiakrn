@@ -61,10 +61,11 @@ namespace astia::mm {
         private:
         bool map_impl(paddr_t physical, usz bytes, mapping_flags flags, bool exclusive);
 
-        u64 _base      = 0;
-        usz _pages     = 0;
-        usz _mapped    = 0;
-        u64 _offset    = 0;
-        u8* _installed = nullptr;
+        u64   _base         = 0;
+        usz   _pages        = 0;
+        usz   _mapped       = 0;
+        u64   _offset       = 0;
+        u8*   _installed    = nullptr;
+        void* _host_address = nullptr;
     };
 } // namespace astia::mm

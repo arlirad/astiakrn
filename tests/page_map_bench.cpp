@@ -138,7 +138,7 @@ namespace {
             const auto begin = clock_type::now();
 
             for (astia::usz i = 0; i < pages_per_bench; ++i) {
-                ok &= map.map_4k(user_window + i * frame_size, phys(i), rw);
+                ok &= map.map(user_window + i * frame_size, phys(i), 1, rw);
             }
 
             const auto end = clock_type::now();
@@ -161,7 +161,7 @@ namespace {
             fail("create failed");
 
         for (astia::usz i = 0; i < pages_per_pt; ++i) {
-            if (!map.map_4k(user_window + i * frame_size, phys(i), rw))
+            if (!map.map(user_window + i * frame_size, phys(i), 1, rw))
                 fail("populate failed");
         }
 
@@ -172,7 +172,7 @@ namespace {
 
             for (astia::usz i = 0; i < pages_per_pt; ++i) {
                 ok &=
-                    map.map_4k(user_window + i * frame_size, phys(i + pages_per_pt), rw);
+                    map.map(user_window + i * frame_size, phys(i + pages_per_pt), 1, rw);
             }
 
             const auto end = clock_type::now();
@@ -196,7 +196,7 @@ namespace {
                 fail("create failed");
 
             for (astia::usz i = 0; i < pages_per_pt; ++i) {
-                if (!map.map_4k(user_window + i * frame_size, phys(i), rw))
+                if (!map.map(user_window + i * frame_size, phys(i), 1, rw))
                     fail("populate failed");
             }
 
@@ -223,7 +223,7 @@ namespace {
             fail("create failed");
 
         for (astia::usz i = 0; i < pages_per_pt; ++i) {
-            if (!map.map_4k(user_window + i * frame_size, phys(i), rw))
+            if (!map.map(user_window + i * frame_size, phys(i), 1, rw))
                 fail("populate failed");
         }
 
@@ -234,7 +234,7 @@ namespace {
 
             for (astia::usz i = 0; i < pages_per_pt; ++i) {
                 ok &=
-                    map.protect_4k(user_window + i * frame_size, (i & 1) != 0 ? rw : ro);
+                    map.protect(user_window + i * frame_size, 1, (i & 1) != 0 ? rw : ro);
             }
 
             const auto end = clock_type::now();
@@ -256,7 +256,7 @@ namespace {
             fail("create failed");
 
         for (astia::usz i = 0; i < pages_per_pt; ++i) {
-            if (!map.map_4k(user_window + i * frame_size, phys(i), rw))
+            if (!map.map(user_window + i * frame_size, phys(i), 1, rw))
                 fail("populate failed");
         }
 
@@ -304,7 +304,7 @@ namespace {
 
                 const auto begin = clock_type::now();
 
-                const bool ok = parent.map_4k(astia::arch::kernel_base, phys(0), rw);
+                const bool ok = parent.map(astia::arch::kernel_base, phys(0), 1, rw);
 
                 const auto end = clock_type::now();
 
@@ -375,8 +375,8 @@ namespace {
                             for (astia::usz i = 0; i < per_thread; ++i) {
                                 const astia::usz index = t * per_thread + i;
 
-                                map.map_4k(user_window + index * frame_size, phys(index),
-                                           rw);
+                                map.map(user_window + index * frame_size, phys(index), 1,
+                                        rw);
                             }
                         });
                     }

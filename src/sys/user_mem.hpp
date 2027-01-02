@@ -7,6 +7,7 @@
 #include <astia/mm/address_space.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/iovec.hpp>
+#include <astia/mm/phys_window.hpp>
 #include <astia/optional.hpp>
 #include <astia/span.hpp>
 
@@ -425,7 +426,8 @@ namespace astia::sys {
                     break;
             }
 
-            const auto* from = static_cast<const u8*>(source);
+            const auto*     from = static_cast<const u8*>(source);
+            mm::phys_window window;
 
             usz copied = 0;
 
@@ -433,10 +435,10 @@ namespace astia::sys {
                 const u64 address = destination.address() + copied;
                 const u64 page    = address & ~mm::page_mask;
 
-                auto* target =
-                    static_cast<u8*>(mm::kernel_frames().to_virt(space->translate(page)));
-                if (target == nullptr)
+                if (!window.map(space->translate(page), mm::page_size))
                     return false;
+
+                auto* target = static_cast<u8*>(window.mapped_address());
 
                 const usz within = static_cast<usz>(address - page);
                 usz       chunk  = mm::page_size - within;

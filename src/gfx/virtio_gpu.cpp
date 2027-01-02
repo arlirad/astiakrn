@@ -316,8 +316,19 @@ namespace astia::gfx {
         if (_queue_frame == astia::mm::allocator::invalid_frame)
             return false;
 
-        _queue_memory =
-            static_cast<u8*>(astia::mm::kernel_frames().to_virt(_queue_frame));
+        if (!_queue_mapping.map(_queue_frame, astia::mm::page_size,
+                                astia::mm::mapping_flags::present |
+                                    astia::mm::mapping_flags::writable |
+                                    astia::mm::mapping_flags::global |
+                                    astia::mm::mapping_flags::no_execute)) {
+            astia::mm::kernel_frames().release(_queue_frame, 1);
+
+            _queue_frame = astia::mm::allocator::invalid_frame;
+
+            return false;
+        }
+
+        _queue_memory = static_cast<u8*>(_queue_mapping.mapped_address());
 
         write_field<u16>(common, 0x18, size);
         write_field<u16>(common, 0x1a, 0xffff);
@@ -372,10 +383,26 @@ namespace astia::gfx {
             return false;
         }
 
-        auto* request_memory =
-            static_cast<u8*>(astia::mm::kernel_frames().to_virt(request_frame));
-        auto* response_memory =
-            static_cast<u8*>(astia::mm::kernel_frames().to_virt(response_frame));
+        astia::mm::kernel_mapping request_mapping;
+        astia::mm::kernel_mapping response_mapping;
+        constexpr auto            buffer_flags =
+            astia::mm::mapping_flags::present | astia::mm::mapping_flags::writable |
+            astia::mm::mapping_flags::global | astia::mm::mapping_flags::no_execute;
+
+        if (!request_mapping.map(request_frame, request_pages * astia::mm::page_size,
+                                 buffer_flags) ||
+            !response_mapping.map(response_frame, response_pages * astia::mm::page_size,
+                                  buffer_flags)) {
+            response_mapping.release();
+            request_mapping.release();
+            astia::mm::kernel_frames().release(response_frame, response_pages);
+            astia::mm::kernel_frames().release(request_frame, request_pages);
+
+            return false;
+        }
+
+        auto* request_memory  = static_cast<u8*>(request_mapping.mapped_address());
+        auto* response_memory = static_cast<u8*>(response_mapping.mapped_address());
 
         write_u32(request_memory, 0, type);
         write_u32(request_memory, 4, header.flags);
@@ -438,6 +465,8 @@ namespace astia::gfx {
         }
 
         if (!completed) {
+            response_mapping.release();
+            request_mapping.release();
             astia::mm::kernel_frames().release(response_frame, response_pages);
             astia::mm::kernel_frames().release(request_frame, request_pages);
 
@@ -457,6 +486,8 @@ namespace astia::gfx {
         if (response != nullptr && response_bytes != 0)
             copy_bytes(response, response_memory, response_bytes);
 
+        response_mapping.release();
+        request_mapping.release();
         astia::mm::kernel_frames().release(response_frame, response_pages);
         astia::mm::kernel_frames().release(request_frame, request_pages);
 
@@ -1214,8 +1245,19 @@ namespace astia::gfx {
         if (response_frame == astia::mm::allocator::invalid_frame)
             return false;
 
-        auto* response =
-            static_cast<u8*>(astia::mm::kernel_frames().to_virt(response_frame));
+        astia::mm::kernel_mapping response_mapping;
+
+        if (!response_mapping.map(response_frame, response_pages * astia::mm::page_size,
+                                  astia::mm::mapping_flags::present |
+                                      astia::mm::mapping_flags::writable |
+                                      astia::mm::mapping_flags::global |
+                                      astia::mm::mapping_flags::no_execute)) {
+            astia::mm::kernel_frames().release(response_frame, response_pages);
+
+            return false;
+        }
+
+        auto* response = static_cast<u8*>(response_mapping.mapped_address());
 
         u8 payload[8]{};
 
@@ -1244,6 +1286,7 @@ namespace astia::gfx {
             size = copied;
         }
 
+        response_mapping.release();
         astia::mm::kernel_frames().release(response_frame, response_pages);
 
         return ok;
