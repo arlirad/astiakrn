@@ -1,5 +1,6 @@
 add_library(log STATIC
         log.cpp
+        klog.cpp
 )
 
 target_include_directories(log PUBLIC

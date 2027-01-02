@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/crypto/csprng.hpp>
 #include <astia/crypto/random.hpp>
+#include <astia/log/klog.hpp>
 
 namespace astia::dev {
     long null_device::read(void* buffer, u32 length, u64) {
@@ -66,5 +67,13 @@ namespace astia::dev {
 
     long urandom_device::write(const void*, u32 length, u64) {
         return static_cast<long>(length);
+    }
+
+    long klog_device::read(void* buffer, u32 length, u64 offset) {
+        return astia::log::klog_read(offset, buffer, length);
+    }
+
+    long klog_device::write(const void*, u32, u64) {
+        return -EINVAL;
     }
 } // namespace astia::dev
