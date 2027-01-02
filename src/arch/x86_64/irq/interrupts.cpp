@@ -571,19 +571,30 @@ namespace astia::arch {
             return x86::ioapic_route(ioapic, gsi, entry);
         }
 
-        bool set_routed_line_mask(u8 irq, bool masked) {
+        enum class routed_mask_result { none, updated, failed };
+
+        routed_mask_result set_routed_line_mask(u8 irq, bool masked) {
             interrupt_spinlock_guard guard(ioapic_lock);
 
             routed_line& route = routed_lines[irq];
 
             if (!route.used)
-                return false;
+                return routed_mask_result::none;
 
-            if ((ioapic == nullptr || ioapic_mapped_base != route.physical) &&
-                !ioapic_ready(route.physical))
-                return false;
+            // route_gsi() mapped the IOAPIC under this lock; mask/unmask may
+            // run in interrupt context, so never remap pages here.
+            if (ioapic == nullptr || ioapic_mapped_base != route.physical)
+                return routed_mask_result::failed;
 
-            return write_route_locked(irq, route.gsi, masked);
+            return write_route_locked(irq, route.gsi, masked)
+                       ? routed_mask_result::updated
+                       : routed_mask_result::failed;
+        }
+
+        void forget_routed_line(u8 irq) {
+            interrupt_spinlock_guard guard(ioapic_lock);
+
+            routed_lines[irq] = {};
         }
     } // namespace
 
@@ -680,6 +691,9 @@ namespace astia::arch {
                 *link         = callback.next;
                 callback.next = nullptr;
 
+                if (binding.handler == nullptr && binding.callbacks == nullptr)
+                    forget_routed_line(irq);
+
                 return true;
             }
 
@@ -693,40 +707,42 @@ namespace astia::arch {
         if (irq >= 16)
             return false;
 
-        {
-            interrupt_spinlock_guard guard(irq_lock);
+        interrupt_spinlock_guard guard(irq_lock);
 
-            irq_binding& binding = irq_handlers[irq];
+        irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr && binding.callbacks == nullptr)
-                return false;
+        if (binding.handler == nullptr && binding.callbacks == nullptr)
+            return false;
 
-            binding.masked = true;
-        }
+        binding.masked = true;
 
-        (void) set_routed_line_mask(irq, true);
+        const routed_mask_result route = set_routed_line_mask(irq, true);
+
         x86_64::pic::mask(irq);
 
-        return true;
+        return route != routed_mask_result::failed;
     }
 
     bool unmask_irq_handler(u8 irq) {
         if (irq >= 16)
             return false;
 
-        {
-            interrupt_spinlock_guard guard(irq_lock);
+        interrupt_spinlock_guard guard(irq_lock);
 
-            irq_binding& binding = irq_handlers[irq];
+        irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr && binding.callbacks == nullptr)
-                return false;
+        if (binding.handler == nullptr && binding.callbacks == nullptr)
+            return false;
 
-            binding.masked = false;
+        if (set_routed_line_mask(irq, false) == routed_mask_result::failed) {
+            x86_64::pic::mask(irq);
+
+            return false;
         }
 
+        binding.masked = false;
+
         x86_64::pic::unmask(irq);
-        (void) set_routed_line_mask(irq, false);
 
         return true;
     }
@@ -747,8 +763,11 @@ namespace astia::arch {
         binding.leave   = nullptr;
         binding.context = nullptr;
 
-        if (binding.callbacks == nullptr)
+        if (binding.callbacks == nullptr) {
             binding.masked = false;
+
+            forget_routed_line(irq);
+        }
 
         return true;
     }
