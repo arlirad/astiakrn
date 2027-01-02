@@ -173,6 +173,7 @@ namespace astia::mm {
             return true;
 
         auto space = address_space::kernel();
+
         if (!space.valid())
             return false;
 
@@ -191,6 +192,7 @@ namespace astia::mm {
             return false;
 
         auto space = address_space::kernel();
+
         if (!space.valid())
             return false;
 
@@ -199,6 +201,7 @@ namespace astia::mm {
 
         if (_installed[index] == 0) {
             _installed[index] = 1;
+
             ++_mapped;
         }
 
@@ -211,6 +214,7 @@ namespace astia::mm {
             return false;
 
         auto space = address_space::kernel();
+
         if (!space.valid() ||
             !space.map_exclusive(_base + static_cast<u64>(index) * page_size, physical, 1,
                                  flags))
@@ -218,6 +222,7 @@ namespace astia::mm {
 
         if (_installed[index] == 0) {
             _installed[index] = 1;
+
             ++_mapped;
         }
 
@@ -255,6 +260,7 @@ namespace astia::mm {
             return false;
 
         auto space = address_space::kernel();
+
         if (!space.valid()) {
             release();
 
@@ -267,17 +273,20 @@ namespace astia::mm {
             // page_map::map may have installed a prefix before reporting an
             // allocation failure. Mark every slot so release() tears down any
             // partial mapping; unmapping an absent slot is harmless.
-            for (usz index = 0; index < pages; ++index)
+            for (usz index = 0; index < pages; ++index) {
                 _installed[index] = 1;
+            }
 
             _mapped = pages;
+
             release();
 
             return false;
         }
 
-        for (usz index = 0; index < pages; ++index)
+        for (usz index = 0; index < pages; ++index) {
             _installed[index] = 1;
+        }
 
         _mapped = pages;
         _offset = offset;

@@ -33,8 +33,9 @@ namespace astia::test {
                 frames[index] = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 
                 if (frames[index] == mm::allocator::invalid_frame) {
-                    for (usz released = 0; released < index; ++released)
+                    for (usz released = 0; released < index; ++released) {
                         mm::kernel_frames().release(frames[released]);
+                    }
 
                     return false;
                 }
@@ -44,8 +45,9 @@ namespace astia::test {
         }
 
         void release_samples(const u64 (&frames)[sample_pages]) {
-            for (u64 frame : frames)
+            for (u64 frame : frames) {
                 mm::kernel_frames().release(frame);
+            }
         }
 
         u64 direct_reads(const u64 (&frames)[sample_pages]) {
@@ -55,10 +57,12 @@ namespace astia::test {
             for (usz index = 0; index < iterations; ++index) {
                 auto* address = reinterpret_cast<volatile u64*>(
                     astia::arch::direct_map_base + frames[index % sample_pages]);
+
                 value ^= *address;
             }
 
             const u64 end = astia::arch::x86_64::tsc::read();
+
             sink ^= value;
 
             return elapsed_cycles(start, end);
@@ -66,16 +70,20 @@ namespace astia::test {
 
         u64 stable_reads(mm::kernel_mapping& mapping) {
             u64       value   = 0;
+
             auto*     address = static_cast<volatile u64*>(mapping.address());
+
             const u64 start   = astia::arch::x86_64::tsc::read();
 
             if (address == nullptr)
                 return 0;
 
-            for (usz index = 0; index < iterations; ++index)
+            for (usz index = 0; index < iterations; ++index) {
                 value ^= *address;
+            }
 
             const u64 end = astia::arch::x86_64::tsc::read();
+
             sink ^= value;
 
             return elapsed_cycles(start, end);
@@ -84,7 +92,6 @@ namespace astia::test {
         bool temporary_remap(mm::phys_window& mapping, const u64 (&frames)[sample_pages],
                              u64&             cycles) {
             auto* address = static_cast<volatile u64*>(mapping.address());
-
             if (address == nullptr)
                 return false;
 
@@ -99,6 +106,7 @@ namespace astia::test {
             }
 
             const u64 end = astia::arch::x86_64::tsc::read();
+
             sink ^= value;
             cycles = elapsed_cycles(start, end);
 
@@ -108,12 +116,17 @@ namespace astia::test {
         u64* direct_pt(const arch::page_map& map, vaddr_t virt) {
             auto* pml4 =
                 reinterpret_cast<u64*>(astia::arch::direct_map_base + map.root());
+
             const u64 pml4e = pml4[(virt >> 39) & 0x1ff];
+
             auto*     pdpt  = reinterpret_cast<u64*>(astia::arch::direct_map_base +
                                                      (pml4e & address_mask));
+
             const u64 pdpe  = pdpt[(virt >> 30) & 0x1ff];
+
             auto*     pd    = reinterpret_cast<u64*>(astia::arch::direct_map_base +
                                                      (pdpe & address_mask));
+
             const u64 pde   = pd[(virt >> 21) & 0x1ff];
 
             return reinterpret_cast<u64*>(astia::arch::direct_map_base +
@@ -128,14 +141,18 @@ namespace astia::test {
 
         u64 direct_table_reads(const arch::page_map& map, vaddr_t virt, usz count) {
             auto* table = reinterpret_cast<volatile u64*>(direct_pt(map, virt));
+
             sink ^= table[0];
+
             u64       value = 0;
             const u64 start = astia::arch::x86_64::tsc::read();
 
-            for (usz index = 0; index < count; ++index)
+            for (usz index = 0; index < count; ++index) {
                 value ^= table[index];
+            }
 
             const u64 end = astia::arch::x86_64::tsc::read();
+
             sink ^= value;
 
             return elapsed_cycles(start, end);
@@ -143,20 +160,26 @@ namespace astia::test {
 
         u64 editor_table_reads(arch::page_map& editor, vaddr_t virt, usz count) {
             auto* kernel = astia::arch::kernel_page_map();
+
             u64   value  = 0;
 
             if (kernel == nullptr)
                 return 0;
 
             const u64 start = astia::arch::x86_64::tsc::read();
+
             editor.activate();
 
             auto* table = recursive_pt(virt);
-            for (usz index = 0; index < count; ++index)
+
+            for (usz index = 0; index < count; ++index) {
                 value ^= table[index];
+            }
 
             kernel->activate();
+
             const u64 end = astia::arch::x86_64::tsc::read();
+
             sink ^= value;
 
             return elapsed_cycles(start, end);
@@ -168,15 +191,19 @@ namespace astia::test {
 
             {
                 auto guard = target.edit();
+
                 if (!guard.valid())
                     return 0;
 
                 auto* table = recursive_pt(virt);
-                for (usz index = 0; index < count; ++index)
+
+                for (usz index = 0; index < count; ++index) {
                     value ^= table[index];
+                }
             }
 
             const u64 end = astia::arch::x86_64::tsc::read();
+
             sink ^= value;
 
             return elapsed_cycles(start, end);
@@ -247,6 +274,7 @@ namespace astia::test {
 
         {
             arch::page_map editor = arch::page_map::create(kernel);
+
             if (!editor.valid()) {
                 logs::error("editor map setup failed");
                 (void) kernel->unmap(shared_address);
@@ -318,6 +346,7 @@ namespace astia::test {
 
         const u64 range_frame =
             mm::kernel_frames().alloc(table_pages, mm::frame_flags::zeroed);
+
         if (range_frame == mm::allocator::invalid_frame) {
             logs::error("range mapping frame allocation failed");
             (void) kernel->unmap(shared_address);
@@ -331,6 +360,7 @@ namespace astia::test {
         {
             constexpr vaddr_t range_address = 0x60000000ull;
             arch::page_map    range         = arch::page_map::create(kernel);
+
             const u64         range_start   = astia::arch::x86_64::tsc::read();
             const bool        range_ok =
                 range.valid() && range.map(range_address, range_frame, table_pages, rw);

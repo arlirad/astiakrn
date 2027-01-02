@@ -245,6 +245,7 @@ namespace astia::arch {
                     (current_phys & ((2ull << 20) - 1)) == 0 &&
                     map.map_2m(current_virt, current_phys, flags)) {
                     offset += large_pages;
+
                     continue;
                 }
 

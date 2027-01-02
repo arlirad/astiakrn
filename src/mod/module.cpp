@@ -795,7 +795,6 @@ namespace astia::mod {
                 return reinterpret_cast<u64>(static_cast<load_state*>(context)->dso);
 
             const u64 kernel = resolve(name);
-
             if (kernel != 0)
                 return kernel;
 

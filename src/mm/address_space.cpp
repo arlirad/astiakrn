@@ -78,6 +78,7 @@ namespace astia::mm {
     bool address_space::map_exclusive(vaddr_t virt, paddr_t phys, usz count,
                                       mapping_flags flags) {
         u64 value = static_cast<u64>(flags);
+
         value &= ~static_cast<u64>(mapping_flags::global);
         value |= static_cast<u64>(arch::page_flags::local);
 
