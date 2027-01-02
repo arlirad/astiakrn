@@ -16,6 +16,7 @@
 #include <astia/common.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
+#include <astia/mm/phys_window.hpp>
 
 #include "../../proc/proc.hpp"
 
@@ -296,10 +297,11 @@ namespace {
         if (frame == astia::mm::address_space::invalid)
             return false;
 
-        const auto* bytes =
-            static_cast<const astia::u8*>(astia::mm::kernel_frames().to_virt(frame));
-        if (bytes == nullptr)
+        astia::mm::phys_window window;
+        if (!window.map(frame, astia::mm::page_size))
             return false;
+
+        const auto* bytes = static_cast<const astia::u8*>(window.mapped_address());
 
         // Assemble the word in the target's own byte order: byte i of memory
         // is byte i of the object, as a native load would produce.  Malta is

@@ -221,6 +221,12 @@ namespace astia::arch {
     /// step; nullptr until then. Provided per arch.
     page_map* kernel_page_map();
 
+    /// Reach one physical frame through the architecture's low level scratch
+    /// mapping. The returned pointer is valid for the current CPU until the
+    /// next physical frame access on that CPU.
+    void* physical_frame_access(paddr_t physical);
+    void  enable_physical_frame_access();
+
     /// The kernel's high-half direct map of physical memory (aarch64 TTBR1
     /// window). The boot paging step fills it in and calls
     /// set_kernel_direct_map() with its root; a zero root keeps it disabled.

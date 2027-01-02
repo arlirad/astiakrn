@@ -1,4 +1,5 @@
 #include <astia/mm/kernel_mapping.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #ifndef ASTIA_HOST_TEST
 #include <astia/arch/mmio.hpp>
@@ -108,12 +109,14 @@ namespace astia::mm {
 
     kernel_mapping::kernel_mapping(kernel_mapping&& other) noexcept
         : _base(other._base), _pages(other._pages), _mapped(other._mapped),
-          _offset(other._offset), _installed(other._installed) {
+          _offset(other._offset), _installed(other._installed),
+          _host_address(other._host_address) {
         other._base      = 0;
         other._pages     = 0;
         other._mapped    = 0;
         other._offset    = 0;
         other._installed = nullptr;
+        other._host_address = nullptr;
     }
 
     kernel_mapping& kernel_mapping::operator=(kernel_mapping&& other) noexcept {
@@ -125,11 +128,13 @@ namespace astia::mm {
             _mapped          = other._mapped;
             _offset          = other._offset;
             _installed       = other._installed;
+            _host_address    = other._host_address;
             other._base      = 0;
             other._pages     = 0;
             other._mapped    = 0;
             other._offset    = 0;
             other._installed = nullptr;
+            other._host_address = nullptr;
         }
 
         return *this;
@@ -316,6 +321,7 @@ namespace astia::mm {
         _mapped    = 0;
         _offset    = 0;
         _installed = nullptr;
+        _host_address = nullptr;
     }
 
     void* kernel_mapping::address(usz index) const {
@@ -338,17 +344,20 @@ namespace astia::mm {
         const u64 offset = _offset;
 
         u8* installed = _installed;
+        void* host_address = _host_address;
 
         _base            = other._base;
         _pages           = other._pages;
         _mapped          = other._mapped;
         _offset          = other._offset;
         _installed       = other._installed;
+        _host_address    = other._host_address;
         other._base      = base;
         other._pages     = pages;
         other._mapped    = mapped;
         other._offset    = offset;
         other._installed = installed;
+        other._host_address = host_address;
     }
 } // namespace astia::mm
 
@@ -359,12 +368,14 @@ namespace astia::mm {
 
     kernel_mapping::kernel_mapping(kernel_mapping&& other) noexcept
         : _base(other._base), _pages(other._pages), _mapped(other._mapped),
-          _offset(other._offset), _installed(other._installed) {
+          _offset(other._offset), _installed(other._installed),
+          _host_address(other._host_address) {
         other._base      = 0;
         other._pages     = 0;
         other._mapped    = 0;
         other._offset    = 0;
         other._installed = nullptr;
+        other._host_address = nullptr;
     }
 
     kernel_mapping& kernel_mapping::operator=(kernel_mapping&& other) noexcept {
@@ -374,11 +385,13 @@ namespace astia::mm {
             _mapped          = other._mapped;
             _offset          = other._offset;
             _installed       = other._installed;
+            _host_address    = other._host_address;
             other._base      = 0;
             other._pages     = 0;
             other._mapped    = 0;
             other._offset    = 0;
             other._installed = nullptr;
+            other._host_address = nullptr;
         }
 
         return *this;
@@ -390,21 +403,31 @@ namespace astia::mm {
         _base      = pages == 0 ? 0 : 1;
         _offset    = 0;
         _installed = nullptr;
+        _host_address = nullptr;
 
         return pages != 0;
     }
 
-    bool kernel_mapping::install(usz index, paddr_t, mapping_flags) {
+    bool kernel_mapping::install(usz index, paddr_t physical, mapping_flags) {
         if (_base == 0 || index != _mapped || index >= _pages)
             return false;
+
+        if (index == 0)
+            _host_address = kernel_frames().to_virt(physical);
 
         ++_mapped;
 
         return true;
     }
 
-    bool kernel_mapping::remap(usz index, paddr_t, mapping_flags) {
-        return _base != 0 && index < _pages;
+    bool kernel_mapping::remap(usz index, paddr_t physical, mapping_flags) {
+        if (_base == 0 || index >= _pages)
+            return false;
+
+        if (index == 0)
+            _host_address = kernel_frames().to_virt(physical);
+
+        return true;
     }
 
     bool kernel_mapping::remap_exclusive(usz index, paddr_t physical,
@@ -429,7 +452,7 @@ namespace astia::mm {
             return false;
 
         for (usz index = 0; index < pages; ++index) {
-            if (!install(index, 0)) {
+            if (!install(index, physical - offset + index * page_size)) {
                 release();
 
                 return false;
@@ -451,14 +474,20 @@ namespace astia::mm {
         _mapped    = 0;
         _offset    = 0;
         _installed = nullptr;
+        _host_address = nullptr;
     }
 
-    void* kernel_mapping::address(usz) const {
-        return nullptr;
+    void* kernel_mapping::address(usz index) const {
+        if (_base == 0 || index >= _pages || _host_address == nullptr)
+            return nullptr;
+
+        return static_cast<u8*>(_host_address) + index * page_size;
     }
 
     void* kernel_mapping::mapped_address() const {
-        return nullptr;
+        auto* base = address();
+
+        return base == nullptr ? nullptr : static_cast<u8*>(base) + _offset;
     }
 
     void kernel_mapping::swap(kernel_mapping& other) noexcept {
@@ -468,17 +497,20 @@ namespace astia::mm {
         const u64 offset = _offset;
 
         u8* installed = _installed;
+        void* host_address = _host_address;
 
         _base            = other._base;
         _pages           = other._pages;
         _mapped          = other._mapped;
         _offset          = other._offset;
         _installed       = other._installed;
+        _host_address    = other._host_address;
         other._base      = base;
         other._pages     = pages;
         other._mapped    = mapped;
         other._offset    = offset;
         other._installed = installed;
+        other._host_address = host_address;
     }
 } // namespace astia::mm
 

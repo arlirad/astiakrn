@@ -1370,6 +1370,7 @@ astia_add_arena_test(astia_gfx_file_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/gfx_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/arena.cpp
@@ -2707,6 +2708,7 @@ astia_add_arena_test(astia_tls_arena_test
         tls_arena_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/tls_arena.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
@@ -2717,6 +2719,7 @@ astia_add_arena_test(astia_tls_arena_test
 astia_add_arena_test(astia_tls_clone_test
         tls_clone_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/kernel_mapping.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp

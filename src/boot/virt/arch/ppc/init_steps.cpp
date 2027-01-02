@@ -12,10 +12,10 @@
 // ppce500 init steps for the generic kernel graph.
 //
 // These steps cover the boot-info handoff, the heap window and the
-// decrementer tick service.  The heap window lives in identity-mapped RAM and
+// decrementer tick service. The heap window lives in identity-mapped RAM and
 // its physical range is reserved in the boot memory map, so the heap is
-// backed by that window itself: the early direct map leaves it out and the
-// first mapping request promotes it to large TLB1 windows.
+// backed by that window itself. The first mapping request promotes it to large
+// TLB1 windows.
 namespace astia::boot::ppc::virt::early {
     namespace {
         bool heap_map(u64 virt, u64 phys) {

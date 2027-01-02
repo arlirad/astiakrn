@@ -2,6 +2,8 @@
 
 #include "mmap_region.hpp"
 
+#include <astia/mm/phys_window.hpp>
+
 namespace astia::proc {
     /// Two page-index spaces meet at a VMA, and they are not interchangeable:
     ///
@@ -70,6 +72,9 @@ namespace astia::proc {
             tp.byte_offset >= mm::phys_region::frame_size)
             return false;
 
+        mm::phys_window source_window;
+        mm::phys_window copy_window;
+
         for (usz index = 0; index < source.pages; ++index) {
             const vma_page_index     page    = {index};
             const backing_page_index backing = backing_page_of(source, page);
@@ -83,16 +88,20 @@ namespace astia::proc {
             if (!copy.ensure_page(index, true))
                 return false;
 
-            if (materialized)
-                __builtin_memcpy(copy.page_direct(index),
-                                 source.backing->page_direct(backing.value),
+            if (materialized) {
+                if (!copy.map_page(copy_window, index) ||
+                    !source.backing->map_page(source_window, backing.value))
+                    return false;
+
+                __builtin_memcpy(copy_window.address(), source_window.address(),
                                  mm::phys_region::frame_size);
+            }
         }
 
-        auto* page = static_cast<u8*>(copy.page_direct(tp.page.value));
-        if (page == nullptr)
+        if (!copy.map_page(copy_window, tp.page.value))
             return false;
 
+        auto* page = static_cast<u8*>(copy_window.address());
         // The thread pointer is aligned to the image's p_align, which may be
         // smaller than a u64; write the self reference bytewise so the store
         // stays defined for an unaligned TP.

@@ -27,7 +27,7 @@ extern "C" char boot_stack_top[];
 // astia::arch::page_map declaration (<astia/arch/page_map.hpp>): the layout
 // and semantics are arch-neutral, the entry encoding is not.
 //
-// Table access does not lean on a 1:1 (identity) mapping:
+// Table access does not lean on a permanent physical alias:
 //   - a map reaches its own root through the recursive slot only while the
 //     root register of *this* CPU holds that map's root: every root reserves
 //     PML4[510] pointing back at itself, so the root page sits at an address
@@ -35,12 +35,11 @@ extern "C" char boot_stack_top[];
 //     value read back from the register, not a global "last activated" cache:
 //     another CPU activating a map must never let this CPU walk that map
 //     through the window it opened for a different one;
-//   - every other table frame resolves through the kernel direct map
-//     (kernel_base + phys), which covers every frame no matter where in
-//     physical memory it sits;
-//   - only before the first activate() — early construction and host unit
-//     tests, where `phys` is a real pointer — does access fall back to the
-//     identity window.
+//   - every other table frame resolves through one of this CPU's scratch
+//     pages, with separate pages for each nesting level of a table walk;
+//   - only before the first activate() — during bootstrap, while the loader's
+//     identity window is still live — does access fall back to the physical
+//     address itself.
 namespace astia::arch {
 #ifdef ASTIA_HOST_TEST
     // Host tests model the other CPUs' TLBs by defining this symbol; the
@@ -93,6 +92,13 @@ namespace astia::arch {
         // is arch::recursive_base). create() writes it after any parent copy,
         // and map/unmap refuse to operate inside the window.
         constexpr usz recursive_slot = 510;
+        // Slot 508 is reserved for per-map scratch pages. Slot 509 remains
+        // available to shared kernel windows such as frame metadata and PCI.
+        constexpr usz scratch_pml4_slot = 508;
+        constexpr usz scratch_cpu_limit = 64;
+        constexpr usz scratch_slots_per_cpu = 8;
+        constexpr vaddr_t table_scratch =
+            0xFFFF000000000000ull | (static_cast<vaddr_t>(scratch_pml4_slot) << 39);
 
         /// True when `table` has no present entry at any level. An empty
         /// page table can be returned to the frame allocator.
@@ -105,33 +111,15 @@ namespace astia::arch {
             return true;
         }
 
-        // Release only page-table frames. User leaf frames belong to VMAs;
-        // higher-half tables may be shared with the kernel map.
-        void release_table(paddr_t frame, u32 level) {
-            auto* table = static_cast<u64*>(mm::kernel_frames().to_virt(frame));
-            if (table == nullptr)
-                return;
-
-            if (level > 1) {
-                for (usz i = 0; i < 512; ++i) {
-                    const u64 entry = table[i];
-
-                    if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
-                        continue;
-
-                    release_table(entry & address_mask, level - 1);
-                }
-            }
-
-            mm::kernel_frames().release(frame);
-        }
+        void release_table(page_map& owner, paddr_t frame, u32 level);
 
 #ifndef ASTIA_HOST_TEST
-        // True once any address space has been loaded: from then on the kernel
-        // direct map is what non-root tables are reached through. Stays false
+        // True once any address space has been loaded: from then on the
+        // recursive and scratch windows are live. Stays false
         // before the first activate(). Across CPUs only ever transitions
         // false -> true, all of them storing the same value.
         astia::atomic<bool> paging_ready{false};
+        astia::atomic<bool> frame_access_live{false};
 #else
         constexpr u32 host_cpu_limit = 8;
 
@@ -259,18 +247,124 @@ namespace astia::arch {
         }
 #endif
 
-        /// A table *frame* as a pointer, for tables belonging to maps that
-        /// are not active: through the kernel direct map once it runs (it is
-        /// shared into every active map), through the identity window before
-        /// that and in host tests.
-        u64* phys_ptr(paddr_t phys) {
+#ifndef ASTIA_HOST_TEST
+        usz scratch_cpu() {
+            const u32 index = cpu::current_index();
+            return index < scratch_cpu_limit ? index : 0;
+        }
+
+        usz scratch_index(table_level level) {
+            switch (level) {
+            case table_level::root:
+                return 0;
+            case table_level::pdpt:
+                return 1;
+            case table_level::pd:
+                return 2;
+            case table_level::pt:
+                return 3;
+            }
+
+            return 0;
+        }
+
+        vaddr_t scratch_address(usz index) {
+            return table_scratch +
+                   static_cast<vaddr_t>(scratch_cpu() * scratch_slots_per_cpu + index) *
+                       mm::page_size;
+        }
+
+        u64& scratch_pte(usz index) {
+            const vaddr_t address = scratch_address(index);
+
+            return reinterpret_cast<u64*>(alias(table_level::pt, address))[
+                pt_index(address)];
+        }
+#endif
+
+        u64* scratch_frame(paddr_t phys, usz index) {
 #ifdef ASTIA_HOST_TEST
+            (void) index;
             return reinterpret_cast<u64*>(phys);
 #else
-            if (paging_ready.load(astia::memory_order::relaxed))
-                return reinterpret_cast<u64*>(kernel_base + phys);
+            if (!paging_ready.load(astia::memory_order::relaxed))
+                return reinterpret_cast<u64*>(phys);
 
+            scratch_pte(index) = (phys & address_mask) | entry_present |
+                                 entry_writable | entry_no_execute;
+            page_map::invalidate(scratch_address(index));
+
+            return reinterpret_cast<u64*>(scratch_address(index));
+#endif
+        }
+
+        /// A table frame as a pointer. Active maps use their recursive window;
+        /// inactive maps use one of the current CPU's scratch pages.
+        u64* table_ptr(const page_map& owner, paddr_t phys, table_level level) {
+#ifdef ASTIA_HOST_TEST
+            (void) owner;
+            (void) level;
             return reinterpret_cast<u64*>(phys);
+#else
+            if (paging_ready.load(astia::memory_order::relaxed) &&
+                owner.root() == installed_root())
+                return reinterpret_cast<u64*>(alias(level, 0));
+
+            return scratch_frame(phys, scratch_index(level));
+#endif
+        }
+
+        u64 alloc_table_frame();
+
+        /// Make the scratch hierarchy part of `map` if its parent did not
+        /// already provide it. This runs before activation for the kernel root
+        /// through the loader's identity window and otherwise edits the new
+        /// root through the currently active map's scratch pages.
+        bool prepare_scratch_path(page_map& map) {
+#ifdef ASTIA_HOST_TEST
+            (void) map;
+            return true;
+#else
+            const bool ready = paging_ready.load(astia::memory_order::relaxed);
+            u64*       root =
+                ready ? scratch_frame(map.root(), 4)
+                      : reinterpret_cast<u64*>(map.root());
+
+            if (root == nullptr)
+                return false;
+
+            if ((root[scratch_pml4_slot] & entry_present) != 0)
+                return true;
+
+            const u64 pdpt_frame = alloc_table_frame();
+            const u64 pd_frame   = pdpt_frame == mm::allocator::invalid_frame
+                                     ? mm::allocator::invalid_frame
+                                     : alloc_table_frame();
+            const u64 pt_frame   = pd_frame == mm::allocator::invalid_frame
+                                     ? mm::allocator::invalid_frame
+                                     : alloc_table_frame();
+
+            if (pdpt_frame == mm::allocator::invalid_frame ||
+                pd_frame == mm::allocator::invalid_frame ||
+                pt_frame == mm::allocator::invalid_frame) {
+                if (pt_frame != mm::allocator::invalid_frame)
+                    mm::kernel_frames().release(pt_frame);
+                if (pd_frame != mm::allocator::invalid_frame)
+                    mm::kernel_frames().release(pd_frame);
+                if (pdpt_frame != mm::allocator::invalid_frame)
+                    mm::kernel_frames().release(pdpt_frame);
+                return false;
+            }
+
+            u64* pdpt = ready ? scratch_frame(pdpt_frame, 5)
+                              : reinterpret_cast<u64*>(pdpt_frame);
+            u64* pd   = ready ? scratch_frame(pd_frame, 6)
+                            : reinterpret_cast<u64*>(pd_frame);
+            root[scratch_pml4_slot] = pdpt_frame | entry_present | entry_writable;
+            pdpt[0]                 = pd_frame | entry_present | entry_writable;
+            pd[0]                   = pt_frame | entry_present | entry_writable;
+
+            return true;
 #endif
         }
 
@@ -290,7 +384,7 @@ namespace astia::arch {
                 return reinterpret_cast<u64*>(alias(table_level::root, 0));
 #endif
 
-            return phys_ptr(owner.root());
+            return table_ptr(owner, owner.root(), table_level::root);
         }
 
         bool map_boot_stack(page_map& map, const page_map* parent) {
@@ -323,27 +417,30 @@ namespace astia::arch {
 
         /// The next-level table on `virt`'s walk, given the entry pointing
         /// at it (which the caller has verified present or just created).
-        /// The table frame is reached through the direct map, which is valid
-        /// for every page_map, so a walk of a non-running map never touches
-        /// this CPU's recursive window.
+        /// The table frame is reached through the current CPU's scratch page
+        /// when the owner is not active.
         u64* next_table(const page_map& owner, vaddr_t virt, table_level level,
                         u64 entry) {
-            (void) owner;
+#ifndef ASTIA_HOST_TEST
+            if (paging_ready.load(astia::memory_order::relaxed) &&
+                owner.root() == installed_root())
+                return reinterpret_cast<u64*>(alias(level, virt));
+#else
             (void) virt;
-            (void) level;
+#endif
 
-            return phys_ptr(entry & address_mask);
+            return table_ptr(owner, entry & address_mask, level);
         }
 
         /// Page-table frames are reached through the boot identity window
-        /// until the direct map is active, so the frames used before that
-        /// must stay inside it.  After activate() the whole of RAM is fair
-        /// game.
+        /// until the scratch hierarchy is active, so the frames used before
+        /// that must stay inside it. After activation the whole of RAM is
+        /// available through scratch pages.
         u64 alloc_table_frame() {
 #ifdef ASTIA_HOST_TEST
             return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 #else
-            if (paging_ready.load(astia::memory_order::relaxed))
+            if (frame_access_live.load(astia::memory_order::relaxed))
                 return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 
             return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed,
@@ -425,7 +522,47 @@ namespace astia::arch {
                                        pml4_index(virt) >= kernel_slot);
 #endif
         }
+
+        void release_table(page_map& owner, paddr_t frame, u32 level) {
+            const table_level table =
+                level == 3 ? table_level::pdpt
+                           : level == 2 ? table_level::pd : table_level::pt;
+            auto* entries = table_ptr(owner, frame, table);
+
+            if (entries == nullptr)
+                return;
+
+            if (level > 1) {
+                for (usz i = 0; i < 512; ++i) {
+                    const u64 entry = entries[i];
+
+                    if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
+                        continue;
+
+                    release_table(owner, entry & address_mask, level - 1);
+                }
+            }
+
+            mm::kernel_frames().release(frame);
+        }
     } // namespace
+
+    void* physical_frame_access(paddr_t physical) {
+#ifdef ASTIA_HOST_TEST
+        return reinterpret_cast<void*>(physical);
+#else
+        if (!paging_ready.load(astia::memory_order::relaxed))
+            return reinterpret_cast<void*>(physical);
+
+        return scratch_frame(physical, scratch_slots_per_cpu - 1);
+#endif
+    }
+
+    void enable_physical_frame_access() {
+#ifndef ASTIA_HOST_TEST
+        frame_access_live.store(true, astia::memory_order::release);
+#endif
+    }
 
     page_map::page_map(page_map&& other) noexcept
         : _root(other._root), _parent(other._parent), _first_child(other._first_child),
@@ -455,8 +592,12 @@ namespace astia::arch {
             const u64 entry = root[i];
 
             if ((entry & entry_present) != 0 && (entry & entry_huge) == 0)
-                release_table(entry & address_mask, 3);
+                release_table(*this, entry & address_mask, 3);
         }
+
+        const u64 scratch = root[scratch_pml4_slot];
+        if ((scratch & entry_present) != 0 && (scratch & entry_huge) == 0)
+            release_table(*this, scratch & address_mask, 3);
 
         mm::kernel_frames().release(_root);
 
@@ -552,17 +693,17 @@ namespace astia::arch {
     }
 
     bool page_map::slot_is_shared(usz slot) const {
-        const u64 entry = phys_ptr(_root)[slot];
+        const u64 entry = root_table(*this)[slot];
 
         if ((entry & entry_present) == 0)
             return false;
 
-        if (_parent != nullptr && phys_ptr(_parent->_root)[slot] == entry)
+        if (_parent != nullptr && root_table(*_parent)[slot] == entry)
             return true;
 
         for (const page_map* child = _first_child; child != nullptr;
              child                 = child->_next_sibling) {
-            if (phys_ptr(child->_root)[slot] == entry)
+            if (root_table(*child)[slot] == entry)
                 return true;
         }
 
@@ -576,7 +717,7 @@ namespace astia::arch {
     }
 
     void page_map::publish_kernel_entry_locked(usz slot, u64 entry) {
-        phys_ptr(_root)[slot] = entry;
+        root_table(*this)[slot] = entry;
 
         for (page_map* child = _first_child; child != nullptr;
              child           = child->_next_sibling) {
@@ -591,7 +732,7 @@ namespace astia::arch {
             return page_map{};
 
         page_map map(frame, parent);
-        u64*     dst = phys_ptr(frame);
+        u64*     dst = root_table(map);
 
         if (parent != nullptr && parent->valid()) {
             // Share the parent's kernel-half top-level entries and link this
@@ -599,16 +740,22 @@ namespace astia::arch {
             // kernel populates concurrently is then either copied here or
             // published to this map after it is linked, never missed.
             interrupt_spinlock_guard guard(kernel_slot_lock);
-            const u64*               src = root_table(*parent);
+            const u64*               src = scratch_frame(parent->root(), 5);
 
             for (usz i = kernel_slot; i < 512; ++i) {
-                dst[i] = src[i];
+                if (i != scratch_pml4_slot)
+                    dst[i] = src[i];
             }
 
             auto* parent_map = const_cast<page_map*>(parent);
 
             map._next_sibling        = parent_map->_first_child;
             parent_map->_first_child = &map;
+        }
+
+        if (!prepare_scratch_path(map)) {
+            mm::kernel_frames().release(frame);
+            return page_map{};
         }
 
         // The recursive slot is never shared: each map points it back at its
@@ -632,8 +779,8 @@ namespace astia::arch {
         if (!physical_encodable(phys))
             return false;
 
-        if (pml4_index(virt) == recursive_slot) {
-            return false; // reserved for the map's self-reference
+        if (pml4_index(virt) == recursive_slot || pml4_index(virt) == scratch_pml4_slot) {
+            return false; // reserved for page-table access windows
         }
 
         const usz slot = pml4_index(virt);
@@ -803,8 +950,8 @@ namespace astia::arch {
 
         const usz first_slot = pml4_index(virt);
         const usz last_slot  = pml4_index(last_virt);
-
-        if (first_slot <= recursive_slot && recursive_slot <= last_slot)
+        if ((first_slot <= recursive_slot && recursive_slot <= last_slot) ||
+            (first_slot <= scratch_pml4_slot && scratch_pml4_slot <= last_slot))
             return false;
 
         const bool local  = has_flag(flags, page_flags::local);
@@ -906,8 +1053,8 @@ namespace astia::arch {
         if (!physical_encodable(phys))
             return false;
 
-        if (pml4_index(virt) == recursive_slot) {
-            return false; // reserved for the map's self-reference
+        if (pml4_index(virt) == recursive_slot || pml4_index(virt) == scratch_pml4_slot) {
+            return false; // reserved for page-table access windows
         }
 
         const usz slot = pml4_index(virt);
@@ -963,8 +1110,8 @@ namespace astia::arch {
         if (!valid() || !is_canonical(virt))
             return false;
 
-        if (pml4_index(virt) == recursive_slot) {
-            return false; // reserved for the map's self-reference
+        if (pml4_index(virt) == recursive_slot || pml4_index(virt) == scratch_pml4_slot) {
+            return false; // reserved for page-table access windows
         }
 
         // A prepared window's tables are pinned for the map's lifetime.
@@ -1039,7 +1186,7 @@ namespace astia::arch {
         if (!valid() || !is_canonical(virt) || (virt & 0xfff) != 0)
             return false;
 
-        if (pml4_index(virt) == recursive_slot)
+        if (pml4_index(virt) == recursive_slot || pml4_index(virt) == scratch_pml4_slot)
             return false;
 
         const usz slot = pml4_index(virt);
@@ -1125,7 +1272,7 @@ namespace astia::arch {
 
         for (vaddr_t virt = first; virt < last; virt += block) {
             const usz slot = pml4_index(virt);
-            if (slot == recursive_slot)
+            if (slot == recursive_slot || slot == scratch_pml4_slot)
                 return false;
 
             bool cached = false;

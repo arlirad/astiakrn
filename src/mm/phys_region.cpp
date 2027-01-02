@@ -2,7 +2,9 @@
 #include <astia/atomic.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/mm/kernel_mapping.hpp>
 #include <astia/mm/phys_region.hpp>
+#include <astia/mm/phys_window.hpp>
 
 namespace astia::mm {
     namespace {
@@ -265,14 +267,29 @@ namespace astia::mm {
         return _refs;
     }
 
-    void* phys_region::page_direct(usz index) {
+    bool phys_region::map_page(phys_window& window, usz index) const {
         if (_external)
-            return nullptr;
+            return false;
 
         const u64 frame = page_base(index);
 
-        return frame == allocator::invalid_frame ? nullptr
-                                                 : kernel_frames().to_virt(frame);
+        if (frame == allocator::invalid_frame)
+            return false;
+
+        return window.valid() ? window.remap(0, frame) : window.map(frame, frame_size);
+    }
+
+    bool phys_region::map_page(kernel_mapping& mapping, usz index) const {
+        if (_external)
+            return false;
+
+        const u64 frame = page_base(index);
+
+        if (frame == allocator::invalid_frame)
+            return false;
+
+        return mapping.valid() ? mapping.remap_exclusive(0, frame)
+                               : mapping.map_exclusive(frame, frame_size);
     }
 
     u64 phys_region::page_base(usz index) const {
@@ -471,8 +488,15 @@ namespace astia::mm {
             return nullptr;
         }
 
-        const auto* source = static_cast<const u8*>(page_direct(index));
-        auto*       target = static_cast<u8*>(copy->page_direct(0));
+        phys_window source_window;
+        phys_window target_window;
+
+        const auto* source = map_page(source_window, index)
+                                 ? static_cast<const u8*>(source_window.address())
+                                 : nullptr;
+        auto* target = copy->map_page(target_window, 0)
+                           ? static_cast<u8*>(target_window.address())
+                           : nullptr;
 
         if (source == nullptr || target == nullptr) {
             (void) unmap_range(index, 1);

@@ -66,5 +66,6 @@ namespace astia::mm {
         usz _mapped    = 0;
         u64 _offset    = 0;
         u8* _installed = nullptr;
+        void* _host_address = nullptr;
     };
 } // namespace astia::mm

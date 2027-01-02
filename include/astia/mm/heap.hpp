@@ -1,7 +1,7 @@
 #pragma once
 
-#include <astia/arch/page_map.hpp>
 #include <astia/common.hpp>
+#include <astia/mm/address_space.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/optional.hpp>
 
@@ -46,24 +46,23 @@ namespace astia::mm::heap {
                    prepare_fn prepare = nullptr);
 
     /// Boot-time rollback hook for ports whose heap window is backed by
-    /// kernel_page_map(): unmap the page and release its frame.  It runs
-    /// single-threaded (no lock is held).  Inline so a host test that links the
-    /// heap but never rolls back does not need the arch page map.
+    /// the kernel address space: unmap the page and release its frame. It runs
+    /// single-threaded (no lock is held).
     inline void unmap_kernel_page(u64 virt) {
-        arch::page_map* map = arch::kernel_page_map();
+        auto map = address_space::kernel();
 
-        if (map == nullptr || !map->valid())
+        if (!map.valid())
             return;
 
-        const u64 physical = map->translate(virt);
+        const u64 physical = map.translate(virt);
 
         // Unmap before releasing: while the PTE still maps the frame another
         // allocation could take it and this VA would still reach it.  If the
         // unmap fails the frame stays mapped, so it must not be released.
-        if (!map->unmap(virt))
+        if (!map.unmap(virt))
             return;
 
-        if (physical != arch::page_map::invalid)
+        if (physical != address_space::invalid)
             kernel_frames().release(physical & ~static_cast<u64>(page_mask), 1);
     }
 
