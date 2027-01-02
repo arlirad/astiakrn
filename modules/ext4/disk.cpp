@@ -1436,18 +1436,29 @@ namespace astia::ext4 {
 
         for (u32 i = 0; i < block_cache_slots; ++i) {
             _cache[i].block = ~u64{0};
+            _cache[i].dirty = false;
         }
     }
 
     namespace {
-        u32 cache_index(u64 block) {
+        u32 cache_set_index(u64 block) {
             u64 value = block * 0x9E3779B97F4A7C15ull;
 
             value ^= value >> 29;
             value *= 0xBF58476D1CE4E5B9ull;
             value ^= value >> 32;
 
-            return static_cast<u32>(value) & (512u - 1);
+            return static_cast<u32>(value) & (256u - 1);
+        }
+
+        u32 cache_base_index(u64 block) {
+            return cache_set_index(block) * 2;
+        }
+
+        void copy_block_bytes(u8* destination, const u8* source, u32 size) {
+            for (u32 i = 0; i < size; ++i) {
+                destination[i] = source[i];
+            }
         }
     } // namespace
 
@@ -1456,18 +1467,19 @@ namespace astia::ext4 {
             size > sizeof(block_cache_slot::data))
             return false;
 
-        const block_cache_slot& slot = _cache[cache_index(block)];
+        const u32 base = cache_base_index(block);
 
-        if (slot.block != block)
-            return false;
+        for (u32 way = 0; way < 2; ++way) {
+            const block_cache_slot& slot = _cache[base + way];
 
-        auto* destination = static_cast<u8*>(output);
+            if (slot.block == block) {
+                copy_block_bytes(static_cast<u8*>(output), slot.data, size);
 
-        for (u32 i = 0; i < size; ++i) {
-            destination[i] = slot.data[i];
+                return true;
+            }
         }
 
-        return true;
+        return false;
     }
 
     void volume::cache_put(u64 block, const void* input, u32 size) {
@@ -1475,15 +1487,64 @@ namespace astia::ext4 {
             size > sizeof(block_cache_slot::data))
             return;
 
-        block_cache_slot& slot = _cache[cache_index(block)];
+        const u32 base   = cache_base_index(block);
+        u32       target = ~u32{0};
 
-        const auto* source = static_cast<const u8*>(input);
+        for (u32 way = 0; way < 2; ++way) {
+            block_cache_slot& slot = _cache[base + way];
+
+            if (slot.block == block)
+                return;
+
+            if (!slot.dirty && target == ~u32{0})
+                target = base + way;
+        }
+
+        if (target == ~u32{0})
+            return;
+
+        block_cache_slot& slot = _cache[target];
 
         slot.block = block;
+        slot.dirty = false;
 
-        for (u32 i = 0; i < size; ++i) {
-            slot.data[i] = source[i];
+        copy_block_bytes(slot.data, static_cast<const u8*>(input), size);
+    }
+
+    bool volume::cache_store_dirty(u64 block, const void* input, u32 size) {
+        if (_cache == nullptr || _journal != nullptr ||
+            size > sizeof(block_cache_slot::data))
+            return false;
+
+        const u32 base   = cache_base_index(block);
+        u32       target = ~u32{0};
+
+        for (u32 way = 0; way < 2; ++way) {
+            block_cache_slot& slot = _cache[base + way];
+
+            if (slot.block == block) {
+                copy_block_bytes(slot.data, static_cast<const u8*>(input), size);
+
+                slot.dirty = true;
+
+                return true;
+            }
+
+            if (!slot.dirty && target == ~u32{0})
+                target = base + way;
         }
+
+        if (target == ~u32{0})
+            return false;
+
+        block_cache_slot& slot = _cache[target];
+
+        slot.block = block;
+        slot.dirty = true;
+
+        copy_block_bytes(slot.data, static_cast<const u8*>(input), size);
+
+        return true;
     }
 
     void volume::cache_patch_full(u64 block, const void* input, u32 size) {
@@ -1491,15 +1552,16 @@ namespace astia::ext4 {
             size > sizeof(block_cache_slot::data))
             return;
 
-        block_cache_slot& slot = _cache[cache_index(block)];
+        const u32 base = cache_base_index(block);
 
-        if (slot.block != block)
-            return;
+        for (u32 way = 0; way < 2; ++way) {
+            block_cache_slot& slot = _cache[base + way];
 
-        const auto* source = static_cast<const u8*>(input);
+            if (slot.block == block) {
+                copy_block_bytes(slot.data, static_cast<const u8*>(input), size);
 
-        for (u32 i = 0; i < size; ++i) {
-            slot.data[i] = source[i];
+                return;
+            }
         }
     }
 
@@ -1524,12 +1586,16 @@ namespace astia::ext4 {
             const u32 within = static_cast<u32>(position % size);
             const u32 room   = size - within;
             const usz amount = remaining < room ? remaining : room;
+            const u32 base   = cache_base_index(block);
 
-            block_cache_slot& slot = _cache[cache_index(block)];
+            for (u32 way = 0; way < 2; ++way) {
+                block_cache_slot& slot = _cache[base + way];
 
-            if (slot.block == block) {
-                for (usz i = 0; i < amount; ++i) {
-                    slot.data[within + i] = source[source_offset + i];
+                if (slot.block == block) {
+                    copy_block_bytes(slot.data + within, source + source_offset,
+                                     static_cast<u32>(amount));
+
+                    break;
                 }
             }
 
@@ -1537,6 +1603,111 @@ namespace astia::ext4 {
             source_offset += amount;
             remaining -= amount;
         }
+    }
+
+    bool volume::flush_dirty_cache() {
+        if (_cache == nullptr || _journal != nullptr)
+            return true;
+
+        const u32 size = block_size();
+
+        if (size == 0 || size > sizeof(block_cache_slot::data))
+            return false;
+
+        for (u32 i = 0; i < block_cache_slots; ++i) {
+            block_cache_slot& slot = _cache[i];
+
+            if (slot.block == ~u64{0} || !slot.dirty)
+                continue;
+
+            u64 offset = 0;
+
+            if (mul_overflow(slot.block, static_cast<u64>(size), offset))
+                return false;
+
+            if (!write_direct_bytes(offset, slot.data, size))
+                return false;
+
+            slot.dirty = false;
+        }
+
+        return true;
+    }
+
+    core::task<bool> volume::cache_modify_async(u64 offset, const void* buffer,
+                                                usz length, core::cltoken token) {
+        if (_cache == nullptr || _journal != nullptr || !_writeback || !_writable ||
+            buffer == nullptr || length == 0)
+            co_return false;
+
+        if (offset > _io.size || length > _io.size - offset)
+            co_return false;
+
+        const u32 size = block_size();
+
+        if (size == 0 || size > sizeof(block_cache_slot::data))
+            co_return false;
+
+        const u32 within = static_cast<u32>(offset % size);
+
+        if (length > size - within)
+            co_return false;
+
+        const u64 block  = offset / size;
+        const u32 base   = cache_base_index(block);
+        u32       target = ~u32{0};
+
+        for (u32 way = 0; way < 2; ++way) {
+            if (_cache[base + way].block == block) {
+                target = base + way;
+
+                break;
+            }
+        }
+
+        if (target == ~u32{0}) {
+            u8 temp[4096];
+
+            if (!task_ok(co_await read_home_block_async(block, temp, token)))
+                co_return false;
+
+            for (u32 way = 0; way < 2; ++way) {
+                if (_cache[base + way].block == block) {
+                    target = base + way;
+
+                    break;
+                }
+            }
+
+            if (target == ~u32{0}) {
+                for (u32 way = 0; way < 2; ++way) {
+                    if (!_cache[base + way].dirty) {
+                        target = base + way;
+
+                        break;
+                    }
+                }
+
+                if (target == ~u32{0})
+                    co_return false;
+
+                block_cache_slot& slot = _cache[target];
+
+                slot.block = block;
+                slot.dirty = false;
+
+                copy_block_bytes(slot.data, temp, size);
+            }
+        }
+
+        block_cache_slot& slot = _cache[target];
+
+        copy_block_bytes(slot.data + within, static_cast<const u8*>(buffer),
+                         static_cast<u32>(length));
+
+        slot.dirty = true;
+
+        co_return true;
     }
 
     bool volume::valid_sector_size(u32 size) const {
@@ -2083,6 +2254,22 @@ namespace astia::ext4 {
             return true;
         }
 
+        if (_cache != nullptr && _writeback && _writable && length != 0 &&
+            buffer != nullptr) {
+            const u32 size = block_size();
+
+            if (size != 0 && size <= sizeof(block_cache_slot::data)) {
+                const u32 within = static_cast<u32>(offset % size);
+
+                if ((within != 0 || length != size) && length <= size - within) {
+                    auto result = run_io(cache_modify_async(offset, buffer, length, {}));
+
+                    if (result && result.value)
+                        return true;
+                }
+            }
+        }
+
         return write_direct_bytes(offset, buffer, length);
     }
 
@@ -2134,6 +2321,21 @@ namespace astia::ext4 {
             }
 
             co_return true;
+        }
+
+        if (_cache != nullptr && _writeback && _writable && length != 0 &&
+            buffer != nullptr) {
+            const u32 size = block_size();
+
+            if (size != 0 && size <= sizeof(block_cache_slot::data)) {
+                const u32 within = static_cast<u32>(offset % size);
+
+                if ((within != 0 || length != size) && length <= size - within) {
+                    if (task_ok(
+                            co_await cache_modify_async(offset, buffer, length, token)))
+                        co_return true;
+                }
+            }
         }
 
         auto result = co_await write_direct_bytes_async(offset, buffer, length, token);
@@ -2253,6 +2455,17 @@ namespace astia::ext4 {
                 return false;
 
             return _hooks.stage(_hooks.context, *this, block, input);
+        }
+
+        const u32 size = block_size();
+
+        if (_cache != nullptr && _writeback && _writable && input != nullptr &&
+            block < _sb.blocks_count() && size != 0 &&
+            size <= sizeof(block_cache_slot::data) &&
+            cache_store_dirty(block, input, size)) {
+            count_written_block();
+
+            return true;
         }
 
         return write_home_block(block, input);
@@ -2555,6 +2768,17 @@ namespace astia::ext4 {
             co_return task_ok(co_await _journal->stage_async(*this, block, input, token));
         }
 
+        const u32 size = block_size();
+
+        if (_cache != nullptr && _writeback && _writable && input != nullptr &&
+            block < _sb.blocks_count() && size != 0 &&
+            size <= sizeof(block_cache_slot::data) &&
+            cache_store_dirty(block, input, size)) {
+            count_written_block();
+
+            co_return true;
+        }
+
         auto result = co_await write_home_block_async(block, input, token);
 
         co_return task_ok(result);
@@ -2599,6 +2823,9 @@ namespace astia::ext4 {
 
             return true;
         }
+
+        if (_journal == nullptr && !flush_dirty_cache())
+            return false;
 
         if (_dirty && !write_superblock_home())
             return false;
@@ -2691,7 +2918,10 @@ namespace astia::ext4 {
     }
 
     bool volume::should_commit_after_operation() const {
-        if (_journal == nullptr || !_journal->active())
+        if (_journal == nullptr)
+            return false;
+
+        if (!_journal->active())
             return true;
 
         return _journal->needs_commit();

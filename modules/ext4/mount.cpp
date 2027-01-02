@@ -588,6 +588,8 @@ namespace astia::ext4 {
     }
 
     mount::mount(const char* source) {
+        _volume.set_writeback(true);
+
         if (source == nullptr)
             return;
 
