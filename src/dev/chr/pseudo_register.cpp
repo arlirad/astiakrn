@@ -42,7 +42,8 @@ namespace astia::dev {
                register_pseudo("zero", &zero_file) &&
                register_pseudo("urandom", &urandom_file) &&
                register_pseudo("klog", &klog_node,
-                               static_cast<u32>(fs::device_node_capability::readable),
+                               static_cast<u32>(fs::device_node_capability::readable) |
+                                   static_cast<u32>(fs::device_node_capability::pollable),
                                fs::file_permissions{0444});
     }
 } // namespace astia::dev

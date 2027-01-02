@@ -314,7 +314,7 @@ namespace astia::log::detail {
             return;
         }
 
-        klog_append(data, length);
+        klog_append(data, length, severity != level::panic);
 
         auto stream = stream_for(severity);
         if (!stream) {

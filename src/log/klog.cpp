@@ -3,6 +3,8 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/log/klog.hpp>
 
+extern "C" void astia_klog_notify() __attribute__((weak));
+
 namespace astia::log {
     namespace {
         char           ring[klog_capacity];
@@ -11,21 +13,26 @@ namespace astia::log {
         core::spinlock ring_lock;
     } // namespace
 
-    void klog_append(const char* data, u32 length) {
+    void klog_append(const char* data, u32 length, bool notify) {
         if (data == nullptr || length == 0)
             return;
 
-        arch::interrupt_guard gate;
-        core::spinlock_guard  guard(ring_lock);
+        {
+            arch::interrupt_guard gate;
+            core::spinlock_guard  guard(ring_lock);
 
-        for (u32 index = 0; index < length; ++index) {
-            if (ring_end - ring_start >= klog_capacity)
-                ++ring_start;
+            for (u32 index = 0; index < length; ++index) {
+                if (ring_end - ring_start >= klog_capacity)
+                    ++ring_start;
 
-            ring[ring_end % klog_capacity] = data[index];
+                ring[ring_end % klog_capacity] = data[index];
 
-            ++ring_end;
+                ++ring_end;
+            }
         }
+
+        if (notify && astia_klog_notify != nullptr)
+            astia_klog_notify();
     }
 
     u64 klog_oldest_offset() {
@@ -33,6 +40,13 @@ namespace astia::log {
         core::spinlock_guard  guard(ring_lock);
 
         return ring_start;
+    }
+
+    u64 klog_end_offset() {
+        arch::interrupt_guard gate;
+        core::spinlock_guard  guard(ring_lock);
+
+        return ring_end;
     }
 
     long klog_read(u64 offset, void* buffer, u32 length) {

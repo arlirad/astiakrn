@@ -1390,6 +1390,7 @@ target_include_directories(astia_framebuffer_test PRIVATE
 astia_add_host_test(astia_pseudo_test
         pseudo_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/pseudo.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/pseudo_klog.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/log/klog.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/crypto/csprng.cpp
