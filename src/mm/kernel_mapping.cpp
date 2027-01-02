@@ -139,7 +139,7 @@ namespace astia::mm {
     bool kernel_mapping::reserve(usz pages) {
         release();
 
-        if (pages == 0 || pages > (~u64{0} / page_size))
+        if (pages == 0 || static_cast<u64>(pages) > (~u64{0} / page_size))
             return false;
 
         const u64 bytes = static_cast<u64>(pages) * page_size;
